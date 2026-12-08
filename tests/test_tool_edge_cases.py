@@ -238,3 +238,15 @@ def test_a_write_that_changes_nothing_is_not_recorded(empty) -> None:  # noqa: F
     other = {"section": "B", "kind": "notes", "notes": [NOTE]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip, other]}))
     assert empty["store"].latest_revision() == before + 1
+
+
+def test_results_tell_what_others_changed_since_the_last_call(empty) -> None:  # noqa: F811
+    build(empty)
+    assert "changes_by_others" not in payload(tool(empty, "get_state"))  # only its own changes so far
+    store = empty["store"]
+    store.append("human", "track_updated", {"track": "Lead", "style": "airy"})  # the person, in the studio
+    first = payload(tool(empty, "get_state"))
+    assert first["changes_by_others"] == {"changes": [{"revision": store.latest_revision(), "author": "human", "type": "track_updated", "target": "Lead"}]}
+    assert "changes_by_others" not in payload(tool(empty, "get_state"))  # told once
+    err = error(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
+    assert err["code"] == "NO_CHANGE"

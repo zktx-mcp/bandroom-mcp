@@ -22,7 +22,7 @@ from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
 from bandroom.core.state import library_body, agents, section_grid, section_room, section_ticks
 from bandroom.errors import BandroomError
-from bandroom.workspace import TOKEN_ENV, Workspace, load_config, agent_for_token
+from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
 
 
 def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str | None) -> None:
@@ -31,8 +31,28 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def caller() -> str:
         return identify(token, ws)
 
+    def news(fn: Callable[..., Any]) -> Callable[..., Any]:
+        """Add what others changed since this agent's last call (``changes_by_others``), and remember where it is now."""
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            result = fn(*args, **kwargs)
+            if not isinstance(result, dict):
+                return result  # an error result: the agent has not seen anything new
+            agent = caller()
+            seen = last_seen_revision(ws, agent)
+            if seen is not None:
+                others = song_history.changes_by_others(store, agent, seen)
+                if others:
+                    result = {**result, "changes_by_others": others}
+            save_seen_revision(ws, agent, store.latest_revision())
+            return result
+
+        return wrapper
+
     @mcp.tool(description="Confirm who you are in this project (agent id and role) and get a short summary of the song. Call this first.")
     @_errors
+    @news
     def join() -> dict[str, Any]:
         agent_id = caller()
         state = store.state
@@ -48,6 +68,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def get_state(
         detail: Literal["summary", "section", "notes", "clip"] = "summary",
         section: str | None = None,
@@ -91,6 +112,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def set_structure(sections: list[dict[str, Any]], chords: dict[str, str] | None = None, tempo_map: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         agent = caller()
         current = store.state.get("structure") or {}
@@ -137,6 +159,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def set_song_info(
         title: str | None = None,
         key: str | None = None,
@@ -162,6 +185,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def set_tempo(tempo_map: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "tempo_set", {"tempo_map": tempo_map})
         summary = views.summary(store.state)
@@ -179,6 +203,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def set_effects(reverb: dict[str, Any] | None = None, chorus: dict[str, Any] | None = None, reset: list[str] | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {}
         if reverb is not None:
@@ -203,6 +228,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def create_track(
         track: str, instrument: int | str, style: str = "", mix: dict[str, Any] | None = None, bend_range: int | None = None
     ) -> dict[str, Any]:
@@ -219,6 +245,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
         state = store.state
@@ -253,6 +280,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def set_track(
         track: str,
         instrument: int | str | None = None,
@@ -271,6 +299,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def get_selection() -> dict[str, Any]:
         caller()
         selection = load_selection(ws, store.state)
@@ -288,6 +317,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def get_history(limit: int = 20) -> dict[str, Any]:
         caller()
         return song_history.history(store, limit)
@@ -302,6 +332,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def revert(to_revision: int | None = None) -> dict[str, Any]:
         agent = caller()
         result = song_history.undo(store, agent) if to_revision is None else song_history.revert_to(store, agent, to_revision)
@@ -315,6 +346,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def get_guide(topic: str | None = None) -> dict[str, Any]:
         caller()
         return guide(topic)
@@ -326,6 +358,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         )
     )
     @_errors
+    @news
     def export_midi(at_revision: int | None = None) -> dict[str, Any]:
         caller()
         return export_project(store, ws, at_revision=at_revision)

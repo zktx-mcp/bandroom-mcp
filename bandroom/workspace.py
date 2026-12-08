@@ -5,7 +5,7 @@
   .bandroom/
     project.db       event log (the source of truth)
     config.json      machine-local settings: agent tokens
-    cache/           the selection made in the studio
+    cache/           the selection made in the studio, and the revision each agent last saw
   soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect downloads a missing one)
   common.mid         always the latest export
   exports/           point-in-time exports
@@ -205,3 +205,30 @@ def connect(ws: Workspace) -> dict[str, Any]:
     token = load_config(ws)["agents"][MAIN_AGENT_ID]["token"]
     write_mcp_json(ws, token)
     return mcp_entry(ws, token)
+
+
+# --- what each agent has seen: machine-local, never part of the event log --
+
+
+def last_seen_revision(ws: Workspace, agent: str) -> int | None:
+    path = ws.cache_dir / "seen.json"
+    if not path.exists():
+        return None
+    try:
+        value = read_json(path).get(agent)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def save_seen_revision(ws: Workspace, agent: str, revision: int) -> None:
+    path = ws.cache_dir / "seen.json"
+    try:
+        seen = read_json(path) if path.exists() else {}
+    except (OSError, ValueError):
+        seen = {}
+    if not isinstance(seen, dict):
+        seen = {}
+    seen[agent] = revision
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, seen)

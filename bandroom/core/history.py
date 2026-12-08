@@ -140,3 +140,14 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
     if len(events) > len(rows):
         out["older"] = len(events) - len(rows)
     return out
+
+
+def changes_by_others(store: EventStore, author: str, since: int, limit: int = 20) -> dict[str, Any] | None:
+    """The changes made after revision ``since`` by anyone but ``author``, oldest first, or None if there are none."""
+    others = [event for event in store.outline() if event.revision > since and event.author != author]
+    if not others:
+        return None
+    out: dict[str, Any] = {"changes": [_brief(event) for event in others[-limit:]]}
+    if len(others) > limit:
+        out["older"] = len(others) - limit
+    return out

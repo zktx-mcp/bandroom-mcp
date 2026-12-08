@@ -43,6 +43,10 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `library_added` | An instrument added to the song's library, just before the track change that needed it. | the instrument |
 | `reverted` | A revert: an undo, a redo, or a return to an earlier revision. | `revision N` |
 
+## What others changed
+
+Any tool's result may carry `changes_by_others`: the changes the person or another agent made since your last call, oldest first, each with `revision`, `author`, `type` and `target` (at most 20; `older` counts the rest). Each change is told once. Read the song again before building on a part they changed.
+
 ## Rules
 
 - **One `revert()` undoes one change**, yours or the person's. An instrument added to the library for a track change (`library_added`) is undone together with that change.

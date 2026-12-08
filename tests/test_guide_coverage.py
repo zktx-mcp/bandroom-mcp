@@ -78,7 +78,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
-        ("write responses", ["written", "range", "lyrics", "automation", "export_warning"]),
+        ("write responses", ["written", "range", "lyrics", "automation", "export_warning", "changes_by_others"]),
         ("errors met while composing", list(COMPOSING_ERRORS)),
     ],
 )
