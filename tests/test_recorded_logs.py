@@ -2,9 +2,10 @@
 
 Each `golden/<name>_events.json` holds event rows exactly as a project
 database stores them: `full_song` uses every event type except `song_info_set`,
-and `time_sig_key` uses `song_info_set` (title, key, time signature and their changes
-mid-song). If a change to the code makes these rows replay differently, songs
-people already made would change. Refresh the expected outputs only after an
+`time_sig_key` uses `song_info_set` (title, key, time signature and their changes
+mid-song), and `note_tails` holds notes that ring past their section, same-pitch
+notes that overlap, and a tempo change between beats. If a change to the code
+makes these rows replay differently, songs people already made would change. Refresh the expected outputs only after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
 and inspect the diff.
 """
@@ -25,7 +26,7 @@ from bandroom.export.smf import export_bytes
 
 from .conftest import GOLDEN
 
-LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "time_sig_key")}
+LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "time_sig_key")}
 ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
@@ -145,3 +146,13 @@ def test_each_log_replays_to_the_same_song_and_midi(tmp_path: Path, name: str) -
         assert state_hash(folded) == store.state_hash()
     finally:
         store.close()
+
+
+def test_the_note_tails_log_holds_what_it_is_for() -> None:
+    rows = LOGS["note_tails"]
+    tempo = [change for row in rows if row["type"] == "structure_set" for change in row["payload"]["tempo_map"]]
+    assert any(change.get("tick") for change in tempo)  # a tempo change between beats
+    clips = {entry["clip"]["section"]: entry["clip"] for row in rows if row["type"] == "clips_written" for entry in row["payload"]["clips"]}
+    a = clips["A"]["notes"]
+    assert [n["pitch"] for n in a[:2]] == ["C4", "C4"]  # the second C4 starts while the first still sounds
+    assert a[2]["position"] == "2:3:0" and a[2]["duration"] > 960  # rings past the end of the 2-bar section
