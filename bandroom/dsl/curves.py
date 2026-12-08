@@ -42,12 +42,11 @@ CONTROL_NAMES = {
     "reverb": 91,
     "chorus": 93,
 }
-# Controllers the export itself uses for bank selection, parameter numbers and channel modes.
+# Controllers a clip may not write: bank select, data entry and parameter numbers (the export sets the bend range with them), channel-mode messages.
 RESERVED = {0, 32, 6, 38, 96, 97, 98, 99, 100, 101, *range(120, 128)}
 SHAPES = ("linear", "step", "smooth")
 MAX_BEND_SEMITONES = 24
 DEFAULT_BEND_RANGE = 2
-SUSTAIN = 64
 
 # What a controller returns to at the start of each section (see the export). Others return to 0.
 CONTROL_DEFAULTS = {11: 127, 71: 64, 72: 64, 73: 64, 74: 64, 75: 64, 76: 64, 77: 64, 78: 64}
@@ -72,7 +71,7 @@ def control_number(value: Any, *, where: str) -> int:
         if value in RESERVED:
             raise BandroomError(
                 "COMPILE_ERROR",
-                f"Controller {value} is reserved for the export (bank, parameter numbers, channel modes)",
+                f"Controller {value} cannot be written in a clip (bank select, parameter numbers and channel-mode messages are reserved)",
                 where=where,
                 hint="Use the track settings for the instrument and bend range instead.",
             )

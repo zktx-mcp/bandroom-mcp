@@ -41,7 +41,7 @@ def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
     assert at_start(empty) == {VOLUME: 78, PAN: 64, REVERB: 90}
 
 
-def test_a_track_without_settings_is_stored_as_before(empty) -> None:  # noqa: F811
+def test_a_track_without_settings_stores_no_mix_or_bend_range(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))
     track = empty["store"].state["tracks"]["Piano"]

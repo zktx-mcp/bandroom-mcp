@@ -1,4 +1,4 @@
-"""Compact read views of the state, sized for AI callers (summary by default)."""
+"""Read views of the state: compact ones for AI callers (summary by default) and the whole-song timeline for the track screen."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import mido
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
 from bandroom.core.state import bar_table, ordered_tracks, palette_body, performers, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
-from bandroom.dsl.parse import PPQ, format_position
+from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
 from bandroom.dsl.curves import CONTROL_NAMES, DEFAULT_BEND_RANGE
 from bandroom.export.effects import DEFAULT_TYPES
@@ -19,13 +19,6 @@ from bandroom.export.smf import track_channels
 from bandroom.export.tempo import tempo_points
 
 MAX_NOTES = 400
-_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
-
-def pitch_name(number: int) -> str:
-    return f"{_NAMES[number % 12]}{number // 12 - 1}"
-
-
 def project_brief(state: dict[str, Any]) -> dict[str, Any]:
     project = state["project"] or {}
     layout = section_layout(state)

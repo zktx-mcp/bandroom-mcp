@@ -70,9 +70,9 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
 def test_restoring_an_earlier_point_and_taking_that_back(empty) -> None:  # noqa: F811
     build(empty)
     after_build = empty["store"].latest_seq()
-    before_track = after_build - 4  # the song as it was created: build() made a structure, a palette entry, a track and a clip
+    at_creation = after_build - 4  # the song as it was created: build() made a structure, a palette entry, a track and a clip
     full = state_hash({**empty["store"].state, "seq": 0})
-    restored = payload(tool(empty, "revert", {"to_seq": before_track}))
+    restored = payload(tool(empty, "revert", {"to_seq": at_creation}))
     assert {c["what"] for c in restored["undone"]} >= {"skeleton_set", "track_created", "clips_written"}
     assert payload(tool(empty, "get_state"))["tracks"] == []
     # Going back is a change too, so it can be taken back: restore the point before it.
@@ -81,7 +81,7 @@ def test_restoring_an_earlier_point_and_taking_that_back(empty) -> None:  # noqa
     assert error(tool(empty, "revert", {"to_seq": empty["store"].latest_seq()}))["code"] == "NO_CHANGE"
     assert error(tool(empty, "revert", {"to_seq": 999}))["code"] == "BAD_SEQ"
     # The song cannot go back past its creation (which would remove the main AI itself).
-    too_far = error(tool(empty, "revert", {"to_seq": before_track - 1}))
+    too_far = error(tool(empty, "revert", {"to_seq": at_creation - 1}))
     assert too_far["code"] == "BAD_SEQ" and "created" in too_far["hint"]
 
 
@@ -115,7 +115,7 @@ def post(server: StudioServer, path: str):
 
 
 def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
-    assert json.loads(get(studio, "/api/seq")[1]) == {"seq": studio.store.latest_seq(), "can_undo": True, "can_redo": False}
+    assert json.loads(get(studio, "/api/status")[1]) == {"seq": studio.store.latest_seq(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["undone"][0]["what"] == "clips_written" and body["can_redo"] is True
     assert "Drums" not in studio.store.state["clips"] or not studio.store.state["clips"]["Drums"]
@@ -188,10 +188,10 @@ def test_the_screen_reads_the_log_only_when_it_grew(studio: StudioServer, monkey
         return real(store)
 
     monkeypatch.setattr(history, "status", counting)
-    first = json.loads(get(studio, "/api/seq")[1])
-    assert json.loads(get(studio, "/api/seq")[1]) == first and calls == 1
+    first = json.loads(get(studio, "/api/status")[1])
+    assert json.loads(get(studio, "/api/status")[1]) == first and calls == 1
     studio.store.append("ai.main", "track_updated", {"track_id": "Piano", "persona": "louder"})
-    assert json.loads(get(studio, "/api/seq")[1])["seq"] == first["seq"] + 1 and calls == 2
+    assert json.loads(get(studio, "/api/status")[1])["seq"] == first["seq"] + 1 and calls == 2
 
 
 def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: StudioServer, monkeypatch) -> None:  # noqa: F811

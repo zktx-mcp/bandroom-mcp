@@ -130,7 +130,7 @@ button:disabled { opacity: .45; cursor: default; }
   color: transparent;
 }
 
-/* Position slider in the transport. */
+/* Clock in the transport. */
 .clock { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .roll-scroll canvas { cursor: pointer; touch-action: none; }
 

@@ -1,4 +1,4 @@
-"""What of MIDI the tools can write today, each checked by reading the exported file back.
+"""What of MIDI the tools can write, each checked by reading the exported file back.
 
 One song is written through the MCP tools only. Every entry in SUPPORTED names
 something a Standard MIDI File can carry and has a check below that finds it
@@ -19,8 +19,8 @@ from .midi_view import track
 from .test_server import payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-OTHER_CONTROLLERS = (4, 84, 94)
-B_START = 3840  # section B starts at bar 3  # controllers without a name, given by number
+OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
+B_START = 3840  # section B starts at bar 3
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",

@@ -62,7 +62,7 @@ def test_refused_changes_leave_nothing_behind(store: EventStore) -> None:
     assert err.value.code == "NO_CHANGE"
 
 
-def test_only_the_owner_ai_may_change_a_track(store: EventStore) -> None:
+def test_a_player_ai_may_not_change_a_track(store: EventStore) -> None:
     build_song(store)
     store.append("human", "palette_added", {"item_id": "ai.second", "kind": "performer", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
     with pytest.raises(BandroomError) as err:

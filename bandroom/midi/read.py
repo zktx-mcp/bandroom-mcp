@@ -2,8 +2,7 @@
 
 Only bytes go in; nothing is opened or written here. Every message is kept,
 including running-status shortcuts written out in full, system exclusive data
-and every meta event, so what a file holds can be checked or brought into a
-song without loss.
+and every meta event, so what a file holds can be checked without loss.
 
 One spelling is folded into the other: a Note On with velocity 0 is a Note
 Off with release velocity 64, as the MIDI specification defines it.

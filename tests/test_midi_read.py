@@ -76,7 +76,7 @@ def test_not_a_midi_file() -> None:
 
 
 def test_bandroom_files_read_back_whole() -> None:
-    for name in ("basic.mid", "format1.mid"):
+    for name in sorted(path.name for path in GOLDEN.glob("*.mid")):
         midi = read_midi((GOLDEN / name).read_bytes())
         assert compare(midi, midi) == []
         assert midi.format == 1 and midi.ticks_per_beat == 480 and midi.events[-1].kind == "end_of_track"

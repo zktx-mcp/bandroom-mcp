@@ -1,8 +1,7 @@
 """The music computation imports nothing that touches files, databases, the network or processes.
 
-These modules also run inside WebAssembly (Pyodide), in Node and in the
-browser, where only what the caller hands in is reachable. Input and output
-live in the modules that call them.
+These modules take what the caller hands in and return values. Input and
+output live in the modules that call them.
 """
 
 from __future__ import annotations

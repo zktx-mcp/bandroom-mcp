@@ -1,4 +1,4 @@
--- One database per project folder, so there is no project_id column.
+-- One database per project folder.
 
 CREATE TABLE meta (
   key    TEXT PRIMARY KEY,
@@ -11,7 +11,7 @@ CREATE TABLE events (
   ts       TEXT    NOT NULL,         -- UTC, ISO-8601
   actor    TEXT    NOT NULL,         -- resource id, "human" or "system"
   type     TEXT    NOT NULL,
-  target   TEXT,                     -- "Drums@A", "R1", "keys.rhodes@1"
+  target   TEXT,                     -- "Drums@A", "Piano", "gm.cello@1", "skeleton"
   payload  TEXT    NOT NULL,         -- canonical JSON
   v        INTEGER NOT NULL DEFAULT 1  -- payload schema version
 );

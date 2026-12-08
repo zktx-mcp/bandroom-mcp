@@ -82,7 +82,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._file(STATIC / "index.html")
             elif path.startswith("/static/"):
                 self._static(path.removeprefix("/static/"))
-            elif path == "/api/seq":
+            elif path == "/api/status":
                 self._json(self.server.status())
             elif path == "/api/song":
                 self._json(timeline(self.server.store.state))
@@ -118,7 +118,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 # The step is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             else:
-                self._error(405, BandroomError("READ_ONLY", "This kind of edit is not available from the screen"))
+                self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the screen"))
         except BandroomError as exc:
             self._error(400, exc)
 

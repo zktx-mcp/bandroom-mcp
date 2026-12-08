@@ -35,7 +35,7 @@ from bandroom.core.state import (
 )
 from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
-from bandroom.dsl.parse import Grid, TimeSig, format_position, parse_pitch, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, chord_beats, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS, types_of
 
@@ -85,7 +85,7 @@ def _check_no_nested_notes(state: dict[str, Any]) -> None:
         if found is None:
             continue
         outer, inner = found
-        name = _pitch_name(inner.pitch)
+        name = pitch_name(inner.pitch)
         raise BandroomError(
             "NESTED_NOTES",
             f"On {track_id}, the {name} at {inner.section} {format_position(inner.at, section_grid(state, inner.section))} "
@@ -96,10 +96,6 @@ def _check_no_nested_notes(state: dict[str, Any]) -> None:
                 "End the longer note before the shorter one starts, or let the shorter one end at or after the longer one."
             ),
         )
-
-
-def _pitch_name(number: int) -> str:
-    return f"{('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')[number % 12]}{number // 12 - 1}"
 
 
 def _require(cond: bool, code: str, message: str, *, where: str | None = None, hint: str | None = None) -> None:
@@ -248,7 +244,7 @@ def _palette_added(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
         "BAD_ITEM_ID",
         f"Invalid item id {item_id!r}",
         where="item_id",
-        hint="Use dotted names such as keys.rhodes or groove.bossa_main.",
+        hint="Use dotted names such as gm.cello or ai.main.",
     )
     kind = _string(p, "kind", where="kind")
     _require(kind in PALETTE_KINDS, "BAD_KIND", f"Unknown palette kind {kind!r}", where="kind", hint=f"Use one of: {', '.join(PALETTE_KINDS)}.")
@@ -361,22 +357,22 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
                 where=f"{where}.copy_of",
             )
     total_bars = sum(s["bars"] for s in normalized)
-    old_skeleton = state.get("skeleton") or {}
-    old_names = {s["name"] for s in old_skeleton.get("sections", [])}
+    current_skeleton = state.get("skeleton") or {}
+    current_names = {s["name"] for s in current_skeleton.get("sections", [])}
     _check_repeats_keep_their_meter(state["project"], normalized)
     grids = section_grids(state["project"], normalized)
     rooms = section_rooms(state["project"], normalized)
     for name, source in sorted(copies.items()):
         where = f"sections.{name}.copy_of"
         _require(
-            isinstance(source, str) and source in old_names,
+            isinstance(source, str) and source in current_names,
             "BAD_SECTION",
             f"Section {name} cannot copy {source!r}: there is no such section in the song now",
             where=where,
-            hint=f"Sections now: {', '.join(sorted(old_names)) or 'none'}.",
+            hint=f"Sections now: {', '.join(sorted(current_names)) or 'none'}.",
         )
         _require(
-            name not in old_names,
+            name not in current_names,
             "BAD_SECTION",
             f"Section {name} already exists; only a new section can start as a copy",
             where=where,
@@ -403,8 +399,8 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
         _require(isinstance(chords, str), "BAD_PAYLOAD", "Harmony must be a string", where=f"harmony.{name}")
     harmony = {name: _harmony_text(name, chords, lengths[name], grids[name]) for name, chords in harmony.items()}
     for name, source in copies.items():  # a copied section keeps its source's harmony unless it is given its own
-        if name not in harmony and source in (old_skeleton.get("harmony") or {}):
-            harmony[name] = old_skeleton["harmony"][source]
+        if name not in harmony and source in (current_skeleton.get("harmony") or {}):
+            harmony[name] = current_skeleton["harmony"][source]
 
     tempos = _tempo_changes(bar_meters(state["project"], total_bars), p.get("tempo_map") or [])
 
@@ -438,7 +434,7 @@ def _harmony_text(section: str, chords: str, bars: int, grid: Grid) -> str:
     for i, bar in enumerate(written, start=1):
         if len(bar) < 2:
             continue  # one chord fills its bar whatever follows a colon
-        beats = [_chord_beats(chord) for chord in bar]
+        beats = [chord_beats(chord) for chord in bar]
         if all(b is None for b in beats):
             continue  # no beats given: the chords share the bar evenly
         _require(
@@ -452,15 +448,6 @@ def _harmony_text(section: str, chords: str, bars: int, grid: Grid) -> str:
             ),
         )
     return " | ".join(" ".join(bar) for bar in written)
-
-
-def _chord_beats(chord: str) -> float | None:
-    """The beats a chord is given ("Dm7:3"), or None. Anything else after a colon belongs to the chord's name ("C:maj7")."""
-    _, sep, beats = chord.rpartition(":")
-    try:
-        return float(beats) if sep else None
-    except ValueError:
-        return None
 
 
 def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]]:

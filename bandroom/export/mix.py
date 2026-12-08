@@ -1,9 +1,10 @@
-"""A default mix for the exported MIDI: channel volume, pan, reverb send and
-the piano's sustain pedal.
+"""The mix each track starts with in the exported MIDI: channel volume, pan,
+reverb send and chorus send, plus the pianos' automatic sustain pedal.
 
-Bandroom has no mixer. These are fixed starting values chosen per General MIDI
-instrument family, so a song does not come out dry, centered and all at one
-level. They are ordinary controller events; a DAW can change or delete them.
+The starting values come from the General MIDI instrument family, so a song
+does not come out dry, centered and all at one level; a track's own mix
+settings replace them. They are ordinary controller events; a DAW can change
+or delete them.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, as_grid
+from bandroom.dsl.parse import Grid, TimeSig, as_grid, chord_beats
 
 VOLUME, PAN, SUSTAIN, REVERB, CHORUS = 7, 10, 64, 91, 93
 CENTER = 64
@@ -103,7 +104,7 @@ def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig | Grid) -> li
         start = grid.bar_start(bar + 1)
         meter = grid.meter(bar + 1)
         chords = written[bar] if bar < len(written) else []
-        beats = [_beats(chord) for chord in chords]
+        beats = [chord_beats(chord) for chord in chords]
         if len(chords) < 2:
             out.append(start)
         elif all(b is not None for b in beats):
@@ -114,14 +115,6 @@ def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig | Grid) -> li
         else:
             out += [start + i * meter.ticks_per_bar // len(chords) for i in range(len(chords))]
     return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
-
-
-def _beats(chord: str) -> float | None:
-    _, sep, beats = chord.rpartition(":")
-    try:
-        return float(beats) if sep else None
-    except ValueError:
-        return None
 
 
 def pedal_changes(changes: list[int], end: int) -> list[tuple[int, int]]:

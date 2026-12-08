@@ -37,7 +37,7 @@ Controller names:
 | `volume` (7), `pan` (10), `reverb` (91), `chorus` (93) | Level, position and effect sends, when they must change during a section. |
 | `breath` (2) | Breath controller, for instruments that respond to it. |
 
-Any other controller number may be used, except the ones the export uses itself (0, 32, 6, 38, 96–101, 120–127).
+Any other controller number may be used, except the reserved ones: bank select (0, 32), data entry and parameter numbers (6, 38, 96–101; the export sets the bend range with them) and channel-mode messages (120–127).
 
 How curves behave:
 

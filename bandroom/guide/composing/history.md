@@ -33,18 +33,20 @@ Going back is for the whole song, not for one track. To change one part back, re
 
 | `what` | The change | `target` |
 |---|---|---|
+| `project_created` | The song was created (`bandroom init`). | none |
+| `song_set` | Title, key, time signature and where they change (`set_song`). | `song` |
 | `skeleton_set` | Sections and harmony (`set_skeleton`). | `skeleton` |
 | `tempo_set` | Tempo changes (`set_tempo`). | `tempo` |
 | `effects_set` | The song's reverb and chorus. | `effects` |
 | `track_created`, `track_updated` | A new track; a track's instrument, persona, mix or bend range. | the track |
 | `clips_written` | Notes and curves. | `Track@Section,Section` |
 | `palette_added` | An instrument registered for the song, just before the track change that needed it. | the instrument |
-| `reverted` | A going-back. | `seq N` |
+| `reverted` | A revert: an undo, a redo, or a return to an earlier change. | `seq N` |
 
 ## Rules
 
-- **One `revert()` is one of your changes.** An instrument registered for a track change (`palette_added`) is stepped over together with that change.
-- **Taking a going-back back.** Use `was_at` from its result. After several `revert()` calls in a row, `get_history` gives `redo_to`: `revert(to_seq=redo_to)` brings back the change undone last, and the next `redo_to` the one before it. To return in one step, name the seq the song stood at before the first undo.
+- **One `revert()` steps back over one change**, yours or the person's. An instrument registered for a track change (`palette_added`) is stepped over together with that change.
+- **Undoing a revert.** Use `was_at` from its result. After several `revert()` calls in a row, `get_history` gives `redo_to`: `revert(to_seq=redo_to)` brings back the change undone last, and the next `redo_to` the one before it. To return in one step, name the seq the song stood at before the first undo.
 - **A new change after an undo ends `redo_to`**, but nothing is lost: the undone state is still reached by its seq.
 - **`to_seq` may be any seq** from `created_at_seq` up to the one before the latest: an ordinary change, an undone one, or a going-back. The song becomes what it was right after that entry.
 - **Earlier states cannot be read**, only brought back or exported (`export_midi` with `at_seq`). `get_state` always shows the song as it is now. So keep the `seq` a tool returns when you may want to return to that point, and note the current `seq` before a risky rewrite.

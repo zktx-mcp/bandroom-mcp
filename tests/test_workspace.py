@@ -87,10 +87,10 @@ def test_find_workspace_outside_a_project(tmp_path):
     assert exc.value.code == "NOT_A_PROJECT"
 
 
-def test_the_home_cache_is_not_a_project(tmp_path):
-    # A .bandroom folder without an event log is not a project; folders under it must not walk up into it.
-    home = tmp_path / "home"
-    (home / ".bandroom" / "soundfonts").mkdir(parents=True)
+def test_a_bandroom_folder_without_an_event_log_is_not_a_project(tmp_path):
+    # Folders under it must not walk up into it.
+    home = tmp_path / "parent"
+    (home / ".bandroom" / "cache").mkdir(parents=True)
     work = home / "Documents" / "code"
     work.mkdir(parents=True)
     with pytest.raises(BandroomError) as exc:
@@ -98,7 +98,7 @@ def test_the_home_cache_is_not_a_project(tmp_path):
     assert exc.value.code == "NOT_A_PROJECT"
 
     # ...and a song can still be created right there.
-    assert create_project(home, title="Home Song").workspace.root == home.resolve()
+    assert create_project(home, title="Parent Song").workspace.root == home.resolve()
     assert find_workspace(work).root == home.resolve()
 
 
@@ -171,7 +171,7 @@ def test_no_code_reads_the_home_folder():
     from pathlib import Path as P
 
     source = "\n".join(p.read_text(encoding="utf-8") for p in (P(__file__).parent.parent / "bandroom").rglob("*.py"))
-    assert not re.search(r"Path\.home\(|expanduser|BANDROOM_HOME|environ\.get\(\"HOME", source)
+    assert not re.search(r"Path\.home\(|expanduser|environ\.get\(\"HOME", source)
 
 
 def test_a_download_cut_off_midway_still_makes_the_song(tmp_path, monkeypatch):

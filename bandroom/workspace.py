@@ -6,7 +6,7 @@
     project.db       event log (the source of truth)
     config.json      machine-local settings: resource tokens
     cache/           the selection made in the track screen
-  soundfonts/        the soundfont the song plays with (bandroom init downloads the default)
+  soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect restores a missing one)
   common.mid         always the latest export
   exports/           point-in-time exports
   AGENTS.md          project instructions for the assistant

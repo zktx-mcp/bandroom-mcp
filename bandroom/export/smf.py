@@ -4,7 +4,8 @@ Track 0 is the conductor: tempo, time signature, key signature and section
 markers. Every instrument gets its own track with its name, the resources that
 wrote it (a text meta event), a program change and its notes. Sung syllables
 are written as lyric meta events on their notes. Drums use channel 10. Each
-track also starts with a default mix (volume, pan, reverb send), and piano
+track also starts with its mix (volume, pan, reverb send, chorus send: the
+instrument family's defaults unless the track sets its own), and piano
 tracks get sustain pedal changes that follow the harmony (see ``mix.py``).
 The song's reverb and chorus settings, when set, are system exclusive
 messages at the start of the conductor track (see ``effects.py``).

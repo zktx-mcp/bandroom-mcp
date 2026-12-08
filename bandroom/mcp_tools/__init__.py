@@ -1,7 +1,4 @@
-"""MCP tools. Each tool identifies the caller, validates input and calls core.
-
-No music logic lives here.
-"""
+"""MCP tools. Each tool identifies the caller, validates input and calls core."""
 
 from __future__ import annotations
 

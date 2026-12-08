@@ -1,5 +1,6 @@
-// Bandroom studio: draws the song the server sends. Musical decisions
-// (layout, compiling clips) happen in Python; this file only draws.
+// Bandroom studio: draws the song the server sends and sends back the person's
+// selection, instrument changes and undo/redo. Musical decisions (layout,
+// compiling clips) happen in Python.
 
 const $ = (id) => document.getElementById(id);
 
@@ -94,7 +95,7 @@ async function load() {
 
 async function poll() {
   try {
-    const { seq, can_undo, can_redo } = await getJSON("/api/seq");
+    const { seq, can_undo, can_redo } = await getJSON("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
     $("live").classList.remove("stale");
@@ -753,7 +754,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
-// itself, the selection bar, controls (play, slider, on/off buttons), and
+// itself, the selection bar, controls (play, undo/redo, on/off buttons), and
 // moving the playhead (its line or the ruler), so the selected part can be
 // played back.
 function clearUnlessInside(spot) {

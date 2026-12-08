@@ -1,7 +1,6 @@
 """Folding recorded events into the song's state, with no storage involved.
 
-The event log may live in SQLite, in a file or in memory; whoever reads it
-passes the rows here. A ``reverted`` event needs the state as it was after an
+Whoever reads the event log passes its rows here. A ``reverted`` event needs the state as it was after an
 earlier event. Those states are kept as the pass reaches them, so the log is
 walked once however often it goes back; a state from before the pass began
 comes from ``earlier``, which the caller provides.

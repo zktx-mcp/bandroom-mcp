@@ -144,7 +144,7 @@ def test_every_declared_palette_kind_is_accepted(store):
 
 
 def test_an_instrument_may_carry_its_range_and_soundfont(store):
-    body = {"program": 40, "range": ["G3", "A7"], "soundfont": "GeneralUser-GS"}
+    body = {"program": 40, "range": ["G3", "A7"], "soundfont": "MuseScore_General"}
     store.append("human", "palette_added", {"item_id": "strings.violin", "kind": "instrument", "body": body})
     assert store.state["palette"]["strings.violin"]["versions"]["1"]["body"] == body
     for bad in ({"program": 40, "range": ["A7", "G3"]}, {"program": 40, "range": ["G3"]}, {"program": 40, "tuning": 440}):

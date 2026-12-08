@@ -50,7 +50,7 @@ Every change is recorded in order; each result carries its number as `seq`. Neve
 
 ## Going back
 
-`revert()` undoes your last change; `revert(to_seq=N)` puts the whole song as it was right after change N; `get_history(limit)` lists the changes. Nothing is lost by going back, and it can itself be taken back. Read `history` before using them.
+`revert()` undoes the last change in effect, yours or the person's; `revert(to_seq=N)` puts the whole song as it was right after change N; `get_history(limit)` lists the changes. Nothing is lost by going back, and it can itself be taken back. Read `history` before using them.
 
 ## Structure: sections and harmony
 

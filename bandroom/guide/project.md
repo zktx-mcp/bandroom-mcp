@@ -17,6 +17,6 @@ This folder is a Bandroom song. Use the `bandroom` MCP tools for this project. T
 The person sees and hears the song in a local web page, selects parts to talk about, changes instruments, and undoes or redoes changes there.
 
 - When they ask to see or hear the song, start the screen in the background: `bandroom studio` in this folder. If `bandroom` is not on PATH, use the Python from `.mcp.json`: `<python> -m bandroom studio`.
-- It prints the address (`http://127.0.0.1:<port>/`). Open it in the browser pane for them.
+- It prints the address (`http://127.0.0.1:<port>/`). Open it for them if you have a browser tool; otherwise give them the address.
 - If you started one earlier in this session, open the same address again instead of starting another. A second one takes the next free port.
 - The song plays with the soundfont in this folder's `soundfonts/` (the first `.sf2` or `.sf3` file in alphabetical order). `bandroom init` downloaded the default one there; if it is missing, `bandroom connect` downloads it again. If the screen says `NO_SOUNDFONT`, pass its hint to the person.

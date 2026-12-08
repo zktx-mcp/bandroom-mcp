@@ -115,6 +115,23 @@ def parse_length(value: str | int, *, where: str | None = None) -> int:
     return PPQ * 4 // int(m.group(3)) * 2 // 3
 
 
+_PITCH_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+def pitch_name(number: int) -> str:
+    """The name of a MIDI note number (60 = C4)."""
+    return f"{_PITCH_NAMES[number % 12]}{number // 12 - 1}"
+
+
+def chord_beats(chord: str) -> float | None:
+    """The beats a chord is given ("Dm7:3"), or None. Anything else after a colon belongs to the chord's name ("C:maj7")."""
+    _, sep, beats = chord.rpartition(":")
+    try:
+        return float(beats) if sep else None
+    except ValueError:
+        return None
+
+
 def parse_pitch(value: str | int, *, where: str | None = None) -> int:
     """Return a MIDI note number (C4 = 60)."""
     if isinstance(value, bool):

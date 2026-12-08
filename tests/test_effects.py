@@ -22,7 +22,7 @@ def test_gs_message_bytes() -> None:
     assert effect_messages(None) == [] and effect_messages({}) == []
 
 
-def test_a_song_without_effects_is_unchanged(empty) -> None:  # noqa: F811
+def test_a_song_without_effects_writes_no_sysex_and_stores_nothing(empty) -> None:  # noqa: F811
     payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
     assert sysex(empty) == []
     assert payload(tool(empty, "get_state"))["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}

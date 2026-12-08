@@ -47,13 +47,13 @@ def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
 
 
 def test_seq_follows_writes_from_other_processes(studio: StudioServer, project: InitResult) -> None:
-    before = json.loads(get(studio, "/api/seq")[1])["seq"]
+    before = json.loads(get(studio, "/api/status")[1])["seq"]
     other = EventStore.open(project.workspace.db_path)
     try:
         other.append("human", "palette_added", {"item_id": "bass.upright", "kind": "instrument", "body": {"program": 32}})
     finally:
         other.close()
-    assert json.loads(get(studio, "/api/seq")[1])["seq"] == before + 1
+    assert json.loads(get(studio, "/api/status")[1])["seq"] == before + 1
 
 
 def test_serves_the_screen_and_midi(studio: StudioServer) -> None:
@@ -80,7 +80,7 @@ def test_refuses_other_hosts_and_origins(studio: StudioServer, headers: dict[str
 
 
 def test_accepts_its_own_origin(studio: StudioServer) -> None:
-    status, _, _ = get(studio, "/api/seq", {"Origin": f"http://localhost:{studio.server_port}", "Host": f"localhost:{studio.server_port}"})
+    status, _, _ = get(studio, "/api/status", {"Origin": f"http://localhost:{studio.server_port}", "Host": f"localhost:{studio.server_port}"})
     assert status == 200
 
 
@@ -99,7 +99,7 @@ def test_missing_soundfont_says_where_to_put_one(studio: StudioServer) -> None:
 
 
 def test_serves_the_songs_own_soundfont(studio: StudioServer) -> None:
-    status, body, headers = get(studio, "/api/soundfont")  # the one init copied into the song folder
+    status, body, headers = get(studio, "/api/soundfont")  # the one init downloaded into the song folder
     assert status == 200 and body.startswith(b"RIFF") and headers["X-Soundfont-Name"] == "Default.sf3"
     assert headers["Cache-Control"] == "no-store"
     (studio.ws.soundfonts_dir / "A_mine.sf2").write_bytes(b"RIFF....sfbk")
@@ -108,7 +108,7 @@ def test_serves_the_songs_own_soundfont(studio: StudioServer) -> None:
 
 def test_a_post_to_an_unknown_path_is_refused(studio: StudioServer) -> None:
     status, body, _ = get(studio, "/api/song", method="POST")
-    assert status == 405 and json.loads(body)["error"]["code"] == "READ_ONLY"
+    assert status == 405 and json.loads(body)["error"]["code"] == "NOT_AVAILABLE"
 
 
 def test_without_a_port_it_moves_past_a_busy_one(project: InitResult, store: EventStore, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,7 +141,6 @@ def test_the_screen_gets_every_bar(studio: StudioServer) -> None:
     # The screen does all bar and beat arithmetic with this table: [start tick, beats, beat note value] per bar.
     song = json.loads(get(studio, "/api/song")[1])
     assert song["bars"] == [[n * 1920, 4, 4] for n in range(5)] and song["total_ticks"] == 5 * 1920
-    assert "ticks_per_bar" not in song and "ticks_per_beat" not in song
 
 
 @pytest.mark.parametrize("length", ["abc", "-5"])

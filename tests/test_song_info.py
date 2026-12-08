@@ -39,9 +39,9 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:  # noqa
     assert [t for t, m in lead if m.type == "note_on"] == [3840 + 1440 + 960, 3840 + 2880]
     summary = payload(tool(empty, "get_state"))
     assert [s["starts_at_bar"] for s in summary["sections"]] == [1, 3, 5] and summary["key_changes"] == [{"bar": 5, "key": "E"}]
-    # The pedal on harmony and the screen's bars follow the 3/4 bars too.
-    song = payload(tool(empty, "get_state", {"detail": "notes", "section": "W", "track": "Lead"}))
-    assert song["notes"][0][0] == "2:3:0"
+    # The note reads back at its position in the 3/4 bars.
+    notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "W", "track": "Lead"}))
+    assert notes["notes"][0][0] == "2:3:0"
 
 
 def test_changes_that_would_break_the_song_are_refused(empty) -> None:  # noqa: F811

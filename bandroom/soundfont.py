@@ -3,7 +3,8 @@
 ``bandroom init`` downloads the default soundfont, MuseScore_General (MIT),
 and its license file from MuseScore's distribution server straight into the
 new song folder. Each file must match a fixed size and SHA-256 hash, or it is
-not kept. This is the only time Bandroom connects to the internet.
+not kept. ``bandroom connect`` downloads it again when the folder has no
+soundfont. These are the only times Bandroom connects to the internet.
 
 The person may replace the soundfont or add others there. The track screen
 plays the first ``.sf2`` or ``.sf3`` file in alphabetical order. Hidden files

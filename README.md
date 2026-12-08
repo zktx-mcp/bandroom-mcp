@@ -6,7 +6,7 @@ Bandroom is a local composing studio for AI apps. An AI app starts the Bandroom 
 
 - macOS
 - Python 3.11+
-- An internet connection when creating a song, to download its soundfont (about 40 MB). Bandroom does not connect to the internet otherwise.
+- An internet connection when creating a song, to download its soundfont (about 40 MB). `bandroom connect` downloads it again if it is missing. Bandroom does not connect to the internet otherwise.
 - An AI app that can run local MCP servers over standard input and output (stdio)
 
 ## Quick start
@@ -54,6 +54,7 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played |
 | `get_selection` | The part of the song selected in the track screen |
 | `set_skeleton` | Sections and harmony |
+| `set_song` | Title, key and time signature, and where the time signature or key changes mid-song |
 | `set_tempo` | Tempo changes, sudden or gradual |
 | `set_effects` | The song's reverb and chorus |
 | `create_track`, `set_track` | Tracks: instrument, playing direction, mix, pitch-bend range |
