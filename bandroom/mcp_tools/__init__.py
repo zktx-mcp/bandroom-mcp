@@ -1,0 +1,359 @@
+"""MCP tools. Each tool identifies the caller, validates input and calls core.
+
+No music logic lives here.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+from collections.abc import Callable
+from importlib import resources
+from typing import Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
+
+from bandroom.core import views
+from bandroom.core.events import EventStore
+from bandroom.core import history as song_history
+from bandroom.core.exports import export_project, refresh_common_mid
+from bandroom.core.selection import load_selection
+from bandroom.core.tracks import create_track as add_track
+from bandroom.core.tracks import set_track as change_track
+from bandroom.dsl.compile import compile_clip
+from bandroom.core.state import palette_body, performers, section_ticks, time_sig
+from bandroom.errors import BandroomError
+from bandroom.workspace import TOKEN_ENV, Workspace, load_config, resource_for_token
+
+
+def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str | None) -> None:
+    """``token`` is the one the client started this server with; it says which resource is calling."""
+
+    def caller() -> str:
+        return identify(token, ws)
+
+    @mcp.tool(description="Confirm who you are in this project (resource id and role) and get a short summary of the song. Call this first.")
+    @_errors
+    def join() -> dict[str, Any]:
+        resource_id = caller()
+        state = store.state
+        body = performers(state).get(resource_id, {})
+        return {"resource_id": resource_id, "role": body.get("role"), "app": body.get("app"), "project": views.project_brief(state)}
+
+    @mcp.tool(
+        description=(
+            "Read the song. detail='summary' (default): structure, tracks, palette names, resources. "
+            "detail='section': clips in one section (needs section). "
+            "detail='notes': compiled notes of one track in one section (needs section and track). "
+            "detail='clip': that clip exactly as written, with lyrics, release velocities and curves; edit it and send it back with write_clips."
+        )
+    )
+    @_errors
+    def get_state(
+        detail: Literal["summary", "section", "notes", "clip"] = "summary",
+        section: str | None = None,
+        track: str | None = None,
+    ) -> dict[str, Any]:
+        caller()
+        state = store.state
+        if detail == "summary":
+            if section or track:
+                raise BandroomError(
+                    "BAD_ARGUMENT",
+                    "The summary takes no section or track",
+                    where="detail",
+                    hint="Add detail='section' (with section), or detail='clip' or 'notes' (with section and track).",
+                )
+            return views.summary(state)
+        if not section:
+            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a section", where="section", hint="Give the section's name, as in the summary's 'sections'.")
+        if detail == "section":
+            return views.section_view(state, section)
+        if not track:
+            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a track", where="track", hint="Give the track's id, as in the summary's 'tracks'.")
+        if detail == "clip":
+            return views.clip_view(state, section, track)
+        return views.notes_view(state, section, track)
+
+    def refresh_midi() -> dict[str, Any]:
+        """Keep common.mid in step with the song after a write; a failed export is reported, not raised."""
+        return refresh_common_mid(store, ws)
+
+    @mcp.tool(
+        description=(
+            "Set the song's structure. sections: the whole form in order, e.g. [{'name':'Intro','bars':4},{'name':'A','bars':8},"
+            "{'name':'B','bars':8},{'name':'A','bars':8}]; a name used twice is the same section and shares its clips. "
+            "A new section may start as a copy of an existing one, clips and harmony included: {'name':'A2','bars':8,'copy_of':'A'} "
+            "(use this to change one repeat only, or to rename a section). "
+            "harmony: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces all harmony, "
+            "left out it is kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
+            "sections is always the whole list. A section whose clips still hold notes or curves cannot be dropped. "
+            "Tempo changes stay on their bars when the song gets longer or shorter. Main AI only."
+        )
+    )
+    @_errors
+    def set_skeleton(sections: list[dict[str, Any]], harmony: dict[str, str] | None = None, tempo_map: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        resource = caller()
+        current = store.state.get("skeleton") or {}
+        names = {section.get("name") for section in sections if isinstance(section, dict)}
+        if harmony is None:  # not given: keep the harmony of the sections that stay, as far as their new lengths reach
+            bars = {s.get("name"): s.get("bars") for s in sections if isinstance(s, dict) and isinstance(s.get("bars"), int)}
+            harmony = {
+                name: " | ".join(part.strip() for part in chords.split("|")[: bars.get(name)])
+                for name, chords in (current.get("harmony") or {}).items()
+                if name in names
+            }
+        kept_tempo = tempo_map is None  # not given: keep the tempo changes
+        if kept_tempo:
+            tempo_map = current.get("tempo_map") or []
+        bars_before = sum(section["bars"] for section in current.get("sections", []))
+        try:
+            appended = store.append(resource, "skeleton_set", {"sections": sections, "harmony": harmony, "tempo_map": tempo_map})
+        except BandroomError as exc:
+            if exc.code == "BAD_TEMPO" and kept_tempo:
+                raise BandroomError(
+                    "BAD_TEMPO",
+                    "The song's tempo changes were kept, and one of them no longer fits the new length",
+                    where="tempo_map",
+                    hint="Tempo changes stay on their bars. Pass tempo_map in this call with bars that fit the new structure (an empty list removes them); get_state shows the current ones.",
+                ) from exc
+            raise
+        brief = views.project_brief(store.state)
+        out = {"seq": appended.seq, "form": brief["form"], "bars": brief["bars"]}
+        if kept_tempo and tempo_map and bars_before and brief["bars"] != bars_before:
+            out["tempo_note"] = (
+                f"The song went from {bars_before} to {brief['bars']} bars and its tempo changes stayed on their bars. "
+                "Check them with get_state and move them with set_tempo if they should follow the music."
+            )
+        return {**out, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Set the song's tempo changes without touching the rest of the structure. tempo_map: the whole list, in time order, e.g. "
+            "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
+            "bar: the bar counted over the whole song from 1; beat (optional, default 1); bpm: quarter notes per minute, 20-400. "
+            "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
+            "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
+            "An empty list removes all changes. Main AI only."
+        )
+    )
+    @_errors
+    def set_tempo(tempo_map: list[dict[str, Any]]) -> dict[str, Any]:
+        appended = store.append(caller(), "tempo_set", {"tempo_map": tempo_map})
+        summary = views.summary(store.state)
+        return {"seq": appended.seq, "bpm": summary["bpm"], "tempo_map": summary["tempo_map"], "seconds": summary["seconds"], **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Choose the reverb and chorus the whole song uses; tracks send into them with their mix levels. Give only what should change. "
+            "reverb: {'type': room1|room2|room3|hall1|hall2|plate|delay|panning_delay, 'time': 0-127 (length), 'level': 0-127, "
+            "'damping': 0-7 (higher is darker), 'pre_delay': 0-127}. "
+            "chorus: {'type': chorus1|chorus2|chorus3|chorus4|feedback_chorus|flanger|short_delay|short_delay_feedback, "
+            "'level', 'rate', 'depth', 'feedback', 'delay': 0-127}. A type brings its own values for every setting you have not set yourself; "
+            "settings you set stay when the type changes. null for a setting returns it to the type's own value. reset: ['reverb'] and/or ['chorus'] returns the whole effect to the default (hall2, chorus3); "
+            "settings given for it in the same call are applied after the reset. Main AI only."
+        )
+    )
+    @_errors
+    def set_effects(reverb: dict[str, Any] | None = None, chorus: dict[str, Any] | None = None, reset: list[str] | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if reverb is not None:
+            payload["reverb"] = reverb
+        if chorus is not None:
+            payload["chorus"] = chorus
+        current = store.state.get("effects") or {}
+        for effect in reset or []:  # "reverb" or "chorus": back to the default as a whole, then what this call sets
+            given = payload.get(effect)
+            payload[effect] = {**{name: None for name in current.get(effect) or {}}, **given} if isinstance(given, dict) else None
+        appended = store.append(caller(), "effects_set", payload)
+        return {"seq": appended.seq, "effects": views.effects_view(store.state), **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Add a track. track: a short id such as Piano or Drums (letters, digits, underscore, starting with a letter). "
+            "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
+            "get_guide('instruments') lists them), or 'drums' for the drum kit. "
+            "persona: a short playing direction kept with the track. "
+            "mix: the track's own levels, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
+            "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). Main AI only."
+        )
+    )
+    @_errors
+    def create_track(
+        track: str, instrument: int | str, persona: str = "", mix: dict[str, Any] | None = None, bend_range: int | None = None
+    ) -> dict[str, Any]:
+        return {**add_track(store, caller(), track, instrument, persona, mix=mix, bend_range=bend_range), **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section. "
+            "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'at': '1:1:0', 'pitch': 'C4', 'dur': '4n', 'vel': 90}]}]. "
+            "at is bar:beat:tick from the section start (480 ticks per quarter); dur is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
+            "vel 1-127; optional lyric (one syllable). Nothing is written if any clip is wrong; the error says where. "
+            "Only the track's owner may write. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
+        )
+    )
+    @_errors
+    def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
+        appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
+        state = store.state
+        ts = time_sig(state)
+        drums = palette_body(state, state["tracks"][track]["instrument"]).get("drums", False)
+        name = (lambda pitch: str(pitch)) if drums else views.pitch_name  # drum tracks are read by drum number
+        written = []
+        for entry in appended.payload["clips"]:
+            clip = entry["clip"]
+            notes, _ = compile_clip(clip, ts, section_ticks(state, clip["section"]) or 0, where=f"{track}@{clip['section']}")
+            pitches = [n[2] for n in notes]
+            written.append(
+                {
+                    "section": clip["section"],
+                    "notes": len(notes),
+                    "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
+                    "lyrics": sum(1 for n in clip.get("notes", []) if "lyric" in n),
+                    "curves": views.curve_names(clip),
+                }
+            )
+        return {"seq": appended.seq, "track": track, "written": written, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Change a track: give only what should change. instrument: a General MIDI program number (0-127) or its name, "
+            "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). persona: the playing direction. "
+            "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
+            "bend_range: how far pitch bends reach, in semitones (1-24). The notes stay as they are. "
+            "Only the main AI may call this, on tracks it owns."
+        )
+    )
+    @_errors
+    def set_track(
+        track: str,
+        instrument: int | str | None = None,
+        persona: str | None = None,
+        mix: dict[str, Any] | None = None,
+        bend_range: int | None = None,
+    ) -> dict[str, Any]:
+        result = change_track(store, caller(), track, instrument=instrument, persona=persona, mix=mix, bend_range=bend_range)
+        return {**result, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Read the part of the song the person selected in the track screen (tracks and bars). "
+            "Call this when they say 'this part', 'here' or 'the selected part'. "
+            "Returns selection=null when nothing is selected."
+        )
+    )
+    @_errors
+    def get_selection() -> dict[str, Any]:
+        caller()
+        selection = load_selection(ws, store.state)
+        if selection is None:
+            return {
+                "selection": None,
+                "hint": "Nothing is selected. Ask the person to drag over the tracks and bars in the track screen, or to name them (for example Piano@9-16).",
+            }
+        return {"selection": selection}
+
+    @mcp.tool(
+        description=(
+            "List the latest changes to the song, newest first: seq, who made it (by: your id, 'human' for the person, 'system' for bookkeeping), what and where. "
+            "in_effect says whether a change is part of the song as it is now or was undone. Use it to find the seq for revert. limit: how many to list (default 20; 0 lists all)."
+        )
+    )
+    @_errors
+    def get_history(limit: int = 20) -> dict[str, Any]:
+        caller()
+        return song_history.history(store, limit)
+
+    @mcp.tool(
+        description=(
+            "Take changes back. Without to_seq: undo the last change that is in effect; call again to step further back. "
+            "With to_seq: put the whole song as it was right after that change (structure, tracks, notes, mix, effects, tempo), "
+            "including changes the person made since. Any seq from get_history may be named, undone changes too. "
+            "Nothing is lost: the result's was_at is where the song stood before, and revert(to_seq=was_at) takes this step back. "
+            "The result lists what was undone and brought back, and by whom; if any was by 'human', tell the person. Main AI only."
+        )
+    )
+    @_errors
+    def revert(to_seq: int | None = None) -> dict[str, Any]:
+        resource = caller()
+        result = song_history.undo(store, resource) if to_seq is None else song_history.restore(store, resource, to_seq)
+        return {**result, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
+            "notes sound played rather than sequenced. Without topic: the overview and the list of topics. "
+            "Read it before writing or changing music."
+        )
+    )
+    @_errors
+    def get_guide(topic: str | None = None) -> dict[str, Any]:
+        caller()
+        return guide(topic)
+
+    @mcp.tool(
+        description=(
+            "Export MIDI. Without at_seq, writes the latest state to common.mid in the project folder. "
+            "With at_seq, writes the song as it was after that event to exports/."
+        )
+    )
+    @_errors
+    def export_midi(at_seq: int | None = None) -> dict[str, Any]:
+        caller()
+        return export_project(store, ws, at_seq=at_seq)
+
+
+GUIDE_INDEX = "index"
+
+
+def guide_topics() -> list[str]:
+    folder = resources.files("bandroom") / "guide" / "composing"
+    return sorted(p.name[:-3] for p in folder.iterdir() if p.name.endswith(".md") and p.name != f"{GUIDE_INDEX}.md")
+
+
+def guide(topic: str | None) -> dict[str, Any]:
+    """One page of the composing guide. No topic gives the overview."""
+    topics = guide_topics()
+    name = topic or GUIDE_INDEX
+    if name != GUIDE_INDEX and name not in topics:
+        raise BandroomError("UNKNOWN_TOPIC", f"There is no guide topic {topic!r}", where="topic", hint=f"Topics: {', '.join(topics)}.")
+    text = (resources.files("bandroom") / "guide" / "composing" / f"{name}.md").read_text(encoding="utf-8")
+    return {"topic": name, "topics": topics, "text": text}
+
+
+def identify(token: str | None, ws: Workspace) -> str:
+    """Resolve the calling resource from the token its client started the server with."""
+    if not token:
+        raise BandroomError(
+            "NO_TOKEN",
+            f"Bandroom was started without a token ({TOKEN_ENV} is not set)",
+            hint="Ask the person to run `bandroom connect` in the project folder, then restart the MCP client there.",
+        )
+    resource_id = resource_for_token(load_config(ws), token)
+    if resource_id is None:
+        raise BandroomError(
+            "BAD_TOKEN",
+            "The Bandroom token is not valid for this project",
+            hint="The .mcp.json entry belongs to another project. Ask the person to run `bandroom connect` in this folder, then restart the MCP client there.",
+        )
+    return resource_id
+
+
+def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Turn BandroomError into an error result whose text is exactly {code, message, where, hint}."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except BandroomError as exc:
+            error = exc.to_dict()
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(error, ensure_ascii=False))],
+                structured_content=error,
+                is_error=True,
+            )
+
+    return wrapper

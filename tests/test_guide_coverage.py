@@ -1,0 +1,87 @@
+"""The guide must cover what the tools can do: when a feature is added, its words must reach the guide.
+
+An AI client only knows what the tool descriptions and the guide tell it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+
+import pytest
+from mcp import Client
+
+from bandroom.core.rules import MIX_KEYS
+from bandroom.dsl.curves import CONTROL_NAMES, SHAPES
+from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
+from bandroom.mcp_tools import guide, guide_topics
+from bandroom.server import create_server
+
+from .test_server import song  # noqa: F401
+
+# Errors an AI meets while composing. Each must be named in the guide with what to do about it.
+COMPOSING_ERRORS = (
+    "NOT_MAIN", "NOT_OWNER", "NO_SKELETON", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "SKELETON_CONFLICT",
+    "COMPILE_ERROR", "BAD_POSITION", "BAD_LENGTH", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
+    "BEND_TOO_WIDE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
+    "BAD_HARMONY", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_SEQ", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
+)  # fmt: skip
+
+
+def whole_guide() -> str:
+    return "\n".join(guide(topic)["text"] for topic in ["index", *guide_topics()])
+
+
+def guide_code() -> str:
+    """Only what the guide writes as code: `inline` spans and fenced examples.
+
+    Field and setting names are ordinary words too ("at", "section", "time"),
+    so finding them anywhere in the prose would prove nothing.
+    """
+    text = whole_guide()
+    fenced = re.findall(r"```.*?```", text, flags=re.DOTALL)
+    inline = re.findall(r"`[^`\n]+`", re.sub(r"```.*?```", "", text, flags=re.DOTALL))
+    return "\n".join([*fenced, *inline])
+
+
+def named(term: str, text: str) -> bool:
+    return bool(re.search(r"(?<![A-Za-z_])" + re.escape(term) + r"(?![A-Za-z_])", text))
+
+
+def registered_tools(song):  # noqa: F811
+    async def run():
+        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
+            return (await client.list_tools()).tools
+
+    return asyncio.run(run())
+
+
+def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
+    text = guide_code()
+    for tool in registered_tools(song):
+        for parameter in tool.input_schema.get("properties") or {}:
+            assert named(parameter, tool.description or ""), f"{tool.name}: its description does not mention '{parameter}'"
+            if tool.name != "get_guide":
+                assert named(parameter, text), f"the guide never mentions {tool.name}'s '{parameter}'"
+
+
+@pytest.mark.parametrize(
+    ("what", "terms"),
+    [
+        ("note and clip fields", ["at", "pitch", "dur", "vel", "off_vel", "lyric", "section", "kind", "notes", "controls", "bend", "pressure", "points", "shape", "control"]),
+        ("curve shapes", list(SHAPES)),
+        ("controller names", list(CONTROL_NAMES)),
+        ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
+        ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
+        ("track settings", [*MIX_KEYS, "bend_range", "mix_set_here"]),
+        ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
+        ("get_state views", ["summary", "section", "notes", "clip"]),
+        ("selection fields", ["tracks", "bars", "ranges", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "note"]),
+        ("write responses", ["written", "range", "lyrics", "curves", "export_warning"]),
+        ("errors met while composing", list(COMPOSING_ERRORS)),
+    ],
+)
+def test_the_guide_names(what: str, terms: list[str]) -> None:
+    text = guide_code()
+    missing = [term for term in terms if not named(term, text)]
+    assert not missing, f"the guide never mentions these {what}: {missing}"

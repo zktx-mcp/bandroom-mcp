@@ -1,0 +1,37 @@
+# Errors
+
+Every error is `{code, message, where, hint}`. `where` points at the place: `Cello@A.notes[3].at` is the `at` of the fourth note of the Cello's clip in section A; `tempo_map[1].bar`, `mix.pan`, `reverb.time` name the field. `hint`, when present, is the next step. A refused call records nothing, even when only one clip of several was wrong.
+
+| Code | Means | Do |
+|---|---|---|
+| `NOT_MAIN` | Your role is not `main`; only the main AI changes the song. | Read, and tell the person what you would change. |
+| `NOT_OWNER` | The track belongs to someone else. | Do not write to it; tell the person. |
+| `NO_SKELETON` | The song has no structure yet. | Call `set_skeleton` first. |
+| `TRACK_MISSING` | No track with that id. | The hint lists the tracks. Ids are exact, including capitals. |
+| `TRACK_EXISTS` | A track with that id is already there. | `set_track` to change it, or another id for a second one. |
+| `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
+| `BAD_SECTION` | A section name, length or `copy_of` is wrong. | Names: letters, digits, underscore. A repeated name must keep its length. `copy_of` needs an existing section and a new name; leave it out for a section that already exists. |
+| `BAD_HARMONY` | A section's harmony has more bars than the section, or beats that do not fill a bar. | One group of chords per bar between `|`; beats for every chord of a bar or for none (see `tools`). |
+| `BAD_TRACK` | A track id is not valid. | Letters, digits and underscore, starting with a letter. |
+| `BAD_PAYLOAD` | A list or object has the wrong shape: no sections, no clips, the same section twice in one `write_clips` call. | `where` names the argument. |
+| `SKELETON_CONFLICT` | The new structure would drop or cut notes or curves that are written. | Keep the section, empty its clips first (no notes and no curves), or rename it with `copy_of` (see `tools`). |
+| `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note past the end of the section, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
+| `UNSUPPORTED_CLIP_KIND` | The clip's `kind` is one that cannot be written. | Write a `notes` clip. |
+| `BAD_POSITION` | An `at` is not a position in this time signature. | `bar:beat:tick`; beats from 1 to the beats in a bar; ticks from 0 to one short of a beat, 0–479 in quarter-note beats (or negative, down to −479). |
+| `BAD_LENGTH` | A `dur` is not a length. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
+| `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
+| `BAD_INSTRUMENT` | Not a General MIDI instrument, or a change between drums and a pitched instrument. | Use the program number or the exact name (see `instruments`); the hint suggests close names. |
+| `BAD_MIX` | A mix level is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`. |
+| `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
+| `BEND_TOO_WIDE` | The new `bend_range` is narrower than a bend already written. | Keep the range, or rewrite that clip first. |
+| `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
+| `BAD_TEMPO` | A tempo change is out of range or out of order, or a kept one no longer fits after `set_skeleton` made the song shorter. | See `tempo`. Bars count over the whole song; pass `tempo_map` with the structure when the length changes. |
+| `NO_CHANGE` | A `set_track`, `set_effects` or `revert` call would change nothing. | Nothing to do; the song is already that way. |
+| `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
+| `BAD_SEQ` | `to_seq` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_seq` is the earliest (see `history`). |
+| `BAD_ARGUMENT` | A `get_state` view needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
+| `UNKNOWN_TOPIC` | No such guide page. | The hint lists the pages. |
+
+`TOO_MANY_TRACKS`: more than 15 pitched tracks play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the song folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no curves) or combine parts; tracks that play nothing do not count.
+
+If a call fails with text that is not in this form, an argument had the wrong type (for example text where an object is expected).

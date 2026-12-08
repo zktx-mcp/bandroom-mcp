@@ -1,0 +1,125 @@
+"""Command line: bandroom init | connect | export | doctor | mcp | studio."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from bandroom import __version__
+from bandroom.errors import BandroomError
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 2
+    try:
+        return args.handler(args)
+    except BandroomError as exc:
+        print(f"error: {exc.code}: {exc.message}", file=sys.stderr)
+        if exc.hint:
+            print(f"hint: {exc.hint}", file=sys.stderr)
+        return 1
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="bandroom", description="Bandroom: a local MCP composing studio.")
+    parser.add_argument("--version", action="version", version=f"bandroom {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("init", help="create a project in a folder")
+    p.add_argument("path", nargs="?", default=".", type=Path)
+    p.add_argument("--title", help="song title (default: folder name)")
+    p.add_argument("--key", default="C", help="key, e.g. C, Am, F#m, Bb (default: C)")
+    p.add_argument("--bpm", default=120, type=float, help="tempo (default: 120)")
+    p.add_argument("--time-sig", default="4/4", help="time signature (default: 4/4)")
+    p.set_defaults(handler=_init)
+
+    p = sub.add_parser("connect", help="rewrite .mcp.json for this folder and this Python (after moving the folder or reinstalling)")
+    p.add_argument("path", nargs="?", default=".", type=Path)
+    p.set_defaults(handler=_connect)
+
+    p = sub.add_parser("export", help="write MIDI for the latest state or a past event")
+    p.add_argument("path", nargs="?", default=".", type=Path)
+    p.add_argument("--at-seq", type=int, help="export the song as it was after this event")
+    p.add_argument("-o", "--output", type=Path, help="output file (default: common.mid, or exports/ with --at-seq)")
+    p.set_defaults(handler=_export)
+
+    p = sub.add_parser("doctor", help="check the environment and the project")
+    p.add_argument("path", nargs="?", default=".", type=Path)
+    p.set_defaults(handler=_doctor)
+
+    p = sub.add_parser("mcp", help="run the MCP server on stdio (see the project entry in .mcp.json)")
+    p.add_argument("--project", type=Path, help="project folder to use when the working directory is not inside one")
+    p.set_defaults(handler=_mcp)
+
+    p = sub.add_parser("studio", help="open the track screen on 127.0.0.1")
+    p.add_argument("path", nargs="?", default=".", type=Path)
+    p.add_argument("--port", type=int, default=None, help="port to listen on (default: the first free port from 8765)")
+    p.set_defaults(handler=_studio)
+    return parser
+
+
+def _init(args: argparse.Namespace) -> int:
+    from bandroom.core.project import create_project
+
+    bpm = int(args.bpm) if float(args.bpm).is_integer() else args.bpm
+    result = create_project(args.path, title=args.title, key=args.key, bpm=bpm, time_sig=args.time_sig)
+    print(f"Created Bandroom project in {result.workspace.root}")
+    print("Next: open the project in your AI app, configure 'bandroom' from .mcp.json and ask the assistant to read AGENTS.md and join.")
+    return 0
+
+
+def _connect(args: argparse.Namespace) -> int:
+    from bandroom.workspace import connect, find_workspace
+
+    ws = find_workspace(args.path)
+    entry = connect(ws)
+    print(f"Updated {ws.mcp_json}: the MCP client can start Bandroom with {entry['command']}")
+    print("Reload the project settings in your MCP client.")
+    return 0
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    from bandroom.server import run_stdio
+
+    run_stdio(args.project)
+    return 0
+
+
+def _studio(args: argparse.Namespace) -> int:
+    from bandroom.studio.server import run_studio
+    from bandroom.workspace import find_workspace
+
+    run_studio(find_workspace(args.path), args.port)
+    return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    from bandroom.core.events import EventStore
+    from bandroom.core.exports import export_project
+    from bandroom.workspace import find_workspace
+
+    ws = find_workspace(args.path)
+    store = EventStore.open(ws.db_path)
+    try:
+        result = export_project(store, ws, at_seq=args.at_seq, out=args.output)
+    finally:
+        store.close()
+    print(f"Wrote {result['path']} (seq {result['seq']}, {result['tracks']} tracks, {result['notes']} notes)")
+    for warning in result["warnings"]:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    from bandroom.doctor import FAIL, run_checks
+
+    checks = run_checks(args.path)
+    width = max(len(c.name) for c in checks)
+    for check in checks:
+        print(f"[{check.status:>4}] {check.name:<{width}}  {check.detail}")
+    return 1 if any(c.status == FAIL for c in checks) else 0

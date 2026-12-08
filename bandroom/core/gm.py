@@ -1,0 +1,82 @@
+"""General MIDI program names (program numbers 0-127) and common drum notes."""
+
+from __future__ import annotations
+
+import difflib
+
+PROGRAMS = (
+    "Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano",
+    "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavinet",
+    "Celesta", "Glockenspiel", "Music Box", "Vibraphone", "Marimba", "Xylophone", "Tubular Bells", "Dulcimer",
+    "Drawbar Organ", "Percussive Organ", "Rock Organ", "Church Organ",
+    "Reed Organ", "Accordion", "Harmonica", "Tango Accordion",
+    "Acoustic Guitar (nylon)", "Acoustic Guitar (steel)", "Electric Guitar (jazz)", "Electric Guitar (clean)",
+    "Electric Guitar (muted)", "Overdriven Guitar", "Distortion Guitar", "Guitar Harmonics",
+    "Acoustic Bass", "Electric Bass (finger)", "Electric Bass (pick)", "Fretless Bass",
+    "Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Synth Bass 2",
+    "Violin", "Viola", "Cello", "Contrabass", "Tremolo Strings", "Pizzicato Strings", "Orchestral Harp", "Timpani",
+    "String Ensemble 1", "String Ensemble 2", "Synth Strings 1", "Synth Strings 2",
+    "Choir Aahs", "Voice Oohs", "Synth Voice", "Orchestra Hit",
+    "Trumpet", "Trombone", "Tuba", "Muted Trumpet", "French Horn", "Brass Section", "Synth Brass 1", "Synth Brass 2",
+    "Soprano Sax", "Alto Sax", "Tenor Sax", "Baritone Sax", "Oboe", "English Horn", "Bassoon", "Clarinet",
+    "Piccolo", "Flute", "Recorder", "Pan Flute", "Blown Bottle", "Shakuhachi", "Whistle", "Ocarina",
+    "Lead 1 (square)", "Lead 2 (sawtooth)", "Lead 3 (calliope)", "Lead 4 (chiff)",
+    "Lead 5 (charang)", "Lead 6 (voice)", "Lead 7 (fifths)", "Lead 8 (bass + lead)",
+    "Pad 1 (new age)", "Pad 2 (warm)", "Pad 3 (polysynth)", "Pad 4 (choir)",
+    "Pad 5 (bowed)", "Pad 6 (metallic)", "Pad 7 (halo)", "Pad 8 (sweep)",
+    "FX 1 (rain)", "FX 2 (soundtrack)", "FX 3 (crystal)", "FX 4 (atmosphere)",
+    "FX 5 (brightness)", "FX 6 (goblins)", "FX 7 (echoes)", "FX 8 (sci-fi)",
+    "Sitar", "Banjo", "Shamisen", "Koto", "Kalimba", "Bagpipe", "Fiddle", "Shanai",
+    "Tinkle Bell", "Agogo", "Steel Drums", "Woodblock", "Taiko Drum", "Melodic Tom", "Synth Drum", "Reverse Cymbal",
+    "Guitar Fret Noise", "Breath Noise", "Seashore", "Bird Tweet", "Telephone Ring", "Helicopter", "Applause", "Gunshot",
+)  # fmt: skip
+
+DRUM_KIT = "Drum Kit"
+
+DRUM_NOTES = {
+    35: "Kick 2", 36: "Kick", 37: "Side Stick", 38: "Snare", 39: "Clap", 40: "Snare 2",
+    41: "Low Floor Tom", 42: "Closed Hat", 43: "High Floor Tom", 44: "Pedal Hat", 45: "Low Tom",
+    46: "Open Hat", 47: "Low-Mid Tom", 48: "Hi-Mid Tom", 49: "Crash", 50: "High Tom",
+    51: "Ride", 52: "China", 53: "Ride Bell", 54: "Tambourine", 55: "Splash", 56: "Cowbell",
+    57: "Crash 2", 59: "Ride 2",
+}  # fmt: skip
+
+assert len(PROGRAMS) == 128
+
+
+def instrument_name(body: dict) -> str:
+    return DRUM_KIT if body.get("drums") else PROGRAMS[body["program"]]
+
+
+def gm_item_id(program: int) -> str:
+    """The palette id the screen and tools use for a General MIDI program, e.g. 73 -> gm.flute."""
+    slug = "".join(ch if ch.isalnum() else "_" for ch in PROGRAMS[program].lower())
+    return "gm." + "_".join(part for part in slug.split("_") if part)
+
+
+def close_programs(name: str, limit: int = 6) -> list[str]:
+    """General MIDI names near the given text, for "did you mean" hints.
+
+    First the names that contain every word (a plural matches its singular:
+    "strings" finds "String Ensemble 1"), then names spelled almost the same
+    ("Flutee" finds "Flute"). A number gets no suggestion.
+    """
+    words = ["".join(ch for ch in word.lower() if ch.isalnum()) for word in name.split()]
+    words = [word for word in words if word]
+    if not words or all(word.isdigit() for word in words):
+        return []
+    stems = [word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words]
+    found = [program for program in PROGRAMS if all(stem in program.lower() for stem in stems)]
+    if not found:
+        lowered = {program.lower(): program for program in PROGRAMS}
+        found = [lowered[near] for near in difflib.get_close_matches(name.strip().lower(), list(lowered), n=limit, cutoff=0.75)]
+    return found[:limit]
+
+
+def find_program(name: str) -> int | None:
+    """A General MIDI program by its name, ignoring case and punctuation ("flute", "Acoustic Guitar (nylon)")."""
+    key = "".join(ch for ch in name.lower() if ch.isalnum())
+    for number, program in enumerate(PROGRAMS):
+        if "".join(ch for ch in program.lower() if ch.isalnum()) == key:
+            return number
+    return None

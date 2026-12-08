@@ -1,0 +1,56 @@
+"""The MCP server for one project, spoken over stdio.
+
+The AI client starts it from the project's `.mcp.json` and stops it when the
+session ends. Several clients may run their own server for the same folder at
+once; the event log serializes their writes.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+
+from bandroom import __version__
+from bandroom.core.events import EventStore
+from bandroom.errors import BandroomError
+from bandroom.mcp_tools import register_tools
+from bandroom.workspace import TOKEN_ENV, Workspace, find_workspace
+
+INSTRUCTIONS = (
+    "Bandroom is a local composing studio. Call `join` first to learn your resource id and role, "
+    "then `get_state` to read the song. Before writing or changing music, read `get_guide`: it explains the tools, "
+    "what a song can express, and how to make notes sound played rather than sequenced. "
+    "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the track screen. "
+    "Every change is recorded in the project's event log and can be taken back with `revert`. Errors say where the problem is and, when there is a next step, give it as a `hint`."
+)
+
+
+def create_server(store: EventStore, ws: Workspace, token: str | None) -> MCPServer:
+    mcp = MCPServer("bandroom", version=__version__, instructions=INSTRUCTIONS)
+    register_tools(mcp, store, ws, token)
+    return mcp
+
+
+def resolve_workspace(project: Path | None) -> Workspace:
+    """The project around the working directory, or ``project`` when the client starts us elsewhere.
+
+    The working directory wins so that a copied folder never writes to the original.
+    """
+    try:
+        return find_workspace(Path.cwd())
+    except BandroomError as exc:
+        if project is None or exc.code != "NOT_A_PROJECT":
+            raise
+    return find_workspace(project)
+
+
+def run_stdio(project: Path | None = None) -> None:
+    """Serve one client on stdin/stdout. Nothing else may write to stdout."""
+    ws = resolve_workspace(project)
+    store = EventStore.open(ws.db_path)
+    try:
+        create_server(store, ws, os.environ.get(TOKEN_ENV)).run("stdio")
+    finally:
+        store.close()

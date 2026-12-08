@@ -1,0 +1,189 @@
+"""Standard MIDI File export (SMF type 1, PPQ 480).
+
+Track 0 is the conductor: tempo, time signature, key signature and section
+markers. Every instrument gets its own track with its name, the resources that
+wrote it (a text meta event), a program change and its notes. Sung syllables
+are written as lyric meta events on their notes. Drums use channel 10. Each
+track also starts with a default mix (volume, pan, reverb send), and piano
+tracks get sustain pedal changes that follow the harmony (see ``mix.py``).
+The song's reverb and chorus settings, when set, are system exclusive
+messages at the start of the conductor track (see ``effects.py``).
+
+Curves written in clips (controllers, pitch bend, channel pressure; see
+``dsl/curves.py``) are filled in between their points. At the start of every
+section a track plays, each controller the track uses anywhere returns to its
+default unless the clip sets it there, so a clip sounds the same wherever and
+however often its section appears.
+
+The same state always produces the same bytes.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import mido
+
+from bandroom.core.state import ordered_tracks, palette_body, section_layout, time_sig, track_is_empty
+from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
+from bandroom.dsl.curves import DEFAULT_BEND_RANGE
+from bandroom.dsl.parse import PPQ
+from bandroom.errors import BandroomError
+from bandroom.export.automation import clip_section_ticks, track_automation
+from bandroom.export.effects import effect_messages
+from bandroom.export.tempo import tempo_points
+from bandroom.workspace import atomic_write_bytes
+
+DRUM_CHANNEL = 9
+MELODIC_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
+
+# Order of simultaneous events: meta, program change, channel setup, controller, note off, lyric, note on.
+_META, _PROGRAM, _SETUP, _CONTROL, _OFF, _LYRIC, _ON = range(7)
+
+
+@dataclass
+class ExportResult:
+    data: bytes
+    tracks: int
+    notes: int
+    warnings: list[str] = field(default_factory=list)
+
+
+def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
+    """The MIDI channel (0-15) each track plays on: drums on 10 (index 9), the rest in track order.
+
+    There are 15 channels for pitched tracks. When a song has more pitched
+    tracks than that, the ones that play nothing give way: they get None and
+    are left out of the file. A track that plays and still finds no channel
+    gets None too; the export refuses such a song.
+    """
+    tracks = ordered_tracks(state)
+    pitched = [track_id for track_id, track in tracks if not palette_body(state, track["instrument"]).get("drums", False)]
+    crowded = len(pitched) > len(MELODIC_CHANNELS)
+    melodic = iter(MELODIC_CHANNELS)
+    out: dict[str, int | None] = {}
+    for track_id, track in tracks:
+        if track_id not in pitched:
+            out[track_id] = DRUM_CHANNEL
+        elif crowded and track_is_empty(state, track_id):
+            out[track_id] = None
+        else:
+            out[track_id] = next(melodic, None)
+    return out
+
+
+def export_bytes(state: dict[str, Any]) -> ExportResult:
+    if state.get("project") is None:
+        raise BandroomError("NO_PROJECT", "The project has not been created yet")
+    midi = mido.MidiFile(type=1, ticks_per_beat=PPQ, charset="utf-8")
+    layout = section_layout(state)
+    ts = time_sig(state)
+    song_end = sum(inst.ticks for inst in layout)
+    warnings: list[str] = []
+
+    midi.tracks.append(_conductor(state, layout, ts, song_end))
+
+    channels = track_channels(state)
+    note_count = 0
+    for track_id, track in ordered_tracks(state):
+        instrument = palette_body(state, track["instrument"])
+        channel = channels[track_id]
+        if channel is None:
+            if track_is_empty(state, track_id):
+                continue  # nothing to play and no channel left: not in the file
+            raise BandroomError(
+                "TOO_MANY_TRACKS",
+                "A MIDI file carries 15 pitched tracks and the drums; this song has more that play",
+                where=track_id,
+                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no curves), or combine parts onto fewer tracks.",
+            )
+        events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [
+            (0, _META, 0, mido.MetaMessage("track_name", name=track_id)),
+        ]
+        clips = state["clips"].get(track_id, {})
+        authors = sorted({entry["written_by"] for entry in clips.values()})
+        if authors:
+            events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
+        events.append((0, _PROGRAM, 0, mido.Message("program_change", channel=channel, program=instrument["program"])))
+        bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
+        if bend_range != DEFAULT_BEND_RANGE:
+            # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.
+            for n, (number, value) in enumerate(((101, 0), (100, 0), (6, bend_range), (38, 0), (101, 127), (100, 127))):
+                events.append((0, _SETUP, n, mido.Message("control_change", channel=channel, control=number, value=value)))
+
+        compiled: dict[str, list[tuple[int, int, int, int]]] = {}
+        lyrics: dict[str, list[tuple[int, int, str]]] = {}
+        releases: dict[str, dict[tuple[int, int], int]] = {}
+        for section, entry in sorted(clips.items()):
+            where = f"{track_id}@{section}"
+            ticks = clip_section_ticks(layout, section)
+            notes, compiler = compile_clip(entry["clip"], ts, ticks, where=where)
+            if notes_hash(notes, compiler) != entry["compiled_hash"]:
+                warnings.append(f"{where}: compiled notes differ from when the clip was written ({entry['compiler']} -> {compiler})")
+            compiled[section] = notes
+            lyrics[section] = clip_lyrics(entry["clip"], ts, where=where)
+            releases[section] = clip_releases(entry["clip"], ts, where=where)
+
+        for inst in layout:
+            if inst.name not in compiled:
+                continue
+            at = inst.start_tick
+            off = releases[inst.name]
+            for start, duration, pitch, velocity in compiled[inst.name]:
+                events.append((at + start, _ON, pitch, mido.Message("note_on", channel=channel, note=pitch, velocity=velocity)))
+                release = off.get((start, pitch), 0)
+                events.append((at + start + duration, _OFF, pitch, mido.Message("note_off", channel=channel, note=pitch, velocity=release)))
+                note_count += 1
+            for n, (start, _, text) in enumerate(lyrics[inst.name]):
+                # In MIDI lyric events a carriage return ends a line.
+                events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
+
+        # Controller values, pitch bend and pressure: the mix, the pedal and the clips' curves.
+        sent = track_automation(state, track_id, track, instrument, layout, ts)
+        for (tick, number), value in sent.controls.items():
+            events.append((tick, _CONTROL, number, mido.Message("control_change", channel=channel, control=number, value=value)))
+        for tick, value in sent.bends.items():
+            events.append((tick, _CONTROL, 200, mido.Message("pitchwheel", channel=channel, pitch=value)))
+        for tick, value in sent.pressures.items():
+            events.append((tick, _CONTROL, 201, mido.Message("aftertouch", channel=channel, value=value)))
+        midi.tracks.append(_to_track(events, song_end))
+
+    buf = io.BytesIO()
+    midi.save(file=buf)
+    return ExportResult(buf.getvalue(), len(midi.tracks), note_count, warnings)
+
+
+def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
+    result = export_bytes(state)
+    atomic_write_bytes(path, result.data)
+    return result
+
+
+def _conductor(state: dict[str, Any], layout: list[Any], ts: Any, song_end: int) -> mido.MidiTrack:
+    project = state["project"]
+    events: list[tuple[int, int, int, mido.MetaMessage]] = [
+        (0, _META, 0, mido.MetaMessage("track_name", name=project["title"])),
+        (0, _META, 1, mido.MetaMessage("time_signature", numerator=ts.numerator, denominator=ts.denominator)),
+        (0, _META, 2, mido.MetaMessage("key_signature", key=project["key"])),
+    ]
+    for tick, bpm in tempo_points(state):
+        events.append((tick, _META, 3, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
+    for inst in layout:
+        events.append((inst.start_tick, _META, 4, mido.MetaMessage("marker", text=inst.name)))
+    # The song's reverb and chorus, in the order they must arrive.
+    for n, data in enumerate(effect_messages(state.get("effects"))):
+        events.append((0, _SETUP, n, mido.Message("sysex", data=data)))
+    return _to_track(events, song_end)
+
+
+def _to_track(events: list[tuple[int, int, int, Any]], song_end: int) -> mido.MidiTrack:
+    track = mido.MidiTrack()
+    now = 0
+    for tick, _, _, message in sorted(events, key=lambda e: (e[0], e[1], e[2])):
+        track.append(message.copy(time=tick - now))
+        now = tick
+    track.append(mido.MetaMessage("end_of_track", time=max(song_end - now, 0)))
+    return track

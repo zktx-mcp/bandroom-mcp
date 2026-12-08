@@ -1,0 +1,127 @@
+# Performance: making notes sound played
+
+Players are never exactly on the grid, never hit every note equally, never strike a chord as one block, and never hold every note for its full written value. Each of these, done badly or not at all, reads as "sequencer". Apply them after the notes are written, as a separate pass, so the feel can change without rewriting the music.
+
+Positions and lengths below are in milliseconds. Convert with `ticks = ms × bpm × 480 / 60000` and write them as ticks (see `tools`).
+
+## 1. Timing
+
+Move each note by a small random amount, and push whole instruments slightly ahead of or behind the beat. The push matters as much as the randomness: it is what gives a part its character.
+
+Starting values (standard deviation of the random part, then the average push). Adjust by ear.
+
+| Part | Random (ms) | Push (ms) | Why |
+|---|---|---|---|
+| Melody instrument | 10–12 | +5 to +10 (late) | A lead that sits slightly behind the beat sounds relaxed |
+| Piano, keys | 8–10 | 0 | Usually the time keeper |
+| Guitar | 10–12 | 0 | |
+| String section, pads | 12–15 | −8 to −10 (early) | Bowed and pad sounds speak slowly; start early so they sound on time |
+| Cello, low strings | 12–14 | about −6 (early) | Same reason |
+| Bass | 6–8 | about +6 (late) | Sits just behind the kick |
+| Kick, hi-hat | 4–5 | 0 | Tight |
+| Snare or rim on the backbeat | 4–5 | +5 to +10 (late) for a laid-back feel, −3 to −5 (early) for a pushing feel | The backbeat sets the feel |
+| Music box, mallets, drum machine, arpeggiator | 0–3 | 0 | Mechanical by nature; leave them |
+
+Notes that start together (a chord, or a kick and hi-hat) move together: one shared offset per group, plus 1–3 ms each, so the chord stays a chord. A note on the first beat of a section cannot start early; start it at `1:1:0`. Round every result to whole ticks.
+
+Keep it repeatable: seed the random numbers from something fixed, such as the track and section names, so the same song always produces the same notes.
+
+## 2. Dynamics
+
+Three layers, multiplied together:
+
+1. **Accent.** Strong beats louder than weak beats; the first note of a group louder than the rest.
+2. **Phrase arc.** Within each phrase (the notes between rests), grow towards the middle or the highest note and fall away at the end: about ±7% of the velocity. Higher notes slightly louder than lower ones.
+3. **Breath of the accompaniment.** Over each four bars, swell a little towards the middle and come back: about ±3%. Without it, a repeated pattern sounds pasted.
+
+Then add random variation with a standard deviation of 3–6. Two consecutive hits of the same pattern should never have identical velocities.
+
+Velocity also changes the tone in most soundfonts (soft notes are darker), so it shapes the sound, not only the level.
+
+## 3. Chords
+
+- **Piano:** roll each chord from the lowest note up, about 4–8 ms per note, so a four-note chord spreads over 15–30 ms. More than about 40 ms starts to sound like an intended arpeggio. Vary each gap a little.
+- **Guitar:** strum, 10–20 ms per string. Downstrokes go low to high; upstrokes go high to low, are softer, and often skip the lowest strings.
+- **Strings, pads, organ:** do not roll; their slow attack already softens the entry.
+- **Harp:** roll widely (40–80 ms) when it plays chords.
+
+## 4. Lengths (articulation)
+
+- **Legato lines** (strings, winds, melody): each note reaches the next note's start, or overlaps it by a few milliseconds. Gaps between legato notes sound like a keyboard player lifting a hand.
+- **Common tones:** when a sustained part keeps the same pitch across a chord change, make it one long note instead of restarting it. A string section does not re-bow every chord.
+- **Repeated notes:** shorten each by about 10–20% of a short note so the repeats are heard as separate.
+- **Staccato and detached notes:** 40–60% of the written value, varied a little.
+- **Bass:** end long notes slightly early (about 94% of the value) so the line breathes.
+- **Piano chords:** vary short chord lengths by about ±10%; the sustain pedal the export adds carries the sound between them.
+- **Same-pitch overlap:** after moving notes, check that no two notes of the same pitch on one track overlap. Shorten the earlier note so it ends just before the later one.
+
+## 5. Habits of each instrument
+
+**Piano**
+- The left hand plays roots, often an octave below on the first beat, with a fifth or a passing note before the next chord.
+- Vary the pattern between sections; one unbroken pattern from start to end sounds programmed.
+- Leave the right hand's top note slightly louder than the inner notes (the voicing a pianist brings out).
+
+**Guitar**
+- Fingerpicked patterns: the thumb on the bass string on the beat, the fingers on the off-beats.
+- Strums: alternate down and up with the hand moving even when it misses the strings; accent the downstrokes on strong beats.
+- Stay in its real range (about E2–E5 for a standard guitar).
+
+**Strings**
+- Move each voice by step to the next chord rather than jumping; a section moves as separate players.
+- Long notes swell rather than start at full strength: shape them with an `expression` curve (start around 50–70, rise into the middle of the phrase, fall at the end) instead of relying on velocity.
+- Add vibrato late: a `modulation` curve that stays at 0 for the first third or half of a long note, then rises.
+- Keep the very top register for the biggest moments.
+
+**Bass**
+- Lock with the kick drum; land on the root at chord changes.
+- Approach the next root with a passing note on the last eighth now and then.
+- Real basses do not play below E1 (or B0 on a five-string).
+
+**Drums**
+- Velocity is most of the realism: hi-hats alternate strong and weak, with the off-beats around 60–70% of the on-beats.
+- Ghost notes on the snare (velocity 20–35) between the backbeats.
+- A drummer has two hands and two feet: no more than two hand-played pieces at the same instant (plus kick and hi-hat pedal), so a crash replaces the hi-hat on that beat.
+- Vary the fills; avoid repeating the same fill in a row.
+- Cymbals ring: do not cut a crash short with a short duration.
+
+**Winds and brass**
+- They breathe: leave a gap of at least 100–200 ms after a long phrase before the next one.
+- Avoid notes longer than a few bars without a break.
+
+**Mallets, music box, celesta, drum machines**
+- Leave them on the grid; their charm is the machine.
+
+## 6. What changes while a note sounds
+
+Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as curves in the clip (format in `curves`):
+
+- **Dynamics inside a phrase:** `expression`. A sustained line with a flat expression sounds like an organ.
+- **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.
+- **Pitch:** `bend`. A scoop of a fraction of a semitone into an important note, a small fall at the end of a phrase. Use sparingly; on every note it sounds like a siren.
+- **Pedal:** the piano's pedal is added for you from the harmony. Write your own `sustain` curve when you want half-phrases dry or a long blur.
+- **Release:** `off_vel` on notes that should be let go gently or cut off.
+
+Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swell: shape them with velocity, timing and length.
+
+## 7. Order of the pass
+
+1. Tie common tones in sustained parts.
+2. Shape the phrase dynamics.
+3. Group notes that start together; give each group one offset, then roll or strum chords.
+4. Apply the instrument's push and the random timing; set lengths by articulation.
+5. Add velocity variation and the four-bar breath.
+6. Add the curves for sustained parts: expression over each phrase, delayed vibrato on long notes.
+7. Fix same-pitch overlaps and keep every note inside its section (see the limits in `tools`).
+
+## 8. Check
+
+Measure before and after:
+
+- Average distance from the grid per track: 0 ms means untouched; about 5–20 ms depending on the instrument is the target.
+- Spread of piano chord onsets: about 15–30 ms average, under about 40 ms maximum.
+- Velocity spread per track: wider than before, but not wild.
+- Same-pitch overlaps: zero.
+- Fewer notes on sustained parts after tying common tones is expected.
+
+Then ask the person which instrument sounds too loose or still too stiff, and change only that one.

@@ -1,0 +1,76 @@
+# Directions: carrying out "make this part …"
+
+The person selects a part (see `get_selection`) and gives a direction, often in musical terms or in plain words. This page says how to carry each one out. A song holds notes (start, length, pitch, velocity) and curves (controllers such as expression, pitch bend, pressure; see `curves`). A note's velocity is fixed when it starts, so loudness that changes while notes are held is written as an `expression` curve.
+
+## Which part they mean
+
+The person can drag over tracks and bars in the track screen and then say "make this part …". `get_selection` returns:
+
+- `tracks`, `bars` (counted over the whole song, from 1) and `ranges` such as `Piano@9-16`;
+- `sections`: for each section the bars fall in, its name, which `occurrence` of it this is (1 for the first time it plays), the `bars_in_section`, and `whole_section` (true when all of it is selected);
+- `song_changed_since`: true if the song changed after the selection was made (`selected_at_seq` is the change it was made at); check that it still points at what they mean;
+- `note` when a selected section repeats elsewhere: its clip is shared, so a change applies to every repeat. Ask whether they mean every repeat or only this one; for only this one, use `copy_of` (see `tools`).
+
+`selection` is null when nothing is selected. The person may also name a part directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A).
+
+## Before changing anything
+
+1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
+2. If a selected section repeats elsewhere, its clip is shared. Ask whether the change is for every repeat or only this one. For only this one, first give that appearance its own name with `copy_of` in `set_skeleton` (see `tools`): the new section starts with every track's clip and the harmony, so nothing goes silent.
+3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
+
+## Loudness
+
+| Direction | Also said as | How |
+|---|---|---|
+| Crescendo (cresc., <) | Getting louder, build up | Raise velocities gradually across the range, from the current level to about 25–40 higher (cap at 120). Follow a curve that rises slowly at first and faster near the end; a straight ramp sounds mechanical. |
+| Decrescendo, diminuendo (dim., >) | Getting softer, fade | The reverse: fall by about 25–40, faster at the start, gentler at the end. A long fade can also drop instruments one by one (lowest velocities first). |
+| Swell (< >) | Rise and fall | Crescendo to the middle (or the highest note), decrescendo after. |
+| Subito piano / forte | Suddenly soft / loud | Change the level at the first note of the range, with no ramp. |
+| Piano, pianissimo, forte, … | Softer, louder | Scale the whole range: p ≈ 50–65, pp ≈ 35–50, mf ≈ 75–85, f ≈ 90–105, ff ≈ 105–120. Keep the accents relative to each other. On a sustained part that has an `expression` curve, scale the curve's values by the same proportion (softer: about 0.7–0.8) and the velocities a little less; if it has no curve, add one at a lower level. |
+| Balance | "The piano is too loud" | Scale that track only, by about 10–20%, and keep its shape. |
+
+Tips:
+
+- Change velocities relative to what is there: multiply and add, do not overwrite with one value, or the phrasing and accents disappear.
+- On sustained parts (strings, winds, pads, voice-like leads) write the crescendo as an `expression` curve across the range, with `shape: "smooth"`, and keep the note velocities as they are. On struck or plucked instruments (piano, guitar, drums) a note cannot grow after it starts: raise the velocities note by note.
+- For both together (a string section that also plays new notes), raise velocities a little and let the expression curve do most of the work.
+- A crescendo is more convincing when the texture grows too: more notes per beat, a wider voicing, an instrument joining near the end.
+
+## Length and attack
+
+| Direction | Also said as | How |
+|---|---|---|
+| Staccato | Short, detached | Lengths to 40–60% of the time until the next note; vary a little. |
+| Legato | Smooth, connected | Each note reaches the next note's start, or overlaps it by a few milliseconds. |
+| Tenuto | Held, full value | Lengths to about 95–100% of the gap to the next note. |
+| Vibrato | More / less vibrato | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
+| Scoop, fall, slide | Bend into / out of the note | A `bend` curve: start 0.3–1 semitone below and reach 0 within 60–120 ticks (scoop), or drop at the very end (fall). Within the track's bend range (±2 unless `bend_range` is set; see `mix`). |
+| Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`; it replaces the automatic piano pedal in that clip. |
+| Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |
+| Marcato, sforzando | Strong accent | +25–35 velocity, short, and the next notes a little softer. |
+| Fermata | Hold, pause | Dip the tempo around the note with `set_tempo` (ramp down into it, back to tempo after it), so every track waits together. Lengthening one track's note alone leaves the others running on. |
+
+## Feel and time
+
+| Direction | Also said as | How |
+|---|---|---|
+| Looser, more human | Less stiff | Apply the performance pass from `performance` to the range. |
+| Tighter | Cleaner, more together | Move the notes back towards the grid by half to two thirds of their offset; narrow the velocity spread. |
+| Laid back / pushing | Behind the beat, ahead of the beat | Move the whole range later / earlier by 5–15 ms (more on the backbeat). |
+| Ritardando, accelerando | Slow down, speed up | Tempo changes with `ramp` (`set_tempo`, see `tempo`): a plain change where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. Read the current `tempo_map` first and send the whole list back. |
+
+## Texture
+
+| Direction | How |
+|---|---|
+| Thinner, emptier | Remove the inner notes of chords, or the doubling octave; or drop a track from the range. |
+| Fuller, bigger | Add an octave doubling, widen the voicing, or add notes on the off-beats. |
+| Simpler | Fewer notes per beat: keep the strong-beat notes, drop the passing ones. |
+| Busier | Fill rests with passing notes or a repeated figure. |
+
+## Report
+
+Directions about the whole track rather than its notes go to other tools: a different instrument, level, place or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_tempo` (see `tempo`).
+
+After the change, say what changed in numbers (range, tracks, velocity from → to, lengths), and that you have not heard it. Ask the person to listen to that part.

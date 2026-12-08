@@ -1,0 +1,91 @@
+"""What a track sends besides its notes: controller values, pitch bend and channel pressure over the song.
+
+One place works this out, so the MIDI file and the track screen always agree.
+
+Values are laid down in order, a later one replacing an earlier one at the same
+tick: the track's mix at the start, each section's reset to the defaults, the
+automatic pedal, then the curves written in the clips.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from bandroom.dsl.compile import clip_curves
+from bandroom.dsl.curves import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
+from bandroom.errors import BandroomError
+from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
+
+
+@dataclass
+class Automation:
+    controls: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, controller) -> value
+    bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
+    pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
+    bend_range: int = DEFAULT_BEND_RANGE
+    written: set[int] = field(default_factory=set)  # the controllers the clips' curves write
+    pedalled: bool = False  # the sustain pedal was added automatically somewhere
+
+
+def clip_section_ticks(layout: list[Any], name: str) -> int:
+    for inst in layout:
+        if inst.name == name:
+            return inst.ticks
+    raise BandroomError("SECTION_MISSING", f"Clips exist for section {name}, which is not in the song", where=name)
+
+
+def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any], ts: Any) -> Automation:
+    mix = track_mix(instrument, track.get("mix"))
+    defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
+    if mix.chorus is not None:
+        defaults[CHORUS] = mix.chorus
+    out = Automation(bend_range=track.get("bend_range", DEFAULT_BEND_RANGE))
+    out.controls = {(0, number): value for number, value in defaults.items()}
+
+    clips = state["clips"].get(track_id, {})
+    curves = {
+        section: clip_curves(entry["clip"], ts, clip_section_ticks(layout, section), where=f"{track_id}@{section}")
+        for section, entry in sorted(clips.items())
+    }
+    out.written = {c.number for found in curves.values() for c in found if c.kind == "control" and c.number is not None}
+    uses_bend = any(c.kind == "bend" for found in curves.values() for c in found)
+    uses_pressure = any(c.kind == "pressure" for found in curves.values() for c in found)
+    harmony = (state.get("skeleton") or {}).get("harmony") or {}
+
+    for inst in layout:
+        if inst.name not in curves:
+            continue
+        at = inst.start_tick
+        # Every controller the track uses anywhere starts this section from its default.
+        for number in sorted(out.written):
+            out.controls[(at, number)] = defaults.get(number, CONTROL_DEFAULTS.get(number, 0))
+        if uses_bend:
+            out.bends[at] = 0
+        if uses_pressure:
+            out.pressures[at] = 0
+        here = curves[inst.name]
+        if mix.pedal and not any(c.kind == "control" and c.number == SUSTAIN for c in here):
+            changes = [at + t for t in chord_starts(harmony.get(inst.name), inst.bars, ts)]
+            for tick, value in pedal_changes(changes, at + inst.ticks):
+                # A lift where the next section starts gives way to that section's own first change.
+                if value or (tick, SUSTAIN) not in out.controls:
+                    out.controls[(tick, SUSTAIN)] = value
+                    out.pedalled = True
+        for curve in here:
+            last: int | None = None
+            for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROL_STEP):
+                if curve.kind == "bend":
+                    whole = max(-8192, min(8191, round(value / out.bend_range * 8192)))
+                else:
+                    whole = round(value)
+                if whole == last:
+                    continue
+                last = whole
+                if curve.kind == "control" and curve.number is not None:
+                    out.controls[(at + tick, curve.number)] = whole
+                elif curve.kind == "bend":
+                    out.bends[at + tick] = whole
+                else:
+                    out.pressures[at + tick] = whole
+    return out

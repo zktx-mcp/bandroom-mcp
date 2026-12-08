@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bandroom Studio</title>
+  <link rel="stylesheet" href="/static/studio.css">
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">Bandroom</span>
+    <span id="title" class="title">…</span>
+    <span id="meta" class="meta"></span>
+    <span class="spacer"></span>
+    <span id="live" class="live" title="The studio checks for changes every second">● live</span>
+    <span id="seq" class="seq"></span>
+  </header>
+
+  <div class="bar transport">
+    <button id="play" title="Play / Stop (Space)">▶ Play</button>
+    <span id="position" class="position" title="Bar : beat">1 : 1</span>
+    <span id="clock" class="clock">0:00 / 0:00</span>
+    <span id="sound" class="sound"></span>
+    <button id="undo" type="button" disabled title="Undo the last change to the song (Cmd/Ctrl+Z)">↶ Undo</button>
+    <button id="redo" type="button" disabled title="Redo (Shift+Cmd/Ctrl+Z)">↷ Redo</button>
+    <span class="spacer"></span>
+    <span id="selection" class="selection" hidden title='Ask the AI about "this part", for example: make this part crescendo.'>
+      <span class="selection-label">Selected</span>
+      <span id="selection-text"></span>
+      <button id="selection-copy" type="button" title="Copy the range names to paste into the chat">Copy</button>
+      <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
+    </span>
+    <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
+  </div>
+
+  <div id="error" class="error" hidden></div>
+
+  <div id="lyrics" class="lyrics" hidden>
+    <div id="lyrics-now" class="lyrics-now"></div>
+    <div id="lyrics-next" class="lyrics-next"></div>
+  </div>
+
+  <section class="arrange">
+    <div class="track-heads">
+      <div class="ruler-head">Tracks</div>
+      <div id="heads"></div>
+    </div>
+    <div class="arrange-body"><canvas id="arrange"></canvas></div>
+  </section>
+
+  <section class="editor">
+    <div class="editor-title"><span id="editor-title">Piano roll</span><span class="hint">read-only</span></div>
+    <div class="roll">
+      <canvas id="keys"></canvas>
+      <div id="roll-scroll" class="roll-scroll"><canvas id="roll"></canvas></div>
+    </div>
+    <div id="curves" class="curves" hidden title="What changes over time on this track besides the notes. Click a name to show or hide it.">
+      <canvas id="curve-keys"></canvas>
+      <div id="curves-scroll" class="curves-scroll"><canvas id="curve-lane"></canvas></div>
+    </div>
+  </section>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "spessasynth_lib": "/static/vendor/spessasynth_lib/index.js",
+      "spessasynth_core": "/static/vendor/spessasynth_core/index.js",
+      "fflate": "/static/vendor/fflate/browser.js",
+      "stb-vorbis": "/static/vendor/stb-vorbis/index.js"
+    }
+  }
+  </script>
+  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/playback.js"></script>
+  <script type="module" src="/static/lyrics.js"></script>
+</body>
+</html>
