@@ -108,3 +108,10 @@ def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store
     assert sel["ringing_in"] == [{"track": "Piano", "section": "A", "occurrence": 1, "notes": 1}]
     sel = save_selection(project.workspace, store.state, {"tracks": ["Piano"], "from_bar": 2, "to_bar": 3})
     assert "ringing_in" not in sel  # the note starts inside the selection
+
+
+def test_studio_refuses_a_field_it_does_not_take(studio: StudioServer) -> None:  # noqa: F811
+    status, body = post(studio, {"selection": {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "bar": 3}})
+    assert status == 400 and body["error"]["code"] == "UNKNOWN_ARGUMENT" and body["error"]["where"] == "bar"
+    status, body = post(studio, {"selection": None, "extra": 1})
+    assert status == 400 and body["error"]["code"] == "UNKNOWN_ARGUMENT"

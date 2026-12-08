@@ -28,6 +28,7 @@ from bandroom.core.exports import refresh_common_mid
 from bandroom.core.selection import load_selection, save_selection
 from bandroom.core.tracks import set_track
 from bandroom.core.views import timeline
+from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.soundfont import missing_hint, song_soundfont
@@ -104,9 +105,11 @@ class StudioHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/selection":
                 body = self._body()
+                check_argument_names("/api/selection", body, ("selection",))
                 self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
             elif path == "/api/track":
                 body = self._body()
+                check_argument_names("/api/track", body, ("track", "instrument", "style"))
                 track = body.get("track")
                 if not isinstance(track, str):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")

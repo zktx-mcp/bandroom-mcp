@@ -14,6 +14,7 @@ from typing import Any
 
 from bandroom.core.placed import placed_notes
 from bandroom.core.state import bar_table, ordered_tracks, section_layout, tick_at
+from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace, read_json, write_json
 
@@ -29,6 +30,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
     if not payload:
         selection_path(ws).unlink(missing_ok=True)
         return None
+    check_argument_names("selection", payload, ("tracks", "from_bar", "to_bar"))
     total = sum(occurrence.bars for occurrence in section_layout(state))
     tracks = payload.get("tracks")
     known = [track_name for track_name, _ in ordered_tracks(state)]

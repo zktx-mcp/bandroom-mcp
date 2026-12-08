@@ -16,6 +16,7 @@ from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import export_project, refresh_common_mid
 from bandroom.core.selection import load_selection
+from bandroom.core.tool_input import check_argument_names
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
@@ -366,6 +367,15 @@ def identify(token: str | None, ws: Workspace) -> str:
     return agent_id
 
 
+def _error_result(exc: BandroomError) -> CallToolResult:
+    error = exc.to_dict()
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(error, ensure_ascii=False))],
+        structured_content=error,
+        is_error=True,
+    )
+
+
 def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Turn BandroomError into an error result whose text is exactly {code, message, where, hint}."""
 
@@ -374,11 +384,22 @@ def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
         try:
             return fn(*args, **kwargs)
         except BandroomError as exc:
-            error = exc.to_dict()
-            return CallToolResult(
-                content=[TextContent(type="text", text=json.dumps(error, ensure_ascii=False))],
-                structured_content=error,
-                is_error=True,
-            )
+            return _error_result(exc)
 
     return wrapper
+
+
+class BandroomServer(MCPServer):
+    """The MCP server, with every call's argument names checked against what the tool takes."""
+
+    _accepted: dict[str, set[str]] | None = None
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        if self._accepted is None:
+            self._accepted = {tool.name: set((tool.input_schema or {}).get("properties", {})) for tool in await self.list_tools()}
+        if name in self._accepted:
+            try:
+                check_argument_names(name, (arguments or {}).keys(), self._accepted[name])
+            except BandroomError as exc:
+                return _error_result(exc)
+        return await super().call_tool(name, arguments, context)

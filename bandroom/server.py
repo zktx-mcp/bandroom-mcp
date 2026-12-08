@@ -15,7 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from bandroom import __version__
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.mcp_tools import register_tools
+from bandroom.mcp_tools import BandroomServer, register_tools
 from bandroom.workspace import TOKEN_ENV, Workspace, find_workspace
 
 INSTRUCTIONS = (
@@ -28,7 +28,7 @@ INSTRUCTIONS = (
 
 
 def create_server(store: EventStore, ws: Workspace, token: str | None) -> MCPServer:
-    mcp = MCPServer("bandroom", version=__version__, instructions=INSTRUCTIONS)
+    mcp = BandroomServer("bandroom", version=__version__, instructions=INSTRUCTIONS)
     register_tools(mcp, store, ws, token)
     return mcp
 

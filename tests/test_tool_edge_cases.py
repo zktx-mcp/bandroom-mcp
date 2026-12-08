@@ -213,3 +213,13 @@ def test_notes_as_lists_get_a_hint(empty) -> None:  # noqa: F811
     build(empty)
     err = error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [["1:1:0", "E4", 960, 70]]}]}))
     assert err["code"] == "COMPILE_ERROR" and "for reading only" in err["hint"]
+
+
+def test_an_argument_a_tool_does_not_take_is_refused(empty) -> None:  # noqa: F811
+    build(empty)
+    err = error(tool(empty, "set_track", {"track": "Cello", "instrumnet": "Viola"}))
+    assert err["code"] == "UNKNOWN_ARGUMENT" and err["where"] == "instrumnet"
+    assert "'instrumnet' -> 'instrument'" in err["hint"] and "set_track takes:" in err["hint"]
+    assert payload(tool(empty, "get_state"))["tracks"][0]["instrument"] != "gm.viola@1"  # nothing ran
+    err = error(tool(empty, "join", {"token": "x"}))
+    assert err["code"] == "UNKNOWN_ARGUMENT" and "join takes: no arguments." in err["hint"]

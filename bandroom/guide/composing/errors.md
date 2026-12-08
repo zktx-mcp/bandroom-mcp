@@ -33,6 +33,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `NO_CHANGE` | A `set_song_info`, `set_track`, `set_effects` or `revert` call would change nothing. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
+| `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
 | `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
 
