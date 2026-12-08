@@ -135,10 +135,10 @@ def test_a_clip_reads_back_exactly_as_written(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["automation"] == ["modulation", "bend"]
     assert payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))["clips"]["Lead"]["automation"] == ["modulation", "bend"]
     assert payload(tool(empty, "get_state", {"detail": "clip", "section": "B", "track": "Lead"}))["clip"] is None
-    # Sending the same clip back changes nothing in the music.
-    before = export_bytes(empty["store"].state).data
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [back["clip"]]}))
-    assert export_bytes(empty["store"].state).data == before
+    # Sending the same clip back changes nothing, so nothing is recorded.
+    before = empty["store"].latest_revision()
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [back["clip"]]}))["code"] == "NO_CHANGE"
+    assert empty["store"].latest_revision() == before
 
 
 def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F811

@@ -97,8 +97,9 @@ def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F8
 def test_sections_from_the_summary_can_be_sent_back(empty) -> None:  # noqa: F811
     build(empty)
     summary = payload(tool(empty, "get_state"))
-    again = payload(tool(empty, "set_structure", {"sections": summary["sections"], "chords": summary["chords"]}))
-    assert again["form"] == "A2 B2"
+    # Accepted as they are (start_bar is ignored), and the same structure again changes nothing.
+    again = error(tool(empty, "set_structure", {"sections": summary["sections"], "chords": summary["chords"]}))
+    assert again["code"] == "NO_CHANGE"
 
 
 def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:  # noqa: F811
@@ -223,3 +224,17 @@ def test_an_argument_a_tool_does_not_take_is_refused(empty) -> None:  # noqa: F8
     assert payload(tool(empty, "get_state"))["tracks"][0]["instrument"] != "gm.viola@1"  # nothing ran
     err = error(tool(empty, "join", {"token": "x"}))
     assert err["code"] == "UNKNOWN_ARGUMENT" and "join takes: no arguments." in err["hint"]
+
+
+def test_a_write_that_changes_nothing_is_not_recorded(empty) -> None:  # noqa: F811
+    build(empty)
+    summary = payload(tool(empty, "get_state"))
+    before = empty["store"].latest_revision()
+    assert error(tool(empty, "set_tempo", {"tempo_map": summary["tempo_map"]}))["code"] == "NO_CHANGE"
+    clip = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))["code"] == "NO_CHANGE"
+    assert empty["store"].latest_revision() == before
+    # One clip that changes is enough for the call to be recorded, the unchanged one with it.
+    other = {"section": "B", "kind": "notes", "notes": [NOTE]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip, other]}))
+    assert empty["store"].latest_revision() == before + 1
