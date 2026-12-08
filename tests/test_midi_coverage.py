@@ -1,0 +1,135 @@
+"""What of MIDI the tools can write today, each checked by reading the exported file back.
+
+One song is written through the MCP tools only. Every entry in SUPPORTED names
+something a Standard MIDI File can carry and has a check below that finds it
+in the exported bytes, as written.
+"""
+
+from __future__ import annotations
+
+import io
+
+import mido
+import pytest
+
+from bandroom.dsl.curves import CONTROL_NAMES
+from bandroom.export.effects import gs_data
+from bandroom.export.smf import export_bytes
+
+from .test_server import payload, tool
+from .test_write_tools import empty  # noqa: F401
+
+OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
+SUPPORTED = (
+    "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
+    "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks",
+    "program.at_start", "control.named", "control.by_number", "control.segment_shapes", "pressure.channel", "pitch_bend",
+    "rpn.bend_range", "gs.reverb", "gs.chorus",
+    "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
+    "meta.end_of_track", "meta.text",
+)  # fmt: skip
+
+
+@pytest.fixture
+def song(empty):  # noqa: F811
+    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "harmony": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}]}))
+    payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
+    payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
+    shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
+    curves = [{"control": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROL_NAMES]
+    curves += [{"control": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
+    lead = {
+        "section": "A", "kind": "notes",
+        "notes": [{"at": "1:1:7", "pitch": "E5", "dur": 457, "vel": 83, "off_vel": 41, "lyric": "la "}, {"at": "2:1:0", "pitch": "G5", "dur": "2n", "vel": 64}],
+        "controls": curves,
+        "bend": {"points": [["1:1:0", 0], ["1:2:0", -7.5]]},
+        "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
+    }  # fmt: skip
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead]}))
+    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": 36, "dur": "8n", "vel": 100}]}]}))
+    data = export_bytes(empty["store"].state).data
+    return mido.MidiFile(file=io.BytesIO(data), charset="utf-8")
+
+
+def events(track) -> list[tuple[int, mido.Message]]:
+    tick, out = 0, []
+    for message in track:
+        tick += message.time
+        out.append((tick, message))
+    return out
+
+
+def check(feature: str, midi: mido.MidiFile) -> None:
+    conductor, lead, drums = (events(t) for t in midi.tracks)
+    msgs = [m for _, m in lead]
+    if feature == "smf.type1":
+        assert midi.type == 1 and len(midi.tracks) == 3
+    elif feature == "smf.ppq480":
+        assert midi.ticks_per_beat == 480
+    elif feature == "channel.drums_on_10":
+        assert {m.channel for _, m in drums if not m.is_meta} == {9}
+    elif feature == "channel.one_per_track":
+        assert {m.channel for m in msgs if not m.is_meta} == {0}
+    elif feature == "note.on_off":
+        assert [(t, m.note) for t, m in lead if m.type == "note_on"] == [(7, 76), (1920, 79)]
+        assert [(t, m.note) for t, m in lead if m.type == "note_off"] == [(7 + 457, 76), (1920 + 960, 79)]
+    elif feature == "note.velocity":
+        assert [m.velocity for m in msgs if m.type == "note_on"] == [83, 64]
+    elif feature == "note.release_velocity":
+        assert [m.velocity for m in msgs if m.type == "note_off"] == [41, 0]
+    elif feature == "note.off_grid_ticks":
+        assert (7, 76) in [(t, m.note) for t, m in lead if m.type == "note_on"]
+    elif feature == "program.at_start":
+        assert [(t, m.program) for t, m in lead if m.type == "program_change"] == [(0, 40)]
+    elif feature in ("control.named", "control.by_number"):
+        numbers = CONTROL_NAMES.values() if feature == "control.named" else OTHER_CONTROLLERS
+        for number in numbers:
+            values = [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number]
+            assert (0, 100) in values and values[-1][1] == 20, number
+    elif feature == "control.segment_shapes":
+        def curve(number):
+            return [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number and t > 0]
+        assert curve(1) == [(1920, 20)]  # step: holds, then jumps
+        def at(number, tick):  # the value in effect at a tick
+            return [v for t, v in [(0, 100), *curve(number)] if t <= tick][-1]
+        assert at(71, 480) == 80 and at(11, 480) == 88  # a quarter of the way: linear has moved a quarter, smooth about a sixth
+    elif feature == "pressure.channel":
+        values = [m.value for m in msgs if m.type == "aftertouch"]
+        assert values[0] == 0 and max(values) == 90
+    elif feature == "pitch_bend":
+        values = [m.pitch for m in msgs if m.type == "pitchwheel"]
+        assert values[0] == 0 and values[-1] == round(-7.5 / 12 * 8192)
+    elif feature == "rpn.bend_range":
+        setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change"][:6]
+        assert setup == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
+    elif feature == "gs.reverb":
+        assert tuple(gs_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
+    elif feature == "gs.chorus":
+        assert tuple(gs_data(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_data(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
+    elif feature == "meta.track_name":
+        assert [m.name for m in msgs if m.type == "track_name"] == ["Lead"]
+    elif feature == "meta.lyric":
+        assert [(t, m.text) for t, m in lead if m.type == "lyrics"] == [(7, "la ")]
+    elif feature == "meta.marker":
+        assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (3840, "B")]
+    elif feature == "meta.tempo":
+        assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0)]  # the song was created at 96
+    elif feature == "meta.time_signature":
+        assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4)]
+    elif feature == "meta.key_signature":
+        assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am")]  # the key the song was created in
+    elif feature == "meta.end_of_track":
+        assert all(track[-1].type == "end_of_track" for track in midi.tracks)
+        assert all(events(track)[-1][0] == 3 * 1920 for track in midi.tracks)
+    elif feature == "meta.text":
+        assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"]
+    else:  # pragma: no cover
+        raise AssertionError(f"no check for {feature}")
+
+
+@pytest.mark.parametrize("feature", SUPPORTED)
+def test_written_through_the_tools_and_read_back(song, feature: str) -> None:
+    check(feature, song)
