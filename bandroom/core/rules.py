@@ -746,7 +746,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             "NOT_OWNER",
             f"{track_name} belongs to {track['owner']}",
             where="track",
-            hint=f"The owner of {track_name} is {track['owner']}. Ask the person to change it in the studio.",
+            hint=_owner_hint(track_name, track["owner"]),
         )
     out: dict[str, Any] = {"track": track_name}
     if p.get("instrument") is not None:
@@ -813,6 +813,12 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     return track_name, out
 
 
+def _owner_hint(track_name: str, owner: str) -> str:
+    if owner == "human":
+        return f"The person locked {track_name}. Tell them what you would change, or ask them to unlock it in the studio."
+    return f"{track_name} belongs to {owner}. Tell the person what you would change."
+
+
 # --- track_deleted --------------------------------------------------------
 
 
@@ -833,7 +839,7 @@ def _track_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             "NOT_OWNER",
             f"{track_name} belongs to {track['owner']}",
             where="track",
-            hint=f"The owner of {track_name} is {track['owner']}. Ask the person to delete it in the studio, or to unlock it.",
+            hint=_owner_hint(track_name, track["owner"]),
         )
     return track_name, {"track": track_name}
 
@@ -856,7 +862,7 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             "NOT_OWNER",
             f"{track_name} belongs to {track['owner']}",
             where="track",
-            hint=f"The owner of {track_name} is {track['owner']}. Only the owner writes to a track; tell the person what you would change.",
+            hint=_owner_hint(track_name, track["owner"]),
         )
     _require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
     clips = p.get("clips")
