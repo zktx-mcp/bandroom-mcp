@@ -13,25 +13,25 @@ from typing import Any
 
 from bandroom.core.state import REVERTED, apply_event, clone, empty_state
 
-# A recorded event: (seq, actor, type, payload).
+# A recorded event: (revision, author, type, payload).
 Row = tuple[int, str, str, dict[str, Any]]
 
 
 def apply_rows(state: dict[str, Any], rows: Iterable[Row], earlier: Callable[[int], dict[str, Any]]) -> None:
-    """Apply rows, in seq order and all after ``state['seq']``, to ``state`` in place."""
+    """Apply rows, in revision order and all after ``state['revision']``, to ``state`` in place."""
     rows = list(rows)
-    last_use = {payload["to_seq"]: seq for seq, _, type_, payload in rows if type_ == REVERTED}
-    kept: dict[int, dict[str, Any]] = {state["seq"]: clone(state)} if state["seq"] in last_use else {}
+    last_use = {payload["to_revision"]: revision for revision, _, type_, payload in rows if type_ == REVERTED}
+    kept: dict[int, dict[str, Any]] = {state["revision"]: clone(state)} if state["revision"] in last_use else {}
 
-    def state_at(seq: int) -> dict[str, Any]:
-        return clone(kept[seq]) if seq in kept else earlier(seq)
+    def state_at(revision: int) -> dict[str, Any]:
+        return clone(kept[revision]) if revision in kept else earlier(revision)
 
-    for seq, actor, type_, payload in rows:
-        apply_event(state, seq, actor, type_, payload, state_at=state_at)
-        if type_ == REVERTED and last_use[payload["to_seq"]] == seq:
-            kept.pop(payload["to_seq"], None)  # nothing later goes back there
-        if seq in last_use:
-            kept[seq] = clone(state)
+    for revision, author, type_, payload in rows:
+        apply_event(state, revision, author, type_, payload, state_at=state_at)
+        if type_ == REVERTED and last_use[payload["to_revision"]] == revision:
+            kept.pop(payload["to_revision"], None)  # nothing later goes back there
+        if revision in last_use:
+            kept[revision] = clone(state)
 
 
 def fold(rows: Iterable[Row], upto: int | None = None) -> dict[str, Any]:
@@ -39,8 +39,8 @@ def fold(rows: Iterable[Row], upto: int | None = None) -> dict[str, Any]:
     rows = [row for row in rows if upto is None or row[0] <= upto]
     state = empty_state()
 
-    def earlier(seq: int) -> dict[str, Any]:  # a pass from the start keeps every state it needs, so this is not reached
-        return fold(rows, upto=seq)
+    def earlier(revision: int) -> dict[str, Any]:  # a pass from the start keeps every state it needs, so this is not reached
+        return fold(rows, upto=revision)
 
     apply_rows(state, rows, earlier)
     return state

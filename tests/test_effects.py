@@ -23,14 +23,14 @@ def test_gs_message_bytes() -> None:
 
 
 def test_a_song_without_effects_writes_no_sysex_and_stores_nothing(empty) -> None:  # noqa: F811
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     assert sysex(empty) == []
     assert payload(tool(empty, "get_state"))["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
     assert "effects" not in empty["store"].state
 
 
 def test_effects_reach_the_midi_type_first(empty) -> None:  # noqa: F811
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     untouched = state_hash(empty["store"].state)
     made = payload(tool(empty, "set_effects", {"reverb": {"time": 90, "type": "hall1", "level": 70}, "chorus": {"type": "chorus2"}}))
     assert made["effects"] == {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2"}}
@@ -44,13 +44,13 @@ def test_effects_reach_the_midi_type_first(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "set_effects", {"reverb": {"level": None}}))["effects"]["reverb"] == {"type": "hall1", "time": 110, "damping": 5}
     back = payload(tool(empty, "set_effects", {"reset": ["reverb", "chorus"]}))
     assert back["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
-    assert sysex(empty) == [] and state_hash(empty["store"].state) != untouched  # the seq moved on...
+    assert sysex(empty) == [] and state_hash(empty["store"].state) != untouched  # the revision moved on...
     assert "effects" not in empty["store"].state  # ...but nothing about effects is left in the state
 
 
 def test_wrong_effects_are_refused(empty) -> None:  # noqa: F811
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
-    seq = empty["store"].latest_seq()
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    revision = empty["store"].latest_revision()
     for args, where in (
         ({"reverb": {"type": "cathedral"}}, "reverb.type"),
         ({"reverb": {"time": 128}}, "reverb.time"),
@@ -64,4 +64,4 @@ def test_wrong_effects_are_refused(empty) -> None:  # noqa: F811
     assert "room1" in error(tool(empty, "set_effects", {"reverb": {"type": "cathedral"}}))["hint"]
     assert error(tool(empty, "set_effects", {"reset": ["delay"]}))["code"] == "BAD_EFFECT"
     assert error(tool(empty, "set_effects", {}))["code"] == "NO_CHANGE"
-    assert empty["store"].latest_seq() == seq
+    assert empty["store"].latest_revision() == revision

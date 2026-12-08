@@ -90,19 +90,19 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
     )
 
 
-def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig | Grid) -> list[int]:
-    """Ticks, relative to the section, where the harmony changes.
+def chord_starts(text: str | None, bars: int, grid: TimeSig | Grid) -> list[int]:
+    """Ticks, relative to the section, where the chord changes.
 
     Bars are separated by ``|``. Chords in a bar share it evenly unless every
-    one gives its beats (``Dm7:3 G7:1``). A bar without harmony changes once,
+    one gives its beats (``Dm7:3 G7:1``). A bar without chords changes once,
     at its start.
     """
-    grid = as_grid(time_sig)
-    written = [bar.split() for bar in (harmony or "").split("|")]
+    grid = as_grid(grid)
+    written = [bar.split() for bar in (text or "").split("|")]
     out: list[int] = []
     for bar in range(bars):
         start = grid.bar_start(bar + 1)
-        meter = grid.meter(bar + 1)
+        time_sig = grid.time_sig(bar + 1)
         chords = written[bar] if bar < len(written) else []
         beats = [chord_beats(chord) for chord in chords]
         if len(chords) < 2:
@@ -110,10 +110,10 @@ def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig | Grid) -> li
         elif all(b is not None for b in beats):
             at = 0.0
             for b in beats:
-                out.append(start + round(at * meter.ticks_per_beat))
+                out.append(start + round(at * time_sig.ticks_per_beat))
                 at += b or 0.0
         else:
-            out += [start + i * meter.ticks_per_bar // len(chords) for i in range(len(chords))]
+            out += [start + i * time_sig.ticks_per_bar // len(chords) for i in range(len(chords))]
     return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
 
 

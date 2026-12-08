@@ -17,9 +17,9 @@ def test_a_full_replay_gives_the_state_the_store_built_as_it_went(store):
 
 def test_checkpoint_replay_matches_full_replay(store):
     build_song(store)  # 9 events with checkpoint_every=4 -> checkpoints at 4 and 8
-    seqs = [row[0] for row in store.conn.execute("SELECT seq FROM checkpoints ORDER BY seq")]
-    assert seqs == [4, 8]
-    for upto in range(1, store.latest_seq() + 1):
+    revisions = [row[0] for row in store.conn.execute("SELECT revision FROM checkpoints ORDER BY revision")]
+    assert revisions == [4, 8]
+    for upto in range(1, store.latest_revision() + 1):
         with_cp = replay.replay(store.conn, upto=upto)
         without = replay.replay(store.conn, upto=upto, use_checkpoints=False)
         assert state_hash(with_cp) == state_hash(without), upto
@@ -40,24 +40,24 @@ def test_stale_checkpoint_formats_are_ignored(store):
 
 def test_state_at_a_past_event(store):
     build_song(store)
-    assert store.state_at(2)["skeleton"] is None
+    assert store.state_at(2)["structure"] is None
     assert "Piano" in store.state_at(6)["tracks"] and "Drums" not in store.state_at(6)["tracks"]
 
 
 def test_events_are_append_only(store):
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        store.conn.execute("UPDATE events SET actor = 'x' WHERE seq = 1")
+        store.conn.execute("UPDATE events SET author = 'x' WHERE revision = 1")
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        store.conn.execute("DELETE FROM events WHERE seq = 1")
+        store.conn.execute("DELETE FROM events WHERE revision = 1")
 
 
 def test_another_writer_is_picked_up(project, store):
     other = EventStore.open(project.workspace.db_path)
     try:
-        other.append("human", "palette_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 0}})
+        other.append("human", "library_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 0}})
     finally:
         other.close()
-    assert "keys.piano" in store.state["palette"]
+    assert "keys.piano" in store.state["library"]
 
 
 def test_concurrent_writers_leave_no_gaps(project):
@@ -67,7 +67,7 @@ def test_concurrent_writers_leave_no_gaps(project):
     def write(store, n):
         try:
             for i in range(10):
-                store.append("human", "palette_added", {"item_id": f"motif.w{n}_{i}", "kind": "motif", "body": {}})
+                store.append("human", "library_added", {"item_id": f"motif.w{n}_{i}", "kind": "motif", "body": {}})
         except BaseException as exc:  # pragma: no cover - reported below
             errors.append(exc)
 
@@ -81,7 +81,7 @@ def test_concurrent_writers_leave_no_gaps(project):
     assert not errors
     check = EventStore.open(project.workspace.db_path)
     try:
-        seqs = [row[0] for row in check.conn.execute("SELECT seq FROM events ORDER BY seq")]
+        revisions = [row[0] for row in check.conn.execute("SELECT revision FROM events ORDER BY revision")]
     finally:
         check.close()
-    assert seqs == list(range(1, 2 + 40 + 1))
+    assert revisions == list(range(1, 2 + 40 + 1))

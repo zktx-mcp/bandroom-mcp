@@ -1,12 +1,12 @@
 """Standard MIDI File export (SMF type 1, PPQ 480).
 
 Track 0 is the conductor: tempo, time signature, key signature and section
-markers. Every instrument gets its own track with its name, the resources that
+markers. Every instrument gets its own track with its name, the agents that
 wrote it (a text meta event), a program change and its notes. Sung syllables
 are written as lyric meta events on their notes. Drums use channel 10. Each
 track also starts with its mix (volume, pan, reverb send, chorus send: the
 instrument family's defaults unless the track sets its own), and piano
-tracks get sustain pedal changes that follow the harmony (see ``mix.py``).
+tracks get sustain pedal changes that follow the chords (see ``mix.py``).
 The song's reverb and chorus settings, when set, are system exclusive
 messages at the start of the conductor track (see ``effects.py``).
 
@@ -27,7 +27,7 @@ from typing import Any
 
 import mido
 
-from bandroom.core.state import bar_table, ordered_tracks, palette_body, section_grid, section_layout, section_room, tick_at, track_is_empty
+from bandroom.core.state import bar_table, ordered_tracks, library_body, section_grid, section_layout, section_room, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
@@ -60,7 +60,7 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
-    pitched = [track_id for track_id, track in tracks if not palette_body(state, track["instrument"]).get("drums", False)]
+    pitched = [track_id for track_id, track in tracks if not library_body(state, track["instrument"]).get("drums", False)]
     crowded = len(pitched) > len(MELODIC_CHANNELS)
     melodic = iter(MELODIC_CHANNELS)
     out: dict[str, int | None] = {}
@@ -75,7 +75,7 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
 
 
 def export_bytes(state: dict[str, Any]) -> ExportResult:
-    if state.get("project") is None:
+    if state.get("song") is None:
         raise BandroomError("NO_PROJECT", "The project has not been created yet")
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ, charset="utf-8")
     layout = section_layout(state)
@@ -87,7 +87,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
     channels = track_channels(state)
     note_count = 0
     for track_id, track in ordered_tracks(state):
-        instrument = palette_body(state, track["instrument"])
+        instrument = library_body(state, track["instrument"])
         channel = channels[track_id]
         if channel is None:
             if track_is_empty(state, track_id):
@@ -145,7 +145,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' curves.
         sent = track_automation(state, track_id, track, instrument, layout)
-        for (tick, number), value in sent.controls.items():
+        for (tick, number), value in sent.controllers.items():
             events.append((tick, _CONTROL, number, mido.Message("control_change", channel=channel, control=number, value=value)))
         for tick, value in sent.bends.items():
             events.append((tick, _CONTROL, 200, mido.Message("pitchwheel", channel=channel, pitch=value)))
@@ -159,19 +159,19 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
 
 
 def _conductor(state: dict[str, Any], layout: list[Any], song_end: int) -> mido.MidiTrack:
-    project = state["project"]
-    start = parse_time_sig(project["time_sig"])
+    song = state["song"]
+    start = parse_time_sig(song["time_sig"])
     events: list[tuple[int, int, int, mido.MetaMessage]] = [
-        (0, _META, 0, mido.MetaMessage("track_name", name=project["title"])),
+        (0, _META, 0, mido.MetaMessage("track_name", name=song["title"])),
         (0, _META, 1, mido.MetaMessage("time_signature", numerator=start.numerator, denominator=start.denominator)),
-        (0, _META, 2, mido.MetaMessage("key_signature", key=project["key"])),
+        (0, _META, 2, mido.MetaMessage("key_signature", key=song["key"])),
     ]
     # Time signature and key changes, where the bar they belong to starts.
     bars = bar_table(state)
     for previous, bar in zip(bars, bars[1:]):
         if (bar.numerator, bar.denominator) != (previous.numerator, previous.denominator):
             events.append((bar.start, _META, 1, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
-    for change in project.get("key_changes") or []:
+    for change in song.get("key_changes") or []:
         if change["bar"] <= len(bars):
             events.append((tick_at(bars, change["bar"]), _META, 2, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state):

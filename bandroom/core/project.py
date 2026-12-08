@@ -11,7 +11,7 @@ from bandroom.errors import BandroomError
 from bandroom.core.exports import write_midi
 from bandroom.soundfont import install_default
 from bandroom.workspace import (
-    MAIN_RESOURCE_ID,
+    MAIN_AGENT_ID,
     Workspace,
     atomic_write_text,
     check_ascii_path,
@@ -27,7 +27,7 @@ GUIDE_END = "<!-- bandroom:end -->"
 @dataclass(frozen=True)
 class InitResult:
     workspace: Workspace
-    main_resource: str
+    main_agent: str
     soundfont_error: BandroomError | None = None  # the song was made, but the default soundfont could not be downloaded
 
 
@@ -66,10 +66,10 @@ def create_project(
         )
         store.append(
             "system",
-            "palette_added",
+            "library_added",
             {
-                "item_id": MAIN_RESOURCE_ID,
-                "kind": "performer",
+                "item_id": MAIN_AGENT_ID,
+                "kind": "agent",
                 "body": {"app": main_app, "invoke": "direct", "role": "main", "aliases": ["main"]},
                 "note": "The AI the person talks to.",
             },
@@ -79,14 +79,14 @@ def create_project(
         store.close()
 
     token = new_token()
-    save_config(ws, {"resources": {MAIN_RESOURCE_ID: {"token": token}}})
+    save_config(ws, {"agents": {MAIN_AGENT_ID: {"token": token}}})
     write_mcp_json(ws, token)
     write_guide(ws)
     try:
         install_default(ws)
     except BandroomError as exc:
-        return InitResult(ws, MAIN_RESOURCE_ID, soundfont_error=exc)
-    return InitResult(ws, MAIN_RESOURCE_ID)
+        return InitResult(ws, MAIN_AGENT_ID, soundfont_error=exc)
+    return InitResult(ws, MAIN_AGENT_ID)
 
 
 def guide_text() -> str:

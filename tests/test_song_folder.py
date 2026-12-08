@@ -13,7 +13,7 @@ from bandroom.cli import main
 from bandroom.core.events import EventStore
 from bandroom.core.project import create_project
 from bandroom.studio.server import StudioServer
-from bandroom.workspace import MAIN_RESOURCE_ID, load_config
+from bandroom.workspace import MAIN_AGENT_ID, load_config
 
 from .test_server import payload, tool
 
@@ -40,13 +40,13 @@ def test_a_whole_session_stays_in_the_song_folder(tmp_path: Path, isolated_home:
     try:
         ws = create_project(song, title="Folder Song").workspace
         store = EventStore.open(ws.db_path)
-        session = {"ws": ws, "store": store, "token": load_config(ws)["resources"][MAIN_RESOURCE_ID]["token"]}
+        session = {"ws": ws, "store": store, "token": load_config(ws)["agents"][MAIN_AGENT_ID]["token"]}
         try:
-            payload(tool(session, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
+            payload(tool(session, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
             payload(tool(session, "create_track", {"track": "Lead", "instrument": "Flute"}))
             payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "C5", "dur": "2n"}]}]}))
             payload(tool(session, "set_effects", {"reverb": {"type": "plate"}}))
-            payload(tool(session, "export_midi", {"at_seq": 3}))
+            payload(tool(session, "export_midi", {"at_revision": 3}))
             payload(tool(session, "revert"))
 
             server = StudioServer(ws, store, port=0)
@@ -63,7 +63,7 @@ def test_a_whole_session_stays_in_the_song_folder(tmp_path: Path, isolated_home:
                 server.server_close()
         finally:
             store.close()
-        assert main(["export", str(song), "--at-seq", "4"]) == 0
+        assert main(["export", str(song), "--at-revision", "4"]) == 0
         assert main(["doctor", str(song)]) == 0
         assert main(["connect", str(song)]) == 0
         capsys.readouterr()

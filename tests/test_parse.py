@@ -70,7 +70,7 @@ def test_bad_time_sigs(bad):
 def test_the_bar_table_places_every_bar_and_the_song_end():
     from bandroom.core.state import bar_at, bar_table, tick_at
 
-    state = {"project": {"time_sig": "6/8"}, "skeleton": {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}}
+    state = {"song": {"time_sig": "6/8"}, "structure": {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}}
     bars = bar_table(state)
     assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in bars] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 1440, 240)]
     assert tick_at(bars, 2, 4, 10) == 1440 + 3 * 240 + 10

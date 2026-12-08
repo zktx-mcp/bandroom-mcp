@@ -21,10 +21,10 @@ from .test_server import song  # noqa: F401
 
 # Errors an AI meets while composing. Each must be named in the guide with what to do about it.
 COMPOSING_ERRORS = (
-    "NOT_MAIN", "NOT_OWNER", "NO_SKELETON", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "SKELETON_CONFLICT",
+    "NOT_MAIN", "NOT_OWNER", "NO_STRUCTURE", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "STRUCTURE_CONFLICT",
     "COMPILE_ERROR", "BAD_POSITION", "BAD_LENGTH", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
     "BEND_TOO_WIDE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
-    "BAD_HARMONY", "METER_CONFLICT", "BAD_METER", "BAD_KEY", "BAD_TIME_SIG", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_SEQ", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
+    "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TIME_SIG", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
     "NESTED_NOTES", "BAD_SECTION", "EXPORT_FAILED",
 )  # fmt: skip
 
@@ -69,7 +69,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
 @pytest.mark.parametrize(
     ("what", "terms"),
     [
-        ("note and clip fields", ["at", "pitch", "dur", "vel", "off_vel", "lyric", "section", "kind", "notes", "controls", "bend", "pressure", "points", "shape", "control"]),
+        ("note and clip fields", ["at", "pitch", "dur", "vel", "off_vel", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
         ("controller names", list(CONTROL_NAMES)),
         ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
@@ -78,7 +78,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("selection fields", ["tracks", "bars", "ranges", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "note"]),
-        ("write responses", ["written", "range", "lyrics", "curves", "export_warning"]),
+        ("write responses", ["written", "range", "lyrics", "automation", "export_warning"]),
         ("errors met while composing", list(COMPOSING_ERRORS)),
     ],
 )

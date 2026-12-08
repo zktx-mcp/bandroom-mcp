@@ -35,16 +35,16 @@ def refresh_common_mid(store: EventStore, ws: Workspace) -> dict[str, Any]:
     return {}
 
 
-def export_project(store: EventStore, ws: Workspace, *, at_seq: int | None = None, out: Path | None = None) -> dict[str, Any]:
-    latest = store.latest_seq()
-    if at_seq is not None and not 1 <= at_seq <= latest:
+def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Path | None = None) -> dict[str, Any]:
+    latest = store.latest_revision()
+    if at_revision is not None and not 1 <= at_revision <= latest:
         raise BandroomError(
-            "BAD_SEQ",
-            f"at_seq must be between 1 and {latest}, got {at_seq}",
-            where="at_seq",
+            "BAD_REVISION",
+            f"at_revision must be between 1 and {latest}, got {at_revision}",
+            where="at_revision",
             hint="Leave it out to export the latest state.",
         )
-    seq = latest if at_seq is None else at_seq
+    revision = latest if at_revision is None else at_revision
     if out is not None and ws.root.resolve() not in Path(out).resolve().parents:
         raise BandroomError(
             "OUTSIDE_PROJECT",
@@ -53,6 +53,6 @@ def export_project(store: EventStore, ws: Workspace, *, at_seq: int | None = Non
             hint="Write it inside the song folder, for example exports/song.mid; copy it elsewhere from there.",
         )
     if out is None:
-        out = ws.common_mid if at_seq is None else ws.exports_dir / f"at-{seq:06d}.mid"
-    result = write_midi(store.state_at(at_seq), out)
-    return {"path": str(out), "seq": seq, "tracks": result.tracks, "notes": result.notes, "warnings": result.warnings}
+        out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{revision:06d}.mid"
+    result = write_midi(store.state_at(at_revision), out)
+    return {"path": str(out), "revision": revision, "tracks": result.tracks, "notes": result.notes, "warnings": result.warnings}

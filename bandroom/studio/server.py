@@ -8,7 +8,7 @@ never talks to anything else.
 The server makes no musical decisions: it reads the state through core and
 hands it to the screen as it is. The screen writes the person's selection
 (see ``core/selection.py``), track changes and undo/redo, which go through the
-same core functions and rules as the MCP tools, recorded as the actor ``human``. After a
+same core functions and rules as the MCP tools, recorded as the author ``human``. After a
 change to the song, ``common.mid`` is rewritten.
 """
 
@@ -55,8 +55,8 @@ class StudioServer(HTTPServer):
         super().__init__((HOST, port), StudioHandler)
 
     def status(self) -> dict[str, Any]:
-        """The latest seq and whether undo and redo are possible. The screen asks every second, so the log is read only when it grew."""
-        if self._status is None or self._status["seq"] != self.store.latest_seq():
+        """The latest revision and whether undo and redo are possible. The screen asks every second, so the log is read only when it grew."""
+        if self._status is None or self._status["revision"] != self.store.latest_revision():
             self._status = history.status(self.store)
         return self._status
 
@@ -110,7 +110,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 track = body.get("track")
                 if not isinstance(track, str):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
-                result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), persona=body.get("persona"))
+                result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"))
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             elif path in ("/api/undo", "/api/redo"):
                 step = history.undo if path == "/api/undo" else history.redo

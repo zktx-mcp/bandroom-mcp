@@ -44,8 +44,8 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("export", help="write MIDI for the latest state or a past event")
     p.add_argument("path", nargs="?", default=".", type=Path)
-    p.add_argument("--at-seq", type=int, help="export the song as it was after this event")
-    p.add_argument("-o", "--output", type=Path, help="output file inside the song folder (default: common.mid, or exports/ with --at-seq)")
+    p.add_argument("--at-revision", type=int, help="export the song as it was after this event")
+    p.add_argument("-o", "--output", type=Path, help="output file inside the song folder (default: common.mid, or exports/ with --at-revision)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project")
@@ -112,10 +112,10 @@ def _export(args: argparse.Namespace) -> int:
     ws = find_workspace(args.path)
     store = EventStore.open(ws.db_path)
     try:
-        result = export_project(store, ws, at_seq=args.at_seq, out=args.output)
+        result = export_project(store, ws, at_revision=args.at_revision, out=args.output)
     finally:
         store.close()
-    print(f"Wrote {result['path']} (seq {result['seq']}, {result['tracks']} tracks, {result['notes']} notes)")
+    print(f"Wrote {result['path']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
     for warning in result["warnings"]:
         print(f"warning: {warning}", file=sys.stderr)
     return 0

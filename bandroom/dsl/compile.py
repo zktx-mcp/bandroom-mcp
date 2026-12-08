@@ -15,7 +15,7 @@ CLIP_KINDS = ("drums", "comp", "bass", "arp", "melody", "notes")
 SUPPORTED_KINDS = ("notes",)
 
 
-def compile_clip(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, room: int, where: str) -> tuple[list[Note], str]:
+def compile_clip(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, room: int, where: str) -> tuple[list[Note], str]:
     """Compile one clip to notes relative to its section. Returns (notes, compiler id).
 
     Notes start inside the section (``section_ticks``) and end within ``room``
@@ -23,7 +23,7 @@ def compile_clip(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: 
     """
     kind = clip.get("kind")
     if kind == "notes":
-        return compile_notes(clip, time_sig, section_ticks, room=room, where=where), NOTES_COMPILER
+        return compile_notes(clip, grid, section_ticks, room=room, where=where), NOTES_COMPILER
     if kind in CLIP_KINDS:
         raise BandroomError(
             "UNSUPPORTED_CLIP_KIND",
@@ -39,24 +39,24 @@ def compile_clip(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: 
     )
 
 
-def clip_lyrics(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> list[Lyric]:
+def clip_lyrics(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> list[Lyric]:
     """Sung syllables of a clip, relative to its section. Only notes clips carry lyrics."""
     if clip.get("kind") == "notes":
-        return notes_lyrics(clip, time_sig, where=where)
+        return notes_lyrics(clip, grid, where=where)
     return []
 
 
-def clip_curves(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
+def clip_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Controller, bend and pressure curves of a clip. Only notes clips carry curves."""
     if clip.get("kind") == "notes":
-        return parse_curves(clip, time_sig, section_ticks, where=where)
+        return parse_curves(clip, grid, section_ticks, where=where)
     return []
 
 
-def clip_releases(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> dict[Note, list[int]]:
+def clip_releases(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> dict[Note, list[int]]:
     """Release velocities of a clip's notes, by the compiled note (see ``notes_releases``)."""
     if clip.get("kind") == "notes":
-        return notes_releases(clip, time_sig, where=where)
+        return notes_releases(clip, grid, where=where)
     return {}
 
 

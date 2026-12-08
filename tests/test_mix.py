@@ -12,7 +12,7 @@ from .midi_view import track
 FOUR_FOUR = parse_time_sig("4/4")
 
 
-def controls(events) -> list[tuple[int, int, int]]:
+def controllers(events) -> list[tuple[int, int, int]]:
     return [(t, m.control, m.value) for t, m in events if m.type == "control_change"]
 
 
@@ -28,11 +28,11 @@ def test_every_family_has_a_mix_and_only_pianos_pedal() -> None:
     assert mix_for({"program": 40}).pan != mix_for({"program": 42}).pan
 
 
-def test_chord_starts_follow_the_written_harmony() -> None:
+def test_chord_starts_follow_the_written_chords() -> None:
     assert chord_starts("C | Am7 G | Dm7:3 G7:1", 4, FOUR_FOUR) == [0, 1920, 2880, 3840, 5280, 5760]
-    # No harmony: once per bar.
+    # No chords: once per bar.
     assert chord_starts(None, 2, FOUR_FOUR) == [0, 1920]
-    # Harmony longer than the section is cut off.
+    # Chords longer than the section is cut off.
     assert chord_starts("C | F | G", 1, FOUR_FOUR) == [0]
 
 
@@ -44,14 +44,14 @@ def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:
     build_song(store)
     midi = read_midi(export_bytes(store.state).data)
     piano, drums = track(midi, 1), track(midi, 2)
-    at_zero = {control: value for tick, control, value in controls(piano) if tick == 0 and control != SUSTAIN}
+    at_zero = {control: value for tick, control, value in controllers(piano) if tick == 0 and control != SUSTAIN}
     assert at_zero == {VOLUME: 100, PAN: 64, REVERB: 45}
-    assert {control for _, control, _ in controls(drums)} == {VOLUME, PAN, REVERB}
+    assert {control for _, control, _ in controllers(drums)} == {VOLUME, PAN, REVERB}
 
 
 def test_piano_pedal_covers_only_the_sections_it_plays(store: EventStore) -> None:
     build_song(store)  # A2 B1 A2 in 4/4 at 1920 ticks a bar; the piano plays A only
-    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "harmony": {"A": "C | F G"}})
-    pedal = [(tick, value) for tick, control, value in controls(track(read_midi(export_bytes(store.state).data), 1)) if control == SUSTAIN]
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "chords": {"A": "C | F G"}})
+    pedal = [(tick, value) for tick, control, value in controllers(track(read_midi(export_bytes(store.state).data), 1)) if control == SUSTAIN]
     first_a = [(0, 0), (30, 127), (1920, 0), (1950, 127), (2880, 0), (2910, 127), (3840, 0)]
     assert pedal == first_a + [(tick + 5760, value) for tick, value in first_a]

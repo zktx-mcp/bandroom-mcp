@@ -19,7 +19,7 @@ from bandroom.mcp_tools import register_tools
 from bandroom.workspace import TOKEN_ENV, Workspace, find_workspace
 
 INSTRUCTIONS = (
-    "Bandroom is a local composing studio. Call `join` first to learn your resource id and role, "
+    "Bandroom is a local composing studio. Call `join` first to learn your agent id and role, "
     "then `get_state` to read the song. Before writing or changing music, read `get_guide`: it explains the tools, "
     "what a song can express, and how to make notes sound played rather than sequenced. "
     "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the track screen. "

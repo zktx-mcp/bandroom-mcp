@@ -14,14 +14,14 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import setup_seq
+from bandroom.core.state import setup_revision
 from bandroom.errors import BandroomError
 
 
 def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
-    """Walk the log. Returns the events, the point each seq's state stands at, and what a redo would return to.
+    """Walk the log. Returns the events, the point each revision's state stands at, and what a redo would return to.
 
-    The "point" of a seq is the latest ordinary change its state includes: after
+    The "point" of a revision is the latest ordinary change its state includes: after
     an ordinary change it is that change, after going back it is the point of
     where it went.
     """
@@ -30,92 +30,92 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
     redo: list[int] = []
     for event in events:
         if event.type != "reverted":
-            point[event.seq] = event.seq
+            point[event.revision] = event.revision
             redo = []
             continue
         kind = event.payload.get("kind")
         if kind == "undo":
-            redo.append(event.seq - 1)  # the state this undo left behind
+            redo.append(event.revision - 1)  # the state this undo left behind
         elif kind == "redo":
             if redo:
                 redo.pop()
         else:
             redo = []
-        point[event.seq] = point[event.payload["to_seq"]]
+        point[event.revision] = point[event.payload["to_revision"]]
     return events, point, redo
 
 
 def in_effect(events: list[Any]) -> set[int]:
     """The ordinary changes the present song is made of (the rest were undone)."""
-    by_seq = {event.seq: event for event in events}
+    by_revision = {event.revision: event for event in events}
     out: set[int] = set()
-    seq = events[-1].seq if events else 0
-    while seq >= 1:
-        event = by_seq[seq]
+    revision = events[-1].revision if events else 0
+    while revision >= 1:
+        event = by_revision[revision]
         if event.type == "reverted":
-            seq = event.payload["to_seq"]
+            revision = event.payload["to_revision"]
         else:
-            out.add(seq)
-            seq -= 1
+            out.add(revision)
+            revision -= 1
     return out
 
 
 def status(store: EventStore) -> dict[str, Any]:
     events, point, redo = _trace(store)
-    latest = events[-1].seq if events else 0
-    return {"seq": latest, "can_undo": point[latest] > setup_seq(store.state), "can_redo": bool(redo)}
+    latest = events[-1].revision if events else 0
+    return {"revision": latest, "can_undo": point[latest] > setup_revision(store.state), "can_redo": bool(redo)}
 
 
-def undo(store: EventStore, actor: str) -> dict[str, Any]:
+def undo(store: EventStore, author: str) -> dict[str, Any]:
     events, point, _ = _trace(store)
-    latest = events[-1].seq if events else 0
+    latest = events[-1].revision if events else 0
     here = point[latest]
-    floor = setup_seq(store.state)
+    floor = setup_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
     # An instrument registered for a track change belongs to that change: step over it too.
-    by_seq = {event.seq: event for event in events}
+    by_revision = {event.revision: event for event in events}
     target = here - 1
-    while point[target] > floor and by_seq[point[target]].type == "palette_added":
+    while point[target] > floor and by_revision[point[target]].type == "library_added":
         target = point[target] - 1
-    return _go(store, actor, target, "undo", events)
+    return _go(store, author, target, "undo", events)
 
 
-def redo(store: EventStore, actor: str) -> dict[str, Any]:
+def redo(store: EventStore, author: str) -> dict[str, Any]:
     events, _, stack = _trace(store)
     if not stack:
         raise BandroomError("NOTHING_TO_REDO", "There is no undo to take back", hint="A redo is possible only right after an undo, before anything else changes.")
-    return _go(store, actor, stack[-1], "redo", events)
+    return _go(store, author, stack[-1], "redo", events)
 
 
-def restore(store: EventStore, actor: str, to_seq: int) -> dict[str, Any]:
+def restore(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
     events, _, stack = _trace(store)
     # Going to where the last undo came from is a redo: the undos before it can still be taken back one by one.
-    kind = "redo" if stack and to_seq == stack[-1] else None
-    return _go(store, actor, to_seq, kind, events)
+    kind = "redo" if stack and to_revision == stack[-1] else None
+    return _go(store, author, to_revision, kind, events)
 
 
-def _go(store: EventStore, actor: str, to_seq: int, kind: str | None, events: list[Any]) -> dict[str, Any]:
+def _go(store: EventStore, author: str, to_revision: int, kind: str | None, events: list[Any]) -> dict[str, Any]:
     before = in_effect(events)
-    payload: dict[str, Any] = {"to_seq": to_seq}
+    payload: dict[str, Any] = {"to_revision": to_revision}
     if kind:
         payload["kind"] = kind
-    appended = store.append(actor, "reverted", payload)
+    appended = store.append(author, "reverted", payload)
     after_events = store.outline()
     after = in_effect(after_events)
-    by_seq = {event.seq: event for event in after_events}
+    by_revision = {event.revision: event for event in after_events}
     return {
-        "seq": appended.seq,
-        "restored_to": to_seq,
-        "was_at": appended.seq - 1,  # revert(to_seq=was_at) takes this step back
-        "undone": [_brief(by_seq[seq]) for seq in sorted(before - after)],
-        "brought_back": [_brief(by_seq[seq]) for seq in sorted(after - before)],
+        "revision": appended.revision,
+        "restored_to": to_revision,
+        "was_at": appended.revision - 1,  # revert(to_revision=was_at) takes this step back
+        "undone": [_brief(by_revision[revision]) for revision in sorted(before - after)],
+        "brought_back": [_brief(by_revision[revision]) for revision in sorted(after - before)],
         **status(store),
     }
 
 
 def _brief(event: Any) -> dict[str, Any]:
-    return {"seq": event.seq, "by": event.actor, "what": event.type, "target": event.target}
+    return {"revision": event.revision, "by": event.author, "what": event.type, "target": event.target}
 
 
 def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
@@ -126,15 +126,15 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
     for event in reversed(events[-limit:] if limit > 0 else events):
         row = {**_brief(event), "at": event.ts}
         if event.type == "reverted":
-            row["restored_to"] = event.payload["to_seq"]
+            row["restored_to"] = event.payload["to_revision"]
             if event.payload.get("kind"):
                 row["kind"] = event.payload["kind"]
         else:
-            row["in_effect"] = event.seq in effective
+            row["in_effect"] = event.revision in effective
         rows.append(row)
-    latest = events[-1].seq if events else 0
-    floor = setup_seq(store.state)
-    out: dict[str, Any] = {"seq": latest, "changes": rows, "can_undo": point[latest] > floor, "can_redo": bool(stack), "created_at_seq": floor}
+    latest = events[-1].revision if events else 0
+    floor = setup_revision(store.state)
+    out: dict[str, Any] = {"revision": latest, "changes": rows, "can_undo": point[latest] > floor, "can_redo": bool(stack), "created_at_revision": floor}
     if stack:
         out["redo_to"] = stack[-1]
     if len(events) > len(rows):

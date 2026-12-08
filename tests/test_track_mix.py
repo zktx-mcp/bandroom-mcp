@@ -14,7 +14,7 @@ NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 1440, "vel": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}))
 
 
 def messages(song, index=1) -> list:
@@ -54,7 +54,7 @@ def test_a_track_without_settings_stores_no_mix_or_bend_range(empty) -> None:  #
 def test_mix_curves_return_to_the_tracks_own_level(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 2 (warm)", "mix": {"volume": 60}}))
-    fade = {"section": "A", "kind": "notes", "notes": [NOTE], "controls": [{"control": "volume", "points": [["1:1:0", 60], ["2:4:0", 10]]}]}
+    fade = {"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{"controller": "volume", "points": [["1:1:0", 60], ["2:4:0", 10]]}]}
     payload(tool(empty, "write_clips", {"track": "Pad", "clips": [fade, {"section": "B", "kind": "notes", "notes": [NOTE]}]}))
     volume = [(t, m.value) for t, m in messages(empty) if m.type == "control_change" and m.control == VOLUME]
     assert volume[0] == (0, 60) and min(v for _, v in volume) == 10
@@ -83,7 +83,7 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noq
 def test_wrong_settings_are_refused(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
-    seq = empty["store"].latest_seq()
+    revision = empty["store"].latest_revision()
     for args, code, where in (
         ({"mix": {"volume": 128}}, "BAD_MIX", "mix.volume"),
         ({"mix": {"loudness": 90}}, "BAD_MIX", "mix"),
@@ -93,4 +93,4 @@ def test_wrong_settings_are_refused(empty) -> None:  # noqa: F811
         err = error(tool(empty, "set_track", {"track": "Lead", **args}))
         assert (err["code"], err["where"]) == (code, where)
     assert error(tool(empty, "create_track", {"track": "Bass", "instrument": 33, "mix": {"pan": -1}}))["code"] == "BAD_MIX"
-    assert empty["store"].latest_seq() == seq and "gm.electric_bass_finger" not in empty["store"].state["palette"]
+    assert empty["store"].latest_revision() == revision and "gm.electric_bass_finger" not in empty["store"].state["library"]

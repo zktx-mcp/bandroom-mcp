@@ -4,7 +4,7 @@
 <project>/
   .bandroom/
     project.db       event log (the source of truth)
-    config.json      machine-local settings: resource tokens
+    config.json      machine-local settings: agent tokens
     cache/           the selection made in the track screen
   soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect restores a missing one)
   common.mid         always the latest export
@@ -32,7 +32,7 @@ from typing import Any
 from bandroom.errors import BandroomError
 
 BANDROOM_DIR = ".bandroom"
-MAIN_RESOURCE_ID = "ai.main"
+MAIN_AGENT_ID = "ai.main"
 MCP_SERVER_NAME = "bandroom"
 TOKEN_ENV = "BANDROOM_TOKEN"
 
@@ -161,15 +161,15 @@ def save_config(ws: Workspace, config: dict[str, Any]) -> None:
     write_json(ws.config_path, config, mode=0o600)
 
 
-def resource_for_token(config: dict[str, Any], token: str) -> str | None:
-    for resource_id, entry in sorted(config.get("resources", {}).items()):
+def agent_for_token(config: dict[str, Any], token: str) -> str | None:
+    for agent_id, entry in sorted(config.get("agents", {}).items()):
         if hmac.compare_digest(entry.get("token", ""), token):
-            return resource_id
+            return agent_id
     return None
 
 
 def mcp_entry(ws: Workspace, token: str) -> dict[str, Any]:
-    """How a client starts the server: this Python, this project, this resource's token."""
+    """How a client starts the server: this Python, this project, this agent's token."""
     if not sys.executable:
         raise BandroomError("NO_PYTHON", "Cannot tell which Python runs Bandroom", hint="Run bandroom from a normal Python installation.")
     return {
@@ -201,7 +201,7 @@ def write_mcp_json(ws: Workspace, token: str) -> None:
 
 
 def connect(ws: Workspace) -> dict[str, Any]:
-    """Rewrite the main resource's .mcp.json entry for this folder and this Python."""
-    token = load_config(ws)["resources"][MAIN_RESOURCE_ID]["token"]
+    """Rewrite the main agent's .mcp.json entry for this folder and this Python."""
+    token = load_config(ws)["agents"][MAIN_AGENT_ID]["token"]
     write_mcp_json(ws, token)
     return mcp_entry(ws, token)

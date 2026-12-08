@@ -26,7 +26,7 @@ from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_star
 
 @dataclass
 class Automation:
-    controls: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, controller) -> value
+    controllers: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, controller) -> value
     bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
     bend_range: int = DEFAULT_BEND_RANGE
@@ -47,23 +47,23 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     if mix.chorus is not None:
         defaults[CHORUS] = mix.chorus
     out = Automation(bend_range=track.get("bend_range", DEFAULT_BEND_RANGE))
-    out.controls = {(0, number): value for number, value in defaults.items()}
+    out.controllers = {(0, number): value for number, value in defaults.items()}
 
     clips = state["clips"].get(track_id, {})
     curves = {
         section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_id}@{section}")
         for section, entry in sorted(clips.items())
     }
-    out.written = {c.number for found in curves.values() for c in found if c.kind == "control" and c.number is not None}
+    out.written = {c.number for found in curves.values() for c in found if c.kind == "controller" and c.number is not None}
     uses_bend = any(c.kind == "bend" for found in curves.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in curves.values() for c in found)
-    harmony = (state.get("skeleton") or {}).get("harmony") or {}
+    chords = (state.get("structure") or {}).get("chords") or {}
     rings_on = {section: _rings_on(state, track_id, section, entry["clip"], layout) for section, entry in clips.items()}
 
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
         for number in sorted(out.written):
-            out.controls[(at, number)] = defaults.get(number, CONTROL_DEFAULTS.get(number, 0))
+            out.controllers[(at, number)] = defaults.get(number, CONTROL_DEFAULTS.get(number, 0))
         if uses_bend:
             out.bends[at] = 0
         if uses_pressure:
@@ -79,12 +79,12 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
         if after < song_end and layout[i + 1].name not in curves and rings_on[inst.name]:
             reset(after)  # no clip next, so no reset of its own: the ringing tail still meets one
         here = curves[inst.name]
-        if mix.pedal and not any(c.kind == "control" and c.number == SUSTAIN for c in here):
-            changes = [at + t for t in chord_starts(harmony.get(inst.name), inst.bars, section_grid(state, inst.name))]
+        if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
+            changes = [at + t for t in chord_starts(chords.get(inst.name), inst.bars, section_grid(state, inst.name))]
             for tick, value in pedal_changes(changes, at + inst.ticks):
                 # A lift where the next section starts gives way to that section's own first change.
-                if value or (tick, SUSTAIN) not in out.controls:
-                    out.controls[(tick, SUSTAIN)] = value
+                if value or (tick, SUSTAIN) not in out.controllers:
+                    out.controllers[(tick, SUSTAIN)] = value
                     out.pedalled = True
         for curve in here:
             last: int | None = None
@@ -96,8 +96,8 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
                 if whole == last:
                     continue
                 last = whole
-                if curve.kind == "control" and curve.number is not None:
-                    out.controls[(at + tick, curve.number)] = whole
+                if curve.kind == "controller" and curve.number is not None:
+                    out.controllers[(at + tick, curve.number)] = whole
                 elif curve.kind == "bend":
                     out.bends[at + tick] = whole
                 else:

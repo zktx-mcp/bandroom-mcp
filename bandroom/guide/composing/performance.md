@@ -94,12 +94,12 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 
 ## 6. What changes while a note sounds
 
-Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as curves in the clip (format in `curves`):
+Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as curves in the clip (format in `automation`):
 
 - **Dynamics inside a phrase:** `expression`. A sustained line with a flat expression sounds like an organ.
 - **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.
 - **Pitch:** `bend`. A scoop of a fraction of a semitone into an important note, a small fall at the end of a phrase. Use sparingly; on every note it sounds like a siren.
-- **Pedal:** the piano's pedal is added for you from the harmony. Write your own `sustain` curve when you want half-phrases dry or a long blur.
+- **Pedal:** the piano's pedal is added for you from the chords. Write your own `sustain` curve when you want half-phrases dry or a long blur.
 - **Release:** `off_vel` on notes that should be let go gently or cut off.
 
 Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swell: shape them with velocity, timing and length.

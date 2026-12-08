@@ -7,16 +7,16 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 ```json
 {"section": "A", "kind": "notes",
  "notes": [{"at": "1:1:0", "pitch": "C3", "dur": 1900, "vel": 64}],
- "controls": [
-   {"control": "expression", "points": [["1:1:0", 50], ["1:4:0", 112], ["2:1:0", 90]], "shape": "smooth"},
-   {"control": "modulation", "points": [["1:1:0", 0], ["1:2:240", 0], ["1:4:0", 60]]}],
+ "controllers": [
+   {"controller": "expression", "points": [["1:1:0", 50], ["1:4:0", 112], ["2:1:0", 90]], "shape": "smooth"},
+   {"controller": "modulation", "points": [["1:1:0", 0], ["1:2:240", 0], ["1:4:0", 60]]}],
  "bend": {"points": [["1:1:0", -0.5], ["1:1:90", 0]]},
  "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]}}
 ```
 
 | Part | Meaning |
 |---|---|
-| `controls` | A list of curves, one per controller. `control` is a name or a controller number 0–127. Values are whole numbers 0–127. |
+| `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
 | `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`). |
 | `pressure` | Channel pressure (aftertouch), whole numbers 0–127. |
 | `points` | `[position, value]` pairs in time order, positions as for notes. |
@@ -47,7 +47,7 @@ How curves behave:
 - **Every section starts clean.** At the start of each section a track plays, every controller the track uses anywhere goes back to its default (the track's mix level for volume, pan, reverb and chorus; 127 for expression; 64 for controllers 71–78; 0 for the rest), bend returns to 0 and pressure to 0. A clip that wants another starting value puts a point on `1:1:0`. So a clip sounds the same wherever and however often its section plays, and you can reason about one clip at a time.
 - Before a curve's first point, the controller stays at that default.
 - One curve per controller in a clip. Points must be inside the section, before its end.
-- The field names are exactly `controls` (a list), `bend` and `pressure` (one object each). A clip with any other field, such as `control` or `expression` at the top level, is refused. After writing, the result's `curves` lists what the clip carries.
+- The field names are exactly `controllers` (a list), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists what the clip carries.
 - How well a controller works depends on the instrument's sound; expression, modulation, sustain and pitch bend work on all of them.
 
 ## Reading and changing curves

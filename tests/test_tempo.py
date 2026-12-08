@@ -18,7 +18,7 @@ BAR = 1920  # 4/4 at 480 ticks per quarter note
 
 
 def build(song, bars=8) -> None:
-    payload(tool(song, "set_skeleton", {"sections": [{"name": "A", "bars": bars}], "harmony": {"A": "C | G"}}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": bars}], "chords": {"A": "C | G"}}))
 
 
 def midi_tempos(song) -> list[tuple[int, float]]:
@@ -56,9 +56,9 @@ def test_tempo_changes_leave_the_structure_alone(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 1, "bpm": 72}, {"bar": 3, "bpm": 80}]}))
     state = empty["store"].state
-    assert state["skeleton"]["sections"] == [{"name": "A", "bars": 8}] and state["skeleton"]["harmony"] == {"A": "C | G"}
+    assert state["structure"]["sections"] == [{"name": "A", "bars": 8}] and state["structure"]["chords"] == {"A": "C | G"}
     # A change on bar 1 is the starting tempo everywhere it is reported.
-    assert tempo_points(state)[0] == (0, 72) and payload(tool(empty, "join"))["project"]["bpm"] == 72
+    assert tempo_points(state)[0] == (0, 72) and payload(tool(empty, "join"))["song"]["bpm"] == 72
     assert payload(tool(empty, "set_tempo", {"tempo_map": []}))["bpm"] == 96
 
 
@@ -85,11 +85,11 @@ def test_the_screen_gets_the_same_tempo_points_as_the_midi(empty) -> None:  # no
 )
 def test_wrong_tempo_changes_are_refused(empty, tempo_map, where) -> None:  # noqa: F811
     build(empty)
-    seq = empty["store"].latest_seq()
+    revision = empty["store"].latest_revision()
     err = error(tool(empty, "set_tempo", {"tempo_map": tempo_map}))
     assert (err["code"], err["where"]) == ("BAD_TEMPO", where)
-    assert empty["store"].latest_seq() == seq
+    assert empty["store"].latest_revision() == revision
 
 
 def test_tempo_needs_a_structure(empty) -> None:  # noqa: F811
-    assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 1, "bpm": 80}]}))["code"] == "NO_SKELETON"
+    assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 1, "bpm": 80}]}))["code"] == "NO_STRUCTURE"

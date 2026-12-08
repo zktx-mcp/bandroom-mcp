@@ -7,7 +7,7 @@ from typing import Any
 import mido
 
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
-from bandroom.core.state import bar_table, ordered_tracks, palette_body, performers, section_grid, section_layout, section_room, time_sig
+from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
@@ -19,36 +19,36 @@ from bandroom.export.smf import track_channels
 from bandroom.export.tempo import tempo_points
 
 MAX_NOTES = 400
-def project_brief(state: dict[str, Any]) -> dict[str, Any]:
-    project = state["project"] or {}
+def song_brief(state: dict[str, Any]) -> dict[str, Any]:
+    song = state["song"] or {}
     layout = section_layout(state)
     return {
-        "title": project.get("title"),
-        "key": project.get("key"),
-        "bpm": tempo_points(state)[0][1] if state["project"] else None,
-        "time_sig": project.get("time_sig"),
+        "title": song.get("title"),
+        "key": song.get("key"),
+        "bpm": tempo_points(state)[0][1] if state["song"] else None,
+        "time_sig": song.get("time_sig"),
         "form": " ".join(f"{inst.name}{inst.bars}" for inst in layout) or None,
         "bars": sum(inst.bars for inst in layout),
         "tracks": len(state["tracks"]),
-        "seq": state["seq"],
+        "revision": state["revision"],
     }
 
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:
-    palette: dict[str, list[str]] = {}
-    for item_id, item in sorted(state["palette"].items()):
-        if item["kind"] == "performer":
+    library: dict[str, list[str]] = {}
+    for item_id, item in sorted(state["library"].items()):
+        if item["kind"] == "agent":
             continue
         latest = max(int(v) for v in item["versions"])
-        palette.setdefault(item["kind"], []).append(f"{item_id}@{latest}")
-    skeleton = state.get("skeleton") or {}
+        library.setdefault(item["kind"], []).append(f"{item_id}@{latest}")
+    structure = state.get("structure") or {}
     return {
-        **project_brief(state),
+        **song_brief(state),
         "sections": [{"name": inst.name, "bars": inst.bars, "starts_at_bar": inst.start_bar} for inst in section_layout(state)],
-        "harmony": skeleton.get("harmony") or {},
-        "tempo_map": skeleton.get("tempo_map") or [],
-        "meter_changes": (state["project"] or {}).get("meter_changes") or [],
-        "key_changes": (state["project"] or {}).get("key_changes") or [],
+        "chords": structure.get("chords") or {},
+        "tempo_map": structure.get("tempo_map") or [],
+        "time_sig_changes": (state["song"] or {}).get("time_sig_changes") or [],
+        "key_changes": (state["song"] or {}).get("key_changes") or [],
         "seconds": song_seconds(state),
         "effects": effects_view(state),
         "tracks": [
@@ -56,15 +56,15 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
                 "id": track_id,
                 "instrument": track["instrument"],
                 "owner": track["owner"],
-                "persona": track["persona"],
+                "style": track["style"],
                 "mix": _mix_levels(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "sections": sorted(state["clips"].get(track_id, {})),
             }
             for track_id, track in ordered_tracks(state)
         ],
-        "palette": palette,
-        "resources": [{"id": rid, "role": body["role"], "app": body["app"]} for rid, body in performers(state).items()],
+        "library": library,
+        "agents": [{"id": rid, "role": body["role"], "app": body["app"]} for rid, body in agents(state).items()],
     }
 
 
@@ -87,7 +87,7 @@ def effects_view(state: dict[str, Any]) -> dict[str, Any]:
 
 def _mix_levels(state: dict[str, Any], track: dict[str, Any]) -> dict[str, int]:
     """The levels a track actually plays with: its own where set, the instrument's defaults otherwise."""
-    mix = track_mix(palette_body(state, track["instrument"]), track.get("mix"))
+    mix = track_mix(library_body(state, track["instrument"]), track.get("mix"))
     return {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0}
 
 
@@ -98,14 +98,14 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
     clips) happens here.
     """
     layout = section_layout(state)
-    skeleton = state.get("skeleton") or {}
-    project = state["project"] or {}
-    ts = time_sig(state) if state["project"] else None
+    structure = state.get("structure") or {}
+    song = state["song"] or {}
+    ts = time_sig(state) if state["song"] else None
     compiled_cache: dict[tuple[str, str], list[tuple[int, int, int, int]]] = {}
-    channels = track_channels(state) if state["project"] else {}
+    channels = track_channels(state) if state["song"] else {}
     tracks = []
     for track_id, track in ordered_tracks(state):
-        body = palette_body(state, track["instrument"])
+        body = library_body(state, track["instrument"])
         clips = state["clips"].get(track_id, {})
         notes: list[list[int]] = []
         lyrics: list[list[Any]] = []
@@ -131,18 +131,18 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "mix": _mix_levels(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "owner": track["owner"],
-                "persona": track["persona"],
-                "clips": {name: {"written_by": e["written_by"], "seq": e["seq"]} for name, e in sorted(clips.items())},
+                "style": track["style"],
+                "clips": {name: {"written_by": e["written_by"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 "lyrics": sorted(lyrics),
-                "curves": _track_curves(state, track_id, track, body, layout) if ts else [],
+                "automation": _track_curves(state, track_id, track, body, layout) if ts else [],
             }
         )
     return {
-        "seq": state["seq"],
-        "project": {**{k: project.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state)[0][1] if state["project"] else None},
+        "revision": state["revision"],
+        "song": {**{k: song.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state)[0][1] if state["song"] else None},
         # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the screen keeps time with it.
-        "tempo_points": [[tick, mido.bpm2tempo(bpm)] for tick, bpm in tempo_points(state)] if state["project"] else [],
+        "tempo_points": [[tick, mido.bpm2tempo(bpm)] for tick, bpm in tempo_points(state)] if state["song"] else [],
         "ppq": PPQ,
         # Every bar as [start tick, beats in the bar, beat note value]. The screen does all bar and beat arithmetic with this.
         "bars": [[bar.start, bar.numerator, bar.denominator] for bar in bar_table(state)],
@@ -153,8 +153,8 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
             for i in layout
         ],
         "total_ticks": sum(i.ticks for i in layout),
-        "harmony": skeleton.get("harmony") or {},
-        "tempo_map": skeleton.get("tempo_map") or [],
+        "chords": structure.get("chords") or {},
+        "tempo_map": structure.get("tempo_map") or [],
         "tracks": tracks,
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
         "programs": list(PROGRAMS),
@@ -172,8 +172,8 @@ def _track_curves(state: dict[str, Any], track_id: str, track: dict[str, Any], b
     out: list[dict[str, Any]] = []
     numbers = set(sent.written) | ({SUSTAIN} if sent.pedalled else set())
     for number in sorted(numbers):
-        points = sorted([tick, value] for (tick, n), value in sent.controls.items() if n == number)
-        row: dict[str, Any] = {"name": names.get(number, f"cc {number}"), "kind": "control", "number": number, "min": 0, "max": 127, "points": points}
+        points = sorted([tick, value] for (tick, n), value in sent.controllers.items() if n == number)
+        row: dict[str, Any] = {"name": names.get(number, f"cc {number}"), "kind": "controller", "number": number, "min": 0, "max": 127, "points": points}
         if number == SUSTAIN and number not in sent.written:
             row["automatic"] = True
         out.append(row)
@@ -186,20 +186,20 @@ def _track_curves(state: dict[str, Any], track_id: str, track: dict[str, Any], b
 
 
 def _key_points(state: dict[str, Any]) -> list[list[Any]]:
-    project = state["project"]
-    if not project:
+    song = state["song"]
+    if not song:
         return []
     bars = bar_table(state)
-    points = [[0, project["key"]]]
-    for change in project.get("key_changes") or []:
+    points = [[0, song["key"]]]
+    for change in song.get("key_changes") or []:
         if change["bar"] <= len(bars):
             points.append([bars[change["bar"] - 1].start, change["key"]])
     return points
 
 
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
-    instances = [inst for inst in section_layout(state) if inst.name == section]
-    if not instances:
+    occurrences = [inst for inst in section_layout(state) if inst.name == section]
+    if not occurrences:
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     clips = {}
     for track_id, _ in ordered_tracks(state):
@@ -208,22 +208,22 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
             clips[track_id] = {
                 "kind": entry["clip"].get("kind"),
                 "written_by": entry["written_by"],
-                "seq": entry["seq"],
+                "revision": entry["revision"],
                 "notes": len(entry["clip"].get("notes", [])) if entry["clip"].get("kind") == "notes" else None,
-                "curves": curve_names(entry["clip"]),
+                "automation": curve_names(entry["clip"]),
             }
     return {
         "section": section,
-        "bars": instances[0].bars,
-        "starts_at_bars": [inst.start_bar for inst in instances],
-        "harmony": (state.get("skeleton") or {}).get("harmony", {}).get(section),
+        "bars": occurrences[0].bars,
+        "starts_at_bars": [inst.start_bar for inst in occurrences],
+        "chords": (state.get("structure") or {}).get("chords", {}).get(section),
         "clips": clips,
     }
 
 
 def curve_names(clip: dict[str, Any]) -> list[str]:
     """Which curves a clip carries, by name: its controllers, then bend and pressure."""
-    names = [str(c.get("control")) for c in clip.get("controls") or [] if isinstance(c, dict)]
+    names = [str(c.get("controller")) for c in clip.get("controllers") or [] if isinstance(c, dict)]
     return names + [kind for kind in ("bend", "pressure") if clip.get(kind)]
 
 
@@ -238,12 +238,12 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
         return {"track": track, "section": section, "clip": None, "hint": f"{track} has no clip in {section} yet."}
-    return {"track": track, "section": section, "clip": entry["clip"], "written_by": entry["written_by"], "seq": entry["seq"]}
+    return {"track": track, "section": section, "clip": entry["clip"], "written_by": entry["written_by"], "revision": entry["revision"]}
 
 
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
-    instances = [inst for inst in section_layout(state) if inst.name == section]
-    if not instances:
+    occurrences = [inst for inst in section_layout(state) if inst.name == section]
+    if not occurrences:
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     if track not in state["tracks"]:
         raise BandroomError(
@@ -253,8 +253,8 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
     grid = section_grid(state, section)
     notes: list[list[Any]] = []
     if entry:
-        compiled, _ = compile_clip(entry["clip"], grid, instances[0].ticks, room=section_room(state, section), where=f"{track}@{section}")
-        drums = bool(palette_body(state, state["tracks"][track]["instrument"]).get("drums", False))
+        compiled, _ = compile_clip(entry["clip"], grid, occurrences[0].ticks, room=section_room(state, section), where=f"{track}@{section}")
+        drums = bool(library_body(state, state["tracks"][track]["instrument"]).get("drums", False))
         # Drum hits are drum numbers (36 kick, 38 snare), not pitches.
         notes = [[format_position(start, grid), pitch if drums else pitch_name(pitch), duration, velocity] for start, duration, pitch, velocity in compiled]
     return {
@@ -263,7 +263,7 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
         "format": ["at (bar:beat:tick in the section)", "pitch (a drum number on a drum track)", "duration ticks (PPQ 480)", "velocity"],
         "notes": notes[:MAX_NOTES],
         "truncated": len(notes) > MAX_NOTES,
-        "curves": curve_names(entry["clip"]) if entry else [],
+        "automation": curve_names(entry["clip"]) if entry else [],
     }
 
 

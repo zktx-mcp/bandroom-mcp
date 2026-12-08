@@ -34,7 +34,7 @@ body { display: flex; flex-direction: column; }
 }
 .brand { font-weight: 700; color: var(--accent); }
 .title { font-weight: 600; font-size: 14px; }
-.meta, .seq, .hint, .sound { color: var(--dim); }
+.meta, .revision, .hint, .sound { color: var(--dim); }
 .spacer { flex: 1; }
 .live { color: #4cd07d; font-size: 12px; }
 .live.stale { color: var(--dim); }

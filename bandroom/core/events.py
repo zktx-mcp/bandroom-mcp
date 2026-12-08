@@ -1,7 +1,7 @@
 """The event store: the only code that writes to the event log.
 
 Appending validates the event against the current state, records it in a
-``BEGIN IMMEDIATE`` transaction with ``seq = max + 1`` and applies it to the
+``BEGIN IMMEDIATE`` transaction with ``revision = max + 1`` and applies it to the
 cached state. Rejected events are never recorded.
 """
 
@@ -27,16 +27,16 @@ DEFAULT_CHECKPOINT_EVERY = 200
 
 @dataclass(frozen=True)
 class Appended:
-    seq: int
+    revision: int
     target: str | None
     payload: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class EventRow:
-    seq: int
+    revision: int
     ts: str
-    actor: str
+    author: str
     type: str
     target: str | None
     payload: dict[str, Any]
@@ -65,32 +65,32 @@ class EventStore:
             self._catch_up()
             return clone(self._state)
 
-    def state_at(self, seq: int | None = None) -> dict[str, Any]:
+    def state_at(self, revision: int | None = None) -> dict[str, Any]:
         with self._lock:
-            if seq is None:
+            if revision is None:
                 self._catch_up()
                 return clone(self._state)
-            return replay.replay(self.conn, upto=seq)
+            return replay.replay(self.conn, upto=revision)
 
-    def latest_seq(self) -> int:
-        return self.conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+    def latest_revision(self) -> int:
+        return self.conn.execute("SELECT COALESCE(MAX(revision), 0) FROM events").fetchone()[0]
 
     def events(self, *, after: int = 0, limit: int | None = None) -> list[EventRow]:
-        sql = "SELECT seq, ts, actor, type, target, payload FROM events WHERE seq > ? ORDER BY seq"
+        sql = "SELECT revision, ts, author, type, target, payload FROM events WHERE revision > ? ORDER BY revision"
         args: list[Any] = [after]
         if limit is not None:
             sql += " LIMIT ?"
             args.append(limit)
         return [
-            EventRow(r["seq"], r["ts"], r["actor"], r["type"], r["target"], json.loads(r["payload"]))
+            EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]))
             for r in self.conn.execute(sql, args)
         ]
 
     def outline(self) -> list[EventRow]:
         """Every event without what it wrote. Only going-back events keep their payload: it says where they went."""
-        sql = "SELECT seq, ts, actor, type, target, CASE WHEN type = 'reverted' THEN payload END AS payload FROM events ORDER BY seq"
+        sql = "SELECT revision, ts, author, type, target, CASE WHEN type = 'reverted' THEN payload END AS payload FROM events ORDER BY revision"
         return [
-            EventRow(r["seq"], r["ts"], r["actor"], r["type"], r["target"], json.loads(r["payload"]) if r["payload"] else {})
+            EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]) if r["payload"] else {})
             for r in self.conn.execute(sql)
         ]
 
@@ -99,31 +99,31 @@ class EventStore:
 
     # --- writing ---
 
-    def append(self, actor: str, type_: str, payload: dict[str, Any], *, ts: str | None = None) -> Appended:
+    def append(self, author: str, type_: str, payload: dict[str, Any], *, ts: str | None = None) -> Appended:
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 self._catch_up()
-                target, normalized = prepare(self._state, actor, type_, payload)
-                seq = self.latest_seq() + 1
+                target, normalized = prepare(self._state, author, type_, payload)
+                revision = self.latest_revision() + 1
                 self.conn.execute(
-                    "INSERT INTO events (seq, ts, actor, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (seq, ts or _now(), actor, type_, target, canonical_json(normalized), PAYLOAD_VERSION),
+                    "INSERT INTO events (revision, ts, author, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (revision, ts or _now(), author, type_, target, canonical_json(normalized), PAYLOAD_VERSION),
                 )
                 new_state = clone(self._state)
-                apply_event(new_state, seq, actor, type_, normalized, state_at=lambda at: replay.replay(self.conn, upto=at))
-                if self.checkpoint_every and seq % self.checkpoint_every == 0:
+                apply_event(new_state, revision, author, type_, normalized, state_at=lambda at: replay.replay(self.conn, upto=at))
+                if self.checkpoint_every and revision % self.checkpoint_every == 0:
                     replay.save_checkpoint(self.conn, new_state)
                 self.conn.execute("COMMIT")
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
             self._state = new_state
-            return Appended(seq, target, normalized)
+            return Appended(revision, target, normalized)
 
     def _catch_up(self) -> None:
         """Apply events another process recorded since our cached state."""
-        if self.latest_seq() != self._state["seq"]:
+        if self.latest_revision() != self._state["revision"]:
             replay.apply_from(self.conn, self._state)
 
 

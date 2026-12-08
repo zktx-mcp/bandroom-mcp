@@ -20,12 +20,12 @@ class PlacedNote:
     end: int  # tick in the song
     pitch: int
     section: str  # the section whose clip holds the note
-    index: int  # which appearance of the section in the song (layout index)
+    index: int  # which occurrence of the section in the song (layout index)
     at: int  # start tick inside the section
 
 
 def placed_notes(state: dict[str, Any], track_id: str) -> list[PlacedNote]:
-    """Every note of the track at every appearance of its sections, in time order."""
+    """Every note of the track at every occurrence of its sections, in time order."""
     clips = state["clips"].get(track_id, {})
     compiled: dict[str, list[tuple[int, int, int, int]]] = {}
     out: list[PlacedNote] = []

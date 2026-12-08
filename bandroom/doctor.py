@@ -16,7 +16,7 @@ from bandroom.workspace import (
     find_workspace,
     load_config,
     read_json,
-    resource_for_token,
+    agent_for_token,
 )
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -53,7 +53,7 @@ def _project(path: Path) -> list[Check]:
     try:
         store = EventStore.open(ws.db_path)
         try:
-            checks.append(Check("event log", OK, f"{store.latest_seq()} events, state {store.state_hash()[:12]}"))
+            checks.append(Check("event log", OK, f"{store.latest_revision()} events, state {store.state_hash()[:12]}"))
         finally:
             store.close()
     except Exception as exc:  # report, don't crash the doctor
@@ -83,7 +83,7 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
     if not command.is_file():
         return Check(".mcp.json", FAIL, f"{command} does not exist (Python moved or reinstalled?); {fix}")
     token = (entry.get("env") or {}).get(TOKEN_ENV)
-    if not token or resource_for_token(config, token) is None:
+    if not token or agent_for_token(config, token) is None:
         return Check(".mcp.json", FAIL, f"its token does not belong to this project; {fix}")
     if str(ws.root) not in (entry.get("args") or []):
         return Check(".mcp.json", WARN, f"names another project folder (moved or copied?); {fix}")

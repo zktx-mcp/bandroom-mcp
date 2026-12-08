@@ -25,7 +25,7 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
         {"section": "A", "occurrence": 1, "bars_in_section": "2", "whole_section": False},
         {"section": "B", "occurrence": 1, "bars_in_section": "1", "whole_section": True},
     ]
-    assert "repeats" in sel["note"]  # A is shared with its second appearance
+    assert "repeats" in sel["note"]  # A is shared with its second occurrence
     assert sel["song_changed_since"] is False
     assert load_selection(project.workspace, store.state) == sel
 
@@ -33,7 +33,7 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
 def test_selection_notices_later_changes(project, store: EventStore) -> None:
     build_song(store)
     save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
-    store.append("ai.main", "palette_added", {"item_id": "keys.organ", "kind": "instrument", "body": {"program": 16}})
+    store.append("ai.main", "library_added", {"item_id": "keys.organ", "kind": "instrument", "body": {"program": 16}})
     sel = load_selection(project.workspace, store.state)
     assert sel["song_changed_since"] is True and "note" not in sel  # B appears once
 
@@ -42,10 +42,10 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
     build_song(store)  # 5 bars
     path = selection_path(project.workspace)
     # As if saved when the song still had a track called Organ and was longer.
-    path.write_text(json.dumps({"tracks": ["Piano", "Organ"], "from_bar": 4, "to_bar": 9, "seq": 3}), encoding="utf-8")
+    path.write_text(json.dumps({"tracks": ["Piano", "Organ"], "from_bar": 4, "to_bar": 9, "revision": 3}), encoding="utf-8")
     sel = load_selection(project.workspace, store.state)
     assert sel["tracks"] == ["Piano"] and sel["bars"] == "4-5" and sel["song_changed_since"] is True
-    path.write_text(json.dumps({"tracks": ["Organ"], "from_bar": 1, "to_bar": 1, "seq": 3}), encoding="utf-8")
+    path.write_text(json.dumps({"tracks": ["Organ"], "from_bar": 1, "to_bar": 1, "revision": 3}), encoding="utf-8")
     assert load_selection(project.workspace, store.state) is None  # nothing of it is left
     path.write_text("not json", encoding="utf-8")
     assert load_selection(project.workspace, store.state) is None
@@ -102,7 +102,7 @@ def test_ai_reads_what_the_screen_selected(song) -> None:  # noqa: F811
 
 def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store: EventStore) -> None:
     build_song(store)
-    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "1n"}]}]})
     sel = save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
     assert sel["ringing_in"] == [{"track": "Piano", "section": "A", "occurrence": 1, "notes": 1}]

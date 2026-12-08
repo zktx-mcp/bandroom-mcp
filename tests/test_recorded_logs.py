@@ -1,8 +1,8 @@
 """Recorded event logs replay to the same song and the same MIDI bytes.
 
 Each `golden/<name>_events.json` holds event rows exactly as a project
-database stores them: `full_song` uses every event type except `song_set`,
-and `meter_key` uses `song_set` (title, key, time signature and their changes
+database stores them: `full_song` uses every event type except `song_info_set`,
+and `meter_key` uses `song_info_set` (title, key, time signature and their changes
 mid-song). If a change to the code makes these rows replay differently, songs
 people already made would change. Refresh the expected outputs only after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
@@ -27,7 +27,7 @@ from .conftest import GOLDEN
 
 LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "meter_key")}
 ROWS = LOGS["full_song"]
-FULL_SONG_TYPES = {"project_created", "palette_added", "skeleton_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
+FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
 
 def stored(tmp_path: Path, checkpoint_every: int = 0, rows: list | None = None) -> EventStore:
@@ -38,8 +38,8 @@ def stored(tmp_path: Path, checkpoint_every: int = 0, rows: list | None = None) 
     store.conn.execute("BEGIN IMMEDIATE")
     for row in ROWS if rows is None else rows:
         store.conn.execute(
-            "INSERT INTO events (seq, ts, actor, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (row["seq"], row["ts"], row["actor"], row["type"], row["target"], json.dumps(row["payload"], ensure_ascii=False), row["v"]),
+            "INSERT INTO events (revision, ts, author, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (row["revision"], row["ts"], row["author"], row["type"], row["target"], json.dumps(row["payload"], ensure_ascii=False), row["v"]),
         )
     store.conn.execute("COMMIT")
     store.close()
@@ -57,31 +57,31 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {row["type"] for row in ROWS} == FULL_SONG_TYPES
     assert {row["type"] for rows in LOGS.values() for row in rows} == set(EVENT_TYPES)
     assert {row["v"] for row in ROWS} == {1}
-    assert {row["actor"] for row in ROWS} == {"system", "human", "ai.main"}
+    assert {row["author"] for row in ROWS} == {"system", "human", "ai.main"}
     assert {row["payload"].get("kind") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
 
     def keys(type_: str) -> set[str]:
         return set().union(*(row["payload"] for row in ROWS if row["type"] == type_))
 
     assert keys("project_created") == {"title", "key", "bpm", "time_sig", "template"}
-    assert keys("palette_added") == {"item_id", "kind", "version", "body", "note"}
-    assert {row["payload"]["kind"] for row in ROWS if row["type"] == "palette_added"} >= {"performer", "instrument", "groove", "motif"}
-    assert keys("skeleton_set") == {"sections", "harmony", "tempo_map", "copies"}
+    assert keys("library_added") == {"item_id", "kind", "version", "body", "note"}
+    assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
+    assert keys("structure_set") == {"sections", "chords", "tempo_map", "copies"}
     assert keys("tempo_set") == {"tempo_map"}
-    assert keys("track_created") == {"track_id", "instrument", "persona", "owner", "mix", "bend_range"}
-    assert keys("track_updated") == {"track_id", "instrument", "persona", "mix", "bend_range"}
+    assert keys("track_created") == {"track_id", "instrument", "style", "owner", "mix", "bend_range"}
+    assert keys("track_updated") == {"track_id", "instrument", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
-    assert keys("reverted") == {"to_seq", "kind"}
-    tempos = [change for row in ROWS if row["type"] in ("skeleton_set", "tempo_set") for change in row["payload"]["tempo_map"]]
+    assert keys("reverted") == {"to_revision", "kind"}
+    tempos = [change for row in ROWS if row["type"] in ("structure_set", "tempo_set") for change in row["payload"]["tempo_map"]]
     assert set().union(*tempos) == {"bar", "beat", "bpm", "ramp"}
     clips = [entry for row in ROWS if row["type"] == "clips_written" for entry in row["payload"]["clips"]]
     assert set().union(*clips) == {"clip", "compiled_hash", "compiler"}
-    assert set().union(*(entry["clip"] for entry in clips)) == {"section", "kind", "notes", "controls", "bend", "pressure"}
+    assert set().union(*(entry["clip"] for entry in clips)) == {"section", "kind", "notes", "controllers", "bend", "pressure"}
     notes = [note for entry in clips for note in entry["clip"]["notes"]]
     assert set().union(*notes) == {"at", "pitch", "dur", "vel", "off_vel", "lyric"}
-    curves = [curve for entry in clips for curve in entry["clip"].get("controls", [])]
+    curves = [curve for entry in clips for curve in entry["clip"].get("controllers", [])]
     assert {curve.get("shape", "linear") for curve in curves} == {"linear", "step", "smooth"}
-    assert any(isinstance(curve["control"], int) for curve in curves) and any(isinstance(curve["control"], str) for curve in curves)
+    assert any(isinstance(curve["controller"], int) for curve in curves) and any(isinstance(curve["controller"], str) for curve in curves)
     effects = [row["payload"] for row in ROWS if row["type"] == "effects_set"]
     assert any(e.get("reverb") is None and "reverb" in e for e in effects)  # a whole effect back to its default
     assert any(None in (e.get("reverb") or {}).values() for e in effects)  # one setting back to its default
@@ -94,7 +94,7 @@ def test_the_full_song_log_replays_to_the_same_state_and_midi(tmp_path: Path) ->
         expect("full_song_state.json", (json.dumps(state, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8"))
         expect("full_song.mid", export_bytes(state).data)
         # Every step on the way too: later events overwrite earlier ones, so the end alone would not show a change in how one is applied.
-        steps = [[seq, state_hash(store.state_at(seq))] for seq in range(1, len(ROWS) + 1)]
+        steps = [[revision, state_hash(store.state_at(revision))] for revision in range(1, len(ROWS) + 1)]
         expect("full_song_steps.json", (json.dumps(steps) + "\n").encode("utf-8"))
     finally:
         store.close()
@@ -104,13 +104,13 @@ def test_the_full_song_log_replays_to_the_same_state_and_midi(tmp_path: Path) ->
 def test_every_point_replays_the_same_with_and_without_checkpoints(tmp_path: Path, every: int) -> None:
     store = stored(tmp_path, checkpoint_every=0)
     try:
-        for seq in range(1, len(ROWS) + 1):  # write checkpoints as a long-lived project would have them
-            if seq % every == 0:
-                replay.save_checkpoint(store.conn, replay.replay(store.conn, upto=seq, use_checkpoints=False))
-        for seq in range(1, len(ROWS) + 1):
-            with_cp = replay.replay(store.conn, upto=seq)
-            without = replay.replay(store.conn, upto=seq, use_checkpoints=False)
-            assert state_hash(with_cp) == state_hash(without), seq
+        for revision in range(1, len(ROWS) + 1):  # write checkpoints as a long-lived project would have them
+            if revision % every == 0:
+                replay.save_checkpoint(store.conn, replay.replay(store.conn, upto=revision, use_checkpoints=False))
+        for revision in range(1, len(ROWS) + 1):
+            with_cp = replay.replay(store.conn, upto=revision)
+            without = replay.replay(store.conn, upto=revision, use_checkpoints=False)
+            assert state_hash(with_cp) == state_hash(without), revision
     finally:
         store.close()
 
@@ -119,17 +119,17 @@ def test_its_history_reads_back(tmp_path: Path) -> None:
     store = stored(tmp_path)
     try:
         listed = history.history(store, 0)
-        assert len(listed["changes"]) == len(ROWS) and listed["created_at_seq"] == 2
-        assert {row["seq"] for row in listed["changes"] if row.get("in_effect") is False}  # some changes were undone
-        assert history.status(store)["seq"] == len(ROWS)
+        assert len(listed["changes"]) == len(ROWS) and listed["created_at_revision"] == 2
+        assert {row["revision"] for row in listed["changes"] if row.get("in_effect") is False}  # some changes were undone
+        assert history.status(store)["revision"] == len(ROWS)
     finally:
         store.close()
 
 
 def test_the_rows_alone_fold_to_the_same_states_without_a_database() -> None:
-    rows = [(row["seq"], row["actor"], row["type"], row["payload"]) for row in ROWS]
+    rows = [(row["revision"], row["author"], row["type"], row["payload"]) for row in ROWS]
     steps = json.loads((GOLDEN / "full_song_steps.json").read_text(encoding="utf-8"))
-    assert [[seq, state_hash(fold(rows, upto=seq))] for seq in range(1, len(rows) + 1)] == steps
+    assert [[revision, state_hash(fold(rows, upto=revision))] for revision in range(1, len(rows) + 1)] == steps
     assert export_bytes(fold(rows)).data == (GOLDEN / "full_song.mid").read_bytes()
 
 
@@ -139,9 +139,9 @@ def test_each_log_replays_to_the_same_song_and_midi(tmp_path: Path, name: str) -
     store = stored(tmp_path, rows=rows)
     try:
         expect(f"{name}.mid", export_bytes(store.state).data)
-        steps = [[seq, state_hash(store.state_at(seq))] for seq in range(1, len(rows) + 1)]
+        steps = [[revision, state_hash(store.state_at(revision))] for revision in range(1, len(rows) + 1)]
         expect(f"{name}_steps.json", (json.dumps(steps) + "\n").encode("utf-8"))
-        folded = fold([(r["seq"], r["actor"], r["type"], r["payload"]) for r in rows])
+        folded = fold([(r["revision"], r["author"], r["type"], r["payload"]) for r in rows])
         assert state_hash(folded) == store.state_hash()
     finally:
         store.close()

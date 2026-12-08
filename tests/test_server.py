@@ -15,7 +15,7 @@ from mcp.client.stdio import StdioServerParameters
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
 from bandroom.server import create_server, resolve_workspace
-from bandroom.workspace import MAIN_RESOURCE_ID, load_config, read_json
+from bandroom.workspace import MAIN_AGENT_ID, load_config, read_json
 
 from .conftest import build_song
 
@@ -27,7 +27,7 @@ def song(project):
     ws = project.workspace
     store = EventStore.open(ws.db_path)
     build_song(store)
-    token = load_config(ws)["resources"][MAIN_RESOURCE_ID]["token"]
+    token = load_config(ws)["agents"][MAIN_AGENT_ID]["token"]
     yield {"ws": ws, "store": store, "token": token}
     store.close()
 
@@ -67,14 +67,14 @@ def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
 
 def test_join(song):
     data = payload(tool(song, "join"))
-    assert data["resource_id"] == MAIN_RESOURCE_ID and data["role"] == "main"
-    assert data["project"]["form"] == "A2 B1 A2"
+    assert data["agent_id"] == MAIN_AGENT_ID and data["role"] == "main"
+    assert data["song"]["form"] == "A2 B1 A2"
 
 
 def test_get_state_views(song):
     summary = payload(tool(song, "get_state"))
     assert [t["id"] for t in summary["tracks"]] == ["Piano", "Drums"]
-    assert summary["palette"]["instrument"] == ["drums.kit@1", "keys.piano@1"]
+    assert summary["library"]["instrument"] == ["drums.kit@1", "keys.piano@1"]
     assert len(json.dumps(summary)) < 2048
 
     section = payload(tool(song, "get_state", {"detail": "section", "section": "A"}))
@@ -90,9 +90,9 @@ def test_get_state_views(song):
 def test_export_midi(song):
     latest = payload(tool(song, "export_midi"))
     assert latest["path"] == str(song["ws"].common_mid) and latest["notes"] == 3
-    past = payload(tool(song, "export_midi", {"at_seq": 2}))
+    past = payload(tool(song, "export_midi", {"at_revision": 2}))
     assert past["path"].endswith("exports/at-000002.mid") and past["notes"] == 0
-    assert error(tool(song, "export_midi", {"at_seq": 999}))["code"] == "BAD_SEQ"
+    assert error(tool(song, "export_midi", {"at_revision": 999}))["code"] == "BAD_REVISION"
 
 
 def test_a_server_started_without_a_token_refuses_calls(song):
@@ -114,8 +114,8 @@ def test_stdio_server_started_from_mcp_json(song):
             return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
 
     names, joined, summary = asyncio.run(run())
-    assert names == ["create_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_skeleton", "set_song", "set_tempo", "set_track", "write_clips"]
-    assert payload(joined)["resource_id"] == MAIN_RESOURCE_ID
+    assert names == ["create_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_song_info", "set_structure", "set_tempo", "set_track", "write_clips"]
+    assert payload(joined)["agent_id"] == MAIN_AGENT_ID
     assert [t["id"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 
 

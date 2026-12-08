@@ -95,11 +95,11 @@ async function load() {
 
 async function poll() {
   try {
-    const { seq, can_undo, can_redo } = await getJSON("/api/status");
+    const { revision, can_undo, can_redo } = await getJSON("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
     $("live").classList.remove("stale");
-    if (!song || seq !== song.seq) await load();
+    if (!song || revision !== song.revision) await load();
     showError(null, "poll");
   } catch (err) {
     $("live").classList.add("stale");
@@ -146,11 +146,11 @@ studio.barTicksAt = (tick) => {
 };
 
 const meterAt = (tick) => {
-  if (!barCount()) return song.project.time_sig;
+  if (!barCount()) return song.song.time_sig;
   const bar = song.bars[barIndexAt(tick)];
   return `${bar[1]}/${bar[2]}`;
 };
-const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.project.key;
+const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.song.key;
 
 // Every beat line up to the end, with whether it starts a bar.
 function beatLines() {
@@ -187,10 +187,10 @@ export function formatPosition(tick) {
 // --- drawing ---------------------------------------------------------------
 
 function render() {
-  const p = song.project;
+  const p = song.song;
   $("title").textContent = p.title;
   $("meta").textContent = `${p.key} · ${p.bpm} BPM · ${p.time_sig}`;
-  $("seq").textContent = `seq ${song.seq}`;
+  $("revision").textContent = `revision ${song.revision}`;
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
   drawArrange();
@@ -218,7 +218,7 @@ function renderHeads() {
       };
       el.querySelector(".name").textContent = t.id;
       el.querySelector(".inst").replaceChildren(instrumentPicker(t), document.createTextNode(` · ${t.owner}`));
-      el.title = `${t.instrument}\nowner: ${t.owner}${t.persona ? "\n" + t.persona : ""}`;
+      el.title = `${t.instrument}\nowner: ${t.owner}${t.style ? "\n" + t.style : ""}`;
       el.onclick = () => select(t.id);
       return el;
     }),
@@ -481,7 +481,7 @@ function curveValueAt(points, tick) {
 }
 
 function drawCurves(track, w, scale, total) {
-  const curves = track?.curves ?? [];
+  const curves = track?.automation ?? [];
   $("curves").hidden = !curves.length;
   if (!curves.length) return;
   const h = Math.max(CURVE_MIN_H, curves.length * CURVE_ROW_H + 8);
@@ -550,7 +550,7 @@ $("roll-scroll").addEventListener("scroll", () => {
 
 $("curve-keys").addEventListener("click", (e) => {
   const track = song?.tracks.find((t) => t.id === selected);
-  const curve = track?.curves?.[Math.floor((e.clientY - $("curve-keys").getBoundingClientRect().top - 4) / CURVE_ROW_H)];
+  const curve = track?.automation?.[Math.floor((e.clientY - $("curve-keys").getBoundingClientRect().top - 4) / CURVE_ROW_H)];
   if (!curve) return;
   const key = `${track.id}:${curve.name}`;
   if (!hiddenCurves.delete(key)) hiddenCurves.add(key);
@@ -754,7 +754,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
-// itself, the selection bar, controls (play, undo/redo, on/off buttons), and
+// itself, the selection bar, controllers (play, undo/redo, on/off buttons), and
 // moving the playhead (its line or the ruler), so the selected part can be
 // played back.
 function clearUnlessInside(spot) {

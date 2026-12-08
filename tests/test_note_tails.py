@@ -35,7 +35,7 @@ def test_a_note_runs_on_into_the_next_section(store):
 
 def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
     build_song(store)
-    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 2}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 2}]})
     write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": "1n."}])  # runs into B the first time, into C the second
     notes = [n for n in piano_notes(store) if n.pitch == 67]
     assert [(n.start, n.duration) for n in notes] == [(BAR, 2880), (4 * BAR, 2880)]
@@ -43,7 +43,7 @@ def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
 
 def test_a_note_must_end_by_the_end_of_the_song_wherever_its_section_plays(store):
     build_song(store)
-    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
     with pytest.raises(BandroomError) as exc:
         write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": 4800}])  # 2.5 bars: fits after the first A, not after the second
     assert exc.value.code == "COMPILE_ERROR" and "end of the song" in exc.value.message
@@ -60,11 +60,11 @@ def test_a_note_must_start_inside_its_section(store):
 def test_the_structure_cannot_leave_a_running_note_past_the_end(store):
     build_song(store)
     write(store, "B", [{"at": "1:3:0", "pitch": "E4", "dur": "1n."}])
-    before = store.latest_seq()
+    before = store.latest_revision()
     with pytest.raises(BandroomError) as exc:
-        store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})  # B is now last
-    assert exc.value.code == "SKELETON_CONFLICT" and "end of the song" in exc.value.message
-    assert store.latest_seq() == before
+        store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})  # B is now last
+    assert exc.value.code == "STRUCTURE_CONFLICT" and "end of the song" in exc.value.message
+    assert store.latest_revision() == before
 
 
 def test_same_pitch_notes_overlap_and_come_back_in_order(store):
@@ -120,7 +120,7 @@ def test_paired_notes_returns_what_has_no_partner():
 def test_a_tempo_change_may_sit_between_beats(store):
     build_song(store)
     store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]})
-    assert store.state["skeleton"]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
+    assert store.state["structure"]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
     assert tempo_points(store.state)[1:] == [(BAR + 720, 100), (BAR + 840, 90)]
     midi = read_midi(export_bytes(store.state).data)
     assert [e.tick for e in midi.track(0) if e.kind == "set_tempo"] == [0, BAR + 720, BAR + 840]
@@ -129,7 +129,7 @@ def test_a_tempo_change_may_sit_between_beats(store):
 def test_a_tick_on_the_beat_is_recorded_as_no_tick(store):
     build_song(store)
     store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "tick": 0, "bpm": 100}]})
-    assert store.state["skeleton"]["tempo_map"] == [{"bar": 2, "bpm": 100}]
+    assert store.state["structure"]["tempo_map"] == [{"bar": 2, "bpm": 100}]
 
 
 @pytest.mark.parametrize(
@@ -151,11 +151,11 @@ def test_tempo_ticks_are_checked(store, tempo_map, where):
 
 def test_a_note_inside_a_longer_one_of_the_same_pitch_is_refused(store):
     build_song(store)
-    before = store.latest_seq()
+    before = store.latest_revision()
     with pytest.raises(BandroomError) as exc:
         write(store, "A", [{"at": "1:1:0", "pitch": "C4", "dur": "1n"}, {"at": "1:2:0", "pitch": "C4", "dur": "4n"}])
     assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "1:2:0" in exc.value.message and exc.value.hint
-    assert store.latest_seq() == before
+    assert store.latest_revision() == before
 
 
 def test_overlaps_that_end_in_order_are_kept(store):
@@ -183,8 +183,8 @@ def test_a_ringing_note_may_not_hold_a_shorter_one_in_the_next_section(store):
 
 def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
     build_song(store)
-    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
-    clip = {"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "2n."}], "controls": [{"control": "expression", "points": [["1:1:0", 40]]}]}
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    clip = {"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "2n."}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})  # rings 2 beats into B, then into C; Piano has no clip in either
     midi = read_midi(export_bytes(store.state).data)
     expression = [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11]
@@ -193,7 +193,7 @@ def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
 
 def test_without_a_ringing_tail_nothing_is_added_after_a_section(store):
     build_song(store)
-    clip = {"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "E4", "dur": "4n"}], "controls": [{"control": "expression", "points": [["1:1:0", 40]]}]}
+    clip = {"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "E4", "dur": "4n"}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})
     midi = read_midi(export_bytes(store.state).data)
     assert [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11] == [(0, 40), (3 * BAR, 40)]

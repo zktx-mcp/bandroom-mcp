@@ -15,7 +15,7 @@ BAR = 1920
 
 
 def build(song) -> None:
-    payload(tool(song, "set_skeleton", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}], "harmony": {"A": "C | G"}}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}], "chords": {"A": "C | G"}}))
     for track, instrument in (("Piano", 0), ("Cello", "Cello")):
         payload(tool(song, "create_track", {"track": track, "instrument": instrument}))
         payload(tool(song, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
@@ -45,11 +45,11 @@ def test_a_tempo_right_after_a_ritardando(empty) -> None:  # noqa: F811
 
 def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:  # noqa: F811
     build(empty)
-    made = payload(tool(empty, "set_skeleton", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "harmony": {"A": "C | G"}}))
+    made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "chords": {"A": "C | G"}}))
     assert made["form"] == "Intro2 A2 A22"
     summary = payload(tool(empty, "get_state"))
     assert [s["name"] for s in summary["sections"]] == ["Intro", "A", "A2"]
-    assert summary["harmony"] == {"A": "C | G", "A2": "C | G"}  # the harmony came along
+    assert summary["chords"] == {"A": "C | G", "A2": "C | G"}  # the chords came along
     assert all(track["sections"] == ["A", "A2"] for track in summary["tracks"])  # and every track's clip
     copied = payload(tool(empty, "get_state", {"detail": "clip", "section": "A2", "track": "Piano"}))["clip"]
     assert copied == {"section": "A2", "kind": "notes", "notes": [NOTE]}
@@ -67,34 +67,34 @@ def test_copy_of_rules(empty) -> None:  # noqa: F811
         ({"name": "A", "bars": 2, "copy_of": "Intro"}, "already exists"),
         ({"name": "A2", "bars": 1, "copy_of": "A"}, "too short"),
     ):
-        err = error(tool(empty, "set_skeleton", {"sections": [*base, last]}))
+        err = error(tool(empty, "set_structure", {"sections": [*base, last]}))
         assert message in err["message"] and err["hint"], err
 
 
 def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) -> None:  # noqa: F811
     build(empty)
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
-    assert summary["form"] == "Intro2 Verse2 Verse2" and summary["harmony"] == {"Verse": "C | G"}
+    assert summary["form"] == "Intro2 Verse2 Verse2" and summary["chords"] == {"Verse": "C | G"}
     assert all(track["sections"] == ["Verse"] for track in summary["tracks"])
 
 
 def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:  # noqa: F811
     build(empty)
     gone = {"sections": [{"name": "Intro", "bars": 2}]}
-    err = error(tool(empty, "set_skeleton", gone))
-    assert err["code"] == "SKELETON_CONFLICT" and "notes" in err["hint"] and "copy_of" in err["hint"]
+    err = error(tool(empty, "set_structure", gone))
+    assert err["code"] == "STRUCTURE_CONFLICT" and "notes" in err["hint"] and "copy_of" in err["hint"]
     for track in ("Piano", "Cello"):
         payload(tool(empty, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    payload(tool(empty, "set_skeleton", gone))
+    payload(tool(empty, "set_structure", gone))
     assert all(track["sections"] == [] for track in payload(tool(empty, "get_state"))["tracks"])
 
 
 def test_a_misspelled_clip_field_is_refused(empty) -> None:  # noqa: F811
     build(empty)
-    for wrong in ("control", "bends", "expression", "curves"):
+    for wrong in ("controller", "bends", "expression", "curves"):
         err = error(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], wrong: []}]}))
-        assert err["code"] == "COMPILE_ERROR" and wrong in err["message"] and "controls" in err["hint"]
+        assert err["code"] == "COMPILE_ERROR" and wrong in err["message"] and "controllers" in err["hint"]
 
 
 def test_instrument_names(empty) -> None:  # noqa: F811
@@ -115,16 +115,16 @@ def test_drum_hits_read_back_as_drum_numbers(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][1] == "E4"
 
 
-def test_structure_changes_keep_harmony_and_tempo_unless_given(empty) -> None:  # noqa: F811
+def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
-    # Only the sections are sent: the harmony of sections that stay and the tempo changes are kept.
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}]}))
+    # Only the sections are sent: the chords of sections that stay and the tempo changes are kept.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
-    assert summary["harmony"] == {"A": "C | G"} and summary["tempo_map"] == [{"bar": 3, "bpm": 80}]
-    # Given, harmony replaces all of it.
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}], "harmony": {"Intro": "F | G | F | G"}}))
-    assert payload(tool(empty, "get_state"))["harmony"] == {"Intro": "F | G | F | G"}
+    assert summary["chords"] == {"A": "C | G"} and summary["tempo_map"] == [{"bar": 3, "bpm": 80}]
+    # Given, chords replaces all of it.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}], "chords": {"Intro": "F | G | F | G"}}))
+    assert payload(tool(empty, "get_state"))["chords"] == {"Intro": "F | G | F | G"}
 
 
 def test_the_guide_lists_every_instrument() -> None:

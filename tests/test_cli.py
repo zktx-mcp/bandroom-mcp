@@ -16,16 +16,16 @@ def test_init_and_export(tmp_path, capsys):
 
     store = EventStore.open(root / ".bandroom" / "project.db")
     try:
-        assert store.state["project"] == {"title": "Blue", "key": "Dm", "bpm": 88, "time_sig": "6/8", "template": None}
+        assert store.state["song"] == {"title": "Blue", "key": "Dm", "bpm": 88, "time_sig": "6/8", "template": None}
         build_song(store)
     finally:
         store.close()
 
     assert main(["export", str(root)]) == 0
-    assert "seq 9" in capsys.readouterr().out
+    assert "revision 9" in capsys.readouterr().out
     assert len(mido.MidiFile(root / "common.mid").tracks) == 3
 
-    assert main(["export", str(root), "--at-seq", "3"]) == 0
+    assert main(["export", str(root), "--at-revision", "3"]) == 0
     assert (root / "exports" / "at-000003.mid").is_file()
 
 

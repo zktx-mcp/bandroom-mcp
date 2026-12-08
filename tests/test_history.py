@@ -20,7 +20,7 @@ NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 960, "vel": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": "Flute"}))
     payload(tool(song, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
 
@@ -50,7 +50,7 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"volume": 50}}))
-    with_both = state_hash({**empty["store"].state, "seq": 0})
+    with_both = state_hash({**empty["store"].state, "revision": 0})
     store = empty["store"]
     history.undo(store, "human")
     history.undo(store, "human")
@@ -59,48 +59,48 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
     assert [c["what"] for c in back["brought_back"]] == ["track_updated"] and back["can_redo"] is True
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 20
     history.redo(store, "human")
-    assert state_hash({**store.state, "seq": 0}) == with_both and history.status(store)["can_redo"] is False
+    assert state_hash({**store.state, "revision": 0}) == with_both and history.status(store)["can_redo"] is False
     # A new change after an undo ends the chance to redo.
     history.undo(store, "human")
-    payload(tool(empty, "set_track", {"track": "Lead", "persona": "airy"}))
+    payload(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
     assert history.status(store)["can_redo"] is False
-    assert error(tool(empty, "revert", {"to_seq": 0}))["code"] == "BAD_SEQ"
+    assert error(tool(empty, "revert", {"to_revision": 0}))["code"] == "BAD_REVISION"
 
 
 def test_restoring_an_earlier_point_and_taking_that_back(empty) -> None:  # noqa: F811
     build(empty)
-    after_build = empty["store"].latest_seq()
-    at_creation = after_build - 4  # the song as it was created: build() made a structure, a palette entry, a track and a clip
-    full = state_hash({**empty["store"].state, "seq": 0})
-    restored = payload(tool(empty, "revert", {"to_seq": at_creation}))
-    assert {c["what"] for c in restored["undone"]} >= {"skeleton_set", "track_created", "clips_written"}
+    after_build = empty["store"].latest_revision()
+    at_creation = after_build - 4  # the song as it was created: build() made a structure, a library entry, a track and a clip
+    full = state_hash({**empty["store"].state, "revision": 0})
+    restored = payload(tool(empty, "revert", {"to_revision": at_creation}))
+    assert {c["what"] for c in restored["undone"]} >= {"structure_set", "track_created", "clips_written"}
     assert payload(tool(empty, "get_state"))["tracks"] == []
     # Going back is a change too, so it can be taken back: restore the point before it.
-    payload(tool(empty, "revert", {"to_seq": after_build}))
-    assert state_hash({**empty["store"].state, "seq": 0}) == full
-    assert error(tool(empty, "revert", {"to_seq": empty["store"].latest_seq()}))["code"] == "NO_CHANGE"
-    assert error(tool(empty, "revert", {"to_seq": 999}))["code"] == "BAD_SEQ"
+    payload(tool(empty, "revert", {"to_revision": after_build}))
+    assert state_hash({**empty["store"].state, "revision": 0}) == full
+    assert error(tool(empty, "revert", {"to_revision": empty["store"].latest_revision()}))["code"] == "NO_CHANGE"
+    assert error(tool(empty, "revert", {"to_revision": 999}))["code"] == "BAD_REVISION"
     # The song cannot go back past its creation (which would remove the main AI itself).
-    too_far = error(tool(empty, "revert", {"to_seq": at_creation - 1}))
-    assert too_far["code"] == "BAD_SEQ" and "created" in too_far["hint"]
+    too_far = error(tool(empty, "revert", {"to_revision": at_creation - 1}))
+    assert too_far["code"] == "BAD_REVISION" and "created" in too_far["hint"]
 
 
 def test_nothing_to_undo_on_a_fresh_song(empty) -> None:  # noqa: F811
     assert error(tool(empty, "revert"))["code"] == "NOTHING_TO_UNDO"
-    assert history.status(empty["store"]) == {"seq": empty["store"].latest_seq(), "can_undo": False, "can_redo": False}
+    assert history.status(empty["store"]) == {"revision": empty["store"].latest_revision(), "can_undo": False, "can_redo": False}
 
 
 def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     payload(tool(empty, "revert"))
-    payload(tool(empty, "set_track", {"track": "Lead", "persona": "airy"}))
-    payload(tool(empty, "revert", {"to_seq": 3}))
+    payload(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
+    payload(tool(empty, "revert", {"to_revision": 3}))
     live = state_hash(empty["store"].state)
     reopened = EventStore.open(empty["ws"].db_path)
     try:
         assert state_hash(reopened.state) == live  # rebuilt from the log alone
-        assert state_hash(reopened.state_at(empty["store"].latest_seq() - 1)) != live
+        assert state_hash(reopened.state_at(empty["store"].latest_revision() - 1)) != live
     finally:
         reopened.close()
 
@@ -115,14 +115,14 @@ def post(server: StudioServer, path: str):
 
 
 def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
-    assert json.loads(get(studio, "/api/status")[1]) == {"seq": studio.store.latest_seq(), "can_undo": True, "can_redo": False}
+    assert json.loads(get(studio, "/api/status")[1]) == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["undone"][0]["what"] == "clips_written" and body["can_redo"] is True
     assert "Drums" not in studio.store.state["clips"] or not studio.store.state["clips"]["Drums"]
     status, body = post(studio, "/api/redo")
     assert status == 200 and body["can_redo"] is False and studio.store.state["clips"]["Drums"]
     last = studio.store.events()[-1]
-    assert (last.actor, last.type, last.payload["kind"]) == ("human", "reverted", "redo")
+    assert (last.author, last.type, last.payload["kind"]) == ("human", "reverted", "redo")
     assert post(studio, "/api/redo")[1]["error"]["code"] == "NOTHING_TO_REDO"
 
 
@@ -145,7 +145,7 @@ def test_going_back_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> N
 
     monkeypatch.setattr(fold, "apply_event", counting)
     rebuilt = replay.replay(store.conn, use_checkpoints=False)
-    assert applied == store.latest_seq()  # each event once
+    assert applied == store.latest_revision()  # each event once
     assert state_hash(rebuilt) == store.state_hash()
     assert notes(empty)[0][1] == "E4"
 
@@ -156,7 +156,7 @@ def test_going_back_across_checkpoints_and_from_another_process(project) -> None
     other = EventStore.open(ws.db_path, checkpoint_every=3)
     try:
         build_song(store)
-        assert other.state["seq"] == store.latest_seq()  # the other process has caught up to here
+        assert other.state["revision"] == store.latest_revision()  # the other process has caught up to here
         history.undo(store, "human")
         history.undo(store, "human")
         history.redo(store, "human")
@@ -165,7 +165,7 @@ def test_going_back_across_checkpoints_and_from_another_process(project) -> None
         full = replay_full(store)
         # A reader that was already open, one that starts at a checkpoint, and a full replay all agree.
         assert state_hash(other.state) == state_hash(full) == store.state_hash()
-        for upto in range(1, store.latest_seq() + 1):
+        for upto in range(1, store.latest_revision() + 1):
             assert state_hash(store.state_at(upto)) == state_hash(replay_full(store, upto)), upto
     finally:
         store.close()
@@ -190,24 +190,24 @@ def test_the_screen_reads_the_log_only_when_it_grew(studio: StudioServer, monkey
     monkeypatch.setattr(history, "status", counting)
     first = json.loads(get(studio, "/api/status")[1])
     assert json.loads(get(studio, "/api/status")[1]) == first and calls == 1
-    studio.store.append("ai.main", "track_updated", {"track_id": "Piano", "persona": "louder"})
-    assert json.loads(get(studio, "/api/status")[1])["seq"] == first["seq"] + 1 and calls == 2
+    studio.store.append("ai.main", "track_updated", {"track_id": "Piano", "style": "louder"})
+    assert json.loads(get(studio, "/api/status")[1])["revision"] == first["revision"] + 1 and calls == 2
 
 
 def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: StudioServer, monkeypatch) -> None:  # noqa: F811
     from bandroom.core import exports
-    from bandroom.workspace import MAIN_RESOURCE_ID, load_config
+    from bandroom.workspace import MAIN_AGENT_ID, load_config
 
-    song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["resources"][MAIN_RESOURCE_ID]["token"]}
+    song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["agents"][MAIN_AGENT_ID]["token"]}
 
     def refuse(state, path):
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(exports, "write_midi", refuse)
-    before = studio.store.latest_seq()
+    before = studio.store.latest_revision()
     # From the screen: the undo is made and answered, with the trouble told alongside.
     status, body = post(studio, "/api/undo")
-    assert status == 200 and body["seq"] == before + 1 and body["export_warning"]["code"] == "EXPORT_FAILED"
-    # From a tool: the change is recorded and its seq returned.
-    changed = payload(tool(song, "set_track", {"track": "Piano", "persona": "sparse, low"}))
-    assert changed["seq"] == before + 2 and changed["export_warning"]["code"] == "EXPORT_FAILED" and changed["export_warning"]["hint"]
+    assert status == 200 and body["revision"] == before + 1 and body["export_warning"]["code"] == "EXPORT_FAILED"
+    # From a tool: the change is recorded and its revision returned.
+    changed = payload(tool(song, "set_track", {"track": "Piano", "style": "sparse, low"}))
+    assert changed["revision"] == before + 2 and changed["export_warning"]["code"] == "EXPORT_FAILED" and changed["export_warning"]["hint"]

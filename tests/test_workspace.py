@@ -9,7 +9,7 @@ import pytest
 from bandroom.core.events import EventStore
 from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project
 from bandroom.errors import BandroomError
-from bandroom.workspace import MAIN_RESOURCE_ID, TOKEN_ENV, Workspace, find_workspace, load_config
+from bandroom.workspace import MAIN_AGENT_ID, TOKEN_ENV, Workspace, find_workspace, load_config
 
 
 def test_init_creates_the_project_folder(project):
@@ -19,7 +19,7 @@ def test_init_creates_the_project_folder(project):
     assert ws.exports_dir.is_dir() and ws.cache_dir.is_dir()
 
     config = load_config(ws)
-    token = config["resources"][MAIN_RESOURCE_ID]["token"]
+    token = config["agents"][MAIN_AGENT_ID]["token"]
     entry = json.loads(ws.mcp_json.read_text(encoding="utf-8"))["mcpServers"]["bandroom"]
     assert entry == {
         "type": "stdio",
@@ -27,7 +27,7 @@ def test_init_creates_the_project_folder(project):
         "args": ["-m", "bandroom", "mcp", "--project", str(ws.root)],
         "env": {TOKEN_ENV: token},
     }
-    assert set(config) == {"resources"}
+    assert set(config) == {"agents"}
     assert stat.S_IMODE(ws.config_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(ws.mcp_json.stat().st_mode) == 0o600
 
@@ -36,8 +36,8 @@ def test_init_creates_the_project_folder(project):
         state = store.state
     finally:
         store.close()
-    assert state["project"]["title"] == "Test Song"
-    assert state["palette"][MAIN_RESOURCE_ID]["kind"] == "performer"
+    assert state["song"]["title"] == "Test Song"
+    assert state["library"][MAIN_AGENT_ID]["kind"] == "agent"
     db_bytes = b"".join(p.read_bytes() for p in ws.dot.glob("project.db*"))
     assert token.encode() not in db_bytes  # tokens never enter the event log
 

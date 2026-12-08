@@ -58,7 +58,7 @@
     },
     "compiled_hash": "c304cff0cc379933a362ad05b3ac73d4c5f1b376039eee10fba262f5d5e9f744",
     "compiler": "notes/1",
-    "seq": 15,
+    "revision": 15,
     "written_by": "ai.main"
    }
   },
@@ -90,7 +90,7 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "seq": 14,
+    "revision": 14,
     "written_by": "ai.main"
    },
    "A2": {
@@ -120,7 +120,7 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "seq": 24,
+    "revision": 24,
     "written_by": "ai.main"
    }
   },
@@ -147,9 +147,9 @@
        ]
       ]
      },
-     "controls": [
+     "controllers": [
       {
-       "control": "expression",
+       "controller": "expression",
        "points": [
         [
          "1:1:0",
@@ -167,7 +167,7 @@
        "shape": "smooth"
       },
       {
-       "control": "modulation",
+       "controller": "modulation",
        "points": [
         [
          "1:1:0",
@@ -184,7 +184,7 @@
        ]
       },
       {
-       "control": 74,
+       "controller": 74,
        "points": [
         [
          "1:1:0",
@@ -198,7 +198,7 @@
        "shape": "step"
       },
       {
-       "control": "sustain",
+       "controller": "sustain",
        "points": [
         [
          "1:1:0",
@@ -259,7 +259,7 @@
     },
     "compiled_hash": "45335ab026a8cddb61c744af69b99b92830c5bd91a778220dc6680b11c18a7cf",
     "compiler": "notes/1",
-    "seq": 13,
+    "revision": 13,
     "written_by": "ai.main"
    },
    "A2": {
@@ -284,9 +284,9 @@
        ]
       ]
      },
-     "controls": [
+     "controllers": [
       {
-       "control": "expression",
+       "controller": "expression",
        "points": [
         [
          "1:1:0",
@@ -304,7 +304,7 @@
        "shape": "smooth"
       },
       {
-       "control": "modulation",
+       "controller": "modulation",
        "points": [
         [
          "1:1:0",
@@ -321,7 +321,7 @@
        ]
       },
       {
-       "control": 74,
+       "controller": 74,
        "points": [
         [
          "1:1:0",
@@ -335,7 +335,7 @@
        "shape": "step"
       },
       {
-       "control": "sustain",
+       "controller": "sustain",
        "points": [
         [
          "1:1:0",
@@ -384,7 +384,7 @@
     },
     "compiled_hash": "8c7c13687a4c7426eb0debd8701658cac48f06935d8160eb35866e997995c83e",
     "compiler": "notes/1",
-    "seq": 25,
+    "revision": 25,
     "written_by": "ai.main"
    },
    "Intro": {
@@ -401,7 +401,7 @@
     },
     "compiled_hash": "5d2a9d18e04dbdcf68e83a8b7a7252542982c7c8465d32d1550af1416e76393b",
     "compiler": "notes/1",
-    "seq": 13,
+    "revision": 13,
     "written_by": "ai.main"
    }
   }
@@ -423,9 +423,9 @@
   }
  },
  "format": 1,
- "palette": {
+ "library": {
   "ai.main": {
-   "kind": "performer",
+   "kind": "agent",
    "versions": {
     "1": {
      "added_by": "system",
@@ -438,12 +438,12 @@
       "role": "main"
      },
      "note": "The AI the person talks to.",
-     "seq": 2
+     "revision": 2
     }
    }
   },
   "ai.second": {
-   "kind": "performer",
+   "kind": "agent",
    "versions": {
     "1": {
      "added_by": "human",
@@ -457,7 +457,7 @@
       "role": "player"
      },
      "note": "",
-     "seq": 3
+     "revision": 3
     }
    }
   },
@@ -471,7 +471,7 @@
       "program": 0
      },
      "note": "",
-     "seq": 11
+     "revision": 11
     }
    }
   },
@@ -484,7 +484,7 @@
       "program": 4
      },
      "note": "",
-     "seq": 9
+     "revision": 9
     }
    }
   },
@@ -497,7 +497,7 @@
       "program": 11
      },
      "note": "",
-     "seq": 19
+     "revision": 19
     }
    }
   },
@@ -514,7 +514,7 @@
       "steps": 16
      },
      "note": "",
-     "seq": 5
+     "revision": 5
     }
    }
   },
@@ -531,7 +531,7 @@
       ]
      },
      "note": "",
-     "seq": 6
+     "revision": 6
     }
    }
   },
@@ -549,21 +549,21 @@
       "soundfont": "MuseScore_General"
      },
      "note": "solo violin",
-     "seq": 4
+     "revision": 4
     }
    }
   }
  },
- "project": {
+ "revision": 29,
+ "song": {
   "bpm": 92.5,
   "key": "Bbm",
   "template": "ballad",
   "time_sig": "4/4",
   "title": "Format One 形式"
  },
- "seq": 29,
- "skeleton": {
-  "harmony": {
+ "structure": {
+  "chords": {
    "A": "Bbm Ebm | Dm7:3 G7:1",
    "A2": "Bbm Ebm | Dm7:3 G7:1",
    "B": "Gb | F7",
@@ -620,13 +620,13 @@
    },
    "order": 12,
    "owner": "ai.main",
-   "persona": "brushes"
+   "style": "brushes"
   },
   "Keys": {
    "instrument": "gm.vibraphone@1",
    "order": 10,
    "owner": "ai.main",
-   "persona": "soft mallets"
+   "style": "soft mallets"
   },
   "Lead": {
    "bend_range": 8,
@@ -638,7 +638,7 @@
    },
    "order": 8,
    "owner": "ai.main",
-   "persona": "singing, late vibrato"
+   "style": "singing, late vibrato"
   }
  }
 }

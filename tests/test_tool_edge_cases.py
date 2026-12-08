@@ -1,4 +1,4 @@
-"""Edges of the tools: going back several steps, harmony text, songs with many tracks, effects, reading."""
+"""Edges of the tools: going back several steps, chords text, songs with many tracks, effects, reading."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 960, "vel": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "harmony": {"A": "C | G", "B": "F | G"}}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "chords": {"A": "C | G", "B": "F | G"}}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": "Flute"}))
     payload(tool(song, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
 
@@ -28,45 +28,45 @@ def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F81
     build(empty)
     for pan in (10, 20, 30):
         payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": pan}}))
-    top = empty["store"].latest_seq()
+    top = empty["store"].latest_revision()
     for _ in range(3):
         payload(tool(empty, "revert"))
     pans = []
     for _ in range(3):
         redo_to = payload(tool(empty, "get_history"))["redo_to"]
-        back = payload(tool(empty, "revert", {"to_seq": redo_to}))
+        back = payload(tool(empty, "revert", {"to_revision": redo_to}))
         assert len(back["brought_back"]) == 1
         pans.append(payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"])
     assert pans == [10, 20, 30]
     after = payload(tool(empty, "get_history"))
     assert after["can_redo"] is False and "redo_to" not in after
-    assert {c["seq"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
+    assert {c["revision"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
 
 
 def test_any_going_back_can_be_taken_back_with_was_at(empty) -> None:  # noqa: F811
     build(empty)
-    before = empty["store"].latest_seq()
+    before = empty["store"].latest_revision()
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
-    gone = payload(tool(empty, "revert", {"to_seq": before}))
+    gone = payload(tool(empty, "revert", {"to_revision": before}))
     assert [c["what"] for c in gone["undone"]] == ["tempo_set", "track_updated"]
     assert payload(tool(empty, "get_state"))["tempo_map"] == []
-    back = payload(tool(empty, "revert", {"to_seq": gone["was_at"]}))
+    back = payload(tool(empty, "revert", {"to_revision": gone["was_at"]}))
     assert [c["what"] for c in back["brought_back"]] == ["tempo_set", "track_updated"]
     state = payload(tool(empty, "get_state"))
     assert state["tempo_map"] == [{"bar": 3, "bpm": 80}] and state["tracks"][0]["mix"]["pan"] == 20
     # An undone change can be named directly as well.
     payload(tool(empty, "revert"))
-    undone_seq = next(c["seq"] for c in history_rows(empty) if c.get("in_effect") is False)
-    assert payload(tool(empty, "revert", {"to_seq": undone_seq}))["brought_back"]
+    undone_revision = next(c["revision"] for c in history_rows(empty) if c.get("in_effect") is False)
+    assert payload(tool(empty, "revert", {"to_revision": undone_revision}))["brought_back"]
 
 
 def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
     rows = history_rows(empty, 2)
-    assert [(c["what"], c["target"]) for c in rows] == [("skeleton_set", "skeleton"), ("tempo_set", "tempo")]
+    assert [(c["what"], c["target"]) for c in rows] == [("structure_set", "structure"), ("tempo_set", "tempo")]
     assert payload(tool(empty, "get_state"))["tempo_map"] == [{"bar": 3, "bpm": 80}]  # the structure kept the tempo
     assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 9, "bpm": 80}]}))["code"] == "BAD_TEMPO"
 
@@ -74,20 +74,20 @@ def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
 def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "instrument": "Oboe"}))  # registers the oboe, then changes the track
-    assert [c["what"] for c in history_rows(empty, 2)] == ["track_updated", "palette_added"]
+    assert [c["what"] for c in history_rows(empty, 2)] == ["track_updated", "library_added"]
     undone = payload(tool(empty, "revert"))
-    assert [c["what"] for c in undone["undone"]] == ["palette_added", "track_updated"]
+    assert [c["what"] for c in undone["undone"]] == ["library_added", "track_updated"]
     state = payload(tool(empty, "get_state"))
-    assert state["tracks"][0]["instrument"] == "gm.flute@1" and "gm.oboe@1" not in state["palette"]["instrument"]
+    assert state["tracks"][0]["instrument"] == "gm.flute@1" and "gm.oboe@1" not in state["library"]["instrument"]
     # The next undo is the write before it, not a leftover.
     assert [c["what"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
     # A new track with a new instrument is one step too.
     payload(tool(empty, "create_track", {"track": "Horn", "instrument": "French Horn"}))
-    assert [c["what"] for c in payload(tool(empty, "revert"))["undone"]] == ["palette_added", "track_created"]
+    assert [c["what"] for c in payload(tool(empty, "revert"))["undone"]] == ["library_added", "track_created"]
 
 
 def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F811
-    assert error(tool(empty, "revert", {"to_seq": 1}))["code"] == "NOTHING_TO_UNDO"
+    assert error(tool(empty, "revert", {"to_revision": 1}))["code"] == "NOTHING_TO_UNDO"
     assert error(tool(empty, "revert"))["code"] == "NOTHING_TO_UNDO"
 
 
@@ -97,59 +97,59 @@ def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F8
 def test_sections_from_the_summary_can_be_sent_back(empty) -> None:  # noqa: F811
     build(empty)
     summary = payload(tool(empty, "get_state"))
-    again = payload(tool(empty, "set_skeleton", {"sections": summary["sections"], "harmony": summary["harmony"]}))
+    again = payload(tool(empty, "set_structure", {"sections": summary["sections"], "chords": summary["chords"]}))
     assert again["form"] == "A2 B2"
 
 
-def test_harmony_is_checked_where_the_pedal_reads_it(empty) -> None:  # noqa: F811
+def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:  # noqa: F811
     build(empty)
     sections = [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]
-    payload(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": "| C  G |  F |"}}))
-    assert payload(tool(empty, "get_state"))["harmony"] == {"A": "C G | F"}  # bar lines at the edges are not bars
-    too_long = error(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": "C | G | F"}}))
-    assert too_long["code"] == "BAD_HARMONY" and too_long["where"] == "harmony.A" and too_long["hint"]
+    payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "| C  G |  F |"}}))
+    assert payload(tool(empty, "get_state"))["chords"] == {"A": "C G | F"}  # bar lines at the edges are not bars
+    too_long = error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | G | F"}}))
+    assert too_long["code"] == "BAD_CHORDS" and too_long["where"] == "chords.A" and too_long["hint"]
     for wrong in ("Dm7:3 G7", "Dm7:3 G7:3", "Dm7:x G7:1"):
-        err = error(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": f"C | {wrong}"}}))
-        assert err["code"] == "BAD_HARMONY" and err["where"] == "harmony.A.bar2"
-    payload(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": "C | Dm7:3 G7:1", "B": "F"}}))  # fewer bars than the section is fine
+        err = error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": f"C | {wrong}"}}))
+        assert err["code"] == "BAD_CHORDS" and err["where"] == "chords.A.bar2"
+    payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | Dm7:3 G7:1", "B": "F"}}))  # fewer bars than the section is fine
     # A colon may belong to the chord's name; only a number after it counts as beats, and one chord fills its bar anyway.
-    payload(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": "C:maj7 A:min | G:7", "B": "F"}}))
-    assert payload(tool(empty, "get_state"))["harmony"]["A"] == "C:maj7 A:min | G:7"
-    assert "G7, not G:7" in error(tool(empty, "set_skeleton", {"sections": sections, "harmony": {"A": "C | D:min G:7"}}))["hint"]
+    payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C:maj7 A:min | G:7", "B": "F"}}))
+    assert payload(tool(empty, "get_state"))["chords"]["A"] == "C:maj7 A:min | G:7"
+    assert "G7, not G:7" in error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | D:min G:7"}}))["hint"]
 
 
-def test_a_shorter_section_keeps_the_start_of_its_harmony(empty) -> None:  # noqa: F811
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 4}], "harmony": {"A": "C | Am | F | G"}}))
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
-    assert payload(tool(empty, "get_state"))["harmony"] == {"A": "C | Am"}
+def test_a_shorter_section_keeps_the_start_of_its_chords(empty) -> None:  # noqa: F811
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}], "chords": {"A": "C | Am | F | G"}}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert payload(tool(empty, "get_state"))["chords"] == {"A": "C | Am"}
 
 
 def test_tempo_changes_stay_on_their_bars_and_say_so(empty) -> None:  # noqa: F811
     build(empty)  # 4 bars
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 60, "ramp": True}]}))
-    longer = payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
+    longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
     assert "4 to 6 bars" in longer["tempo_note"] and "set_tempo" in longer["tempo_note"]
-    shorter = error(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}]}))
+    shorter = error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     assert shorter["code"] == "BAD_TEMPO" and shorter["where"] == "tempo_map" and "Pass tempo_map" in shorter["hint"]
-    fixed = payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}], "tempo_map": []}))
+    fixed = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "tempo_map": []}))
     assert "tempo_note" not in fixed
 
 
 def test_a_clip_with_only_curves_keeps_its_section_and_the_error_says_why(empty) -> None:  # noqa: F811
     build(empty)
-    curve = {"control": "expression", "points": [["1:1:0", 60], ["2:1:0", 90]]}
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "controls": [curve]}]}))
-    err = error(tool(empty, "set_skeleton", {"sections": [{"name": "B", "bars": 2}]}))
-    assert err["code"] == "SKELETON_CONFLICT" and "curves" in err["message"] and "no curves" in err["hint"]
+    curve = {"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 90]]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "controllers": [curve]}]}))
+    err = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))
+    assert err["code"] == "STRUCTURE_CONFLICT" and "curves" in err["message"] and "no curves" in err["hint"]
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    assert payload(tool(empty, "set_skeleton", {"sections": [{"name": "B", "bars": 2}]}))["form"] == "B2"
+    assert payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))["form"] == "B2"
 
 
 def test_copy_of_on_an_existing_section_says_to_leave_it_out(empty) -> None:  # noqa: F811
     build(empty)
     sections = [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}]
-    payload(tool(empty, "set_skeleton", {"sections": sections}))
-    assert "leave copy_of out" in error(tool(empty, "set_skeleton", {"sections": sections}))["hint"]
+    payload(tool(empty, "set_structure", {"sections": sections}))
+    assert "leave copy_of out" in error(tool(empty, "set_structure", {"sections": sections}))["hint"]
 
 
 # --- tracks and export ------------------------------------------------------

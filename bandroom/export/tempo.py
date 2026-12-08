@@ -1,6 +1,6 @@
 """The song's tempo over time.
 
-A song starts at its project tempo. Tempo changes sit at a bar, a beat and
+A song starts at its song tempo. Tempo changes sit at a bar, a beat and
 optionally a tick after the beat. A
 change marked ``ramp`` is reached gradually from the change before it (a
 ritardando or accelerando); otherwise the tempo jumps there.
@@ -18,10 +18,10 @@ RAMP_STEP = 120
 
 def tempo_points(state: dict[str, Any]) -> list[tuple[int, float]]:
     """(tick, bpm) wherever the tempo changes, in time order, starting at tick 0. Gradual changes are already stepped."""
-    project = state["project"]
+    song = state["song"]
     bars = bar_table(state)
-    changes = (state.get("skeleton") or {}).get("tempo_map") or []
-    out: list[tuple[int, float]] = [(0, project["bpm"])]
+    changes = (state.get("structure") or {}).get("tempo_map") or []
+    out: list[tuple[int, float]] = [(0, song["bpm"])]
     for change in changes:
         tick = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
         before_tick, before_bpm = out[-1]

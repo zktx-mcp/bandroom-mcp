@@ -38,15 +38,15 @@ def test_changing_the_instrument_keeps_the_notes(store: EventStore) -> None:
     assert store.state["clips"]["Piano"] == before
     programs = [m.program for t in mido.MidiFile(file=__import__("io").BytesIO(export_bytes(store.state).data)).tracks for m in t if m.type == "program_change"]
     assert programs[0] == 4
-    # Picking it again reuses the palette entry instead of adding a new version.
+    # Picking it again reuses the library entry instead of adding a new version.
     set_track(store, "human", "Piano", instrument=0)
     set_track(store, "human", "Piano", instrument=4)
-    assert list(store.state["palette"]["gm.electric_piano_1"]["versions"]) == ["1"]
+    assert list(store.state["library"]["gm.electric_piano_1"]["versions"]) == ["1"]
 
 
 def test_refused_changes_leave_nothing_behind(store: EventStore) -> None:
     build_song(store)
-    seq = store.latest_seq()
+    revision = store.latest_revision()
     for kwargs, code in (
         ({"track": "Drums", "instrument": "Flute"}, "BAD_INSTRUMENT"),  # drum tracks stay drum kits
         ({"track": "Bass", "instrument": "Flute"}, "TRACK_MISSING"),
@@ -55,20 +55,20 @@ def test_refused_changes_leave_nothing_behind(store: EventStore) -> None:
         with pytest.raises(BandroomError) as err:
             set_track(store, "human", **kwargs)
         assert err.value.code == code
-    assert store.latest_seq() == seq and "gm.flute" not in store.state["palette"]
-    set_track(store, "human", "Piano", persona="sparse, low")
+    assert store.latest_revision() == revision and "gm.flute" not in store.state["library"]
+    set_track(store, "human", "Piano", style="sparse, low")
     with pytest.raises(BandroomError) as err:
-        set_track(store, "human", "Piano", persona="sparse, low")
+        set_track(store, "human", "Piano", style="sparse, low")
     assert err.value.code == "NO_CHANGE"
 
 
 def test_a_player_ai_may_not_change_a_track(store: EventStore) -> None:
     build_song(store)
-    store.append("human", "palette_added", {"item_id": "ai.second", "kind": "performer", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
     with pytest.raises(BandroomError) as err:
         set_track(store, "ai.second", "Piano", instrument="Flute")
     assert err.value.code == "NOT_MAIN"
-    assert "gm.flute" not in store.state["palette"]
+    assert "gm.flute" not in store.state["library"]
 
 
 def test_ai_changes_an_instrument_through_the_tool(song) -> None:  # noqa: F811
@@ -84,8 +84,8 @@ def test_screen_changes_an_instrument_as_the_person(studio: StudioServer, projec
     body = json.loads(res.read())
     conn.close()
     assert res.status == 200 and body["instrument_name"] == "Violin"
-    events = [tuple(r) for r in studio.store.conn.execute("SELECT actor, type FROM events ORDER BY seq DESC LIMIT 2")]
-    assert events == [("human", "track_updated"), ("human", "palette_added")]
+    events = [tuple(r) for r in studio.store.conn.execute("SELECT author, type FROM events ORDER BY revision DESC LIMIT 2")]
+    assert events == [("human", "track_updated"), ("human", "library_added")]
     # common.mid follows the change.
     assert os.path.getsize(project.workspace.common_mid) > 0
     programs = [m.program for t in mido.MidiFile(project.workspace.common_mid).tracks for m in t if m.type == "program_change"]

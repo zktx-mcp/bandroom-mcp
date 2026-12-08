@@ -21,20 +21,20 @@ def replay(conn: sqlite3.Connection, *, upto: int | None = None, use_checkpoints
 
 
 def apply_from(conn: sqlite3.Connection, state: dict[str, Any], *, upto: int | None = None) -> None:
-    """Apply events after ``state['seq']`` (through ``upto``) to ``state`` in place."""
-    sql = "SELECT seq, actor, type, payload FROM events WHERE seq > ?"
-    args: list[Any] = [state["seq"]]
+    """Apply events after ``state['revision']`` (through ``upto``) to ``state`` in place."""
+    sql = "SELECT revision, author, type, payload FROM events WHERE revision > ?"
+    args: list[Any] = [state["revision"]]
     if upto is not None:
-        sql += " AND seq <= ?"
+        sql += " AND revision <= ?"
         args.append(upto)
-    rows = [(r["seq"], r["actor"], r["type"], json.loads(r["payload"])) for r in conn.execute(sql + " ORDER BY seq", args).fetchall()]
-    apply_rows(state, rows, earlier=lambda seq: replay(conn, upto=seq))
+    rows = [(r["revision"], r["author"], r["type"], json.loads(r["payload"])) for r in conn.execute(sql + " ORDER BY revision", args).fetchall()]
+    apply_rows(state, rows, earlier=lambda revision: replay(conn, upto=revision))
 
 
 def save_checkpoint(conn: sqlite3.Connection, state: dict[str, Any]) -> None:
     conn.execute(
-        "INSERT OR REPLACE INTO checkpoints (seq, format, state) VALUES (?, ?, ?)",
-        (state["seq"], STATE_FORMAT, canonical_json(state)),
+        "INSERT OR REPLACE INTO checkpoints (revision, format, state) VALUES (?, ?, ?)",
+        (state["revision"], STATE_FORMAT, canonical_json(state)),
     )
 
 
@@ -42,7 +42,7 @@ def _load_checkpoint(conn: sqlite3.Connection, upto: int | None) -> dict[str, An
     sql = "SELECT state FROM checkpoints WHERE format = ?"
     args: list[Any] = [STATE_FORMAT]
     if upto is not None:
-        sql += " AND seq <= ?"
+        sql += " AND revision <= ?"
         args.append(upto)
-    row = conn.execute(sql + " ORDER BY seq DESC LIMIT 1", args).fetchone()
+    row = conn.execute(sql + " ORDER BY revision DESC LIMIT 1", args).fetchone()
     return json.loads(row["state"]) if row else None

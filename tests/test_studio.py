@@ -47,13 +47,13 @@ def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
 
 
 def test_seq_follows_writes_from_other_processes(studio: StudioServer, project: InitResult) -> None:
-    before = json.loads(get(studio, "/api/status")[1])["seq"]
+    before = json.loads(get(studio, "/api/status")[1])["revision"]
     other = EventStore.open(project.workspace.db_path)
     try:
-        other.append("human", "palette_added", {"item_id": "bass.upright", "kind": "instrument", "body": {"program": 32}})
+        other.append("human", "library_added", {"item_id": "bass.upright", "kind": "instrument", "body": {"program": 32}})
     finally:
         other.close()
-    assert json.loads(get(studio, "/api/status")[1])["seq"] == before + 1
+    assert json.loads(get(studio, "/api/status")[1])["revision"] == before + 1
 
 
 def test_serves_the_screen_and_midi(studio: StudioServer) -> None:

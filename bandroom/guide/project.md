@@ -3,7 +3,7 @@
 This folder is a Bandroom song. Use the `bandroom` MCP tools for this project. The local server settings are in `.mcp.json`.
 
 - If the `bandroom` tools are missing or fail to start, ask the person to run `bandroom doctor` in this folder and follow what it says.
-- Call `join` first: it tells you which resource you are, your role, and the state of the song.
+- Call `join` first: it tells you which agent you are, your role, and the state of the song.
 - Read the song with `get_state`. Ask for `detail="section"`, `detail="notes"` or `detail="clip"` only when you need more; before changing a part, read it with `detail="clip"`.
 - When the person says "this part", "here" or "the selected part", call `get_selection`: it returns the tracks and bars they selected in the track screen.
 - Before writing or changing music, read `get_guide`: how to use the tools, what a song can express, and how to make the notes sound played rather than sequenced.

@@ -40,7 +40,7 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 |---|---|
 | `bandroom init [PATH]` | Create a project in a folder |
 | `bandroom connect [PATH]` | Rewrite `.mcp.json` for this folder and this Python, and download the default soundfont again if `soundfonts/` has none |
-| `bandroom export [PATH] [--at-seq N] [-o FILE]` | Write MIDI for the latest state or any past event |
+| `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest state or any past event |
 | `bandroom doctor [PATH]` | Check the environment and the project |
 | `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
 | `bandroom studio [PATH] [--port N]` | The track screen on `127.0.0.1` (first free port from 8765). It plays the song with the soundfont in the song folder's `soundfonts/` |
@@ -49,12 +49,12 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 
 | Tool | What it does |
 |---|---|
-| `join` | Who you are (resource and role) and a summary of the song |
+| `join` | Who you are (agent and role) and a summary of the song |
 | `get_state` | The song: a summary, one section, or one track's clip in a section |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played |
 | `get_selection` | The part of the song selected in the track screen |
-| `set_skeleton` | Sections and harmony |
-| `set_song` | Title, key and time signature, and where the time signature or key changes mid-song |
+| `set_structure` | Sections and chords |
+| `set_song_info` | Title, key and time signature, and where the time signature or key changes mid-song |
 | `set_tempo` | Tempo changes, sudden or gradual |
 | `set_effects` | The song's reverb and chorus |
 | `create_track`, `set_track` | Tracks: instrument, playing direction, mix, pitch-bend range |

@@ -21,16 +21,16 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 STATE_FORMAT = 1
-SPECIAL_ACTORS = ("human", "system")
+SPECIAL_AUTHORS = ("human", "system")
 
 
 def empty_state() -> dict[str, Any]:
     return {
         "format": STATE_FORMAT,
-        "seq": 0,
-        "project": None,
-        "palette": {},
-        "skeleton": None,
+        "revision": 0,
+        "song": None,
+        "library": {},
+        "structure": None,
         "tracks": {},
         "clips": {},
     }
@@ -52,8 +52,8 @@ REVERTED = "reverted"
 
 def apply_event(
     state: dict[str, Any],
-    seq: int,
-    actor: str,
+    revision: int,
+    author: str,
     type_: str,
     payload: dict[str, Any],
     *,
@@ -67,49 +67,49 @@ def apply_event(
     """
     if type_ == REVERTED:
         if state_at is None:
-            raise BandroomError("NO_HISTORY", f"Event {seq} restores an earlier state, which needs the event log", where=f"seq {seq}")
-        restored = state_at(payload["to_seq"])
+            raise BandroomError("NO_HISTORY", f"Event {revision} restores an earlier state, which needs the event log", where=f"revision {revision}")
+        restored = state_at(payload["to_revision"])
         state.clear()
         state.update(restored)
-        state["seq"] = seq
+        state["revision"] = revision
         return
     handler = _HANDLERS.get(type_)
     if handler is None:
-        raise BandroomError("UNKNOWN_EVENT", f"Event {seq} has unknown type {type_!r}", where=f"seq {seq}")
-    handler(state, seq, actor, payload)
-    state["seq"] = seq
+        raise BandroomError("UNKNOWN_EVENT", f"Event {revision} has unknown type {type_!r}", where=f"revision {revision}")
+    handler(state, revision, author, payload)
+    state["revision"] = revision
 
 
-def _project_created(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
-    state["project"] = {k: p[k] for k in ("title", "key", "bpm", "time_sig", "template")}
+def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    state["song"] = {k: p[k] for k in ("title", "key", "bpm", "time_sig", "template")}
 
 
-def _song_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
-    project = state["project"]
+def _song_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    song = state["song"]
     for key in ("title", "key", "time_sig"):
         if key in p:
-            project[key] = p[key]
-    for key in ("meter_changes", "key_changes"):  # held only while there are some
+            song[key] = p[key]
+    for key in ("time_sig_changes", "key_changes"):  # held only while there are some
         if key in p:
             if p[key]:
-                project[key] = p[key]
+                song[key] = p[key]
             else:
-                project.pop(key, None)
+                song.pop(key, None)
 
 
-def _palette_added(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
-    item = state["palette"].setdefault(p["item_id"], {"kind": p["kind"], "versions": {}})
-    item["versions"][str(p["version"])] = {"body": p["body"], "note": p.get("note", ""), "added_by": actor, "seq": seq}
+def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    item = state["library"].setdefault(p["item_id"], {"kind": p["kind"], "versions": {}})
+    item["versions"][str(p["version"])] = {"body": p["body"], "note": p.get("note", ""), "added_by": author, "revision": revision}
 
 
-def _skeleton_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
-    state["skeleton"] = {"sections": p["sections"], "harmony": p["harmony"], "tempo_map": p["tempo_map"]}
+def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    state["structure"] = {"sections": p["sections"], "chords": p["chords"], "tempo_map": p["tempo_map"]}
     # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
     for target, source in (p.get("copies") or {}).items():
         for by_section in state["clips"].values():
             if source in by_section and target not in by_section:
                 entry = by_section[source]
-                by_section[target] = {**entry, "clip": {**entry["clip"], "section": target}, "seq": seq}
+                by_section[target] = {**entry, "clip": {**entry["clip"], "section": target}, "revision": revision}
     # Clips of sections that left the song go with them (the rules only let a section leave when it is empty or copied).
     names = {section["name"] for section in p["sections"]}
     for by_section in state["clips"].values():
@@ -117,11 +117,11 @@ def _skeleton_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]
             del by_section[gone]
 
 
-def _tempo_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
-    state["skeleton"] = {**state["skeleton"], "tempo_map": p["tempo_map"]}
+def _tempo_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    state["structure"] = {**state["structure"], "tempo_map": p["tempo_map"]}
 
 
-def _effects_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
+def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items()}
     for effect, changed in p.items():
         merged = {} if changed is None else {**effects.get(effect, {}), **changed}
@@ -136,21 +136,21 @@ def _effects_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any])
         state.pop("effects", None)
 
 
-def _track_created(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
+def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     state["tracks"][p["track_id"]] = {
         "instrument": p["instrument"],
-        "persona": p["persona"],
+        "style": p["style"],
         "owner": p["owner"],
-        "order": seq,
+        "order": revision,
     }
     for key in ("mix", "bend_range"):  # held only when given
         if key in p:
             state["tracks"][p["track_id"]][key] = p[key]
 
 
-def _track_updated(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
+def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     track = state["tracks"][p["track_id"]]
-    for key in ("instrument", "persona", "bend_range"):
+    for key in ("instrument", "style", "bend_range"):
         if key in p:
             track[key] = p[key]
     if "mix" in p:
@@ -162,7 +162,7 @@ def _track_updated(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any
             track.pop("mix", None)
 
 
-def _clips_written(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
+def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     track_clips = state["clips"].setdefault(p["track"], {})
     for entry in p["clips"]:
         clip = entry["clip"]
@@ -170,16 +170,16 @@ def _clips_written(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any
             "clip": clip,
             "compiled_hash": entry["compiled_hash"],
             "compiler": entry["compiler"],
-            "written_by": actor,
-            "seq": seq,
+            "written_by": author,
+            "revision": revision,
         }
 
 
 _HANDLERS = {
     "project_created": _project_created,
-    "song_set": _song_set,
-    "palette_added": _palette_added,
-    "skeleton_set": _skeleton_set,
+    "song_info_set": _song_set,
+    "library_added": _library_added,
+    "structure_set": _structure_set,
     "tempo_set": _tempo_set,
     "effects_set": _effects_set,
     "track_created": _track_created,
@@ -194,7 +194,7 @@ EVENT_TYPES = (*_HANDLERS, REVERTED)
 
 
 def latest_version(state: dict[str, Any], item_id: str) -> int | None:
-    item = state["palette"].get(item_id)
+    item = state["library"].get(item_id)
     if not item:
         return None
     return max(int(v) for v in item["versions"])
@@ -210,70 +210,70 @@ def split_ref(ref: str) -> tuple[str, int | None]:
 
 
 def resolve_ref(state: dict[str, Any], ref: str, kind: str, *, where: str) -> str:
-    """Pin a palette reference to ``id@version`` or raise PALETTE_MISSING."""
+    """Pin a library reference to ``id@version`` or raise LIBRARY_MISSING."""
     item_id, version = split_ref(str(ref))
-    item = state["palette"].get(item_id)
+    item = state["library"].get(item_id)
     if item is None or (version is not None and str(version) not in item["versions"]):
-        known = sorted(i for i, it in state["palette"].items() if it["kind"] == kind)
+        known = sorted(i for i, it in state["library"].items() if it["kind"] == kind)
         raise BandroomError(
-            "PALETTE_MISSING",
-            f"Palette item {ref!r} does not exist",
+            "LIBRARY_MISSING",
+            f"Library item {ref!r} does not exist",
             where=where,
             hint=f"Existing {kind} items: {', '.join(known) or 'none'}. For an instrument, give a General MIDI program number or name instead.",
         )
     if item["kind"] != kind:
-        raise BandroomError("PALETTE_KIND", f"{item_id!r} is a {item['kind']}, not a {kind}", where=where)
+        raise BandroomError("LIBRARY_KIND", f"{item_id!r} is a {item['kind']}, not a {kind}", where=where)
     return f"{item_id}@{version if version is not None else latest_version(state, item_id)}"
 
 
-def palette_body(state: dict[str, Any], ref: str) -> dict[str, Any]:
+def library_body(state: dict[str, Any], ref: str) -> dict[str, Any]:
     item_id, version = split_ref(ref)
-    item = state["palette"][item_id]
+    item = state["library"][item_id]
     return item["versions"][str(version if version is not None else latest_version(state, item_id))]["body"]
 
 
-def performers(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Latest body of every performer (resource), keyed by resource id."""
+def agents(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Latest body of every agent (agent), keyed by agent id."""
     out = {}
-    for item_id, item in sorted(state["palette"].items()):
-        if item["kind"] == "performer":
-            out[item_id] = palette_body(state, item_id)
+    for item_id, item in sorted(state["library"].items()):
+        if item["kind"] == "agent":
+            out[item_id] = library_body(state, item_id)
     return out
 
 
-def main_resource(state: dict[str, Any]) -> str | None:
-    for resource_id, body in performers(state).items():
+def main_agent(state: dict[str, Any]) -> str | None:
+    for agent_id, body in agents(state).items():
         if body.get("role") == "main":
-            return resource_id
+            return agent_id
     return None
 
 
 def clip_is_empty(clip: dict[str, Any]) -> bool:
     """A clip that plays nothing: no notes and no curves."""
-    return not clip.get("notes") and not clip.get("controls") and not clip.get("bend") and not clip.get("pressure")
+    return not clip.get("notes") and not clip.get("controllers") and not clip.get("bend") and not clip.get("pressure")
 
 
 def track_is_empty(state: dict[str, Any], track_id: str) -> bool:
     return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_id, {}).values())
 
 
-def setup_seq(state: dict[str, Any]) -> int:
+def setup_revision(state: dict[str, Any]) -> int:
     """The change that finished setting the song up: its main AI was registered. Going back stops here."""
-    main = main_resource(state)
+    main = main_agent(state)
     if main is None:
         return 1
-    return min(version["seq"] for version in state["palette"][main]["versions"].values())
+    return min(version["revision"] for version in state["library"][main]["versions"].values())
 
 
-def role_of(state: dict[str, Any], actor: str) -> str | None:
-    if actor in SPECIAL_ACTORS:
-        return actor
-    body = performers(state).get(actor)
+def role_of(state: dict[str, Any], author: str) -> str | None:
+    if author in SPECIAL_AUTHORS:
+        return author
+    body = agents(state).get(author)
     return body.get("role") if body else None
 
 
 def time_sig(state: dict[str, Any]) -> TimeSig:
-    return parse_time_sig(state["project"]["time_sig"])
+    return parse_time_sig(state["song"]["time_sig"])
 
 
 @dataclass(frozen=True)
@@ -298,10 +298,10 @@ class Bar:
         return self.start + self.ticks
 
 
-def bar_meters(project: dict[str, Any], total_bars: int) -> list[TimeSig]:
-    """The time signature of each of the song's bars: the song's own, changed from each meter change's bar on."""
-    current = parse_time_sig(project["time_sig"])
-    changes = sorted(project.get("meter_changes") or [], key=lambda change: change["bar"])
+def bar_time_sigs(song: dict[str, Any], total_bars: int) -> list[TimeSig]:
+    """The time signature of each of the song's bars: the song's own, changed from each time_sig change's bar on."""
+    current = parse_time_sig(song["time_sig"])
+    changes = sorted(song.get("time_sig_changes") or [], key=lambda change: change["bar"])
     out, i = [], 0
     for bar in range(1, total_bars + 1):
         while i < len(changes) and changes[i]["bar"] <= bar:
@@ -313,40 +313,40 @@ def bar_meters(project: dict[str, Any], total_bars: int) -> list[TimeSig]:
 
 def bar_table(state: dict[str, Any]) -> list[Bar]:
     """Every bar of the song in order. All song-wide bar and beat arithmetic goes through this table."""
-    skeleton = state.get("skeleton")
-    if not skeleton or not state.get("project"):
+    structure = state.get("structure")
+    if not structure or not state.get("song"):
         return []
-    total = sum(section["bars"] for section in skeleton["sections"])
+    total = sum(section["bars"] for section in structure["sections"])
     out, start = [], 0
-    for n, meter in enumerate(bar_meters(state["project"], total), start=1):
-        out.append(Bar(n, start, meter.numerator, meter.denominator))
-        start += meter.ticks_per_bar
+    for n, time_sig in enumerate(bar_time_sigs(state["song"], total), start=1):
+        out.append(Bar(n, start, time_sig.numerator, time_sig.denominator))
+        start += time_sig.ticks_per_bar
     return out
 
 
-def section_grids(project: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, Grid]:
+def section_grids(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, Grid]:
     """Each section's bars and their time signatures, from where the section first appears in the song."""
-    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
     out: dict[str, Grid] = {}
     bar = 0
     for section in sections:
-        out.setdefault(section["name"], Grid(tuple(meters[bar : bar + section["bars"]])))
+        out.setdefault(section["name"], Grid(tuple(time_sigs[bar : bar + section["bars"]])))
         bar += section["bars"]
     return out
 
 
-def section_rooms(project: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, int]:
+def section_rooms(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, int]:
     """How far a section's notes may run, in ticks from the section's start.
 
     A note may continue past its section into whatever follows, but it must end
     by the end of the song wherever the section appears: the tightest
-    appearance (the one nearest the end) sets the room.
+    occurrence (the one nearest the end) sets the room.
     """
-    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
     starts, tick = [], 0
-    for meter in meters:
+    for time_sig in time_sigs:
         starts.append(tick)
-        tick += meter.ticks_per_bar
+        tick += time_sig.ticks_per_bar
     out: dict[str, int] = {}
     bar = 0
     for section in sections:
@@ -356,14 +356,14 @@ def section_rooms(project: dict[str, Any], sections: list[dict[str, Any]]) -> di
     return out
 
 
-def repeat_meter_conflicts(project: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
+def repeat_meter_conflicts(song: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
     """Sections that repeat with different time signatures: (name, first start bar, other start bar)."""
-    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
     first: dict[str, tuple[int, tuple[TimeSig, ...]]] = {}
     out = []
     bar = 0
     for section in sections:
-        these = tuple(meters[bar : bar + section["bars"]])
+        these = tuple(time_sigs[bar : bar + section["bars"]])
         if section["name"] in first and first[section["name"]][1] != these:
             out.append((section["name"], first[section["name"]][0], bar + 1))
         first.setdefault(section["name"], (bar + 1, these))
@@ -373,14 +373,14 @@ def repeat_meter_conflicts(project: dict[str, Any], sections: list[dict[str, Any
 
 def section_grid(state: dict[str, Any], name: str) -> Grid:
     """The bars of a section as clips count them. A section not in the song gets the song's starting time signature."""
-    skeleton = state.get("skeleton") or {"sections": []}
-    return section_grids(state["project"], skeleton["sections"]).get(name) or Grid((time_sig(state),))
+    structure = state.get("structure") or {"sections": []}
+    return section_grids(state["song"], structure["sections"]).get(name) or Grid((time_sig(state),))
 
 
 def section_room(state: dict[str, Any], name: str) -> int:
     """How far notes in section ``name`` may run from its start (see ``section_rooms``). 0 for a section not in the song."""
-    skeleton = state.get("skeleton") or {"sections": []}
-    return section_rooms(state["project"], skeleton["sections"]).get(name, 0)
+    structure = state.get("structure") or {"sections": []}
+    return section_rooms(state["song"], structure["sections"]).get(name, 0)
 
 
 def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:
@@ -404,7 +404,7 @@ def bar_at(bars: list[Bar], tick: int) -> Bar:
 
 
 @dataclass(frozen=True)
-class SectionInstance:
+class SectionOccurrence:
     index: int
     name: str
     bars: int
@@ -413,17 +413,17 @@ class SectionInstance:
     ticks: int
 
 
-def section_layout(state: dict[str, Any]) -> list[SectionInstance]:
-    skeleton = state.get("skeleton")
-    if not skeleton or not state.get("project"):
+def section_layout(state: dict[str, Any]) -> list[SectionOccurrence]:
+    structure = state.get("structure")
+    if not structure or not state.get("song"):
         return []
     bars = bar_table(state)
-    out: list[SectionInstance] = []
+    out: list[SectionOccurrence] = []
     bar = 1
-    for i, section in enumerate(skeleton["sections"]):
+    for i, section in enumerate(structure["sections"]):
         start = tick_at(bars, bar)
         end = tick_at(bars, bar + section["bars"])
-        out.append(SectionInstance(i, section["name"], section["bars"], bar, start, end - start))
+        out.append(SectionOccurrence(i, section["name"], section["bars"], bar, start, end - start))
         bar += section["bars"]
     return out
 

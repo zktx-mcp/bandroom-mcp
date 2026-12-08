@@ -44,7 +44,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         "tracks": [t for t in known if t in tracks],  # song order
         "from_bar": first,
         "to_bar": last,
-        "seq": state["seq"],
+        "revision": state["revision"],
         "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
     }
     write_json(selection_path(ws), record)
@@ -92,8 +92,8 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
         "bars": bars,
         "ranges": [f"{t}@{bars}" for t in tracks],
         "sections": sections,
-        "selected_at_seq": record.get("seq"),
-        "song_changed_since": record.get("seq") != state["seq"],
+        "selected_at_revision": record.get("revision"),
+        "song_changed_since": record.get("revision") != state["revision"],
     }
     ringing = _ringing_in(state, tracks, tick_at(bar_table(state), first), layout)
     if ringing:
