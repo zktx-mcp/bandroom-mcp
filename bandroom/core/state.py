@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
-from bandroom.dsl.parse import TimeSig, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
@@ -284,14 +284,62 @@ class Bar:
         return self.start + self.ticks
 
 
+def bar_meters(project: dict[str, Any], total_bars: int) -> list[TimeSig]:
+    """The time signature of each of the song's bars: the song's own, changed from each meter change's bar on."""
+    current = parse_time_sig(project["time_sig"])
+    changes = sorted(project.get("meter_changes") or [], key=lambda change: change["bar"])
+    out, i = [], 0
+    for bar in range(1, total_bars + 1):
+        while i < len(changes) and changes[i]["bar"] <= bar:
+            current = parse_time_sig(changes[i]["time_sig"])
+            i += 1
+        out.append(current)
+    return out
+
+
 def bar_table(state: dict[str, Any]) -> list[Bar]:
     """Every bar of the song in order. All song-wide bar and beat arithmetic goes through this table."""
     skeleton = state.get("skeleton")
     if not skeleton or not state.get("project"):
         return []
-    ts = time_sig(state)
     total = sum(section["bars"] for section in skeleton["sections"])
-    return [Bar(n, (n - 1) * ts.ticks_per_bar, ts.numerator, ts.denominator) for n in range(1, total + 1)]
+    out, start = [], 0
+    for n, meter in enumerate(bar_meters(state["project"], total), start=1):
+        out.append(Bar(n, start, meter.numerator, meter.denominator))
+        start += meter.ticks_per_bar
+    return out
+
+
+def section_grids(project: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, Grid]:
+    """Each section's bars and their time signatures, from where the section first appears in the song."""
+    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    out: dict[str, Grid] = {}
+    bar = 0
+    for section in sections:
+        out.setdefault(section["name"], Grid(tuple(meters[bar : bar + section["bars"]])))
+        bar += section["bars"]
+    return out
+
+
+def repeat_meter_conflicts(project: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
+    """Sections that repeat with different time signatures: (name, first start bar, other start bar)."""
+    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    first: dict[str, tuple[int, tuple[TimeSig, ...]]] = {}
+    out = []
+    bar = 0
+    for section in sections:
+        these = tuple(meters[bar : bar + section["bars"]])
+        if section["name"] in first and first[section["name"]][1] != these:
+            out.append((section["name"], first[section["name"]][0], bar + 1))
+        first.setdefault(section["name"], (bar + 1, these))
+        bar += section["bars"]
+    return out
+
+
+def section_grid(state: dict[str, Any], name: str) -> Grid:
+    """The bars of a section as clips count them. A section not in the song gets the song's starting time signature."""
+    skeleton = state.get("skeleton") or {"sections": []}
+    return section_grids(state["project"], skeleton["sections"]).get(name) or Grid((time_sig(state),))
 
 
 def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:

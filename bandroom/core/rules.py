@@ -21,12 +21,16 @@ from bandroom.core.state import (
     resolve_ref,
     role_of,
     section_ticks,
+    bar_meters,
+    repeat_meter_conflicts,
+    section_grid,
+    section_grids,
     setup_seq,
     time_sig,
 )
 from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
-from bandroom.dsl.parse import parse_pitch, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS, types_of
 
@@ -233,7 +237,8 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
     total_bars = sum(s["bars"] for s in normalized)
     old_skeleton = state.get("skeleton") or {}
     old_names = {s["name"] for s in old_skeleton.get("sections", [])}
-    ts = time_sig(state)
+    _check_repeats_keep_their_meter(state["project"], normalized)
+    grids = section_grids(state["project"], normalized)
     for name, source in sorted(copies.items()):
         where = f"sections.{name}.copy_of"
         _require(
@@ -253,7 +258,7 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
         for track_id, by_section in sorted(state["clips"].items()):
             if source in by_section:
                 try:
-                    compile_clip(by_section[source]["clip"], ts, lengths[name] * ts.ticks_per_bar, where=f"{track_id}@{source}")
+                    compile_clip(by_section[source]["clip"], grids[name], grids[name].bar_start(lengths[name] + 1), where=f"{track_id}@{source}")
                 except BandroomError as exc:
                     raise BandroomError(
                         "SKELETON_CONFLICT",
@@ -267,21 +272,21 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
     for name, chords in harmony.items():
         _require(name in lengths, "BAD_SECTION", f"Harmony given for unknown section {name!r}", where=f"harmony.{name}")
         _require(isinstance(chords, str), "BAD_PAYLOAD", "Harmony must be a string", where=f"harmony.{name}")
-    harmony = {name: _harmony_text(name, chords, lengths[name], ts) for name, chords in harmony.items()}
+    harmony = {name: _harmony_text(name, chords, lengths[name], grids[name]) for name, chords in harmony.items()}
     for name, source in copies.items():  # a copied section keeps its source's harmony unless it is given its own
         if name not in harmony and source in (old_skeleton.get("harmony") or {}):
             harmony[name] = old_skeleton["harmony"][source]
 
-    tempos = _tempo_changes(state, p.get("tempo_map") or [], total_bars)
+    tempos = _tempo_changes(bar_meters(state["project"], total_bars), p.get("tempo_map") or [])
 
-    _check_clips_still_fit(state, lengths, moved=set(copies.values()))
+    _check_clips_still_fit(state, lengths, grids, moved=set(copies.values()))
     payload = {"sections": normalized, "harmony": {k: harmony[k] for k in sorted(harmony)}, "tempo_map": tempos}
     if copies:  # recorded only when used
         payload["copies"] = {k: copies[k] for k in sorted(copies)}
     return "skeleton", payload
 
 
-def _harmony_text(section: str, chords: str, bars: int, ts: Any) -> str:
+def _harmony_text(section: str, chords: str, bars: int, grid: Grid) -> str:
     """Check one section's harmony and give it in its recorded form: bars separated by ' | ', none at the edges.
 
     The chord names themselves are free text. What is checked is what the bars
@@ -308,12 +313,12 @@ def _harmony_text(section: str, chords: str, bars: int, ts: Any) -> str:
         if all(b is None for b in beats):
             continue  # no beats given: the chords share the bar evenly
         _require(
-            all(b is not None and b > 0 for b in beats) and abs(sum(b or 0.0 for b in beats) - ts.numerator) < 1e-9,
+            all(b is not None and b > 0 for b in beats) and abs(sum(b or 0.0 for b in beats) - grid.meter(i).numerator) < 1e-9,
             "BAD_HARMONY",
-            f"Bar {i} of section {section}: the chords' beats must be given for every chord and add up to {ts.numerator}, got '{' '.join(bar)}'",
+            f"Bar {i} of section {section}: the chords' beats must be given for every chord and add up to {grid.meter(i).numerator}, got '{' '.join(bar)}'",
             where=f"{where}.bar{i}",
             hint=(
-                f"Either give no beats (the chords share the bar evenly) or give them for each chord, for example 'Dm7:{ts.numerator - 1} G7:1'. "
+                f"Either give no beats (the chords share the bar evenly) or give them for each chord, for example 'Dm7:{grid.meter(i).numerator - 1} G7:1'. "
                 "A number after ':' is read as beats, so write G7, not G:7."
             ),
         )
@@ -329,10 +334,10 @@ def _chord_beats(chord: str) -> float | None:
         return None
 
 
-def _tempo_changes(state: dict[str, Any], tempo_map: Any, total_bars: int) -> list[dict[str, Any]]:
-    """Check the tempo changes of a song with this many bars and give them in their recorded form."""
+def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]]:
+    """Check the tempo changes of a song whose bars have these time signatures and give them in their recorded form."""
     _require(isinstance(tempo_map, list), "BAD_PAYLOAD", "'tempo_map' must be a list", where="tempo_map")
-    beats_per_bar = time_sig(state).numerator
+    total_bars = len(meters)
     last, last_ramp = (0, 0), False
     tempos = []
     for i, change in enumerate(tempo_map):
@@ -354,6 +359,7 @@ def _tempo_changes(state: dict[str, Any], tempo_map: Any, total_bars: int) -> li
                 f"Only a gradual change (ramp: true) may sit on bar {total_bars + 1}, beat 1: it arrives as the song ends."
             ),
         )
+        beats_per_bar = meters[min(bar, total_bars) - 1].numerator if isinstance(bar, int) and not isinstance(bar, bool) and 1 <= bar <= total_bars + 1 and total_bars else 4
         _require(
             isinstance(beat, int) and not isinstance(beat, bool) and 1 <= beat <= beats_per_bar,
             "BAD_TEMPO",
@@ -393,12 +399,22 @@ def _tempo_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple[st
     skeleton = state.get("skeleton")
     _require(skeleton is not None, "NO_SKELETON", "Set the song structure before its tempo changes", hint="Call set_skeleton first.")
     total_bars = sum(section["bars"] for section in skeleton["sections"])
-    return "tempo", {"tempo_map": _tempo_changes(state, p.get("tempo_map") or [], total_bars)}
+    return "tempo", {"tempo_map": _tempo_changes(bar_meters(state["project"], total_bars), p.get("tempo_map") or [])}
 
 
-def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], *, moved: set[str]) -> None:
+def _check_repeats_keep_their_meter(project: dict[str, Any], sections: list[dict[str, Any]]) -> None:
+    """A repeated section shares its clips, so every time it appears its bars must have the same time signatures."""
+    for name, first, other in repeat_meter_conflicts(project, sections):
+        raise BandroomError(
+            "METER_CONFLICT",
+            f"Section {name} starts at bar {first} and again at bar {other}, and its bars have different time signatures there",
+            where=f"sections.{name}",
+            hint=f"Repeated sections share their clips. Give the appearance at bar {other} its own name (copy_of: \"{name}\"), or move the time signature change.",
+        )
+
+
+def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids: dict[str, Grid], *, moved: set[str]) -> None:
     """A section that leaves the song must hold nothing, unless its clips move on as a copy under a new name."""
-    ts = time_sig(state)
     for track_id, by_section in sorted(state["clips"].items()):
         for section, entry in sorted(by_section.items()):
             where = f"{track_id}@{section}"
@@ -415,7 +431,7 @@ def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], *, mo
                     ),
                 )
             try:
-                compile_clip(entry["clip"], ts, lengths[section] * ts.ticks_per_bar, where=where)
+                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), where=where)
             except BandroomError as exc:
                 raise BandroomError(
                     "SKELETON_CONFLICT",
@@ -607,10 +623,9 @@ def _track_updated(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
             out["mix"] = changed
     if p.get("bend_range") is not None:
         bend_range = _bend_range(p["bend_range"])
-        ts = time_sig(state)
         for section, entry in sorted(state["clips"].get(track_id, {}).items()):
             ticks = section_ticks(state, section) or 0
-            for curve in clip_curves(entry["clip"], ts, ticks, where=f"{track_id}@{section}"):
+            for curve in clip_curves(entry["clip"], section_grid(state, section), ticks, where=f"{track_id}@{section}"):
                 widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
                 _require(
                     widest <= bend_range,
@@ -648,7 +663,6 @@ def _clips_written(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
     _require(state["skeleton"] is not None, "NO_SKELETON", "Set the song structure before writing clips", hint="Call set_skeleton first.")
     clips = p.get("clips")
     _require(isinstance(clips, list) and clips, "BAD_PAYLOAD", "'clips' must be a non-empty list", where="clips")
-    ts = time_sig(state)
     seen: set[str] = set()
     out = []
     for i, clip in enumerate(clips):
@@ -665,9 +679,10 @@ def _clips_written(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
         )
         _require(section not in seen, "BAD_PAYLOAD", f"Section {section} appears twice in one write", where=f"{where}.section")
         seen.add(section)
-        notes, compiler = compile_clip(clip, ts, ticks, where=f"{track_id}@{section}")
+        grid = section_grid(state, section)
+        notes, compiler = compile_clip(clip, grid, ticks, where=f"{track_id}@{section}")
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
-        for curve in clip_curves(clip, ts, ticks, where=f"{track_id}@{section}"):
+        for curve in clip_curves(clip, grid, ticks, where=f"{track_id}@{section}"):
             widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
             _require(
                 widest <= bend_range,

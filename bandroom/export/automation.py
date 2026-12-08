@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from bandroom.core.state import section_grid
 from bandroom.dsl.compile import clip_curves
 from bandroom.dsl.curves import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
 from bandroom.errors import BandroomError
@@ -35,7 +36,7 @@ def clip_section_ticks(layout: list[Any], name: str) -> int:
     raise BandroomError("SECTION_MISSING", f"Clips exist for section {name}, which is not in the song", where=name)
 
 
-def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any], ts: Any) -> Automation:
+def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any]) -> Automation:
     mix = track_mix(instrument, track.get("mix"))
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
@@ -45,7 +46,7 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
 
     clips = state["clips"].get(track_id, {})
     curves = {
-        section: clip_curves(entry["clip"], ts, clip_section_ticks(layout, section), where=f"{track_id}@{section}")
+        section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_id}@{section}")
         for section, entry in sorted(clips.items())
     }
     out.written = {c.number for found in curves.values() for c in found if c.kind == "control" and c.number is not None}
@@ -66,7 +67,7 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
             out.pressures[at] = 0
         here = curves[inst.name]
         if mix.pedal and not any(c.kind == "control" and c.number == SUSTAIN for c in here):
-            changes = [at + t for t in chord_starts(harmony.get(inst.name), inst.bars, ts)]
+            changes = [at + t for t in chord_starts(harmony.get(inst.name), inst.bars, section_grid(state, inst.name))]
             for tick, value in pedal_changes(changes, at + inst.ticks):
                 # A lift where the next section starts gives way to that section's own first change.
                 if value or (tick, SUSTAIN) not in out.controls:

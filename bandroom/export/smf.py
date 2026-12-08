@@ -26,10 +26,10 @@ from typing import Any
 
 import mido
 
-from bandroom.core.state import ordered_tracks, palette_body, section_layout, time_sig, track_is_empty
+from bandroom.core.state import bar_table, ordered_tracks, palette_body, section_grid, section_layout, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE
-from bandroom.dsl.parse import PPQ
+from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.automation import clip_section_ticks, track_automation
 from bandroom.export.effects import effect_messages
@@ -78,11 +78,10 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         raise BandroomError("NO_PROJECT", "The project has not been created yet")
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ, charset="utf-8")
     layout = section_layout(state)
-    ts = time_sig(state)
     song_end = sum(inst.ticks for inst in layout)
     warnings: list[str] = []
 
-    midi.tracks.append(_conductor(state, layout, ts, song_end))
+    midi.tracks.append(_conductor(state, layout, song_end))
 
     channels = track_channels(state)
     note_count = 0
@@ -118,12 +117,13 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         for section, entry in sorted(clips.items()):
             where = f"{track_id}@{section}"
             ticks = clip_section_ticks(layout, section)
-            notes, compiler = compile_clip(entry["clip"], ts, ticks, where=where)
+            grid = section_grid(state, section)
+            notes, compiler = compile_clip(entry["clip"], grid, ticks, where=where)
             if notes_hash(notes, compiler) != entry["compiled_hash"]:
                 warnings.append(f"{where}: compiled notes differ from when the clip was written ({entry['compiler']} -> {compiler})")
             compiled[section] = notes
-            lyrics[section] = clip_lyrics(entry["clip"], ts, where=where)
-            releases[section] = clip_releases(entry["clip"], ts, where=where)
+            lyrics[section] = clip_lyrics(entry["clip"], grid, where=where)
+            releases[section] = clip_releases(entry["clip"], grid, where=where)
 
         for inst in layout:
             if inst.name not in compiled:
@@ -140,7 +140,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' curves.
-        sent = track_automation(state, track_id, track, instrument, layout, ts)
+        sent = track_automation(state, track_id, track, instrument, layout)
         for (tick, number), value in sent.controls.items():
             events.append((tick, _CONTROL, number, mido.Message("control_change", channel=channel, control=number, value=value)))
         for tick, value in sent.bends.items():
@@ -154,13 +154,22 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
     return ExportResult(buf.getvalue(), len(midi.tracks), note_count, warnings)
 
 
-def _conductor(state: dict[str, Any], layout: list[Any], ts: Any, song_end: int) -> mido.MidiTrack:
+def _conductor(state: dict[str, Any], layout: list[Any], song_end: int) -> mido.MidiTrack:
     project = state["project"]
+    start = parse_time_sig(project["time_sig"])
     events: list[tuple[int, int, int, mido.MetaMessage]] = [
         (0, _META, 0, mido.MetaMessage("track_name", name=project["title"])),
-        (0, _META, 1, mido.MetaMessage("time_signature", numerator=ts.numerator, denominator=ts.denominator)),
+        (0, _META, 1, mido.MetaMessage("time_signature", numerator=start.numerator, denominator=start.denominator)),
         (0, _META, 2, mido.MetaMessage("key_signature", key=project["key"])),
     ]
+    # Time signature and key changes, where the bar they belong to starts.
+    bars = bar_table(state)
+    for previous, bar in zip(bars, bars[1:]):
+        if (bar.numerator, bar.denominator) != (previous.numerator, previous.denominator):
+            events.append((bar.start, _META, 1, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
+    for change in project.get("key_changes") or []:
+        if change["bar"] <= len(bars):
+            events.append((tick_at(bars, change["bar"]), _META, 2, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state):
         events.append((tick, _META, 3, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
     for inst in layout:

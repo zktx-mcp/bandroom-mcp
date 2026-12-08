@@ -22,7 +22,7 @@ from bandroom.core.selection import load_selection
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
-from bandroom.core.state import palette_body, performers, section_ticks, time_sig
+from bandroom.core.state import palette_body, performers, section_grid, section_ticks
 from bandroom.errors import BandroomError
 from bandroom.workspace import TOKEN_ENV, Workspace, load_config, resource_for_token
 
@@ -198,13 +198,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
         state = store.state
-        ts = time_sig(state)
         drums = palette_body(state, state["tracks"][track]["instrument"]).get("drums", False)
         name = (lambda pitch: str(pitch)) if drums else views.pitch_name  # drum tracks are read by drum number
         written = []
         for entry in appended.payload["clips"]:
             clip = entry["clip"]
-            notes, _ = compile_clip(clip, ts, section_ticks(state, clip["section"]) or 0, where=f"{track}@{clip['section']}")
+            notes, _ = compile_clip(clip, section_grid(state, clip["section"]), section_ticks(state, clip["section"]) or 0, where=f"{track}@{clip['section']}")
             pitches = [n[2] for n in notes]
             written.append(
                 {
