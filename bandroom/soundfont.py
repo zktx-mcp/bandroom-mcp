@@ -6,12 +6,15 @@ new song folder. Each file must match a fixed size and SHA-256 hash, or it is
 not kept. This is the only time Bandroom connects to the internet.
 
 The person may replace the soundfont or add others there. The track screen
-plays the first ``.sf2`` or ``.sf3`` file in alphabetical order.
+plays the first ``.sf2`` or ``.sf3`` file in alphabetical order. Hidden files
+(names starting with a dot, such as the ``._`` files macOS leaves on some
+drives) are not soundfonts.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import urllib.request
 from dataclasses import dataclass
@@ -50,7 +53,7 @@ def song_soundfonts(ws: Workspace) -> list[Path]:
     folder = ws.soundfonts_dir
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUFFIXES)
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUFFIXES and not p.name.startswith("."))
 
 
 def song_soundfont(ws: Workspace) -> Path | None:
@@ -104,7 +107,7 @@ def _download(item: Download, target: Path) -> None:
                 hint="The file on the server changed or the download was cut off. Try `bandroom connect` again later, or put a soundfont in the folder yourself.",
             )
         os.replace(partial, target)
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:  # HTTPException: the connection broke off mid-file
         raise BandroomError(
             "SOUNDFONT_DOWNLOAD",
             f"Could not download {item.name} from {item.url}: {getattr(exc, 'reason', None) or exc}",

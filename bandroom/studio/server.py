@@ -123,7 +123,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._error(400, exc)
 
     def _body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError as exc:
+            raise BandroomError("BAD_REQUEST", "Content-Length must be a whole number") from exc
+        if length < 0:
+            raise BandroomError("BAD_REQUEST", "Content-Length must not be negative")
         if length > MAX_BODY:
             raise BandroomError("TOO_LARGE", f"Request body over {MAX_BODY} bytes")
         try:

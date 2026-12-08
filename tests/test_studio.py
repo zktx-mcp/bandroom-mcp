@@ -142,3 +142,14 @@ def test_the_screen_gets_every_bar(studio: StudioServer) -> None:
     song = json.loads(get(studio, "/api/song")[1])
     assert song["bars"] == [[n * 1920, 4, 4] for n in range(5)] and song["total_ticks"] == 5 * 1920
     assert "ticks_per_bar" not in song and "ticks_per_beat" not in song
+
+
+@pytest.mark.parametrize("length", ["abc", "-5"])
+def test_a_bad_content_length_is_a_clear_error(studio: StudioServer, length: str) -> None:
+    status, body, _ = get(studio, "/api/selection", headers={"Content-Length": length}, method="POST")
+    assert status == 400 and json.loads(body)["error"]["code"] == "BAD_REQUEST"
+
+
+def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
+    (studio.ws.soundfonts_dir / "._Default.sf3").write_bytes(b"\0\5\26\7 macOS metadata")
+    assert get(studio, "/api/soundfont")[2]["X-Soundfont-Name"] == "Default.sf3"

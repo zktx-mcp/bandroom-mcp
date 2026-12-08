@@ -98,3 +98,13 @@ def test_ai_reads_what_the_screen_selected(song) -> None:  # noqa: F811
     assert payload(tool(song, "get_selection"))["selection"] is None
     save_selection(song["ws"], song["store"].state, {"tracks": ["Drums"], "from_bar": 3, "to_bar": 3})
     assert payload(tool(song, "get_selection"))["selection"]["ranges"] == ["Drums@3"]
+
+
+def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store: EventStore) -> None:
+    build_song(store)
+    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "1n"}]}]})
+    sel = save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
+    assert sel["ringing_in"] == [{"track": "Piano", "section": "A", "occurrence": 1, "notes": 1}]
+    sel = save_selection(project.workspace, store.state, {"tracks": ["Piano"], "from_bar": 2, "to_bar": 3})
+    assert "ringing_in" not in sel  # the note starts inside the selection

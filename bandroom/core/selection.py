@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bandroom.core.state import ordered_tracks, section_layout
+from bandroom.core.placed import placed_notes
+from bandroom.core.state import bar_table, ordered_tracks, section_layout, tick_at
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace, read_json, write_json
 
@@ -94,9 +95,33 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
         "selected_at_seq": record.get("seq"),
         "song_changed_since": record.get("seq") != state["seq"],
     }
+    ringing = _ringing_in(state, tracks, tick_at(bar_table(state), first), layout)
+    if ringing:
+        out["ringing_in"] = ringing
     if shared:
         out["note"] = (
             f"Section {', '.join(shared)} repeats elsewhere in the song and its clips are shared, "
             "so changing it changes every repeat. Ask whether the person means every repeat or only this one."
         )
+    return out
+
+
+def _ringing_in(state: dict[str, Any], tracks: list[str], start: int, layout: list[Any]) -> list[dict[str, Any]]:
+    """Notes that start before the selection and still sound in it: they belong to an earlier section's clip."""
+    out: list[dict[str, Any]] = []
+    for track_id in tracks:
+        counts: dict[int, int] = {}
+        for note in placed_notes(state, track_id):
+            if note.start < start < note.end:
+                counts[note.index] = counts.get(note.index, 0) + 1
+        for index, count in sorted(counts.items()):
+            inst = layout[index]
+            out.append(
+                {
+                    "track": track_id,
+                    "section": inst.name,
+                    "occurrence": sum(1 for other in layout[:index] if other.name == inst.name) + 1,
+                    "notes": count,
+                }
+            )
     return out

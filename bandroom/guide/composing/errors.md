@@ -25,6 +25,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
 | `BEND_TOO_WIDE` | The new `bend_range` is narrower than a bend already written. | Keep the range, or rewrite that clip first. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
+| `NESTED_NOTES` | A note would start and end inside a longer note of the same pitch on its track (also across sections, when a note rings on). | End the longer note before the shorter one starts, or let the shorter one end at or after the longer one. |
 | `METER_CONFLICT` | A time signature change would give a repeated section different bars, or a written clip would no longer fit its bars. | Give that appearance its own name (`copy_of`), or rewrite the clip first (see `meter`). |
 | `BAD_METER` | A time signature change's bar is 1, past the end of the song, or not after the one before it. | Bars count over the whole song, from 2; set bar 1 with `time_sig`. |
 | `BAD_KEY` | Not a key, or a key change's bar is out of range. | `C`, `G`, `Bb`, `F#m`, ... (see `meter`). |

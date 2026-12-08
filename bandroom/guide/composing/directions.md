@@ -8,6 +8,7 @@ The person can drag over tracks and bars in the track screen and then say "make 
 
 - `tracks`, `bars` (counted over the whole song, from 1) and `ranges` such as `Piano@9-16`;
 - `sections`: for each section the bars fall in, its name, which `occurrence` of it this is (1 for the first time it plays), the `bars_in_section`, and `whole_section` (true when all of it is selected);
+- `ringing_in` when notes that start before the selection still sound in it: per track, the `section` and `occurrence` whose clip holds them and how many. To change them, change that section's clip;
 - `song_changed_since`: true if the song changed after the selection was made (`selected_at_seq` is the change it was made at); check that it still points at what they mean;
 - `note` when a selected section repeats elsewhere: its clip is shared, so a change applies to every repeat. Ask whether they mean every repeat or only this one; for only this one, use `copy_of` (see `tools`).
 

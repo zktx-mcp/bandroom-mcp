@@ -5,6 +5,11 @@ One place works this out, so the MIDI file and the track screen always agree.
 Values are laid down in order, a later one replacing an earlier one at the same
 tick: the track's mix at the start, each section's reset to the defaults, the
 automatic pedal, then the curves written in the clips.
+
+The reset comes at the start of every section the track plays, and also right
+after a section whose notes ring on past its end when the next section has no
+clip on the track: so such a tail meets the same values wherever its section
+appears, whatever follows it.
 """
 
 from __future__ import annotations
@@ -12,8 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.state import section_grid
-from bandroom.dsl.compile import clip_curves
+from bandroom.core.state import section_grid, section_room
+from bandroom.dsl.compile import clip_curves, compile_clip
 from bandroom.dsl.curves import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
 from bandroom.errors import BandroomError
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
@@ -53,18 +58,26 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     uses_bend = any(c.kind == "bend" for found in curves.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in curves.values() for c in found)
     harmony = (state.get("skeleton") or {}).get("harmony") or {}
+    rings_on = {section: _rings_on(state, track_id, section, entry["clip"], layout) for section, entry in clips.items()}
 
-    for inst in layout:
-        if inst.name not in curves:
-            continue
-        at = inst.start_tick
-        # Every controller the track uses anywhere starts this section from its default.
+    def reset(at: int) -> None:
+        """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
         for number in sorted(out.written):
             out.controls[(at, number)] = defaults.get(number, CONTROL_DEFAULTS.get(number, 0))
         if uses_bend:
             out.bends[at] = 0
         if uses_pressure:
             out.pressures[at] = 0
+
+    song_end = sum(inst.ticks for inst in layout)
+    for i, inst in enumerate(layout):
+        if inst.name not in curves:
+            continue
+        at = inst.start_tick
+        reset(at)
+        after = at + inst.ticks
+        if after < song_end and layout[i + 1].name not in curves and rings_on[inst.name]:
+            reset(after)  # no clip next, so no reset of its own: the ringing tail still meets one
         here = curves[inst.name]
         if mix.pedal and not any(c.kind == "control" and c.number == SUSTAIN for c in here):
             changes = [at + t for t in chord_starts(harmony.get(inst.name), inst.bars, section_grid(state, inst.name))]
@@ -90,3 +103,10 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
                 else:
                     out.pressures[at + tick] = whole
     return out
+
+
+def _rings_on(state: dict[str, Any], track_id: str, section: str, clip: dict[str, Any], layout: list[Any]) -> bool:
+    """Whether a note of this clip lasts past the end of its section."""
+    ticks = clip_section_ticks(layout, section)
+    notes, _ = compile_clip(clip, section_grid(state, section), ticks, room=section_room(state, section), where=f"{track_id}@{section}")
+    return any(start + duration > ticks for start, duration, _, _ in notes)

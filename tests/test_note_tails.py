@@ -147,3 +147,53 @@ def test_tempo_ticks_are_checked(store, tempo_map, where):
     with pytest.raises(BandroomError) as exc:
         store.append("ai.main", "tempo_set", {"tempo_map": tempo_map})
     assert exc.value.code == "BAD_TEMPO" and exc.value.where == where and exc.value.hint
+
+
+def test_a_note_inside_a_longer_one_of_the_same_pitch_is_refused(store):
+    build_song(store)
+    before = store.latest_seq()
+    with pytest.raises(BandroomError) as exc:
+        write(store, "A", [{"at": "1:1:0", "pitch": "C4", "dur": "1n"}, {"at": "1:2:0", "pitch": "C4", "dur": "4n"}])
+    assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "1:2:0" in exc.value.message and exc.value.hint
+    assert store.latest_seq() == before
+
+
+def test_overlaps_that_end_in_order_are_kept(store):
+    build_song(store)
+    write(
+        store,
+        "A",
+        [
+            {"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 50},
+            {"at": "1:1:0", "pitch": "C4", "dur": "2n", "vel": 70},  # same start, longer: its end comes second
+            {"at": "1:2:0", "pitch": "C4", "dur": 480, "vel": 90},  # ends with the one before it
+        ],
+    )
+    notes = [(n.start, n.duration, n.velocity) for n in piano_notes(store) if n.start < BAR]
+    assert notes == [(0, 480, 50), (0, 960, 70), (480, 480, 90)]
+
+
+def test_a_ringing_note_may_not_hold_a_shorter_one_in_the_next_section(store):
+    build_song(store)  # A(2) B(1) A(2)
+    write(store, "A", [{"at": "1:1:0", "pitch": "C4", "dur": "4n"}])
+    with pytest.raises(BandroomError) as exc:
+        write(store, "B", [{"at": "1:1:0", "pitch": "C4", "dur": "1n."}])  # rings through the second A's first note
+    assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "from B" in exc.value.message
+
+
+def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
+    build_song(store)
+    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    clip = {"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "2n."}], "controls": [{"control": "expression", "points": [["1:1:0", 40]]}]}
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})  # rings 2 beats into B, then into C; Piano has no clip in either
+    midi = read_midi(export_bytes(store.state).data)
+    expression = [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11]
+    assert expression == [(0, 40), (2 * BAR, 127), (3 * BAR, 40), (5 * BAR, 127)]  # back to rest where the tail enters B and where it enters C
+
+
+def test_without_a_ringing_tail_nothing_is_added_after_a_section(store):
+    build_song(store)
+    clip = {"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "E4", "dur": "4n"}], "controls": [{"control": "expression", "points": [["1:1:0", 40]]}]}
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})
+    midi = read_midi(export_bytes(store.state).data)
+    assert [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11] == [(0, 40), (3 * BAR, 40)]

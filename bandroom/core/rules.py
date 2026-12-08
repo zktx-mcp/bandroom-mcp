@@ -10,8 +10,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
     EVENT_TYPES,
+    apply_event,
+    clone,
     SPECIAL_ACTORS,
     clip_is_empty,
     latest_version,
@@ -32,7 +35,7 @@ from bandroom.core.state import (
 )
 from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
-from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, format_position, parse_pitch, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS, types_of
 
@@ -63,7 +66,40 @@ def prepare(state: dict[str, Any], actor: str, type_: str, payload: dict[str, An
             f"Unknown actor {actor!r}",
             hint=f"Known resources: {', '.join([*SPECIAL_ACTORS, *performers(state)])}.",
         )
-    return _PREPARERS[type_](state, actor, payload)
+    target, normalized = _PREPARERS[type_](state, actor, payload)
+    if type_ in _MOVES_NOTES:
+        after = clone(state)
+        apply_event(after, state["seq"] + 1, actor, type_, normalized)
+        _check_no_nested_notes(after)
+    return target, normalized
+
+
+# Events after which notes may sit differently against each other: new clips, a new structure or new time signatures.
+_MOVES_NOTES = ("clips_written", "skeleton_set", "song_set")
+
+
+def _check_no_nested_notes(state: dict[str, Any]) -> None:
+    """No note may lie inside a longer note of the same pitch on its track: a MIDI file cannot keep the two apart."""
+    for track_id in sorted(state["clips"]):
+        found = nested_overlap(placed_notes(state, track_id))
+        if found is None:
+            continue
+        outer, inner = found
+        name = _pitch_name(inner.pitch)
+        raise BandroomError(
+            "NESTED_NOTES",
+            f"On {track_id}, the {name} at {inner.section} {format_position(inner.at, section_grid(state, inner.section))} "
+            f"starts and ends inside a longer {name} from {outer.section} {format_position(outer.at, section_grid(state, outer.section))}",
+            where=f"{track_id}@{inner.section}",
+            hint=(
+                "In MIDI a note's end stops the earliest note of that pitch still sounding, so the shorter note would cut the longer one. "
+                "End the longer note before the shorter one starts, or let the shorter one end at or after the longer one."
+            ),
+        )
+
+
+def _pitch_name(number: int) -> str:
+    return f"{('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')[number % 12]}{number // 12 - 1}"
 
 
 def _require(cond: bool, code: str, message: str, *, where: str | None = None, hint: str | None = None) -> None:

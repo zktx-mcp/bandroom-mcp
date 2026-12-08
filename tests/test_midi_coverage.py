@@ -19,7 +19,8 @@ from .midi_view import track
 from .test_server import payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
+OTHER_CONTROLLERS = (4, 84, 94)
+B_START = 3840  # section B starts at bar 3  # controllers without a name, given by number
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
@@ -78,17 +79,20 @@ def check(feature: str, midi: MidiFile) -> None:
         assert left == [] and [(n.start, n.duration, n.velocity) for n in notes if n.pitch == 79] == [(1920, 960, 64), (2400, 2400, 70)]
     elif feature == "note.cross_section":
         b_starts = [t for t, m in conductor if m.type == "marker" and m.text == "B"]
-        assert b_starts == [3840] and (2400 + 2400, 79) in [(t, m.note) for t, m in lead if m.type == "note_off"]  # ends inside B
+        assert b_starts == [B_START] and (2400 + 2400, 79) in [(t, m.note) for t, m in lead if m.type == "note_off"]  # ends inside B
+        # Lead has no clip in B, so its controllers, bend and pressure go back to rest where the ringing note enters B.
+        at_b = {(m.type, getattr(m, "control", None)): m for t, m in lead if t == B_START and m.type != "note_off"}
+        assert at_b[("control_change", 11)].value == 127 and at_b[("pitchwheel", None)].pitch == 0 and at_b[("aftertouch", None)].value == 0
     elif feature == "program.at_start":
         assert [(t, m.program) for t, m in lead if m.type == "program_change"] == [(0, 40)]
     elif feature in ("control.named", "control.by_number"):
         numbers = CONTROL_NAMES.values() if feature == "control.named" else OTHER_CONTROLLERS
         for number in numbers:
-            values = [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number]
+            values = [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number and t < B_START]
             assert (0, 100) in values and values[-1][1] == 20, number
     elif feature == "control.segment_shapes":
         def curve(number):
-            return [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number and t > 0]
+            return [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == number and 0 < t < B_START]
         assert curve(1) == [(1920, 20)]  # step: holds, then jumps
         def at(number, tick):  # the value in effect at a tick
             return [v for t, v in [(0, 100), *curve(number)] if t <= tick][-1]
@@ -97,7 +101,7 @@ def check(feature: str, midi: MidiFile) -> None:
         values = [m.value for m in msgs if m.type == "aftertouch"]
         assert values[0] == 0 and max(values) == 90
     elif feature == "pitch_bend":
-        values = [m.pitch for m in msgs if m.type == "pitchwheel"]
+        values = [m.pitch for t, m in lead if m.type == "pitchwheel" and t < B_START]
         assert values[0] == 0 and values[-1] == round(-7.5 / 12 * 8192)
     elif feature == "rpn.bend_range":
         setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change"][:6]

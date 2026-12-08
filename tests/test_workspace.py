@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import stat
@@ -171,3 +172,19 @@ def test_no_code_reads_the_home_folder():
 
     source = "\n".join(p.read_text(encoding="utf-8") for p in (P(__file__).parent.parent / "bandroom").rglob("*.py"))
     assert not re.search(r"Path\.home\(|expanduser|BANDROOM_HOME|environ\.get\(\"HOME", source)
+
+
+def test_a_download_cut_off_midway_still_makes_the_song(tmp_path, monkeypatch):
+    import http.client
+
+    from bandroom import soundfont
+
+    class CutOff(io.BytesIO):
+        def read(self, *args):
+            raise http.client.IncompleteRead(b"RIFF", 10)
+
+    monkeypatch.setattr(soundfont, "fetch", lambda url: CutOff())
+    result = create_project(tmp_path / "song")
+    assert result.workspace.db_path.is_file()
+    assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD"
+    assert list(result.workspace.soundfonts_dir.iterdir()) == []
