@@ -74,7 +74,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("controller names", list(CONTROLLER_NAMES)),
         ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
         ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
-        ("track settings", [*MIX_KEYS, "bend_range", "mix_set_here"]),
+        ("track settings", [*MIX_KEYS, "bend_range", "own_mix"]),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),

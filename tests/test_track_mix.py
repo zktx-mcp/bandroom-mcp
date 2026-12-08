@@ -29,7 +29,7 @@ def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
     build(empty)
     made = payload(tool(empty, "create_track", {"track": "Strings", "instrument": "String Ensemble 1", "mix": {"volume": 78, "pan": 40}}))
     # What it plays with: its own volume and pan, the family's reverb, no chorus.
-    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": 70, "chorus": 0} and made["mix_set_here"] == ["pan", "volume"]
+    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": 70, "chorus": 0} and made["own_mix"] == ["pan", "volume"]
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 70}
     changed = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"reverb": 90, "chorus": 24}}))
     assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24}
@@ -37,7 +37,7 @@ def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == changed["mix"]
     # null gives a level back to the instrument's default; the others stay.
     back = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"pan": None, "chorus": None}}))
-    assert back["mix"] == {"volume": 78, "pan": 64, "reverb": 90, "chorus": 0} and back["mix_set_here"] == ["reverb", "volume"]
+    assert back["mix"] == {"volume": 78, "pan": 64, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]
     assert at_start(empty) == {VOLUME: 78, PAN: 64, REVERB: 90}
 
 

@@ -67,11 +67,11 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
             hint=f"Known agents: {', '.join([*SPECIAL_AUTHORS, *agents(state)])}.",
         )
     target, normalized = _PREPARERS[type_](state, author, payload)
-    if type_ in _CHANGES_MUSIC:
+    if type_ in _CHANGES_SONG:
         after = clone(state)
         apply_event(after, state["revision"] + 1, author, type_, normalized)
         _require(
-            _music(after) != _music(state),
+            _song_content(after) != _song_content(state),
             "NO_CHANGE",
             "This would change nothing in the song",
             hint="The song already is this way; get_state shows it. Nothing was recorded.",
@@ -84,10 +84,10 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
 # Events after which notes may sit differently against each other: new clips, a new structure or new time signatures.
 _MOVES_NOTES = ("clips_written", "structure_set", "song_info_set")
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_MUSIC = ("clips_written", "structure_set", "tempo_set", "song_info_set", "effects_set", "track_updated")
+_CHANGES_SONG = ("clips_written", "structure_set", "tempo_set", "song_info_set", "effects_set", "track_updated")
 
 
-def _music(state: dict[str, Any]) -> dict[str, Any]:
+def _song_content(state: dict[str, Any]) -> dict[str, Any]:
     """The song without the record of who wrote what when: what a change must alter to count as one."""
     clips = {
         track: {section: {k: v for k, v in entry.items() if k not in ("author", "revision")} for section, entry in sections.items()}

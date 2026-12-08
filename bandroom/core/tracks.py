@@ -77,7 +77,7 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
         "owner": current["owner"],
         "style": current["style"],
         "mix": {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0},
-        "mix_set_here": sorted(current.get("mix", {})),
+        "own_mix": sorted(current.get("mix", {})),
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
     }
 
