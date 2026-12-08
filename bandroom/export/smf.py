@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import mido
@@ -35,7 +34,6 @@ from bandroom.errors import BandroomError
 from bandroom.export.automation import clip_section_ticks, track_automation
 from bandroom.export.effects import effect_messages
 from bandroom.export.tempo import tempo_points
-from bandroom.workspace import atomic_write_bytes
 
 DRUM_CHANNEL = 9
 MELODIC_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
@@ -154,12 +152,6 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
     buf = io.BytesIO()
     midi.save(file=buf)
     return ExportResult(buf.getvalue(), len(midi.tracks), note_count, warnings)
-
-
-def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
-    result = export_bytes(state)
-    atomic_write_bytes(path, result.data)
-    return result
 
 
 def _conductor(state: dict[str, Any], layout: list[Any], ts: Any, song_end: int) -> mido.MidiTrack:

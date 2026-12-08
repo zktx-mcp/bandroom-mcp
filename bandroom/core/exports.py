@@ -7,8 +7,15 @@ from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.export.smf import write_midi
-from bandroom.workspace import Workspace
+from bandroom.export.smf import ExportResult, export_bytes
+from bandroom.workspace import Workspace, atomic_write_bytes
+
+
+def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
+    """Export a state and write it to a file (atomically)."""
+    result = export_bytes(state)
+    atomic_write_bytes(path, result.data)
+    return result
 
 
 def refresh_common_mid(store: EventStore, ws: Workspace) -> dict[str, Any]:

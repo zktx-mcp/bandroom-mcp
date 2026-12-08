@@ -8,7 +8,7 @@ from pathlib import Path
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.export.smf import write_midi
+from bandroom.core.exports import write_midi
 from bandroom.soundfont import install_default
 from bandroom.workspace import (
     MAIN_RESOURCE_ID,
