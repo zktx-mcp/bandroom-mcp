@@ -29,16 +29,16 @@ def placed_notes(state: dict[str, Any], track_id: str) -> list[PlacedNote]:
     clips = state["clips"].get(track_id, {})
     compiled: dict[str, list[tuple[int, int, int, int]]] = {}
     out: list[PlacedNote] = []
-    for inst in section_layout(state):
-        entry = clips.get(inst.name)
+    for occurrence in section_layout(state):
+        entry = clips.get(occurrence.name)
         if entry is None:
             continue
-        if inst.name not in compiled:
-            compiled[inst.name], _ = compile_clip(
-                entry["clip"], section_grid(state, inst.name), inst.ticks, room=section_room(state, inst.name), where=f"{track_id}@{inst.name}"
+        if occurrence.name not in compiled:
+            compiled[occurrence.name], _ = compile_clip(
+                entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_id}@{occurrence.name}"
             )
-        for start, duration, pitch, _ in compiled[inst.name]:
-            out.append(PlacedNote(inst.start_tick + start, inst.start_tick + start + duration, pitch, inst.name, inst.index, start))
+        for start, duration, pitch, _ in compiled[occurrence.name]:
+            out.append(PlacedNote(occurrence.start_tick + start, occurrence.start_tick + start + duration, pitch, occurrence.name, occurrence.index, start))
     out.sort(key=lambda n: (n.start, n.end, n.pitch))
     return out
 

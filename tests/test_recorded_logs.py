@@ -2,7 +2,7 @@
 
 Each `golden/<name>_events.json` holds event rows exactly as a project
 database stores them: `full_song` uses every event type except `song_info_set`,
-and `meter_key` uses `song_info_set` (title, key, time signature and their changes
+and `time_sig_key` uses `song_info_set` (title, key, time signature and their changes
 mid-song). If a change to the code makes these rows replay differently, songs
 people already made would change. Refresh the expected outputs only after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
@@ -25,7 +25,7 @@ from bandroom.export.smf import export_bytes
 
 from .conftest import GOLDEN
 
-LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "meter_key")}
+LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "time_sig_key")}
 ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
@@ -58,7 +58,7 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {row["type"] for rows in LOGS.values() for row in rows} == set(EVENT_TYPES)
     assert {row["v"] for row in ROWS} == {1}
     assert {row["author"] for row in ROWS} == {"system", "human", "ai.main"}
-    assert {row["payload"].get("kind") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
+    assert {row["payload"].get("step") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
 
     def keys(type_: str) -> set[str]:
         return set().union(*(row["payload"] for row in ROWS if row["type"] == type_))
@@ -66,19 +66,19 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert keys("project_created") == {"title", "key", "bpm", "time_sig", "template"}
     assert keys("library_added") == {"item_id", "kind", "version", "body", "description"}
     assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
-    assert keys("structure_set") == {"sections", "chords", "tempo_map", "copies"}
+    assert keys("structure_set") == {"sections", "chords", "tempo_map", "copy_of"}
     assert keys("tempo_set") == {"tempo_map"}
-    assert keys("track_created") == {"track_id", "instrument", "style", "owner", "mix", "bend_range"}
-    assert keys("track_updated") == {"track_id", "instrument", "style", "mix", "bend_range"}
+    assert keys("track_created") == {"track", "instrument", "style", "owner", "mix", "bend_range"}
+    assert keys("track_updated") == {"track", "instrument", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
-    assert keys("reverted") == {"to_revision", "kind"}
+    assert keys("reverted") == {"to_revision", "step"}
     tempos = [change for row in ROWS if row["type"] in ("structure_set", "tempo_set") for change in row["payload"]["tempo_map"]]
     assert set().union(*tempos) == {"bar", "beat", "bpm", "ramp"}
     clips = [entry for row in ROWS if row["type"] == "clips_written" for entry in row["payload"]["clips"]]
     assert set().union(*clips) == {"clip", "compiled_hash", "compiler"}
     assert set().union(*(entry["clip"] for entry in clips)) == {"section", "kind", "notes", "controllers", "bend", "pressure"}
     notes = [note for entry in clips for note in entry["clip"]["notes"]]
-    assert set().union(*notes) == {"at", "pitch", "dur", "vel", "off_vel", "lyric"}
+    assert set().union(*notes) == {"position", "pitch", "duration", "velocity", "release_velocity", "lyric"}
     automation = [curve for entry in clips for curve in entry["clip"].get("controllers", [])]
     assert {curve.get("shape", "linear") for curve in automation} == {"linear", "step", "smooth"}
     assert any(isinstance(curve["controller"], int) for curve in automation) and any(isinstance(curve["controller"], str) for curve in automation)

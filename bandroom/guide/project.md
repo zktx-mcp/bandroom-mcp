@@ -4,7 +4,7 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 
 - If the `bandroom` tools are missing or fail to start, ask the person to run `bandroom doctor` in this folder and follow what it says.
 - Call `join` first: it tells you which agent you are, your role, and the state of the song.
-- Read the song with `get_state`. Ask for `detail="section"`, `detail="notes"` or `detail="clip"` only when you need more; before changing a part, read it with `detail="clip"`.
+- Read the song with `get_state`. Ask for `detail="section"`, `detail="notes"` or `detail="clip"` only when you need more; before changing a clip, read it with `detail="clip"`.
 - When the person says "this part", "here" or "the selected part", call `get_selection`: it returns the tracks and bars they selected in the studio.
 - Before writing or changing music, read `get_guide`: how to use the tools, what a song can express, and how to make the notes sound played rather than mechanical.
 - `common.mid` in this folder is rewritten after every change; the person takes it to a DAW. `export_midi` writes an earlier state to a separate file.
@@ -14,7 +14,7 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 
 ## Studio
 
-The person sees and hears the song in a local web page, selects parts to talk about, changes instruments, and undoes or redoes changes there.
+The person sees and hears the song in a local web page, selects tracks and bars to talk about, changes instruments, and undoes or redoes changes there.
 
 - When they ask to see or hear the song, start the studio in the background: `bandroom studio` in this folder. If `bandroom` is not on PATH, use the Python from `.mcp.json`: `<python> -m bandroom studio`.
 - It prints the address (`http://127.0.0.1:<port>/`). Open it for them if you have a browser tool; otherwise give them the address.

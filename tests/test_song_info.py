@@ -6,7 +6,7 @@ from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-NOTE = {"pitch": "C4", "dur": "4n", "vel": 80}
+NOTE = {"pitch": "C4", "duration": "4n", "velocity": 80}
 
 
 def build(song) -> None:
@@ -30,15 +30,15 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:  # noqa
     out = payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 5, "time_sig": "4/4"}], "key_changes": [{"bar": 5, "key": "E"}]}))
     assert out["time_sig_changes"] == [{"bar": 3, "time_sig": "3/4"}, {"bar": 5, "time_sig": "4/4"}]
     # Section W is in 3/4: its second bar starts 1440 ticks in, and it has three beats.
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "W", "kind": "notes", "notes": [{**NOTE, "at": "2:3:0"}]}, {"section": "B", "kind": "notes", "notes": [{**NOTE, "at": "1:1:0"}]}]}))
-    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "W", "kind": "notes", "notes": [{**NOTE, "at": "1:4:0"}]}]}))["code"] == "BAD_POSITION"
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "W", "kind": "notes", "notes": [{**NOTE, "position": "2:3:0"}]}, {"section": "B", "kind": "notes", "notes": [{**NOTE, "position": "1:1:0"}]}]}))
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "W", "kind": "notes", "notes": [{**NOTE, "position": "1:4:0"}]}]}))["code"] == "BAD_POSITION"
     midi = song_file(empty)
     conductor, lead = track(midi, 0), track(midi, 1)
     assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4), (3840 + 2880, 4, 4)]
     assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840 + 2880, "E")]  # the song was created in A minor
     assert [t for t, m in lead if m.type == "note_on"] == [3840 + 1440 + 960, 3840 + 2880]
     summary = payload(tool(empty, "get_state"))
-    assert [s["starts_at_bar"] for s in summary["sections"]] == [1, 3, 5] and summary["key_changes"] == [{"bar": 5, "key": "E"}]
+    assert [s["start_bar"] for s in summary["sections"]] == [1, 3, 5] and summary["key_changes"] == [{"bar": 5, "key": "E"}]
     # The note reads back at its position in the 3/4 bars.
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "W", "track": "Lead"}))
     assert notes["notes"][0][0] == "2:3:0"
@@ -47,7 +47,7 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:  # noqa
 def test_changes_that_would_break_the_song_are_refused(empty) -> None:  # noqa: F811
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "tempo_map": [{"bar": 3, "beat": 4, "bpm": 90}]}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "at": "2:4:0"}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:4:0"}]}]}))
     revision = empty["store"].latest_revision()
     # A repeats at bars 1 and 4; changing the time_sig in only one of them would split one clip two ways.
     repeat = error(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 4, "time_sig": "3/4"}]}))
@@ -55,7 +55,7 @@ def test_changes_that_would_break_the_song_are_refused(empty) -> None:  # noqa: 
     # In 3/4 the note on beat 4 of A has nowhere to be.
     clip = error(tool(empty, "set_song_info", {"time_sig": "3/4"}))
     assert clip["code"] == "TIME_SIG_CONFLICT" and "Lead" in clip["message"]
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "at": "2:1:0"}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}]}]}))
     revision = empty["store"].latest_revision()
     tempo = error(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 4, "time_sig": "4/4"}]}))  # B in 3/4: the tempo change on its beat 4
     assert tempo["code"] == "BAD_TEMPO" and "set_tempo" in tempo["hint"]

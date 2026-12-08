@@ -77,7 +77,7 @@ def test_ai_changes_an_instrument_through_the_tool(song) -> None:  # noqa: F811
     assert error(tool(song, "set_track", {"track": "Drums", "instrument": "Clarinet"}))["code"] == "BAD_INSTRUMENT"
 
 
-def test_screen_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:  # noqa: F811
+def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:  # noqa: F811
     conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
     conn.request("POST", "/api/track", body=json.dumps({"track": "Piano", "instrument": 40}), headers={"Content-Type": "application/json"})
     res = conn.getresponse()

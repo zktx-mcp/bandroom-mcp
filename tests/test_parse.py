@@ -16,7 +16,7 @@ def test_lengths(text, ticks):
 def test_bad_lengths(bad):
     with pytest.raises(BandroomError) as exc:
         parse_length(bad, where="x")
-    assert exc.value.code == "BAD_LENGTH"
+    assert exc.value.code == "BAD_DURATION"
 
 
 @pytest.mark.parametrize(("text", "number"), [("C4", 60), ("A4", 69), ("C#4", 61), ("Db4", 61), ("B3", 59), ("Cb4", 59), ("C-1", 0), ("G9", 127), ("e5", 76), (64, 64)])

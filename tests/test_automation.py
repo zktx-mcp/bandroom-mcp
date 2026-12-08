@@ -33,7 +33,7 @@ def controller(song, number: int) -> list[tuple[int, int]]:
     return [(t, m.value) for t, m in track_events(song) if m.type == "control_change" and m.control == number]
 
 
-NOTE = {"at": "1:1:0", "pitch": "E5", "dur": 1440, "vel": 70}
+NOTE = {"position": "1:1:0", "pitch": "E5", "duration": 1440, "velocity": 70}
 
 
 def test_sampling_fills_between_points() -> None:
@@ -63,7 +63,7 @@ def test_controllers_return_to_default_at_each_section(empty) -> None:  # noqa: 
         {"controller": 74, "points": [["1:1:0", 30]]},
         {"controller": "volume", "points": [["2:4:0", 20]]},
     ]}))  # fmt: skip
-    payload(write(empty, {"notes": [{"at": "1:1:0", "pitch": "C5", "dur": "1n"}]}, section="B"))
+    payload(write(empty, {"notes": [{"position": "1:1:0", "pitch": "C5", "duration": "1n"}]}, section="B"))
     # B sets nothing, so everything the track uses is back to its default when B starts (tick 3840).
     assert (3840, 127) in controller(empty, EXPRESSION)
     assert (3840, 64) in controller(empty, BRIGHTNESS)
@@ -78,7 +78,7 @@ def test_controllers_return_to_default_at_each_section(empty) -> None:  # noqa: 
 def test_bend_and_pressure_and_release_velocity(empty) -> None:  # noqa: F811
     build(empty)
     payload(write(empty, {
-        "notes": [{**NOTE, "off_vel": 40}],
+        "notes": [{**NOTE, "release_velocity": 40}],
         "bend": {"points": [["1:1:0", -1.0], ["1:1:120", 0]]},
         "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]], "shape": "smooth"},
     }))  # fmt: skip
@@ -113,7 +113,7 @@ def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:  # noqa: F
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]]}, {"controller": "expression", "points": [["1:2:0", 9]]}]}, "Lead@A.controllers[1]"),
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]], "shape": "wavy"}]}, "Lead@A.controllers[0].shape"),
         ({"pressure": {"points": []}}, "Lead@A.pressure.points"),
-        ({"notes": [{**NOTE, "off_vel": 200}]}, "Lead@A.notes[0].off_vel"),
+        ({"notes": [{**NOTE, "release_velocity": 200}]}, "Lead@A.notes[0].release_velocity"),
     ],
 )
 def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:  # noqa: F811
@@ -126,7 +126,7 @@ def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:  #
 
 def test_a_clip_reads_back_exactly_as_written(empty) -> None:  # noqa: F811
     build(empty)
-    clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "off_vel": 40, "lyric": "春\n"}],
+    clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "release_velocity": 40, "lyric": "春\n"}],
             "controllers": [{"controller": "modulation", "points": [["1:2:240", 0], ["1:4:0", 50]], "shape": "smooth"}],
             "bend": {"points": [["1:1:0", -0.5], ["1:1:60", 0]]}}  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
@@ -141,7 +141,7 @@ def test_a_clip_reads_back_exactly_as_written(empty) -> None:  # noqa: F811
     assert export_bytes(empty["store"].state).data == before
 
 
-def test_the_screen_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F811
+def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F811
     from bandroom.core.views import timeline
 
     build(empty)
@@ -166,7 +166,7 @@ def test_the_screen_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F8
     assert [0, 0] in automation["pressure"]["points"] and [960, 90] in automation["pressure"]["points"]
 
 
-def test_the_screen_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:  # noqa: F811
+def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:  # noqa: F811
     from bandroom.core.views import timeline
 
     build(empty, instrument="Acoustic Grand Piano")

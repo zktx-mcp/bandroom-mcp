@@ -8,7 +8,7 @@ from bandroom.export.smf import export_bytes, track_channels
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 960, "vel": 70}
+NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
 
 
 def build(song) -> None:
@@ -24,7 +24,7 @@ def history_rows(song, limit=20) -> list[dict]:
 # --- reverting -------------------------------------------------------------
 
 
-def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F811
+def test_several_undos_can_be_redone_one_by_one(empty) -> None:  # noqa: F811
     build(empty)
     for pan in (10, 20, 30):
         payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": pan}}))
@@ -43,7 +43,7 @@ def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F81
     assert {c["revision"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
 
 
-def test_any_revert_can_be_taken_back_with_was_at(empty) -> None:  # noqa: F811
+def test_any_revert_can_be_undone_with_was_at(empty) -> None:  # noqa: F811
     build(empty)
     before = empty["store"].latest_revision()
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
@@ -188,7 +188,7 @@ def test_a_bend_past_the_range_says_how_to_widen_it(empty) -> None:  # noqa: F81
 def test_a_drum_clip_reports_its_range_in_drum_numbers(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
-    hits = [{"at": "1:1:0", "pitch": 36, "dur": "8n"}, {"at": "1:2:0", "pitch": 49, "dur": "8n"}]
+    hits = [{"position": "1:1:0", "pitch": 36, "duration": "8n"}, {"position": "1:2:0", "pitch": 49, "duration": "8n"}]
     written = payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "A", "kind": "notes", "notes": hits}]}))
     assert written["written"][0]["range"] == "36-49"
 

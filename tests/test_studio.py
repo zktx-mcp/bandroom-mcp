@@ -40,13 +40,13 @@ def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
     assert [s["name"] for s in song["sections"]] == ["A", "B", "A"]
     assert [s["start_tick"] for s in song["sections"]] == [0, 3840, 5760]
     piano, drums = song["tracks"]
-    assert piano["id"] == "Piano" and piano["instrument_name"] == "Acoustic Grand Piano"
+    assert piano["track"] == "Piano" and piano["instrument_name"] == "Acoustic Grand Piano"
     # The A clip plays in both A sections.
     assert piano["notes"] == [[0, 960, 60, 90], [5760, 960, 60, 90]]
     assert drums["drums"] is True and drums["notes"] == [[3840, 240, 36, 90]]
 
 
-def test_seq_follows_writes_from_other_processes(studio: StudioServer, project: InitResult) -> None:
+def test_revision_follows_writes_from_other_processes(studio: StudioServer, project: InitResult) -> None:
     before = json.loads(get(studio, "/api/status")[1])["revision"]
     other = EventStore.open(project.workspace.db_path)
     try:
@@ -56,7 +56,7 @@ def test_seq_follows_writes_from_other_processes(studio: StudioServer, project: 
     assert json.loads(get(studio, "/api/status")[1])["revision"] == before + 1
 
 
-def test_serves_the_screen_and_midi(studio: StudioServer) -> None:
+def test_serves_the_studio_and_midi(studio: StudioServer) -> None:
     status, body, headers = get(studio, "/")
     assert status == 200 and b"Bandroom" in body and headers["Content-Type"].startswith("text/html")
     status, body, _ = get(studio, "/static/app.js")
@@ -131,14 +131,14 @@ def test_without_a_port_it_moves_past_a_busy_one(project: InitResult, store: Eve
         busy.close()
 
 
-def test_song_tells_the_screen_each_tracks_midi_channel(studio: StudioServer) -> None:
-    # The screen mutes a track by its channel, so it must match the MIDI the studio plays.
+def test_song_tells_the_studio_each_tracks_midi_channel(studio: StudioServer) -> None:
+    # The studio mutes a track by its channel, so it must match the MIDI the studio plays.
     song = json.loads(get(studio, "/api/song")[1])
-    assert {t["id"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
+    assert {t["track"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
 
 
-def test_the_screen_gets_every_bar(studio: StudioServer) -> None:
-    # The screen does all bar and beat arithmetic with this table: [start tick, beats, beat note value] per bar.
+def test_the_studio_gets_every_bar(studio: StudioServer) -> None:
+    # The studio does all bar and beat arithmetic with this table: [start tick, beats, beat note value] per bar.
     song = json.loads(get(studio, "/api/song")[1])
     assert song["bars"] == [[n * 1920, 4, 4] for n in range(5)] and song["total_ticks"] == 5 * 1920
 

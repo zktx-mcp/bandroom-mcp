@@ -11,14 +11,15 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 | Word | Meaning |
 |---|---|
 | Project | A folder that holds one song and everything about it. |
-| Section | A named part of the song with a length in bars, such as `Intro`, `A` or `Chorus`. A section can come back later in the song. |
+| Section | A named stretch of the song with a length in bars, such as `Intro`, `A` or `Chorus`. A section can come back later in the song. |
 | Structure | The order of the sections and the chords in each. |
 | Track | One instrument, such as Piano or Drums. |
 | Clip | What one track plays in one section. When a section comes back, its clips play again. |
 | Automation | Values that change over time while notes sound: MIDI controllers (volume, expression, sustain pedal, ...), pitch bend and pressure. |
 | Revision | The number of a change. Every change gets the next number. |
-| Agent | An AI app connected to the project. The main agent is the one you talk to. |
-| Studio | The local web page where you see, hear and select parts of the song. |
+| Agent | An AI app connected to the project. The main agent is the one you talk to; it may change the song. |
+| Style | A note kept with a track on how it should be played. It does not change the sound. |
+| Studio | The local web page where you see and hear the song and select tracks and bars. |
 | Soundfont | A file of instrument sounds the studio plays the song with. |
 
 ## Requirements
@@ -27,7 +28,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 - Python 3.11 or later
 - An AI app that can run local MCP servers over standard input and output (stdio)
 - A web browser, for the studio
-- An internet connection when creating a song, to download its soundfont (about 40 MB). `bandroom connect` downloads it again if it is missing. Bandroom does not connect to the internet otherwise.
+- An internet connection when creating a project, to download its soundfont (about 40 MB). `bandroom connect` downloads it again if it is missing. Bandroom does not connect to the internet otherwise.
 
 ## Install
 
@@ -39,7 +40,7 @@ python3.11 -m pip install .
 
 This installs the `bandroom` command.
 
-## Start a song
+## Create a project
 
 The folder's full path must contain only ASCII characters (letters, digits and common symbols).
 
@@ -53,7 +54,7 @@ Then:
 1. Open the project folder in your AI app. If it reads `.mcp.json`, approve the `bandroom` server when prompted. Otherwise, use the app’s local MCP settings to load the command, arguments and environment from the `bandroom` entry. Keep the token private. Ask the assistant to read `AGENTS.md` and call `join` when it starts working on the project.
 2. Ask for music, for example: "Write an 8-bar piano intro in A minor, slow and quiet."
 3. Ask to hear it, for example: "Open the studio." The assistant starts the studio and gives you its address (`http://127.0.0.1:8765/` unless that port is busy).
-4. In the studio, drag over tracks and bars to select a part, then tell the assistant what to change there ("make this part louder").
+4. In the studio, drag over tracks and bars to make a selection, then tell the assistant what to change there ("make this part louder").
 5. Take `common.mid` from the folder into your DAW. It is rewritten after every change.
 
 ## What is in a project folder
@@ -86,12 +87,12 @@ Then:
 | `join` | Which agent is calling, its role, and a summary of the song |
 | `get_state` | Read the song: a summary, one section, or one track's clip in a section |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played by people |
-| `get_selection` | The part of the song selected in the studio |
+| `get_selection` | The tracks and bars selected in the studio |
 | `set_structure` | The sections and their chords |
 | `set_song_info` | Title, key and time signature, and bars where the time signature or key changes |
 | `set_tempo` | Tempo changes, instant or gradual |
 | `set_effects` | The song's reverb and chorus |
-| `create_track`, `set_track` | Tracks: instrument, playing style notes, mix, pitch-bend range |
+| `create_track`, `set_track` | Tracks: instrument, style, mix, pitch-bend range |
 | `write_clips` | Notes and automation, one clip per section |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |
 | `export_midi` | Write MIDI for the latest or an earlier revision |

@@ -32,7 +32,7 @@ def tree(root: Path, skip: Path) -> dict[str, int]:
     return out
 
 
-def test_a_whole_session_stays_in_the_song_folder(tmp_path: Path, isolated_home: Path, capsys) -> None:
+def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_home: Path, capsys) -> None:
     song = tmp_path / "work" / "song"
     song.parent.mkdir()
     isolated_home.chmod(stat.S_IRUSR | stat.S_IXUSR)  # anything that tries to write to the home folder fails loudly
@@ -44,7 +44,7 @@ def test_a_whole_session_stays_in_the_song_folder(tmp_path: Path, isolated_home:
         try:
             payload(tool(session, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
             payload(tool(session, "create_track", {"track": "Lead", "instrument": "Flute"}))
-            payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "C5", "dur": "2n"}]}]}))
+            payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "2n"}]}]}))
             payload(tool(session, "set_effects", {"reverb": {"type": "plate"}}))
             payload(tool(session, "export_midi", {"at_revision": 3}))
             payload(tool(session, "revert"))

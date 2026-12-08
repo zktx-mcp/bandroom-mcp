@@ -79,7 +79,7 @@ def post(server: StudioServer, body: object, headers: dict[str, str] | None = No
     return out
 
 
-def test_screen_saves_and_reads_the_selection(studio: StudioServer) -> None:  # noqa: F811
+def test_studio_saves_and_reads_the_selection(studio: StudioServer) -> None:  # noqa: F811
     status, body = post(studio, {"selection": {"tracks": ["Piano"], "from_bar": 4, "to_bar": 5}})
     assert status == 200 and body["selection"]["labels"] == ["Piano@4-5"]
     status, raw, _ = get(studio, "/api/selection")
@@ -87,14 +87,14 @@ def test_screen_saves_and_reads_the_selection(studio: StudioServer) -> None:  # 
     assert post(studio, {"selection": None}) == (200, {"selection": None})
 
 
-def test_screen_refuses_foreign_pages_and_bad_input(studio: StudioServer) -> None:  # noqa: F811
+def test_studio_refuses_foreign_pages_and_bad_input(studio: StudioServer) -> None:  # noqa: F811
     status, body = post(studio, {"selection": {"tracks": ["Piano"], "from_bar": 1, "to_bar": 1}}, {"Origin": "https://example.com"})
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_ORIGIN"
     status, body = post(studio, {"selection": {"tracks": ["Nope"], "from_bar": 1, "to_bar": 1}})
     assert status == 400 and body["error"]["code"] == "TRACK_MISSING"
 
 
-def test_ai_reads_what_the_screen_selected(song) -> None:  # noqa: F811
+def test_ai_reads_what_the_studio_selected(song) -> None:  # noqa: F811
     assert payload(tool(song, "get_selection"))["selection"] is None
     save_selection(song["ws"], song["store"].state, {"tracks": ["Drums"], "from_bar": 3, "to_bar": 3})
     assert payload(tool(song, "get_selection"))["selection"]["labels"] == ["Drums@3"]
@@ -103,7 +103,7 @@ def test_ai_reads_what_the_screen_selected(song) -> None:  # noqa: F811
 def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store: EventStore) -> None:
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "1n"}]}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "1n"}]}]})
     sel = save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
     assert sel["ringing_in"] == [{"track": "Piano", "section": "A", "occurrence": 1, "notes": 1}]
     sel = save_selection(project.workspace, store.state, {"tracks": ["Piano"], "from_bar": 2, "to_bar": 3})

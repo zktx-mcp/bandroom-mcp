@@ -84,7 +84,7 @@ def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[
     state["song"] = {k: p[k] for k in ("title", "key", "bpm", "time_sig", "template")}
 
 
-def _song_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     song = state["song"]
     for key in ("title", "key", "time_sig"):
         if key in p:
@@ -105,7 +105,7 @@ def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[st
 def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     state["structure"] = {"sections": p["sections"], "chords": p["chords"], "tempo_map": p["tempo_map"]}
     # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
-    for target, source in (p.get("copies") or {}).items():
+    for target, source in (p.get("copy_of") or {}).items():
         for by_section in state["clips"].values():
             if source in by_section and target not in by_section:
                 entry = by_section[source]
@@ -137,7 +137,7 @@ def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str,
 
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["tracks"][p["track_id"]] = {
+    state["tracks"][p["track"]] = {
         "instrument": p["instrument"],
         "style": p["style"],
         "owner": p["owner"],
@@ -145,11 +145,11 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
     }
     for key in ("mix", "bend_range"):  # held only when given
         if key in p:
-            state["tracks"][p["track_id"]][key] = p[key]
+            state["tracks"][p["track"]][key] = p[key]
 
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    track = state["tracks"][p["track_id"]]
+    track = state["tracks"][p["track"]]
     for key in ("instrument", "style", "bend_range"):
         if key in p:
             track[key] = p[key]
@@ -177,7 +177,7 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 _HANDLERS = {
     "project_created": _project_created,
-    "song_info_set": _song_set,
+    "song_info_set": _song_info_set,
     "library_added": _library_added,
     "structure_set": _structure_set,
     "tempo_set": _tempo_set,
@@ -233,7 +233,7 @@ def library_body(state: dict[str, Any], ref: str) -> dict[str, Any]:
 
 
 def agents(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Latest body of every agent (agent), keyed by agent id."""
+    """Latest body of every agent, keyed by agent id."""
     out = {}
     for item_id, item in sorted(state["library"].items()):
         if item["kind"] == "agent":
@@ -257,7 +257,7 @@ def track_is_empty(state: dict[str, Any], track_id: str) -> bool:
     return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_id, {}).values())
 
 
-def setup_revision(state: dict[str, Any]) -> int:
+def created_at_revision(state: dict[str, Any]) -> int:
     """The change that finished setting the song up: its main agent was registered. A revert stops here."""
     main = main_agent(state)
     if main is None:
@@ -325,7 +325,7 @@ def bar_table(state: dict[str, Any]) -> list[Bar]:
 
 
 def section_grids(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, Grid]:
-    """Each section's bars and their time signatures, from where the section first appears in the song."""
+    """Each section's bars and their time signatures, from the section's first occurrence in the song."""
     time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
     out: dict[str, Grid] = {}
     bar = 0
@@ -339,7 +339,7 @@ def section_rooms(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[
     """How far a section's notes may run, in ticks from the section's start.
 
     A note may continue past its section into whatever follows, but it must end
-    by the end of the song wherever the section appears: the tightest
+    by the end of the song wherever the section plays: the tightest
     occurrence (the one nearest the end) sets the room.
     """
     time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
@@ -356,7 +356,7 @@ def section_rooms(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[
     return out
 
 
-def repeat_meter_conflicts(song: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
+def repeat_time_sig_conflicts(song: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
     """Sections that repeat with different time signatures: (name, first start bar, other start bar)."""
     time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
     first: dict[str, tuple[int, tuple[TimeSig, ...]]] = {}
@@ -429,9 +429,9 @@ def section_layout(state: dict[str, Any]) -> list[SectionOccurrence]:
 
 
 def section_ticks(state: dict[str, Any], name: str) -> int | None:
-    for inst in section_layout(state):
-        if inst.name == name:
-            return inst.ticks
+    for occurrence in section_layout(state):
+        if occurrence.name == name:
+            return occurrence.ticks
     return None
 
 

@@ -4,7 +4,7 @@ from bandroom.errors import BandroomError
 
 from .conftest import build_song
 
-NOTE = {"at": "1:1:0", "pitch": "C4", "dur": "4n"}
+NOTE = {"position": "1:1:0", "pitch": "C4", "duration": "4n"}
 
 
 def rejected(store, author, type_, payload) -> BandroomError:
@@ -19,7 +19,7 @@ def add_player(store, agent_id="ai.second"):
     store.append("human", "library_added", {"item_id": agent_id, "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
 
 
-def test_unknown_actor(store):
+def test_unknown_author(store):
     assert rejected(store, "ai.ghost", "structure_set", {"sections": [{"name": "A", "bars": 4}]}).code == "UNKNOWN_AGENT"
 
 
@@ -38,7 +38,7 @@ def test_only_the_owner_writes_clips(store):
 
 
 def test_missing_library_item(store):
-    err = rejected(store, "ai.main", "track_created", {"track_id": "Keys", "instrument": "keys.rhodes"})
+    err = rejected(store, "ai.main", "track_created", {"track": "Keys", "instrument": "keys.rhodes"})
     assert err.code == "LIBRARY_MISSING" and "General MIDI" in err.hint
 
 
@@ -46,7 +46,7 @@ def test_library_versions_are_pinned_at_write_time(store):
     build_song(store)
     store.append("human", "library_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 1}})
     assert store.state["tracks"]["Piano"]["instrument"] == "keys.piano@1"
-    appended = store.append("ai.main", "track_created", {"track_id": "Piano2", "instrument": "keys.piano"})
+    appended = store.append("ai.main", "track_created", {"track": "Piano2", "instrument": "keys.piano"})
     assert appended.payload["instrument"] == "keys.piano@2"
 
 
@@ -66,7 +66,7 @@ def test_compile_errors_point_at_the_note(store):
         store,
         "ai.main",
         "clips_written",
-        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {"at": "2:4:0", "pitch": "C4", "dur": "2n"}]}]},
+        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {"position": "2:4:0", "pitch": "C4", "duration": "2n"}]}]},
     )
     assert err.code == "COMPILE_ERROR"
     assert err.where == "Piano@A.notes[1]"
@@ -92,7 +92,7 @@ def test_repeated_sections_must_share_a_length(store):
 
 def test_structure_change_cannot_break_existing_clips(store):
     build_song(store)
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "2:1:0", "pitch": "C4", "dur": "4n"}]}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "2:1:0", "pitch": "C4", "duration": "4n"}]}]})
     # Removing section B would orphan the Drums clip.
     assert rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]}).code == "STRUCTURE_CONFLICT"
     # Shrinking A to one bar would cut off the Piano note in bar 2.

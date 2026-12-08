@@ -28,7 +28,7 @@ def piano_notes(store):
 
 def test_a_note_runs_on_into_the_next_section(store):
     build_song(store)  # A(2) B(1) A(2): B is bar 3
-    write(store, "B", [{"at": "1:3:0", "pitch": "E4", "dur": "1n."}])  # 2880 ticks: through bar 4 and into bar 5
+    write(store, "B", [{"position": "1:3:0", "pitch": "E4", "duration": "1n."}])  # 2880 ticks: through bar 4 and into bar 5
     notes = [n for n in piano_notes(store) if n.pitch == 64]
     assert [(n.start, n.duration) for n in notes] == [(2 * BAR + 960, 2880)]
 
@@ -36,7 +36,7 @@ def test_a_note_runs_on_into_the_next_section(store):
 def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 2}]})
-    write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": "1n."}])  # runs into B the first time, into C the second
+    write(store, "A", [{"position": "2:1:0", "pitch": "G4", "duration": "1n."}])  # runs into B the first time, into C the second
     notes = [n for n in piano_notes(store) if n.pitch == 67]
     assert [(n.start, n.duration) for n in notes] == [(BAR, 2880), (4 * BAR, 2880)]
 
@@ -45,7 +45,7 @@ def test_a_note_must_end_by_the_end_of_the_song_wherever_its_section_plays(store
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
     with pytest.raises(BandroomError) as exc:
-        write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": 4800}])  # 2.5 bars: fits after the first A, not after the second
+        write(store, "A", [{"position": "2:1:0", "pitch": "G4", "duration": 4800}])  # 2.5 bars: fits after the first A, not after the second
     assert exc.value.code == "COMPILE_ERROR" and "end of the song" in exc.value.message
     assert exc.value.where == "Piano@A.notes[0]"
 
@@ -53,13 +53,13 @@ def test_a_note_must_end_by_the_end_of_the_song_wherever_its_section_plays(store
 def test_a_note_must_start_inside_its_section(store):
     build_song(store)
     with pytest.raises(BandroomError) as exc:
-        write(store, "B", [{"at": "2:1:0", "pitch": "E4", "dur": "4n"}])
+        write(store, "B", [{"position": "2:1:0", "pitch": "E4", "duration": "4n"}])
     assert exc.value.code == "COMPILE_ERROR" and exc.value.where == "Piano@B.notes[0]"
 
 
 def test_the_structure_cannot_leave_a_running_note_past_the_end(store):
     build_song(store)
-    write(store, "B", [{"at": "1:3:0", "pitch": "E4", "dur": "1n."}])
+    write(store, "B", [{"position": "1:3:0", "pitch": "E4", "duration": "1n."}])
     before = store.latest_revision()
     with pytest.raises(BandroomError) as exc:
         store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})  # B is now last
@@ -73,9 +73,9 @@ def test_same_pitch_notes_overlap_and_come_back_in_order(store):
         store,
         "A",
         [
-            {"at": "1:1:0", "pitch": "C4", "dur": "2n", "vel": 80, "off_vel": 10},
-            {"at": "1:2:0", "pitch": "C4", "dur": "2n", "vel": 100, "off_vel": 100},
-            {"at": "1:4:0", "pitch": "C4", "dur": "4n", "vel": 60},  # starts on the tick the second one ends
+            {"position": "1:1:0", "pitch": "C4", "duration": "2n", "velocity": 80, "release_velocity": 10},
+            {"position": "1:2:0", "pitch": "C4", "duration": "2n", "velocity": 100, "release_velocity": 100},
+            {"position": "1:4:0", "pitch": "C4", "duration": "4n", "velocity": 60},  # starts on the tick the second one ends
         ],
     )
     midi = read_midi(export_bytes(store.state).data)
@@ -95,8 +95,8 @@ def test_same_pitch_notes_overlap_and_come_back_in_order(store):
 
 def test_identical_notes_keep_their_own_releases(store):
     build_song(store)
-    twin = {"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 90}
-    write(store, "A", [{**twin, "off_vel": 20}, {**twin, "off_vel": 70}])
+    twin = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90}
+    write(store, "A", [{**twin, "release_velocity": 20}, {**twin, "release_velocity": 70}])
     notes = [n for n in piano_notes(store) if n.start == 0]
     assert sorted(n.release for n in notes) == [20, 70]
 
@@ -153,7 +153,7 @@ def test_a_note_inside_a_longer_one_of_the_same_pitch_is_refused(store):
     build_song(store)
     before = store.latest_revision()
     with pytest.raises(BandroomError) as exc:
-        write(store, "A", [{"at": "1:1:0", "pitch": "C4", "dur": "1n"}, {"at": "1:2:0", "pitch": "C4", "dur": "4n"}])
+        write(store, "A", [{"position": "1:1:0", "pitch": "C4", "duration": "1n"}, {"position": "1:2:0", "pitch": "C4", "duration": "4n"}])
     assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "1:2:0" in exc.value.message and exc.value.hint
     assert store.latest_revision() == before
 
@@ -164,9 +164,9 @@ def test_overlaps_that_end_in_order_are_kept(store):
         store,
         "A",
         [
-            {"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 50},
-            {"at": "1:1:0", "pitch": "C4", "dur": "2n", "vel": 70},  # same start, longer: its end comes second
-            {"at": "1:2:0", "pitch": "C4", "dur": 480, "vel": 90},  # ends with the one before it
+            {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 50},
+            {"position": "1:1:0", "pitch": "C4", "duration": "2n", "velocity": 70},  # same start, longer: its end comes second
+            {"position": "1:2:0", "pitch": "C4", "duration": 480, "velocity": 90},  # ends with the one before it
         ],
     )
     notes = [(n.start, n.duration, n.velocity) for n in piano_notes(store) if n.start < BAR]
@@ -175,16 +175,16 @@ def test_overlaps_that_end_in_order_are_kept(store):
 
 def test_a_ringing_note_may_not_hold_a_shorter_one_in_the_next_section(store):
     build_song(store)  # A(2) B(1) A(2)
-    write(store, "A", [{"at": "1:1:0", "pitch": "C4", "dur": "4n"}])
+    write(store, "A", [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}])
     with pytest.raises(BandroomError) as exc:
-        write(store, "B", [{"at": "1:1:0", "pitch": "C4", "dur": "1n."}])  # rings through the second A's first note
+        write(store, "B", [{"position": "1:1:0", "pitch": "C4", "duration": "1n."}])  # rings through the second A's first note
     assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "from B" in exc.value.message
 
 
 def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
-    clip = {"section": "A", "kind": "notes", "notes": [{"at": "2:3:0", "pitch": "E4", "dur": "2n."}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
+    clip = {"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "2n."}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})  # rings 2 beats into B, then into C; Piano has no clip in either
     midi = read_midi(export_bytes(store.state).data)
     expression = [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11]
@@ -193,7 +193,7 @@ def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
 
 def test_without_a_ringing_tail_nothing_is_added_after_a_section(store):
     build_song(store)
-    clip = {"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "E4", "dur": "4n"}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
+    clip = {"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E4", "duration": "4n"}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})
     midi = read_midi(export_bytes(store.state).data)
     assert [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11] == [(0, 40), (3 * BAR, 40)]

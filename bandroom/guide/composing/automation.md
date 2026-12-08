@@ -1,4 +1,4 @@
-# Curves: dynamics, vibrato, bends
+# Automation: dynamics, vibrato, bends
 
 What changes while notes sound: loudness inside a phrase, vibrato, pitch slides, pedals, tone. Written in the same clip as the notes (see `tools` for notes).
 
@@ -6,7 +6,7 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 
 ```json
 {"section": "A", "kind": "notes",
- "notes": [{"at": "1:1:0", "pitch": "C3", "dur": 1900, "vel": 64}],
+ "notes": [{"position": "1:1:0", "pitch": "C3", "duration": 1900, "velocity": 64}],
  "controllers": [
    {"controller": "expression", "points": [["1:1:0", 50], ["1:4:0", 112], ["2:1:0", 90]], "shape": "smooth"},
    {"controller": "modulation", "points": [["1:1:0", 0], ["1:2:240", 0], ["1:4:0", 60]]}],
@@ -14,7 +14,7 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
  "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]}}
 ```
 
-| Part | Meaning |
+| Field | Meaning |
 |---|---|
 | `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
 | `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`). |
@@ -34,7 +34,7 @@ Controller names:
 | `attack` (73), `release` (72), `decay` (75) | Envelope: below 64 faster, above 64 slower. A slower attack softens entries. |
 | `vibrato_rate` (76), `vibrato_depth` (77), `vibrato_delay` (78) | Vibrato character; 64 is the instrument's own. |
 | `portamento` (65), `portamento_time` (5), `legato` (68) | Glide between notes: switch on (127) and set the time. |
-| `volume` (7), `pan` (10), `reverb` (91), `chorus` (93) | Level, position and effect sends, when they must change during a section. |
+| `volume` (7), `pan` (10), `reverb` (91), `chorus` (93) | Volume, pan and effect sends, when they must change during a section. |
 | `breath` (2) | Breath controller, for instruments that respond to it. |
 
 Any other controller number may be used, except the reserved ones: bank select (0, 32), data entry and parameter numbers (6, 38, 96–101; the export sets the bend range with them) and channel-mode messages (120–127).
@@ -50,7 +50,7 @@ How curves behave:
 - The field names are exactly `controllers` (a list), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists what the clip carries.
 - How well a controller works depends on the instrument's sound; expression, modulation, sustain and pitch bend work on all of them.
 
-## Reading and changing curves
+## Reading and changing automation
 
 `get_state` with `detail="clip"` returns the clip exactly as written, curves included. Change it and send the whole clip back with `write_clips`; a clip written without its curves loses them.
 

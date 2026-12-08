@@ -71,7 +71,7 @@ def create_project(
                 "item_id": MAIN_AGENT_ID,
                 "kind": "agent",
                 "body": {"app": main_app, "invoke": "direct", "role": "main", "aliases": ["main"]},
-                "description": "The AI the person talks to.",
+                "description": "The main agent: the AI app the person talks to.",
             },
         )
         write_midi(store.state, ws.common_mid)

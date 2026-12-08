@@ -11,9 +11,9 @@ from bandroom.workspace import MAIN_AGENT_ID, load_config
 from .test_server import error, payload, tool
 
 NOTES_A = [
-    {"at": "1:1:7", "pitch": "C4", "dur": 444, "vel": 82},
-    {"at": "1:2:0", "pitch": "E4", "dur": "4n", "vel": 74},
-    {"at": "2:1:0", "pitch": "G4", "dur": "2n", "vel": 90, "lyric": "la\n"},
+    {"position": "1:1:7", "pitch": "C4", "duration": 444, "velocity": 82},
+    {"position": "1:2:0", "pitch": "E4", "duration": "4n", "velocity": 74},
+    {"position": "2:1:0", "pitch": "G4", "duration": "2n", "velocity": 90, "lyric": "la\n"},
 ]
 
 
@@ -41,7 +41,7 @@ def test_ai_builds_a_song_from_nothing(empty) -> None:
     assert drums["drums"] is True and drums["instrument"].startswith("gm.drum_kit")
     written = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": NOTES_A}]}))
     assert written["written"] == [{"section": "A", "notes": 3, "range": "C4-G4", "lyrics": 1, "automation": []}]
-    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": 36, "dur": "8n"}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]}))
 
     # Off-grid ticks survive, and the song reads back as written.
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]
@@ -66,7 +66,7 @@ def test_clips_need_structure_and_tracks(empty) -> None:
 def test_a_wrong_note_writes_nothing_and_says_where(empty) -> None:
     build(empty)
     revision = empty["store"].latest_revision()
-    bad = [*NOTES_A, {"at": "3:1:0", "pitch": "C4", "dur": "4n"}]  # bar 3 of a 2-bar section
+    bad = [*NOTES_A, {"position": "3:1:0", "pitch": "C4", "duration": "4n"}]  # bar 3 of a 2-bar section
     err = error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "B", "kind": "notes", "notes": NOTES_A[:1]}, {"section": "A", "kind": "notes", "notes": bad}]}))
     assert err["code"] == "COMPILE_ERROR" and err["where"] == "Lead@A.notes[3]" and err["hint"]
     assert empty["store"].latest_revision() == revision  # the good clip in the same call was not written either

@@ -85,8 +85,8 @@ async function load() {
   song = await getJSON("/api/song");
   studio.song = song;
   buildTempoTable(song.tempo_points || [], song.ppq || 480);
-  if (!song.tracks.some((t) => t.id === selected)) selected = song.tracks[0]?.id ?? null;
-  for (const id of studio.muted) if (!song.tracks.some((t) => t.id === id)) studio.muted.delete(id);
+  if (!song.tracks.some((t) => t.track === selected)) selected = song.tracks[0]?.track ?? null;
+  for (const id of studio.muted) if (!song.tracks.some((t) => t.track === id)) studio.muted.delete(id);
   render();
   syncTransport();
   loadSelection();
@@ -145,7 +145,7 @@ studio.barTicksAt = (tick) => {
   return bar[1] * beatTicks(bar);
 };
 
-const meterAt = (tick) => {
+const timeSigAt = (tick) => {
   if (!barCount()) return song.info.time_sig;
   const bar = song.bars[barIndexAt(tick)];
   return `${bar[1]}/${bar[2]}`;
@@ -202,35 +202,35 @@ function renderHeads() {
   heads.replaceChildren(
     ...song.tracks.map((t, i) => {
       const el = document.createElement("div");
-      el.className = "head" + (t.id === selected ? " selected" : "");
+      el.className = "head" + (t.track === selected ? " selected" : "");
       el.style.borderLeftColor = trackColor(i);
-      const muted = studio.muted.has(t.id);
+      const muted = studio.muted.has(t.track);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<button class="mute" type="button"></button><div class="name"></div><div class="inst"></div>`;
+      el.innerHTML = `<button class="mute" type="button"></button><div class="name"></div><div class="occurrence"></div>`;
       const button = el.querySelector(".mute");
       button.textContent = "M";
-      button.title = muted ? `Unmute ${t.id}` : `Mute ${t.id} while listening (the song is not changed)`;
+      button.title = muted ? `Unmute ${t.track}` : `Mute ${t.track} while listening (the song is not changed)`;
       button.setAttribute("aria-pressed", String(muted));
       button.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        toggleMute(t.id);
+        toggleMute(t.track);
         button.blur(); // give Space back to play/stop
       };
-      el.querySelector(".name").textContent = t.id;
-      el.querySelector(".inst").replaceChildren(instrumentPicker(t), document.createTextNode(` · ${t.owner}`));
+      el.querySelector(".name").textContent = t.track;
+      el.querySelector(".occurrence").replaceChildren(instrumentPicker(t), document.createTextNode(` · ${t.owner}`));
       el.title = `${t.instrument}\nowner: ${t.owner}${t.style ? "\n" + t.style : ""}`;
-      el.onclick = () => select(t.id);
+      el.onclick = () => select(t.track);
       return el;
     }),
   );
-  if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="inst">No tracks yet</div></div>`;
+  if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="occurrence">No tracks yet</div></div>`;
 }
 
 // General MIDI families, eight programs each, for grouping the instrument list.
 const FAMILIES = ["Piano", "Chromatic percussion", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
   "Reed", "Pipe", "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects"];
 
-// The track's instrument. Melodic tracks get a list to change it; the change is
+// The track's instrument. Pitched tracks get a list to change it; the change is
 // recorded in the song (as the person), like an edit made by the AI.
 function instrumentPicker(t) {
   if (t.drums || !song.programs) {
@@ -240,7 +240,7 @@ function instrumentPicker(t) {
   }
   const picker = document.createElement("select");
   picker.className = "instrument";
-  picker.title = `Change ${t.id}'s instrument. The notes stay; the change is saved in the song.`;
+  picker.title = `Change ${t.track}'s instrument. The notes stay; the change is saved in the song.`;
   FAMILIES.forEach((family, f) => {
     const group = document.createElement("optgroup");
     group.label = family;
@@ -255,7 +255,7 @@ function instrumentPicker(t) {
       const res = await fetch("/api/track", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track: t.id, instrument: Number(picker.value) }),
+        body: JSON.stringify({ track: t.track, instrument: Number(picker.value) }),
       });
       const data = await res.json();
       if (!res.ok) throw data.error;
@@ -317,12 +317,12 @@ function drawArrange() {
   // lanes
   song.tracks.forEach((t, i) => {
     const y = RULER_H + i * ROW_H;
-    ctx.fillStyle = t.id === selected ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
+    ctx.fillStyle = t.track === selected ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
     ctx.fillRect(0, y, w, ROW_H);
     ctx.fillStyle = "#2c3038";
     ctx.fillRect(0, y + ROW_H - 1, w, 1);
     const color = trackColor(i);
-    ctx.globalAlpha = studio.muted.has(t.id) ? 0.3 : 1;
+    ctx.globalAlpha = studio.muted.has(t.track) ? 0.3 : 1;
     const pitches = t.notes.map((n) => n[2]);
     const lo = Math.min(...pitches);
     const span = Math.max(Math.max(...pitches) - lo, 1);
@@ -399,9 +399,9 @@ function rollRows(track) {
 }
 
 function drawRoll() {
-  const track = song.tracks.find((t) => t.id === selected);
+  const track = song.tracks.find((t) => t.track === selected);
   const index = song.tracks.indexOf(track);
-  $("editor-title").textContent = track ? `${track.id} — ${track.instrument_name}` : "Piano roll";
+  $("editor-title").textContent = track ? `${track.track} — ${track.instrument_name}` : "Piano roll";
   const rows = rollRows(track);
   const kh = track?.drums ? DRUM_KEY_H : KEY_H;
   const rowOf = new Map(rows.map((p, i) => [p, i]));
@@ -491,7 +491,7 @@ function drawCurves(track, w, scale, total) {
   // the list: color, name, and the value where the playhead is
   const keys = canvas2d($("curve-keys"), HEAD_W, h);
   automation.forEach((c, i) => {
-    const off = hiddenCurves.has(`${track.id}:${c.name}`);
+    const off = hiddenCurves.has(`${track.track}:${c.name}`);
     const cy = 4 + i * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.globalAlpha = off ? 0.35 : 1;
     keys.fillStyle = CURVE_COLORS[i % CURVE_COLORS.length];
@@ -523,7 +523,7 @@ function drawCurves(track, w, scale, total) {
   ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
   ctx.fillRect(0, Math.round(h / 2), w, 1);
   automation.forEach((c, i) => {
-    if (hiddenCurves.has(`${track.id}:${c.name}`) || !c.points.length) return;
+    if (hiddenCurves.has(`${track.track}:${c.name}`) || !c.points.length) return;
     ctx.strokeStyle = CURVE_COLORS[i % CURVE_COLORS.length];
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -549,10 +549,10 @@ $("roll-scroll").addEventListener("scroll", () => {
 });
 
 $("curve-keys").addEventListener("click", (e) => {
-  const track = song?.tracks.find((t) => t.id === selected);
+  const track = song?.tracks.find((t) => t.track === selected);
   const curve = track?.automation?.[Math.floor((e.clientY - $("curve-keys").getBoundingClientRect().top - 4) / CURVE_ROW_H)];
   if (!curve) return;
-  const key = `${track.id}:${curve.name}`;
+  const key = `${track.track}:${curve.name}`;
   if (!hiddenCurves.delete(key)) hiddenCurves.add(key);
   drawRoll();
 });
@@ -571,7 +571,7 @@ function select(id) {
 }
 
 function centerRollVertically() {
-  const track = song.tracks.find((t) => t.id === selected);
+  const track = song.tracks.find((t) => t.track === selected);
   if (!track || !track.notes.length || track.drums) return;
   const rows = rollRows(track);
   const mid = track.notes.reduce((a, n) => a + n[2], 0) / track.notes.length;
@@ -616,7 +616,7 @@ function syncTransport() {
   $("position").textContent = formatPosition(tick);
   $("clock").textContent = `${clock(tick)} / ${clock(totalTicks())}`;
   const bpm = Math.round(studio.bpmAt(tick) * 10) / 10;
-  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${meterAt(tick)}`; // key, tempo and time signature where the playhead is
+  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${timeSigAt(tick)}`; // key, tempo and time signature where the playhead is
 }
 
 
@@ -689,7 +689,7 @@ const laneAt = (e) => {
 function selectionBox() {
   if (pending) return pending;
   if (!selection || !song) return null;
-  const rows = selection.tracks.map((id) => song.tracks.findIndex((t) => t.id === id)).filter((i) => i >= 0);
+  const rows = selection.tracks.map((id) => song.tracks.findIndex((t) => t.track === id)).filter((i) => i >= 0);
   if (!rows.length) return null;
   return { fromRow: Math.min(...rows), toRow: Math.max(...rows), fromBar: selection.from_bar, toBar: selection.to_bar };
 }
@@ -700,7 +700,7 @@ function boxFrom(a, b) {
 
 async function saveSelection(box) {
   const body = box
-    ? { tracks: song.tracks.slice(box.fromRow, box.toRow + 1).map((t) => t.id), from_bar: box.fromBar, to_bar: box.toBar }
+    ? { tracks: song.tracks.slice(box.fromRow, box.toRow + 1).map((t) => t.track), from_bar: box.fromBar, to_bar: box.toBar }
     : null;
   try {
     const res = await fetch("/api/selection", {
@@ -832,7 +832,7 @@ $("arrange").addEventListener("click", (e) => {
   if (dragged) return void (dragged = false);
   const rect = e.currentTarget.getBoundingClientRect();
   const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
-  if (row >= 0 && song.tracks[row]) select(song.tracks[row].id);
+  if (row >= 0 && song.tracks[row]) select(song.tracks[row].track);
   seekTo(barStart(barIndexAt(Math.max(0, views.arrange.tick(e))) + 1));
 });
 

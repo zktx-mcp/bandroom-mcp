@@ -9,7 +9,7 @@ automatic pedal, then the automation written in the clips.
 The reset comes at the start of every section the track plays, and also right
 after a section whose notes ring on past its end when the next section has no
 clip on the track: so such a tail meets the same values wherever its section
-appears, whatever follows it.
+plays, whatever follows it.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 
 from bandroom.core.state import section_grid, section_room
 from bandroom.dsl.compile import clip_curves, compile_clip
-from bandroom.dsl.automation import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
+from bandroom.dsl.automation import BEND_STEP, CONTROLLER_DEFAULTS, CONTROLLER_STEP, DEFAULT_BEND_RANGE, sample
 from bandroom.errors import BandroomError
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
 
@@ -30,14 +30,14 @@ class Automation:
     bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
     bend_range: int = DEFAULT_BEND_RANGE
-    written: set[int] = field(default_factory=set)  # the controllers the clips' automation write
+    written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
 
 def clip_section_ticks(layout: list[Any], name: str) -> int:
-    for inst in layout:
-        if inst.name == name:
-            return inst.ticks
+    for occurrence in layout:
+        if occurrence.name == name:
+            return occurrence.ticks
     raise BandroomError("SECTION_MISSING", f"Clips exist for section {name}, which is not in the song", where=name)
 
 
@@ -63,32 +63,32 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
         for number in sorted(out.written):
-            out.controllers[(at, number)] = defaults.get(number, CONTROL_DEFAULTS.get(number, 0))
+            out.controllers[(at, number)] = defaults.get(number, CONTROLLER_DEFAULTS.get(number, 0))
         if uses_bend:
             out.bends[at] = 0
         if uses_pressure:
             out.pressures[at] = 0
 
-    song_end = sum(inst.ticks for inst in layout)
-    for i, inst in enumerate(layout):
-        if inst.name not in automation:
+    song_end = sum(occurrence.ticks for occurrence in layout)
+    for i, occurrence in enumerate(layout):
+        if occurrence.name not in automation:
             continue
-        at = inst.start_tick
+        at = occurrence.start_tick
         reset(at)
-        after = at + inst.ticks
-        if after < song_end and layout[i + 1].name not in automation and rings_on[inst.name]:
+        after = at + occurrence.ticks
+        if after < song_end and layout[i + 1].name not in automation and rings_on[occurrence.name]:
             reset(after)  # no clip next, so no reset of its own: the ringing tail still meets one
-        here = automation[inst.name]
+        here = automation[occurrence.name]
         if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
-            changes = [at + t for t in chord_starts(chords.get(inst.name), inst.bars, section_grid(state, inst.name))]
-            for tick, value in pedal_changes(changes, at + inst.ticks):
+            changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, section_grid(state, occurrence.name))]
+            for tick, value in pedal_changes(changes, at + occurrence.ticks):
                 # A lift where the next section starts gives way to that section's own first change.
                 if value or (tick, SUSTAIN) not in out.controllers:
                     out.controllers[(tick, SUSTAIN)] = value
                     out.pedalled = True
         for curve in here:
             last: int | None = None
-            for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROL_STEP):
+            for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
                 if curve.kind == "bend":
                     whole = max(-8192, min(8191, round(value / out.bend_range * 8192)))
                 else:

@@ -25,12 +25,12 @@ from bandroom.core.state import (
     role_of,
     section_ticks,
     bar_time_sigs,
-    repeat_meter_conflicts,
+    repeat_time_sig_conflicts,
     section_grid,
     section_grids,
     section_room,
     section_rooms,
-    setup_revision,
+    created_at_revision,
     time_sig,
 )
 from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
@@ -147,14 +147,14 @@ def _project_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> t
 
 # --- song_info_set -------------------------------------------------------------
 
-SONG_FIELDS = ("title", "key", "time_sig", "time_sig_changes", "key_changes")
+SONG_INFO_FIELDS = ("title", "key", "time_sig", "time_sig_changes", "key_changes")
 
 
-def _song_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """Change the song's title, key and time signature, and where in the song the time signature or key changes."""
     _require_role(state, author, ("main", "human"), "change the song's title, key or time signature")
-    unknown = set(p) - set(SONG_FIELDS)
-    _require(not unknown, "BAD_PAYLOAD", f"Unknown song fields: {sorted(unknown)}", hint=f"A song takes: {', '.join(SONG_FIELDS)}.")
+    unknown = set(p) - set(SONG_INFO_FIELDS)
+    _require(not unknown, "BAD_PAYLOAD", f"Unknown song info fields: {sorted(unknown)}", hint=f"Song info takes: {', '.join(SONG_INFO_FIELDS)}.")
     song = state["song"]
     structure = state.get("structure")
     total_bars = sum(section["bars"] for section in structure["sections"]) if structure else None
@@ -177,7 +177,7 @@ def _song_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[st
     _require(bool(out), "NO_CHANGE", "Nothing to change in the song", hint="Give a title, key, time signature or changes that differ from the current ones (get_state shows them).")
     if structure:
         _check_song_still_fits(state, {**song, **out})
-    return "song", out
+    return "song_info", out
 
 
 def _key_value(value: Any, where: str) -> str:
@@ -209,7 +209,7 @@ def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, chec
 def _check_song_still_fits(state: dict[str, Any], song: dict[str, Any]) -> None:
     """With new time signatures, repeated sections, clips, chords and tempo changes must all still fit."""
     sections = state["structure"]["sections"]
-    _check_repeats_keep_their_meter(song, sections)
+    _check_repeats_keep_their_time_sigs(song, sections)
     grids = section_grids(song, sections)
     rooms = section_rooms(song, sections)
     lengths = {section["name"]: section["bars"] for section in sections}
@@ -341,12 +341,12 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         _require(
             lengths.setdefault(name, bars) == bars,
             "BAD_SECTION",
-            f"Section {name} appears with different lengths ({lengths[name]} and {bars} bars)",
+            f"Section {name} occurs with different lengths ({lengths[name]} and {bars} bars)",
             where=where,
             hint="Repeated sections share their clips, so they must have the same length. Use another name for a variation.",
         )
         normalized.append({"name": name, "bars": bars})
-        unknown = set(section) - {"name", "bars", "copy_of", "starts_at_bar"}  # starts_at_bar: as the summary lists sections; worked out again here
+        unknown = set(section) - {"name", "bars", "copy_of", "start_bar"}  # start_bar: as the summary lists sections; worked out again here
         _require(not unknown, "BAD_SECTION", f"Unknown section fields: {sorted(unknown)}", where=where, hint="A section takes name, bars and copy_of.")
         if section.get("copy_of") is not None:
             source = section["copy_of"]
@@ -359,7 +359,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     total_bars = sum(s["bars"] for s in normalized)
     current_structure = state.get("structure") or {}
     current_names = {s["name"] for s in current_structure.get("sections", [])}
-    _check_repeats_keep_their_meter(state["song"], normalized)
+    _check_repeats_keep_their_time_sigs(state["song"], normalized)
     grids = section_grids(state["song"], normalized)
     rooms = section_rooms(state["song"], normalized)
     for name, source in sorted(copies.items()):
@@ -407,7 +407,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     _check_clips_still_fit(state, lengths, grids, rooms, moved=set(copies.values()))
     payload = {"sections": normalized, "chords": {k: chords[k] for k in sorted(chords)}, "tempo_map": tempos}
     if copies:  # recorded only when used
-        payload["copies"] = {k: copies[k] for k in sorted(copies)}
+        payload["copy_of"] = {k: copies[k] for k in sorted(copies)}
     return "structure", payload
 
 
@@ -427,7 +427,7 @@ def _chords_text(section: str, chords: str, bars: int, grid: Grid) -> str:
     _require(
         len(written) <= bars,
         "BAD_CHORDS",
-        f"Section {section} has {bars} bars, but its chords has {len(written)}",
+        f"Section {section} has {bars} bars, but its chords cover {len(written)}",
         where=where,
         hint="'|' separates bars. Give at most one group of chords per bar; several chords in one bar go between the same two bar lines.",
     )
@@ -530,9 +530,9 @@ def _tempo_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[s
     return "tempo", {"tempo_map": _tempo_changes(bar_time_sigs(state["song"], total_bars), p.get("tempo_map") or [])}
 
 
-def _check_repeats_keep_their_meter(song: dict[str, Any], sections: list[dict[str, Any]]) -> None:
-    """A repeated section shares its clips, so every time it appears its bars must have the same time signatures."""
-    for name, first, other in repeat_meter_conflicts(song, sections):
+def _check_repeats_keep_their_time_sigs(song: dict[str, Any], sections: list[dict[str, Any]]) -> None:
+    """A repeated section shares its clips, so at every occurrence its bars must have the same time signatures."""
+    for name, first, other in repeat_time_sig_conflicts(song, sections):
         raise BandroomError(
             "TIME_SIG_CONFLICT",
             f"Section {name} starts at bar {first} and again at bar {other}, and its bars have different time signatures there",
@@ -576,7 +576,7 @@ def _reverted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[st
     """Put the song back as it was after an earlier change. Everything recorded since stays in the log."""
     _require_role(state, author, ("main", "human"), "revert the song")
     to_revision = p.get("to_revision")
-    floor = setup_revision(state)
+    floor = created_at_revision(state)
     _require(state["revision"] > floor, "NOTHING_TO_UNDO", "There is no earlier change to revert to", hint="The song is as it was created.")
     _require(
         isinstance(to_revision, int) and not isinstance(to_revision, bool) and floor <= to_revision <= state["revision"],
@@ -586,11 +586,11 @@ def _reverted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[st
         hint=f"get_history lists the changes with their revision; any of them may be named, undone ones too. {floor} is the song as it was created; the song cannot be reverted further.",
     )
     _require(to_revision != state["revision"], "NO_CHANGE", f"The song is already as it was after change {to_revision}", where="to_revision", hint="Give an earlier revision; get_history lists them.")
-    kind = p.get("kind")
-    _require(kind in (None, "undo", "redo"), "BAD_PAYLOAD", f"Unknown revert kind {kind!r}", where="kind")
+    step = p.get("step")
+    _require(step in (None, "undo", "redo"), "BAD_PAYLOAD", f"Unknown revert step {step!r}", where="step")
     out: dict[str, Any] = {"to_revision": to_revision}
-    if kind:
-        out["kind"] = kind
+    if step:
+        out["step"] = step
     return f"revision {to_revision}", out
 
 
@@ -644,26 +644,26 @@ def _effects_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
 
 def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     _require_role(state, author, ("main", "human"), "create tracks")
-    track_id = _string(p, "track_id", where="track_id")
+    track_id = _string(p, "track", where="track")
     _require(
         bool(_NAME_RE.match(track_id)),
         "BAD_TRACK",
-        f"Invalid track id {track_id!r}",
-        where="track_id",
+        f"Invalid track name {track_id!r}",
+        where="track",
         hint="Use letters, digits and underscores, starting with a letter (Piano, Drums).",
     )
     _require(
         track_id not in state["tracks"],
         "TRACK_EXISTS",
         f"Track {track_id} already exists",
-        where="track_id",
+        where="track",
         hint="Use set_track to change it, or pick another id for a second track of the same instrument (for example Piano2).",
     )
     instrument = resolve_ref(state, _string(p, "instrument", where="instrument"), "instrument", where="instrument")
     style = _string(p, "style", where="style", required=False)
     owner = main_agent(state)
     _require(owner is not None, "NO_MAIN", "There is no main agent to own the track")
-    out = {"track_id": track_id, "instrument": instrument, "style": style, "owner": owner}
+    out = {"track": track_id, "instrument": instrument, "style": style, "owner": owner}
     if p.get("mix") is not None:
         mix = {k: v for k, v in _mix(p["mix"]).items() if v is not None}
         if mix:
@@ -677,7 +677,7 @@ MIX_KEYS = ("volume", "pan", "reverb", "chorus")
 
 
 def _mix(value: Any) -> dict[str, int | None]:
-    """A track's own mix levels, 0-127 each. None for a level means: back to the instrument's default."""
+    """A track's own mix settings, 0-127 each. None for a level means: back to the instrument's default."""
     _require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(MIX_KEYS)}, each 0-127.")
     unknown = set(value) - set(MIX_KEYS)
     _require(not unknown, "BAD_MIX", f"Unknown mix settings: {sorted(unknown)}", where="mix", hint=f"A track's mix takes: {', '.join(MIX_KEYS)}.")
@@ -709,32 +709,32 @@ def _bend_range(value: Any) -> int:
 
 
 def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Change a track's instrument, style, mix or bend range. The person may change any track; an AI only its own, as the main."""
+    """Change a track's instrument, style, mix or bend range. The person may change any track; an agent only its own tracks, and only as the main agent."""
     _require_role(state, author, ("main", "human"), "change tracks")
-    track_id = _string(p, "track_id", where="track_id")
+    track_id = _string(p, "track", where="track")
     track = state["tracks"].get(track_id)
     _require(
         track is not None,
         "TRACK_MISSING",
         f"Track {track_id!r} does not exist",
-        where="track_id",
+        where="track",
         hint=f"Existing tracks: {', '.join(sorted(state['tracks'])) or 'none'}.",
     )
     if author != "human" and track["owner"] != author:
         raise BandroomError(
             "NOT_OWNER",
             f"{track_id} belongs to {track['owner']}",
-            where="track_id",
+            where="track",
             hint=f"The owner of {track_id} is {track['owner']}. Ask the person to change it in the studio.",
         )
-    out: dict[str, Any] = {"track_id": track_id}
+    out: dict[str, Any] = {"track": track_id}
     if p.get("instrument") is not None:
         instrument = resolve_ref(state, _string(p, "instrument", where="instrument"), "instrument", where="instrument")
         was_drums = bool(library_body(state, track["instrument"]).get("drums", False))
         _require(
             bool(library_body(state, instrument).get("drums", False)) == was_drums,
             "BAD_INSTRUMENT",
-            "A drum track stays a drum kit, and a melodic track stays melodic",
+            "A drum track stays a drum kit, and a pitched track stays pitched",
             where="instrument",
             hint="Drum notes are drum sounds, not pitches. Create a new track for the other kind.",
         )
@@ -764,7 +764,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
                 )
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_id}", where="track_id", hint="Give a different instrument, style, mix or bend_range.")
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_id}", where="track", hint="Give a different instrument, style, mix or bend_range.")
     return track_id, out
 
 
@@ -805,7 +805,7 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             where=f"{where}.section",
             hint=f"Sections: {', '.join(sorted({s['name'] for s in state['structure']['sections']}))}.",
         )
-        _require(section not in seen, "BAD_PAYLOAD", f"Section {section} appears twice in one write", where=f"{where}.section")
+        _require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
         grid = section_grid(state, section)
         notes, compiler = compile_clip(clip, grid, ticks, room=section_room(state, section), where=f"{track_id}@{section}")
@@ -826,7 +826,7 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 
 _PREPARERS = {
     "project_created": _project_created,
-    "song_info_set": _song_set,
+    "song_info_set": _song_info_set,
     "library_added": _library_added,
     "structure_set": _structure_set,
     "tempo_set": _tempo_set,

@@ -98,13 +98,13 @@ def parse_length(value: str | int, *, where: str | None = None) -> int:
         value = str(value)
     if isinstance(value, int):
         if value <= 0:
-            raise BandroomError("BAD_LENGTH", f"Length must be positive, got {value}", where=where)
+            raise BandroomError("BAD_DURATION", f"Length must be positive, got {value}", where=where)
         return value
     text = str(value)
     m = _LENGTH_RE.match(text)
     if not m:
         raise BandroomError(
-            "BAD_LENGTH",
+            "BAD_DURATION",
             f"Invalid length {text!r}",
             where=where,
             hint="Use 1n 2n 4n 8n 16n 32n, add '.' for dotted (4n.), use 8t for triplets, or give ticks as a number, not text (480 per quarter note).",

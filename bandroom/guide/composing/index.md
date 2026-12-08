@@ -12,7 +12,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `song_info` | You change the title, key or time signature, or the time signature or key changes in the middle of the song. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
-| `directions` | The person selected a part and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
+| `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |
 | `errors` | A call was refused: what each error code means and what to do. |
 
@@ -22,7 +22,7 @@ Call `get_guide` with one of these names to read it.
 
 You can write notes and measure them, but you cannot hear the result. The person's ears decide.
 
-- Make a small part, let the person listen in the studio, change it, repeat.
+- Write a little, let the person listen in the studio, change it, repeat.
 - Use numbers to catch mistakes (overlapping notes, notes stuck exactly on the beat grid), not as proof that it sounds good.
 - When you report, separate what you checked from what you could not.
 

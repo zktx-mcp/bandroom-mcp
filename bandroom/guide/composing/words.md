@@ -4,16 +4,26 @@ Each idea has one name, used the same way in the tools, their results, the error
 
 | Word | Meaning |
 |---|---|
-| section | A named part of the song with a length in bars (`Intro`, `A`, `Chorus`). A section can come back later; each time it plays is an occurrence. |
-| structure | The order of the sections, their lengths and the chords of each. |
-| track | One instrument. Its id is a short name such as `Piano`. |
+| project | The folder that holds one song and everything about it. |
+| song | The music in a project. |
+| the person | The human you work with. They listen and select in the studio. |
+| song info | The song's title, key and time signature, and the bars where the time signature or key changes. |
+| section | A named stretch of the song with a length in bars (`Intro`, `A`, `Chorus`). A section can come back later; each time it plays is an occurrence. |
+| structure | The order of the sections, their lengths and the chords of each. `form` is a one-line summary of it, such as `Intro4 A8 B8 A8`. |
+| track | One instrument. Its name is short, such as `Piano`; the tools take it as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
-| automation | Values that change over time while notes sound: controllers (volume, expression, sustain pedal, ...), pitch bend and pressure. Each one is a curve of points. |
+| automation | Values that change over time while notes sound: controllers, pitch bend and pressure. Each one is a curve: points joined in time. |
+| controller | A MIDI control change, such as volume, expression or the sustain pedal, by name or number. |
+| mix | A track's four mix settings: volume, pan, and the reverb and chorus sends. |
+| effects | The reverb and chorus the whole song uses. |
 | tick | The unit of time: 480 ticks per quarter note. |
 | revision | The number of a change. Every change gets the next number. |
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
+| main agent | The agent the person talks to. It is the only one that changes the song. |
 | role | What an agent may do: `main` changes the song; `player` reads it. |
-| author | Who made a change: an agent id, `human` (the person) or `system`. |
-| library | The instruments and other items the song has registered, each with a version (`gm.cello@1`). |
+| owner | The agent that may write a track's clips. Every track is owned by the main agent. |
+| author | Who made a change: an agent id, `human` (the person) or `system` (entries made when the project was created). |
+| library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
-| studio | The local web page where the person sees, hears and selects parts of the song. |
+| studio | The local web page where the person sees and hears the song and selects tracks and bars. |
+| selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. |

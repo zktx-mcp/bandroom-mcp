@@ -62,7 +62,7 @@ def test_tempo_changes_leave_the_structure_alone(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "set_tempo", {"tempo_map": []}))["bpm"] == 96
 
 
-def test_the_screen_gets_the_same_tempo_points_as_the_midi(empty) -> None:  # noqa: F811
+def test_the_studio_gets_the_same_tempo_points_as_the_midi(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 48, "ramp": True}]}))
     song = views.timeline(empty["store"].state)

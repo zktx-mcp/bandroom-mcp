@@ -14,7 +14,7 @@ Curves written in clips (controllers, pitch bend, channel pressure; see
 ``dsl/automation.py``) are filled in between their points. At the start of every
 section a track plays, each controller the track uses anywhere returns to its
 default unless the clip sets it there, so a clip sounds the same wherever and
-however often its section appears.
+however often its section plays.
 
 The same state always produces the same bytes.
 """
@@ -37,10 +37,10 @@ from bandroom.export.effects import effect_messages
 from bandroom.export.tempo import tempo_points
 
 DRUM_CHANNEL = 9
-MELODIC_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
+PITCHED_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
 
 # Order of simultaneous events: meta, program change, channel setup, controller, note off, lyric, note on.
-_META, _PROGRAM, _SETUP, _CONTROL, _OFF, _LYRIC, _ON = range(7)
+_META, _PROGRAM, _SETUP, _AUTOMATION, _OFF, _LYRIC, _ON = range(7)
 
 
 @dataclass
@@ -61,8 +61,8 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     """
     tracks = ordered_tracks(state)
     pitched = [track_id for track_id, track in tracks if not library_body(state, track["instrument"]).get("drums", False)]
-    crowded = len(pitched) > len(MELODIC_CHANNELS)
-    melodic = iter(MELODIC_CHANNELS)
+    crowded = len(pitched) > len(PITCHED_CHANNELS)
+    free_channels = iter(PITCHED_CHANNELS)
     out: dict[str, int | None] = {}
     for track_id, track in tracks:
         if track_id not in pitched:
@@ -70,7 +70,7 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
         elif crowded and track_is_empty(state, track_id):
             out[track_id] = None
         else:
-            out[track_id] = next(melodic, None)
+            out[track_id] = next(free_channels, None)
     return out
 
 
@@ -79,7 +79,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         raise BandroomError("NO_PROJECT", "The project has not been created yet")
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ, charset="utf-8")
     layout = section_layout(state)
-    song_end = sum(inst.ticks for inst in layout)
+    song_end = sum(occurrence.ticks for occurrence in layout)
     warnings: list[str] = []
 
     midi.tracks.append(_conductor(state, layout, song_end))
@@ -96,7 +96,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 15 pitched tracks and the drums; this song has more that play",
                 where=track_id,
-                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or combine parts onto fewer tracks.",
+                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or move the notes of several tracks onto fewer tracks.",
             )
         events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [
             (0, _META, 0, mido.MetaMessage("track_name", name=track_id)),
@@ -126,31 +126,31 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
             lyrics[section] = clip_lyrics(entry["clip"], grid, where=where)
             releases[section] = clip_releases(entry["clip"], grid, where=where)
 
-        for inst in layout:
-            if inst.name not in compiled:
+        for occurrence in layout:
+            if occurrence.name not in compiled:
                 continue
-            at = inst.start_tick
-            off = {note: iter(values) for note, values in releases[inst.name].items()}
+            at = occurrence.start_tick
+            off = {note: iter(values) for note, values in releases[occurrence.name].items()}
             # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
             # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
-            for note in compiled[inst.name]:
+            for note in compiled[occurrence.name]:
                 start, duration, pitch, velocity = note
                 events.append((at + start, _ON, pitch, mido.Message("note_on", channel=channel, note=pitch, velocity=velocity)))
                 release = next(off[note], 0) if note in off else 0
                 events.append((at + start + duration, _OFF, pitch, mido.Message("note_off", channel=channel, note=pitch, velocity=release)))
                 note_count += 1
-            for n, (start, _, text) in enumerate(lyrics[inst.name]):
+            for n, (start, _, text) in enumerate(lyrics[occurrence.name]):
                 # In MIDI lyric events a carriage return ends a line.
                 events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
         sent = track_automation(state, track_id, track, instrument, layout)
         for (tick, number), value in sent.controllers.items():
-            events.append((tick, _CONTROL, number, mido.Message("control_change", channel=channel, control=number, value=value)))
+            events.append((tick, _AUTOMATION, number, mido.Message("control_change", channel=channel, control=number, value=value)))
         for tick, value in sent.bends.items():
-            events.append((tick, _CONTROL, 200, mido.Message("pitchwheel", channel=channel, pitch=value)))
+            events.append((tick, _AUTOMATION, 200, mido.Message("pitchwheel", channel=channel, pitch=value)))
         for tick, value in sent.pressures.items():
-            events.append((tick, _CONTROL, 201, mido.Message("aftertouch", channel=channel, value=value)))
+            events.append((tick, _AUTOMATION, 201, mido.Message("aftertouch", channel=channel, value=value)))
         midi.tracks.append(_to_track(events, song_end))
 
     buf = io.BytesIO()
@@ -176,8 +176,8 @@ def _conductor(state: dict[str, Any], layout: list[Any], song_end: int) -> mido.
             events.append((tick_at(bars, change["bar"]), _META, 2, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state):
         events.append((tick, _META, 3, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
-    for inst in layout:
-        events.append((inst.start_tick, _META, 4, mido.MetaMessage("marker", text=inst.name)))
+    for occurrence in layout:
+        events.append((occurrence.start_tick, _META, 4, mido.MetaMessage("marker", text=occurrence.name)))
     # The song's reverb and chorus, in the order they must arrive.
     for n, data in enumerate(effect_messages(state.get("effects"))):
         events.append((0, _SETUP, n, mido.Message("sysex", data=data)))

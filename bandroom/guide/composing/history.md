@@ -26,7 +26,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 `get_history` returns `changes`, each with `revision`, `author`, `type`, `target` and `time`, and:
 
 - on an ordinary change, `in_effect`: `false` means it was undone and is not part of the song now;
-- on a revert, `reverted_to` and `kind` (`undo`, `redo`, or none when a `to_revision` was named);
+- on a revert, `reverted_to` and `step` (`undo`, `redo`, or none when a `to_revision` was named);
 - for the whole list: `revision` (the latest), `can_undo`, `can_redo`, `redo_to` (only right after an undo), `created_at_revision` (the earliest revision `to_revision` accepts) and `older` (how many changes are not listed; raise `limit`).
 
 `author` is who made the change: your agent id, `human` for the person, or `system` for the entries made when the project was created.
@@ -34,7 +34,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `type` | The change | `target` |
 |---|---|---|
 | `project_created` | The project was created (`bandroom init`). | none |
-| `song_info_set` | Title, key, time signature and where they change (`set_song_info`). | `song` |
+| `song_info_set` | Title, key, time signature and where they change (`set_song_info`). | `song_info` |
 | `structure_set` | Sections and chords (`set_structure`). | `structure` |
 | `tempo_set` | Tempo changes (`set_tempo`). | `tempo` |
 | `effects_set` | The song's reverb and chorus. | `effects` |

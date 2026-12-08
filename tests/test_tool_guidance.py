@@ -10,7 +10,7 @@ from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 1440, "vel": 70}
+NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 BAR = 1920
 
 
@@ -54,13 +54,13 @@ def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:  # 
     copied = payload(tool(empty, "get_state", {"detail": "clip", "section": "A2", "track": "Piano"}))["clip"]
     assert copied == {"section": "A2", "kind": "notes", "notes": [NOTE]}
     # Now one track can change in A2 without touching A.
-    payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A2", "kind": "notes", "notes": [{**NOTE, "vel": 40}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A2", "kind": "notes", "notes": [{**NOTE, "velocity": 40}]}]}))
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][3] == 70
 
 
 def test_copy_of_rules(empty) -> None:  # noqa: F811
     build(empty)
-    payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {**NOTE, "at": "2:1:0"}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {**NOTE, "position": "2:1:0"}]}]}))
     base = [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}]
     for last, message in (
         ({"name": "B", "bars": 2, "copy_of": "Verse"}, "no such section"),
@@ -110,7 +110,7 @@ def test_instrument_names(empty) -> None:  # noqa: F811
 def test_drum_hits_read_back_as_drum_numbers(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
-    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": 36, "dur": "8n"}]}]}))
+    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]}))
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Drums"}))["notes"][0][1] == 36
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][1] == "E4"
 

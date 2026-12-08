@@ -73,12 +73,12 @@ def test_join(song):
 
 def test_get_state_views(song):
     summary = payload(tool(song, "get_state"))
-    assert [t["id"] for t in summary["tracks"]] == ["Piano", "Drums"]
+    assert [t["track"] for t in summary["tracks"]] == ["Piano", "Drums"]
     assert summary["library"]["instrument"] == ["drums.kit@1", "keys.piano@1"]
     assert len(json.dumps(summary)) < 2048
 
     section = payload(tool(song, "get_state", {"detail": "section", "section": "A"}))
-    assert section["starts_at_bars"] == [1, 4] and "Piano" in section["clips"]
+    assert section["start_bars"] == [1, 4] and "Piano" in section["clips"]
 
     notes = payload(tool(song, "get_state", {"detail": "notes", "section": "A", "track": "Piano"}))
     assert notes["notes"] == [["1:1:0", "C4", 960, 90]]
@@ -116,14 +116,14 @@ def test_stdio_server_started_from_mcp_json(song):
     names, joined, summary = asyncio.run(run())
     assert names == ["create_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_song_info", "set_structure", "set_tempo", "set_track", "write_clips"]
     assert payload(joined)["agent_id"] == MAIN_AGENT_ID
-    assert [t["id"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
+    assert [t["track"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 
 
 def test_stdio_server_started_outside_the_folder_uses_the_project_path(song, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     summary = payload(call(mcp_json_params(song["ws"], cwd=elsewhere), "get_state"))
-    assert [t["id"] for t in summary["tracks"]] == ["Piano", "Drums"]
+    assert [t["track"] for t in summary["tracks"]] == ["Piano", "Drums"]
 
 
 def test_stdio_server_outside_any_project_fails_on_stderr_only(tmp_path):

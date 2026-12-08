@@ -18,10 +18,10 @@ A track plays one General MIDI instrument. Give `create_track` and `set_track` t
 | Synth pad | 88 Pad 1 (new age), 89 Pad 2 (warm), 90 Pad 3 (polysynth), 91 Pad 4 (choir), 92 Pad 5 (bowed), 93 Pad 6 (metallic), 94 Pad 7 (halo), 95 Pad 8 (sweep) |
 | Synth effects | 96 FX 1 (rain), 97 FX 2 (soundtrack), 98 FX 3 (crystal), 99 FX 4 (atmosphere), 100 FX 5 (brightness), 101 FX 6 (goblins), 102 FX 7 (echoes), 103 FX 8 (sci-fi) |
 | Ethnic | 104 Sitar, 105 Banjo, 106 Shamisen, 107 Koto, 108 Kalimba, 109 Bagpipe, 110 Fiddle, 111 Shanai |
-| Percussive | 112 Tinkle Bell, 113 Agogo, 114 Steel Drums, 115 Woodblock, 116 Taiko Drum, 117 Melodic Tom, 118 Synth Drum, 119 Reverse Cymbal |
+| Percussive | 112 Tinkle Bell, 113 Agogo, 114 Steel Drums, 115 Woodblock, 116 Taiko Drum, 117 Pitched Tom, 118 Synth Drum, 119 Reverse Cymbal |
 | Sound effects | 120 Guitar Fret Noise, 121 Breath Noise, 122 Seashore, 123 Bird Tweet, 124 Telephone Ring, 125 Helicopter, 126 Applause, 127 Gunshot |
 
 - The drum kit is one track with `"drums"`; its notes are drum numbers: 35/36 kick, 37 rim, 38/40 snare, 39 clap, 42 closed hi-hat, 44 pedal hi-hat, 46 open hi-hat, 41/43/45/47/48/50 toms from low to high, 49/57 crash, 51/59 ride, 53 ride bell, 55 splash, 52 china, 54 tambourine, 56 cowbell.
 - An instrument the song already uses may also be given as `get_state` shows it (`gm.cello`).
-- Changing a track's instrument keeps its notes and its id. Acoustic and electric pianos (programs 0–5) get the automatic sustain pedal; other instruments do not.
-- Each family has its own default place and reverb (see `mix`).
+- Changing a track's instrument keeps its notes and its name. Acoustic and electric pianos (programs 0–5) get the automatic sustain pedal; other instruments do not.
+- Each family has its own default pan and reverb (see `mix`).

@@ -42,7 +42,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Read the song. detail='summary' (default): structure, tracks, library items, agents. "
             "detail='section': clips in one section (needs section). "
-            "detail='notes': compiled notes of one track in one section (needs section and track). "
+            "detail='notes': the notes as played, of one track in one section (needs section and track). "
             "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
         )
     )
@@ -79,7 +79,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Set the song's structure. sections: the whole form in order, e.g. [{'name':'Intro','bars':4},{'name':'A','bars':8},"
+            "Set the song's structure. sections: the whole list of sections in order, e.g. [{'name':'Intro','bars':4},{'name':'A','bars':8},"
             "{'name':'B','bars':8},{'name':'A','bars':8}]; a name used twice is the same section and shares its clips. "
             "A new section may start as a copy of an existing one, clips and chords included: {'name':'A2','bars':8,'copy_of':'A'} "
             "(use this to change one repeat only, or to rename a section). "
@@ -130,7 +130,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "Change the song's title, key or time signature, and where the time signature or key changes. Give only what should change. "
             "title: text. key: e.g. 'C', 'Am', 'F#m', 'Bb' (the key at bar 1). time_sig: e.g. '4/4', '3/4', '6/8' (the time signature at bar 1). "
             "time_sig_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
-            "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar counts over the whole song from 2; an empty list removes them. "
+            "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar is counted over the whole song, from 2; an empty list removes them. "
             "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
             "Refused if a written clip, chords or tempo change would no longer fit. Main agent only."
         )
@@ -151,7 +151,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Set the song's tempo changes without touching the rest of the structure. tempo_map: the whole list, in time order, e.g. "
+            "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
             "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
             "bar: the bar counted over the whole song from 1; beat (optional, default 1); tick (optional, default 0): ticks after the beat, "
             "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, 20-400. "
@@ -168,7 +168,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Choose the reverb and chorus the whole song uses; tracks send into them with their mix levels. Give only what should change. "
+            "Choose the reverb and chorus the whole song uses; tracks send into them with their mix settings. Give only what should change. "
             "reverb: {'type': room1|room2|room3|hall1|hall2|plate|delay|panning_delay, 'time': 0-127 (length), 'level': 0-127, "
             "'damping': 0-7 (higher is darker), 'pre_delay': 0-127}. "
             "chorus: {'type': chorus1|chorus2|chorus3|chorus4|feedback_chorus|flanger|short_delay|short_delay_feedback, "
@@ -193,11 +193,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Add a track. track: a short id such as Piano or Drums (letters, digits, underscore, starting with a letter). "
+            "Add a track. track: a short name such as Piano or Drums (letters, digits, underscore, starting with a letter). "
             "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
             "get_guide('instruments') lists them), or 'drums' for the drum kit. "
             "style: free text on how the track should be played, kept with the track (it does not change the sound). "
-            "mix: the track's own levels, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
+            "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
             "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). Main agent only."
         )
     )
@@ -210,10 +210,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @mcp.tool(
         description=(
             "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section. "
-            "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'at': '1:1:0', 'pitch': 'C4', 'dur': '4n', 'vel': 90}]}]. "
-            "at is bar:beat:tick from the section start (480 ticks per quarter); dur is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
-            "vel 1-127; optional lyric (one syllable). Nothing is written if any clip is wrong; the error says where. "
-            "Only the track's owner may write. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
+            "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
+            "position is bar:beat:tick from the section start (480 ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
+            "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend and pressure "
+            "(get_guide('automation')). Nothing is written if any clip is wrong; the error says where. "
+            "Only the track's owner may write (every track is owned by the main agent). Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
         )
     )
     @_errors
@@ -263,7 +264,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Read the part of the song the person selected in the studio (tracks and bars). "
+            "Read what the person selected in the studio: tracks and bars. "
             "Call this when they say 'this part', 'here' or 'the selected part'. "
             "Returns selection=null when nothing is selected."
         )
@@ -281,7 +282,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "List the latest changes to the song, newest first: revision, who made it (by: your id, 'human' for the person, 'system' for bookkeeping), what and where. "
+            "List the latest changes to the song, newest first: revision, author (your agent id, 'human' for the person, 'system' for the entries made when the project was created), type and target. "
             "in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default 20; 0 lists all)."
         )
     )
@@ -293,10 +294,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @mcp.tool(
         description=(
             "Undo changes. Without to_revision: undo the last change that is in effect; call again to step further back. "
-            "With to_revision: put the whole song as it was right after that change (structure, tracks, notes, mix, effects, tempo), "
+            "With to_revision: put the whole song as it was right after that change (song info, structure, tracks, notes, mix, effects, tempo), "
             "including changes the person made since. Any revision from get_history may be named, undone changes too. "
-            "Nothing is lost: the result's was_at is where the song stood before, and revert(to_revision=was_at) undoes this revert. "
-            "The result lists what was undone and redone, and their authors; if any was by 'human', tell the person. Main agent only."
+            "Nothing is lost: the result's was_at is the revision the song had before, and revert(to_revision=was_at) undoes this revert. "
+            "The result lists what was undone and redone, and their authors; if any has author 'human', tell the person. Main agent only."
         )
     )
     @_errors
@@ -320,7 +321,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @mcp.tool(
         description=(
             "Export MIDI. Without at_revision, writes the latest state to common.mid in the project folder. "
-            "With at_revision, writes the song as it was after that event to exports/."
+            "With at_revision, writes the song as it was after that revision to exports/."
         )
     )
     @_errors

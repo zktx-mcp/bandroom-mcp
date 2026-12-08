@@ -8,9 +8,9 @@ Positions and lengths below are in milliseconds. Convert with `ticks = ms × bpm
 
 Move each note by a small random amount, and offset whole instruments slightly ahead of or behind the beat. The offset matters as much as the randomness: it is what gives a part its character.
 
-Starting values (standard deviation of the random part, then the average offset; + is late, − is early). Adjust by ear.
+Starting values (standard deviation of the random amount, then the average offset; + is late, − is early). Adjust by ear.
 
-| Part | Random (ms) | Offset (ms) | Why |
+| Instrument | Random (ms) | Offset (ms) | Why |
 |---|---|---|---|
 | Melody instrument | 10–12 | +5 to +10 (late) | A lead that sits slightly behind the beat sounds relaxed |
 | Piano, keys | 8–10 | 0 | Usually the time keeper |
@@ -48,7 +48,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 ## 4. Lengths (articulation)
 
 - **Legato lines** (strings, winds, melody): each note reaches the next note's start, or overlaps it by a few milliseconds. Gaps between legato notes sound like a keyboard player lifting a hand.
-- **Common tones:** when a sustained part keeps the same pitch across a chord change, make it one long note instead of restarting it. A string section does not re-bow every chord.
+- **Common tones:** when a sustained instrument keeps the same pitch across a chord change, make it one long note instead of restarting it. A string section does not re-bow every chord.
 - **Repeated notes:** shorten each by about 10–20% of a short note so the repeats are heard as separate.
 - **Staccato and detached notes:** 40–60% of the written value, varied a little.
 - **Bass:** end long notes slightly early (about 94% of the value) so the line breathes.
@@ -100,18 +100,18 @@ Velocity is set once, when the note starts. A singer, a bow or a breath keeps sh
 - **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.
 - **Pitch:** `bend`. A scoop of a fraction of a semitone into an important note, a small fall at the end of a phrase. Use sparingly; on every note it sounds like a siren.
 - **Pedal:** the piano's pedal is added for you from the chords. Write your own `sustain` curve when you want half-phrases dry or a long blur.
-- **Release:** `off_vel` on notes that should be let go gently or cut off.
+- **Release:** `release_velocity` on notes that should be let go gently or cut off.
 
 Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swell: shape them with velocity, timing and length.
 
 ## 7. Order of the pass
 
-1. Tie common tones in sustained parts.
+1. Tie common tones in sustained instruments.
 2. Shape the phrase dynamics.
 3. Group notes that start together; give each group one offset, then roll or strum chords.
 4. Apply the instrument's offset and the random timing; set lengths by articulation.
 5. Add velocity variation and the four-bar swell.
-6. Add the automation for sustained parts: expression over each phrase, delayed vibrato on long notes.
+6. Add the automation for sustained instruments: expression over each phrase, delayed vibrato on long notes.
 7. Fix unintended same-pitch overlaps; start every note inside its section and end it by the end of the song (see the limits in `tools`).
 
 ## 8. Check
@@ -122,6 +122,6 @@ Measure before and after:
 - Spread of piano chord onsets: about 15–30 ms average, under about 40 ms maximum.
 - Velocity spread per track: wider than before, but not wild.
 - Same-pitch overlaps: none you did not mean.
-- Fewer notes on sustained parts after tying common tones is expected.
+- Fewer notes on sustained instruments after tying common tones is expected.
 
 Then ask the person which instrument sounds too loose or still too stiff, and change only that one.

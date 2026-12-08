@@ -94,7 +94,7 @@ def create_track(
 ) -> dict[str, Any]:
     """Add a track playing a General MIDI instrument (number or name) or the drum kit ("drums")."""
     item_id, library = _instrument_item(store.state, instrument)
-    payload: dict[str, Any] = {"track_id": track, "instrument": item_id, "style": style}
+    payload: dict[str, Any] = {"track": track, "instrument": item_id, "style": style}
     if mix is not None:
         payload["mix"] = mix
     if bend_range is not None:
@@ -113,12 +113,12 @@ def set_track(
     mix: dict[str, Any] | None = None,
     bend_range: int | None = None,
 ) -> dict[str, Any]:
-    """Change a track's instrument (a General MIDI program), style, mix levels or bend range.
+    """Change a track's instrument (a General MIDI program), style, mix settings or bend range.
 
-    A program the song's library does not have yet is added first, as the track
-    screen does when the person picks an instrument.
+    A program the song's library does not have yet is added first, as the studio
+    does when the person picks an instrument.
     """
-    payload: dict[str, Any] = {"track_id": track}
+    payload: dict[str, Any] = {"track": track}
     library: dict[str, Any] | None = None
     if instrument is not None:
         payload["instrument"], library = _instrument_item(store.state, instrument)

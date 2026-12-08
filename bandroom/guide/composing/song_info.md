@@ -21,18 +21,18 @@ The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, 
 
 - A bar has as many beats as its time signature says, and a beat is the time signature's lower number: in `6/8` a bar has six eighth-note beats of 240 ticks.
 - Positions in a clip (`bar:beat:tick`) count bars from the start of the section, each bar in its own time signature. In a section whose second bar is `3/4`, `2:3:0` is that bar's last beat and `2:4:0` is refused.
-- Chords with beats (`Dm7:2 G7:1`) adds up to the beats of its own bar. Tempo changes (`set_tempo`) take a `beat` within their bar.
+- Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar. Tempo changes (`set_tempo`) take a `beat` within their bar.
 - The changes stay on their bars when sections are added, removed or resized, as tempo changes do. Move them with `set_song_info`.
 
 ## Repeated sections
 
-A section that appears more than once shares one clip, so it must have the same time signatures every time it appears. A change that would give one occurrence a different time signature is refused (`TIME_SIG_CONFLICT`): give that occurrence its own name first, with `copy_of` in `set_structure` (see `tools`).
+A section that plays more than once shares one clip, so it must have the same time signatures at every occurrence. A change that would give one occurrence a different time signature is refused (`TIME_SIG_CONFLICT`): give that occurrence its own name first, with `copy_of` in `set_structure` (see `tools`).
 
 ## What is refused
 
 - `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
-- `BAD_CHORDS`, `BAD_TEMPO`: written chords beats or a tempo change's beat would no longer fit their bar. Fix them first.
-- `BAD_TIME_SIG`, `BAD_KEY`, `BAD_TIME_SIG`: a change's bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
+- `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
+- `BAD_TIME_SIG`, `BAD_KEY`: a change's bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
 - `NO_CHANGE`: everything given is already so.
 
 ## In the MIDI file

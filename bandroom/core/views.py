@@ -11,7 +11,7 @@ from bandroom.core.state import bar_table, ordered_tracks, library_body, agents,
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.dsl.automation import CONTROL_NAMES, DEFAULT_BEND_RANGE
+from bandroom.dsl.automation import CONTROLLER_NAMES, DEFAULT_BEND_RANGE
 from bandroom.export.effects import DEFAULT_TYPES
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
@@ -27,8 +27,8 @@ def song_brief(state: dict[str, Any]) -> dict[str, Any]:
         "key": song.get("key"),
         "bpm": tempo_points(state)[0][1] if state["song"] else None,
         "time_sig": song.get("time_sig"),
-        "form": " ".join(f"{inst.name}{inst.bars}" for inst in layout) or None,
-        "bar_count": sum(inst.bars for inst in layout),
+        "form": " ".join(f"{occurrence.name}{occurrence.bars}" for occurrence in layout) or None,
+        "bar_count": sum(occurrence.bars for occurrence in layout),
         "track_count": len(state["tracks"]),
         "revision": state["revision"],
     }
@@ -44,7 +44,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
     structure = state.get("structure") or {}
     return {
         **song_brief(state),
-        "sections": [{"name": inst.name, "bars": inst.bars, "starts_at_bar": inst.start_bar} for inst in section_layout(state)],
+        "sections": [{"name": occurrence.name, "bars": occurrence.bars, "start_bar": occurrence.start_bar} for occurrence in section_layout(state)],
         "chords": structure.get("chords") or {},
         "tempo_map": structure.get("tempo_map") or [],
         "time_sig_changes": (state["song"] or {}).get("time_sig_changes") or [],
@@ -53,18 +53,18 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "effects": effects_view(state),
         "tracks": [
             {
-                "id": track_id,
+                "track": track_id,
                 "instrument": track["instrument"],
                 "owner": track["owner"],
                 "style": track["style"],
-                "mix": _mix_levels(state, track),
+                "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "sections": sorted(state["clips"].get(track_id, {})),
             }
             for track_id, track in ordered_tracks(state)
         ],
         "library": library,
-        "agents": [{"id": rid, "role": body["role"], "app": body["app"]} for rid, body in agents(state).items()],
+        "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
     }
 
 
@@ -73,7 +73,7 @@ def song_seconds(state: dict[str, Any]) -> float | None:
     layout = section_layout(state)
     if not layout:
         return None
-    end = sum(inst.ticks for inst in layout)
+    end = sum(occurrence.ticks for occurrence in layout)
     points = [*tempo_points(state), (end, 0.0)]
     seconds = sum((after - tick) * mido.bpm2tempo(bpm) / 1_000_000 / PPQ for (tick, bpm), (after, _) in zip(points, points[1:]) if after > tick)
     return round(seconds, 1)
@@ -85,8 +85,8 @@ def effects_view(state: dict[str, Any]) -> dict[str, Any]:
     return {effect: {"type": DEFAULT_TYPES[effect], **chosen.get(effect, {})} for effect in ("reverb", "chorus")}
 
 
-def _mix_levels(state: dict[str, Any], track: dict[str, Any]) -> dict[str, int]:
-    """The levels a track actually plays with: its own where set, the instrument's defaults otherwise."""
+def _mix_settings(state: dict[str, Any], track: dict[str, Any]) -> dict[str, int]:
+    """The mix settings a track actually plays with: its own where set, the instrument's defaults otherwise."""
     mix = track_mix(library_body(state, track["instrument"]), track.get("mix"))
     return {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0}
 
@@ -109,26 +109,26 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         clips = state["clips"].get(track_id, {})
         notes: list[list[int]] = []
         lyrics: list[list[Any]] = []
-        for inst in layout:
-            entry = clips.get(inst.name)
+        for occurrence in layout:
+            entry = clips.get(occurrence.name)
             if entry is None or ts is None:
                 continue
-            key = (track_id, inst.name)
+            key = (track_id, occurrence.name)
             if key not in compiled_cache:
                 compiled_cache[key], _ = compile_clip(
-                    entry["clip"], section_grid(state, inst.name), inst.ticks, room=section_room(state, inst.name), where=f"{track_id}@{inst.name}"
+                    entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_id}@{occurrence.name}"
                 )
-            notes += [[inst.start_tick + start, dur, pitch, vel] for start, dur, pitch, vel in compiled_cache[key]]
-            lyrics += [[inst.start_tick + start, dur, text] for start, dur, text in clip_lyrics(entry["clip"], section_grid(state, inst.name), where=f"{track_id}@{inst.name}")]
+            notes += [[occurrence.start_tick + start, dur, pitch, vel] for start, dur, pitch, vel in compiled_cache[key]]
+            lyrics += [[occurrence.start_tick + start, dur, text] for start, dur, text in clip_lyrics(entry["clip"], section_grid(state, occurrence.name), where=f"{track_id}@{occurrence.name}")]
         tracks.append(
             {
-                "id": track_id,
+                "track": track_id,
                 "instrument": track["instrument"],
                 "instrument_name": instrument_name(body),
                 "program": body["program"],
                 "drums": bool(body.get("drums", False)),
                 "channel": channels.get(track_id),
-                "mix": _mix_levels(state, track),
+                "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "owner": track["owner"],
                 "style": track["style"],
@@ -168,7 +168,7 @@ def _track_curves(state: dict[str, Any], track_id: str, track: dict[str, Any], b
     channel pressure, and the sustain pedal when it was added automatically.
     """
     sent = track_automation(state, track_id, track, body, layout)
-    names = {number: name for name, number in CONTROL_NAMES.items()}
+    names = {number: name for name, number in CONTROLLER_NAMES.items()}
     out: list[dict[str, Any]] = []
     numbers = set(sent.written) | ({SUSTAIN} if sent.pedalled else set())
     for number in sorted(numbers):
@@ -198,7 +198,7 @@ def _key_points(state: dict[str, Any]) -> list[list[Any]]:
 
 
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
-    occurrences = [inst for inst in section_layout(state) if inst.name == section]
+    occurrences = [occurrence for occurrence in section_layout(state) if occurrence.name == section]
     if not occurrences:
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     clips = {}
@@ -215,7 +215,7 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     return {
         "section": section,
         "bars": occurrences[0].bars,
-        "starts_at_bars": [inst.start_bar for inst in occurrences],
+        "start_bars": [occurrence.start_bar for occurrence in occurrences],
         "chords": (state.get("structure") or {}).get("chords", {}).get(section),
         "clips": clips,
     }
@@ -229,7 +229,7 @@ def curve_names(clip: dict[str, Any]) -> list[str]:
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
     """The clip exactly as it was written: the thing to edit and send back to rewrite it."""
-    if not any(inst.name == section for inst in section_layout(state)):
+    if not any(occurrence.name == section for occurrence in section_layout(state)):
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     if track not in state["tracks"]:
         raise BandroomError(
@@ -242,7 +242,7 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
 
 
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
-    occurrences = [inst for inst in section_layout(state) if inst.name == section]
+    occurrences = [occurrence for occurrence in section_layout(state) if occurrence.name == section]
     if not occurrences:
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     if track not in state["tracks"]:
@@ -268,5 +268,5 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
 
 
 def _sections_hint(state: dict[str, Any]) -> str:
-    names = sorted({inst.name for inst in section_layout(state)})
+    names = sorted({occurrence.name for occurrence in section_layout(state)})
     return f"Sections: {', '.join(names)}." if names else "The song has no sections yet."

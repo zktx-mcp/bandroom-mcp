@@ -10,7 +10,7 @@ from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
-NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 1440, "vel": 70}
+NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 
 
 def build(song) -> None:

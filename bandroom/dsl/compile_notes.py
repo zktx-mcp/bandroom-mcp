@@ -3,17 +3,17 @@
 Clip shape::
 
     {"section": "A", "kind": "notes",
-     "notes": [{"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 90, "lyric": "la "}]}
+     "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90, "lyric": "la "}]}
 
 ``lyric`` is optional: the syllable sung on that note. End it with a space when
 a word ends there, and with a newline when a line of the lyrics ends there.
-``off_vel`` is optional: the note-off (release) velocity, 0-127.
+``release_velocity`` is optional: the note-off (release) velocity, 0-127.
 
 A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``); see
 ``automation.py``.
 
 A note starts inside its section but may run on into the sections after it;
-it must end by the end of the song wherever the section appears (``room``).
+it must end by the end of the song wherever the section plays (``room``).
 Notes of the same pitch may overlap; the MIDI file keeps their starts and ends
 in time order.
 """
@@ -45,12 +45,12 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
             "COMPILE_ERROR",
             f"Unknown clip fields: {sorted(unknown)}",
             where=where,
-            hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Curves go in 'controllers' (a list), 'bend' and 'pressure'.",
+            hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Automation goes in 'controllers' (a list of curves), 'bend' and 'pressure'.",
         )
     notes = clip.get("notes")
     if not isinstance(notes, list):
         raise BandroomError(
-            "COMPILE_ERROR", "A notes clip needs a 'notes' list", where=where, hint='Add "notes": [{"at": "1:1:0", "pitch": "C4", "dur": "4n"}].'
+            "COMPILE_ERROR", "A notes clip needs a 'notes' list", where=where, hint='Add "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}].'
         )
     out: list[Note] = []
     for i, note in enumerate(notes):
@@ -60,44 +60,44 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
                 "COMPILE_ERROR",
                 "Each note must be an object",
                 where=at,
-                hint='Write a note as {"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 90}. The lists from get_state detail="notes" are for reading only.',
+                hint='Write a note as {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90}. The lists from get_state detail="notes" are for reading only.',
             )
-        unknown = set(note) - {"at", "pitch", "dur", "vel", "off_vel", "lyric"}
+        unknown = set(note) - {"position", "pitch", "duration", "velocity", "release_velocity", "lyric"}
         if unknown:
             raise BandroomError(
-                "COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint="Notes take at, pitch, dur, vel, off_vel and lyric."
+                "COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint="Notes take position, pitch, duration, velocity, release_velocity and lyric."
             )
-        if "off_vel" in note:
-            off = note["off_vel"]
+        if "release_velocity" in note:
+            off = note["release_velocity"]
             if not isinstance(off, int) or isinstance(off, bool) or not 0 <= off <= 127:
                 raise BandroomError(
-                    "COMPILE_ERROR", f"off_vel must be an integer 0-127, got {off!r}", where=f"{at}.off_vel", hint="Use a whole number, or leave off_vel out."
+                    "COMPILE_ERROR", f"release_velocity must be an integer 0-127, got {off!r}", where=f"{at}.release_velocity", hint="Use a whole number, or leave off_vel out."
                 )
         if "lyric" in note:
             _check_lyric(note["lyric"], where=f"{at}.lyric")
-        for key in ("at", "pitch", "dur"):
+        for key in ("position", "pitch", "duration"):
             if key not in note:
                 raise BandroomError("COMPILE_ERROR", f"Note is missing '{key}'", where=at)
-        start = parse_position(note["at"], grid, where=f"{at}.at")
-        duration = parse_length(note["dur"], where=f"{at}.dur")
+        start = parse_position(note["position"], grid, where=f"{at}.position")
+        duration = parse_length(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
-        velocity = note.get("vel", DEFAULT_VELOCITY)
+        velocity = note.get("velocity", DEFAULT_VELOCITY)
         if not isinstance(velocity, int) or isinstance(velocity, bool) or not 1 <= velocity <= 127:
             raise BandroomError(
-                "COMPILE_ERROR", f"Velocity must be an integer 1-127, got {velocity!r}", where=f"{at}.vel", hint="Round to a whole number from 1 to 127."
+                "COMPILE_ERROR", f"Velocity must be an integer 1-127, got {velocity!r}", where=f"{at}.velocity", hint="Round to a whole number from 1 to 127."
             )
         if start >= section_ticks:
             bars = as_grid(grid).bars_in(section_ticks)
             raise BandroomError(
                 "COMPILE_ERROR",
-                f"Note at {note['at']} starts after the end of the {bars}-bar section",
+                f"Note at {note['position']} starts after the end of the {bars}-bar section",
                 where=at,
                 hint="A note starts inside its section. Write a later note in the clip of the section where it starts.",
             )
         if start + duration > room:
             raise BandroomError(
                 "COMPILE_ERROR",
-                f"Note at {note['at']} lasting {note['dur']} runs past the end of the song",
+                f"Note at {note['position']} lasting {note['duration']} runs past the end of the song",
                 where=at,
                 hint="A note may run on into the next sections, but it must end by the end of the song wherever this section plays. Shorten the note.",
             )
@@ -123,8 +123,8 @@ def notes_lyrics(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> l
     for i, note in enumerate(clip.get("notes") or []):
         if isinstance(note, dict) and "lyric" in note:
             at = f"{where}.notes[{i}]"
-            start = parse_position(note["at"], grid, where=f"{at}.at")
-            out.append((start, parse_length(note["dur"], where=f"{at}.dur"), note["lyric"]))
+            start = parse_position(note["position"], grid, where=f"{at}.position")
+            out.append((start, parse_length(note["duration"], where=f"{at}.duration"), note["lyric"]))
     out.sort()
     return out
 
@@ -137,13 +137,13 @@ def notes_releases(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) ->
     """
     out: dict[Note, list[int]] = {}
     for i, note in enumerate(clip.get("notes") or []):
-        if isinstance(note, dict) and "off_vel" in note:
+        if isinstance(note, dict) and "release_velocity" in note:
             at = f"{where}.notes[{i}]"
             key = (
-                parse_position(note["at"], grid, where=f"{at}.at"),
-                parse_length(note["dur"], where=f"{at}.dur"),
+                parse_position(note["position"], grid, where=f"{at}.position"),
+                parse_length(note["duration"], where=f"{at}.duration"),
                 parse_pitch(note["pitch"], where=f"{at}.pitch"),
-                note.get("vel", DEFAULT_VELOCITY),
+                note.get("velocity", DEFAULT_VELOCITY),
             )
-            out.setdefault(key, []).append(note["off_vel"])
+            out.setdefault(key, []).append(note["release_velocity"])
     return out

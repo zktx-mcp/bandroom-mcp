@@ -1,4 +1,4 @@
-"""Curves in a notes clip: controller changes, pitch bend and channel pressure over time.
+"""Automation in a notes clip: controller changes, pitch bend and channel pressure over time, one curve each.
 
 A clip gives a few points; the export fills in between them::
 
@@ -19,7 +19,7 @@ from bandroom.dsl.parse import Grid, TimeSig, parse_position
 from bandroom.errors import BandroomError
 
 # Names a clip may use instead of controller numbers.
-CONTROL_NAMES = {
+CONTROLLER_NAMES = {
     "modulation": 1,
     "breath": 2,
     "portamento_time": 5,
@@ -49,10 +49,10 @@ MAX_BEND_SEMITONES = 24
 DEFAULT_BEND_RANGE = 2
 
 # What a controller returns to at the start of each section (see the export). Others return to 0.
-CONTROL_DEFAULTS = {11: 127, 71: 64, 72: 64, 73: 64, 74: 64, 75: 64, 76: 64, 77: 64, 78: 64}
+CONTROLLER_DEFAULTS = {11: 127, 71: 64, 72: 64, 73: 64, 74: 64, 75: 64, 76: 64, 77: 64, 78: 64}
 
 # How far apart the filled-in values are, in ticks (480 per quarter note).
-CONTROL_STEP = 20
+CONTROLLER_STEP = 20
 BEND_STEP = 10
 
 
@@ -64,9 +64,9 @@ class Curve:
     shape: str
 
 
-def control_number(value: Any, *, where: str) -> int:
-    if isinstance(value, str) and value in CONTROL_NAMES:
-        return CONTROL_NAMES[value]
+def controller_number(value: Any, *, where: str) -> int:
+    if isinstance(value, str) and value in CONTROLLER_NAMES:
+        return CONTROLLER_NAMES[value]
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 127:
         if value in RESERVED:
             raise BandroomError(
@@ -80,7 +80,7 @@ def control_number(value: Any, *, where: str) -> int:
         "COMPILE_ERROR",
         f"Unknown controller {value!r}",
         where=where,
-        hint=f"Use a controller number 0-127 or one of: {', '.join(CONTROL_NAMES)}.",
+        hint=f"Use a controller number 0-127 or one of: {', '.join(CONTROLLER_NAMES)}.",
     )
 
 
@@ -89,16 +89,16 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
     out: list[Curve] = []
     controllers = clip.get("controllers", [])
     if not isinstance(controllers, list):
-        raise BandroomError("COMPILE_ERROR", "'controllers' must be a list of automation", where=f"{where}.controllers")
+        raise BandroomError("COMPILE_ERROR", "'controllers' must be a list of curves", where=f"{where}.controllers")
     seen: set[int] = set()
     for i, item in enumerate(controllers):
         at = f"{where}.controllers[{i}]"
         if not isinstance(item, dict):
-            raise BandroomError("COMPILE_ERROR", "Each control curve must be an object", where=at, hint='For example {"controller": "expression", "points": [["1:1:0", 60]]}.')
+            raise BandroomError("COMPILE_ERROR", "Each controller curve must be an object", where=at, hint='For example {"controller": "expression", "points": [["1:1:0", 60]]}.')
         _no_unknown(item, {"controller", "points", "shape"}, where=at)
-        number = control_number(item.get("controller"), where=f"{at}.controller")
+        number = controller_number(item.get("controller"), where=f"{at}.controller")
         if number in seen:
-            raise BandroomError("COMPILE_ERROR", f"Controller {number} has two automation in this clip", where=at, hint="Put all its points in one curve.")
+            raise BandroomError("COMPILE_ERROR", f"Controller {number} has two curves in this clip", where=at, hint="Put all its points in one curve.")
         seen.add(number)
         out.append(Curve("controller", number, _points(item, grid, section_ticks, 0, 127, True, where=at), _shape(item, where=at)))
     for kind, low, high, whole in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, False), ("pressure", 0, 127, True)):

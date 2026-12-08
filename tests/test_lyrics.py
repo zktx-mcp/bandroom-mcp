@@ -12,10 +12,10 @@ from bandroom.export.smf import export_bytes
 from tests.conftest import build_song
 
 SUNG = [
-    {"at": "1:1:0", "pitch": "C4", "dur": "4n", "lyric": "春"},
-    {"at": "1:2:0", "pitch": "D4", "dur": "4n", "lyric": "の "},
-    {"at": "1:3:0", "pitch": "E4", "dur": "2n", "lyric": "歌\n"},
-    {"at": "2:1:0", "pitch": "C4", "dur": "1n"},
+    {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": "春"},
+    {"position": "1:2:0", "pitch": "D4", "duration": "4n", "lyric": "の "},
+    {"position": "1:3:0", "pitch": "E4", "duration": "2n", "lyric": "歌\n"},
+    {"position": "2:1:0", "pitch": "C4", "duration": "1n"},
 ]
 
 
@@ -56,7 +56,7 @@ def test_export_writes_lyric_events_on_the_notes(store: EventStore) -> None:
 @pytest.mark.parametrize("bad", ["", "   ", 7, "x" * 33])
 def test_bad_lyric_is_rejected(store: EventStore, bad: object) -> None:
     build_song(store)
-    note = {"at": "1:1:0", "pitch": "C4", "dur": "4n", "lyric": bad}
+    note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": bad}
     with pytest.raises(BandroomError) as err:
         store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [note]}]})
     assert err.value.code == "COMPILE_ERROR" and err.value.where.endswith(".lyric")

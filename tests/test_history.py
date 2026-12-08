@@ -16,7 +16,7 @@ from .test_server import error, payload, tool
 from .test_studio import get, studio  # noqa: F401
 from .test_write_tools import empty  # noqa: F401
 
-NOTE = {"at": "1:1:0", "pitch": "E4", "dur": 960, "vel": 70}
+NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
 
 
 def build(song) -> None:
@@ -80,7 +80,7 @@ def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # no
     assert state_hash({**empty["store"].state, "revision": 0}) == full
     assert error(tool(empty, "revert", {"to_revision": empty["store"].latest_revision()}))["code"] == "NO_CHANGE"
     assert error(tool(empty, "revert", {"to_revision": 999}))["code"] == "BAD_REVISION"
-    # The song cannot go back past its creation (which would remove the main agent itself).
+    # The song cannot be reverted past its creation (which would remove the main agent itself).
     too_far = error(tool(empty, "revert", {"to_revision": at_creation - 1}))
     assert too_far["code"] == "BAD_REVISION" and "created" in too_far["hint"]
 
@@ -114,7 +114,7 @@ def post(server: StudioServer, path: str):
     return out
 
 
-def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
+def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
     assert json.loads(get(studio, "/api/status")[1]) == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["undone"][0]["type"] == "clips_written" and body["can_redo"] is True
@@ -122,7 +122,7 @@ def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
     status, body = post(studio, "/api/redo")
     assert status == 200 and body["can_redo"] is False and studio.store.state["clips"]["Drums"]
     last = studio.store.events()[-1]
-    assert (last.author, last.type, last.payload["kind"]) == ("human", "reverted", "redo")
+    assert (last.author, last.type, last.payload["step"]) == ("human", "reverted", "redo")
     assert post(studio, "/api/redo")[1]["error"]["code"] == "NOTHING_TO_REDO"
 
 
@@ -178,7 +178,7 @@ def replay_full(store: EventStore, upto: int | None = None) -> dict:
     return replay.replay(store.conn, upto=upto, use_checkpoints=False)
 
 
-def test_the_screen_reads_the_log_only_when_it_grew(studio: StudioServer, monkeypatch) -> None:  # noqa: F811
+def test_the_studio_reads_the_log_only_when_it_grew(studio: StudioServer, monkeypatch) -> None:  # noqa: F811
     calls = 0
     real = history.status
 
@@ -190,7 +190,7 @@ def test_the_screen_reads_the_log_only_when_it_grew(studio: StudioServer, monkey
     monkeypatch.setattr(history, "status", counting)
     first = json.loads(get(studio, "/api/status")[1])
     assert json.loads(get(studio, "/api/status")[1]) == first and calls == 1
-    studio.store.append("ai.main", "track_updated", {"track_id": "Piano", "style": "louder"})
+    studio.store.append("ai.main", "track_updated", {"track": "Piano", "style": "louder"})
     assert json.loads(get(studio, "/api/status")[1])["revision"] == first["revision"] + 1 and calls == 2
 
 

@@ -63,15 +63,15 @@ def build_song(store: EventStore) -> None:
     store.append("human", "library_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 0, "range": ["A0", "C8"]}})
     store.append("human", "library_added", {"item_id": "drums.kit", "kind": "instrument", "body": {"program": 0, "drums": True}})
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}]})
-    store.append("ai.main", "track_created", {"track_id": "Piano", "instrument": "keys.piano", "style": "sparse"})
-    store.append("ai.main", "track_created", {"track_id": "Drums", "instrument": "drums.kit"})
+    store.append("ai.main", "track_created", {"track": "Piano", "instrument": "keys.piano", "style": "sparse"})
+    store.append("ai.main", "track_created", {"track": "Drums", "instrument": "drums.kit"})
     store.append(
         "ai.main",
         "clips_written",
-        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": "C4", "dur": "2n"}]}]},
+        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]},
     )
     store.append(
         "ai.main",
         "clips_written",
-        {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": 36, "dur": "8n"}]}]},
+        {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]},
     )

@@ -12,7 +12,7 @@ import pytest
 from mcp import Client
 
 from bandroom.core.rules import MIX_KEYS
-from bandroom.dsl.automation import CONTROL_NAMES, SHAPES
+from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import create_server
@@ -22,9 +22,9 @@ from .test_server import song  # noqa: F401
 # Errors an AI meets while composing. Each must be named in the guide with what to do about it.
 COMPOSING_ERRORS = (
     "NOT_MAIN", "NOT_OWNER", "NO_STRUCTURE", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "STRUCTURE_CONFLICT",
-    "COMPILE_ERROR", "BAD_POSITION", "BAD_LENGTH", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
+    "COMPILE_ERROR", "BAD_POSITION", "BAD_DURATION", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
     "BEND_TOO_WIDE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
-    "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TIME_SIG", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
+    "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
     "NESTED_NOTES", "BAD_SECTION", "EXPORT_FAILED",
 )  # fmt: skip
 
@@ -36,7 +36,7 @@ def whole_guide() -> str:
 def guide_code() -> str:
     """Only what the guide writes as code: `inline` spans and fenced examples.
 
-    Field and setting names are ordinary words too ("at", "section", "time"),
+    Field and setting names are ordinary words too ("position", "section", "time"),
     so finding them anywhere in the prose would prove nothing.
     """
     text = whole_guide()
@@ -69,9 +69,9 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
 @pytest.mark.parametrize(
     ("what", "terms"),
     [
-        ("note and clip fields", ["at", "pitch", "dur", "vel", "off_vel", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "points", "shape", "controller"]),
+        ("note and clip fields", ["position", "pitch", "duration", "velocity", "release_velocity", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
-        ("controller names", list(CONTROL_NAMES)),
+        ("controller names", list(CONTROLLER_NAMES)),
         ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
         ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
         ("track settings", [*MIX_KEYS, "bend_range", "mix_set_here"]),

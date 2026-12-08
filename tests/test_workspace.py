@@ -102,7 +102,7 @@ def test_a_bandroom_folder_without_an_event_log_is_not_a_project(tmp_path):
     assert find_workspace(work).root == home.resolve()
 
 
-def test_init_downloads_the_default_soundfont_into_the_song_folder(project, isolated_home):
+def test_init_downloads_the_default_soundfont_into_the_project_folder(project, isolated_home):
     fonts = sorted(p.name for p in project.workspace.soundfonts_dir.iterdir())
     assert fonts == ["Default.sf3", "Default_License.md"] and project.soundfont_error is None
     assert list(isolated_home.iterdir()) == []
@@ -152,7 +152,7 @@ def test_the_default_downloads_and_matches(tmp_path):
     assert "MIT license" in (ws.soundfonts_dir / "MuseScore_General_License.md").read_text(encoding="utf-8")
 
 
-def test_exports_stay_inside_the_song_folder(project, tmp_path):
+def test_exports_stay_inside_the_project_folder(project, tmp_path):
     from bandroom.core.exports import export_project
 
     store = EventStore.open(project.workspace.db_path)

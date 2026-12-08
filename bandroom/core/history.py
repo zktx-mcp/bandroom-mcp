@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import setup_revision
+from bandroom.core.state import created_at_revision
 from bandroom.errors import BandroomError
 
 
@@ -33,7 +33,7 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
             point[event.revision] = event.revision
             redo = []
             continue
-        kind = event.payload.get("kind")
+        kind = event.payload.get("step")
         if kind == "undo":
             redo.append(event.revision - 1)  # the state this undo left behind
         elif kind == "redo":
@@ -63,14 +63,14 @@ def in_effect(events: list[Any]) -> set[int]:
 def status(store: EventStore) -> dict[str, Any]:
     events, point, redo = _trace(store)
     latest = events[-1].revision if events else 0
-    return {"revision": latest, "can_undo": point[latest] > setup_revision(store.state), "can_redo": bool(redo)}
+    return {"revision": latest, "can_undo": point[latest] > created_at_revision(store.state), "can_redo": bool(redo)}
 
 
 def undo(store: EventStore, author: str) -> dict[str, Any]:
     events, point, _ = _trace(store)
     latest = events[-1].revision if events else 0
     here = point[latest]
-    floor = setup_revision(store.state)
+    floor = created_at_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
     # An instrument registered for a track change belongs to that change: step over it too.
@@ -99,7 +99,7 @@ def _go(store: EventStore, author: str, to_revision: int, kind: str | None, even
     before = in_effect(events)
     payload: dict[str, Any] = {"to_revision": to_revision}
     if kind:
-        payload["kind"] = kind
+        payload["step"] = kind
     appended = store.append(author, "reverted", payload)
     after_events = store.outline()
     after = in_effect(after_events)
@@ -127,13 +127,13 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
         row = {**_brief(event), "time": event.ts}
         if event.type == "reverted":
             row["reverted_to"] = event.payload["to_revision"]
-            if event.payload.get("kind"):
-                row["kind"] = event.payload["kind"]
+            if event.payload.get("step"):
+                row["step"] = event.payload["step"]
         else:
             row["in_effect"] = event.revision in effective
         rows.append(row)
     latest = events[-1].revision if events else 0
-    floor = setup_revision(store.state)
+    floor = created_at_revision(store.state)
     out: dict[str, Any] = {"revision": latest, "changes": rows, "can_undo": point[latest] > floor, "can_redo": bool(stack), "created_at_revision": floor}
     if stack:
         out["redo_to"] = stack[-1]

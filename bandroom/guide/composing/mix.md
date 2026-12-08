@@ -1,10 +1,10 @@
-# The mix: levels, places, reverb and chorus
+# The mix: volume, pan, reverb and chorus
 
 Where each instrument sits and what room the song is in. Two layers: each track's own settings, and the reverb and chorus the whole song shares.
 
 ## Track settings
 
-Each track has a level, a place and effect sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
+Each track has four mix settings: volume, pan, and the reverb and chorus sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
 
 ```json
 {"track": "Strings", "mix": {"volume": 78, "pan": 40, "reverb": 85, "chorus": 20}}
@@ -12,19 +12,19 @@ Each track has a level, a place and effect sends. `create_track` and `set_track`
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `volume` | 0–127 | The track's level in the song. Balance the tracks with this; shape phrases with velocity and expression. |
-| `pan` | 0–127 | 0 far left, 64 center, 127 far right. Keep bass, kick and the lead near the center; spread the rest so parts in the same register do not sit on top of each other. |
+| `volume` | 0–127 | The track's volume in the song. Balance the tracks with this; shape phrases with velocity and expression. |
+| `pan` | 0–127 | 0 far left, 64 center, 127 far right. Keep bass, kick and the lead near the center; spread the rest so instruments in the same register do not sit on top of each other. |
 | `reverb` | 0–127 | How much of the track goes to the reverb: more for strings, pads and choirs, little for bass and kick. A drier track sounds closer. |
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 
-- A level you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` shows each track's `mix` as it actually plays; a track's own result also lists `mix_set_here`, the levels the track sets itself.
-- With `set_track`, give only the levels to change; `null` for a level returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
-- These are the starting values for the whole song. For a level that changes during a section, write a `volume`, `pan`, `reverb` or `chorus` curve in the clip; at the next section the track returns to its mix.
+- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` shows each track's `mix` as it actually plays; a track's own result also lists `mix_set_here`, the levels the track sets itself.
+- With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
+- These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb` or `chorus` curve in the clip; at the next section the track returns to its mix.
 - `bend_range` (semitones, default 2, up to 24) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track.
 
 ## The song's reverb and chorus
 
-Every track's `reverb` and `chorus` levels send into one reverb and one chorus for the whole song. `set_effects` chooses them:
+Every track's `reverb` and `chorus` sends go into one reverb and one chorus for the whole song. `set_effects` chooses them:
 
 ```json
 {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2", "level": 50}}
@@ -53,7 +53,7 @@ Chorus:
 - Give only what should change. `reset: ["reverb"]` (or `"chorus"`) returns the whole effect, type and settings, to the default; settings given for it in the same call are applied after the reset. Passing `reverb: null` does nothing; use `reset`.
 - A call that would change nothing is refused with `NO_CHANGE`.
 - `get_state` shows the type in use and the settings you made; a setting you have not made is at the type's own value above.
-- A track hears no chorus until its own `chorus` level is above 0.
+- A track hears no chorus until its own `chorus` send is above 0.
 - The settings travel in the MIDI file as Roland GS messages. The studio plays them; another synthesizer may use its own reverb and chorus instead.
 
 ## How to use it
@@ -61,6 +61,6 @@ Chorus:
 - **One room for the song.** Pick the reverb for the style: a small room or plate for an intimate or dry sound, a hall with a longer `time` for ballads and orchestral pieces.
 - **Depth comes from the sends.** More `reverb` puts an instrument further back: pads and strings far, the lead and piano nearer, bass and kick almost dry.
 - **Width comes from pan.** Spread instruments that share a register to opposite sides; keep the low end and the lead in the middle.
-- **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the level.
+- **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the volume.
 - `get_state` shows each track's `mix` as it actually plays, and the song's `effects`.
 - All drum tracks share one channel, so they share one mix: use a single drum track.
