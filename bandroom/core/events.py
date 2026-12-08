@@ -17,11 +17,10 @@ from typing import Any
 
 from bandroom.core import replay
 from bandroom.core.rules import prepare
-from bandroom.core.state import apply_event, clone, state_hash
+from bandroom.core.state import PAYLOAD_VERSION, apply_event, clone, state_hash
 from bandroom.db import connect
 from bandroom.jsonutil import canonical_json
 
-PAYLOAD_VERSION = 1
 DEFAULT_CHECKPOINT_EVERY = 200
 
 

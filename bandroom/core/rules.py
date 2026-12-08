@@ -727,7 +727,10 @@ def _bend_range(value: Any) -> int:
 
 
 def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Change a track's instrument, style, mix or bend range. The person may change any track; an agent only its own tracks, and only as the main agent."""
+    """Change a track's instrument, style, mix, bend range or name, or (the person only) its owner.
+
+    The person may change any track; an agent only its own tracks, and only as the main agent.
+    """
     _require_role(state, author, ("main", "human"), "change tracks")
     track_name = _string(p, "track", where="track")
     track = state["tracks"].get(track_name)
@@ -782,8 +785,57 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
                 )
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix or bend_range.")
+    if p.get("new_name") is not None:
+        new_name = _string(p, "new_name", where="new_name")
+        _require(
+            bool(_NAME_RE.match(new_name)),
+            "BAD_TRACK",
+            f"Invalid track name {new_name!r}",
+            where="new_name",
+            hint="Use letters, digits and underscore, starting with a letter: Piano, Lead_2.",
+        )
+        if new_name != track_name:
+            _require(new_name not in state["tracks"], "TRACK_EXISTS", f"Track {new_name!r} already exists", where="new_name", hint="Choose another name.")
+            out["new_name"] = new_name
+    if p.get("owner") is not None:
+        _require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
+        owner = _string(p, "owner", where="owner")
+        _require(
+            owner == "human" or role_of(state, owner) is not None,
+            "UNKNOWN_AGENT",
+            f"Unknown owner {owner!r}",
+            where="owner",
+            hint=f"The owner is 'human' (locked) or an agent: {', '.join(agents(state)) or 'none'}.",
+        )
+        if owner != track["owner"]:
+            out["owner"] = owner
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range or new_name.")
     return track_name, out
+
+
+# --- track_deleted --------------------------------------------------------
+
+
+def _track_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Remove a track and its clips. The person may delete any track; an agent only its own tracks, and only as the main agent."""
+    _require_role(state, author, ("main", "human"), "delete tracks")
+    track_name = _string(p, "track", where="track")
+    track = state["tracks"].get(track_name)
+    _require(
+        track is not None,
+        "TRACK_MISSING",
+        f"Track {track_name!r} does not exist",
+        where="track",
+        hint=f"Existing tracks: {', '.join(sorted(state['tracks'])) or 'none'}.",
+    )
+    if author != "human" and track["owner"] != author:
+        raise BandroomError(
+            "NOT_OWNER",
+            f"{track_name} belongs to {track['owner']}",
+            where="track",
+            hint=f"The owner of {track_name} is {track['owner']}. Ask the person to delete it in the studio, or to unlock it.",
+        )
+    return track_name, {"track": track_name}
 
 
 # --- clips_written --------------------------------------------------------
@@ -851,6 +903,7 @@ _PREPARERS = {
     "effects_set": _effects_set,
     "track_created": _track_created,
     "track_updated": _track_updated,
+    "track_deleted": _track_deleted,
     "clips_written": _clips_written,
     "reverted": _reverted,
 }

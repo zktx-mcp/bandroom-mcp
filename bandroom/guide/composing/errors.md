@@ -5,7 +5,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | Code | Means | Do |
 |---|---|---|
 | `NOT_MAIN` | Your role is not `main`; only the main agent changes the song. | Read, and tell the person what you would change. |
-| `NOT_OWNER` | The track belongs to someone else. | Do not write to it; tell the person. |
+| `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Do not change it; tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
 | `TRACK_MISSING` | No track with that id. | The hint lists the tracks. Ids are exact, including capitals. |
 | `TRACK_EXISTS` | A track with that id is already there. | `set_track` to change it, or another id for a second one. |
@@ -33,6 +33,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `NO_CHANGE` | The call would leave the song as it is: the same structure, tempo changes, clips, song info, effects or track settings, or a `revert` to where the song already is. Nothing was recorded. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
+| `NEWER_PROJECT` | The project was last changed by a newer Bandroom than the one running. Nothing is opened. | Tell the person to update Bandroom and restart the AI app and the studio. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
 | `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |

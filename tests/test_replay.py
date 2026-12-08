@@ -5,7 +5,8 @@ import pytest
 
 from bandroom.core import replay
 from bandroom.core.events import EventStore
-from bandroom.core.state import state_hash
+from bandroom.core.state import PAYLOAD_VERSION, state_hash
+from bandroom.errors import BandroomError
 
 from .conftest import build_song
 
@@ -85,3 +86,18 @@ def test_concurrent_writers_leave_no_gaps(project):
     finally:
         check.close()
     assert revisions == list(range(1, 2 + 40 + 1))
+
+
+def test_a_log_from_a_newer_bandroom_is_not_opened(tmp_path):
+    path = tmp_path / "newer.db"
+    store = EventStore.open(path)
+    store.append("human", "project_created", {"title": "Later", "key": "C", "bpm": 100, "time_sig": "4/4", "template": None})
+    store.close()
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TRIGGER events_no_update")
+    conn.execute("UPDATE events SET v = ?", (PAYLOAD_VERSION + 1,))
+    conn.commit()
+    conn.close()
+    with pytest.raises(BandroomError) as err:
+        EventStore.open(path)
+    assert err.value.code == "NEWER_PROJECT" and "newer Bandroom" in err.value.message and err.value.hint

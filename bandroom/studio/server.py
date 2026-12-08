@@ -109,11 +109,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
             elif path == "/api/track":
                 body = self._body()
-                check_argument_names("/api/track", body, ("track", "instrument", "style"))
+                check_argument_names("/api/track", body, ("track", "instrument", "style", "owner"))
                 track = body.get("track")
                 if not isinstance(track, str):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
-                result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"))
+                result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"), owner=body.get("owner"))
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             elif path in ("/api/undo", "/api/redo"):
                 step = history.undo if path == "/api/undo" else history.redo

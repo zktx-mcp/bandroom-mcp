@@ -21,6 +21,10 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 STATE_FORMAT = 1
+# The version of the event payloads this Bandroom writes and reads. Each event records the one it was written
+# with (column `v`); a log holding a later version was written by a newer Bandroom and is not opened, because
+# this one would read it wrongly. 2: track_updated takes new_name and owner; track_deleted.
+PAYLOAD_VERSION = 2
 SPECIAL_AUTHORS = ("human", "system")
 
 
@@ -150,7 +154,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range"):
+    for key in ("instrument", "style", "bend_range", "owner"):
         if key in p:
             track[key] = p[key]
     if "mix" in p:
@@ -160,6 +164,15 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
             track["mix"] = mix
         else:
             track.pop("mix", None)
+    if "new_name" in p:  # the track keeps its place in the song's order
+        state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
+        if p["track"] in state["clips"]:
+            state["clips"][p["new_name"]] = state["clips"].pop(p["track"])
+
+
+def _track_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    del state["tracks"][p["track"]]
+    state["clips"].pop(p["track"], None)
 
 
 def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -184,6 +197,7 @@ _HANDLERS = {
     "effects_set": _effects_set,
     "track_created": _track_created,
     "track_updated": _track_updated,
+    "track_deleted": _track_deleted,
     "clips_written": _clips_written,
 }
 

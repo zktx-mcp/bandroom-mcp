@@ -7,7 +7,7 @@ from typing import Any
 from bandroom.core.events import EventStore
 from bandroom.core.gm import PROGRAMS, close_programs, find_program, gm_item_id, instrument_name
 from bandroom.core.rules import prepare
-from bandroom.core.state import apply_event, clone, latest_version, library_body
+from bandroom.core.state import apply_event, clone, latest_version, library_body, ordered_tracks
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.export.mix import track_mix
 from bandroom.errors import BandroomError
@@ -112,8 +112,10 @@ def set_track(
     style: str | None = None,
     mix: dict[str, Any] | None = None,
     bend_range: int | None = None,
+    new_name: str | None = None,
+    owner: str | None = None,
 ) -> dict[str, Any]:
-    """Change a track's instrument (a General MIDI program), style, mix settings or bend range.
+    """Change a track's instrument (a General MIDI program), style, mix settings, bend range or name, or its owner (the person only).
 
     A program the song's library does not have yet is added first, as the studio
     does when the person picks an instrument.
@@ -128,8 +130,18 @@ def set_track(
         payload["mix"] = mix
     if bend_range is not None:
         payload["bend_range"] = bend_range
+    if new_name is not None:
+        payload["new_name"] = new_name
+    if owner is not None:
+        payload["owner"] = owner
     revision = _record(store, author, library, "track_updated", payload)
-    return {"revision": revision, **describe_track(store.state, track)}
+    return {"revision": revision, **describe_track(store.state, payload.get("new_name", track))}
 
 
-__all__ = ["PROGRAMS", "create_track", "describe_track", "resolve_program", "set_track"]
+def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:
+    """Remove a track and its clips. A revert brings them back."""
+    appended = store.append(author, "track_deleted", {"track": track})
+    return {"revision": appended.revision, "deleted": track, "tracks": [name for name, _ in ordered_tracks(store.state)]}
+
+
+__all__ = ["PROGRAMS", "create_track", "delete_track", "describe_track", "resolve_program", "set_track"]

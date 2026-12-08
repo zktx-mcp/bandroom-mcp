@@ -15,7 +15,8 @@ Read `words` first if a term here is new to you.
 | `set_tempo` | Set the tempo changes: instant or gradual. See `tempo`. |
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
-| `set_track` | Change a track's instrument, style, mix settings or pitch-bend range. The notes stay. |
+| `set_track` | Change a track's instrument, style, mix settings, pitch-bend range or name (`new_name`). The notes stay. |
+| `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
@@ -23,7 +24,7 @@ Read `words` first if a term here is new to you.
 
 Every change is recorded in order; each result carries its `revision`, and `changes_by_others` when someone else changed the song (see `history`). Never edit `.bandroom/`.
 
-**Your role.** `join` returns `role`. Only `main` can change the song. With the `player` role you can read, and tell the person what you would change. Every track is owned by the main agent.
+**Your role.** `join` returns `role`. Only `main` can change the song. With the `player` role you can read, and tell the person what you would change. Every track is owned by the main agent until the person locks it in the studio; a locked track (owner `human`) refuses your changes with `NOT_OWNER`.
 
 **Errors** are `{code, message, where, hint}`: `where` points at the clip, note or field. Read `errors` for the ones you are likely to meet.
 
@@ -63,7 +64,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 - **Names**: letters, digits and underscore, starting with a letter (`Verse1`, `Pre_Chorus`). **Bars**: 1–256.
 - A name used twice is the same section: its clips and chords are shared, and it must have the same length each time.
-- **Chords** are one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` is read as beats, so write `G7`, not `G:7`. Chords may cover fewer bars than the section has, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see "What the export adds").
+- **Chords** are one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` is read as beats, so write `G7`, not `G:7`. Chords may cover fewer bars than the section has, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see `mix`).
 - **`sections` is always the whole list.** `chords`, when you pass it, replaces all chords: a section missing from it loses its chords. Leave `chords` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
 - **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
 - The song's title, key and time signature, and changes of time signature or key at a bar, are set with `set_song_info` (see `song_info`).
@@ -116,13 +117,7 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 
 ## What the export adds by itself
 
-You do not write these; the MIDI file and the studio's playback get them.
-
-- **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every mix setting the track does not set itself (see `mix`).
-- **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A clip with its own `sustain` curve gets no automatic pedal (see `automation`).
-- **Program changes and channels**: drums on channel 10, other tracks on their own channels.
-
-These are ordinary MIDI data; the person can change or delete them in a DAW.
+A starting mix per instrument, an automatic sustain pedal on pianos, program changes and channels. See `mix`.
 
 ## The person's selection
 

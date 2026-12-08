@@ -46,8 +46,8 @@ def test_server_instructions_name_only_real_tools_and_point_to_the_guide(song): 
     assert "get_guide" in mentioned and mentioned <= asyncio.run(names())
 
 
-def test_tools_page_matches_what_the_export_adds():
-    text = guide("tools")["text"]
+def test_the_guide_names_what_the_export_adds():
+    text = guide("mix")["text"]
     for number in (mix.VOLUME, mix.PAN, mix.REVERB, mix.SUSTAIN):
         assert f"CC{number}" in text
 

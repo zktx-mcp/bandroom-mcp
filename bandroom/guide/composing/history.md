@@ -38,7 +38,8 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `structure_set` | Sections and chords (`set_structure`). | `structure` |
 | `tempo_set` | Tempo changes (`set_tempo`). | `tempo` |
 | `effects_set` | The song's reverb and chorus. | `effects` |
-| `track_created`, `track_updated` | A new track; a track's instrument, style, mix or bend range. | the track |
+| `track_created`, `track_updated` | A new track; a track's instrument, style, mix, bend range, name (`new_name`) or owner (the person locking or unlocking it). | the track (its name before a rename) |
+| `track_deleted` | A track and its clips removed. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
 | `library_added` | An instrument added to the song's library, just before the track change that needed it. | the instrument |
 | `reverted` | A revert: an undo, a redo, or a return to an earlier revision. | `revision N` |

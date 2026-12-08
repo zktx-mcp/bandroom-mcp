@@ -64,3 +64,13 @@ Chorus:
 - **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the volume.
 - `get_state` shows each track's `mix` as it actually plays, and the song's `effects`.
 - All drum tracks share one channel, so they share one mix: use a single drum track.
+
+## What the export adds by itself
+
+You do not write these; the MIDI file and the studio's playback get them.
+
+- **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every mix setting the track does not set itself (above).
+- **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A clip with its own `sustain` curve gets no automatic pedal (see `automation`).
+- **Program changes and channels**: drums on channel 10, other tracks on their own channels.
+
+These are ordinary MIDI data; the person can change or delete them in a DAW.

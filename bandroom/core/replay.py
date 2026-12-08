@@ -7,7 +7,8 @@ import sqlite3
 from typing import Any
 
 from bandroom.core.fold import apply_rows
-from bandroom.core.state import STATE_FORMAT, empty_state
+from bandroom.core.state import PAYLOAD_VERSION, STATE_FORMAT, empty_state
+from bandroom.errors import BandroomError
 from bandroom.jsonutil import canonical_json
 
 
@@ -22,12 +23,21 @@ def replay(conn: sqlite3.Connection, *, upto: int | None = None, use_checkpoints
 
 def apply_from(conn: sqlite3.Connection, state: dict[str, Any], *, upto: int | None = None) -> None:
     """Apply events after ``state['revision']`` (through ``upto``) to ``state`` in place."""
-    sql = "SELECT revision, author, type, payload FROM events WHERE revision > ?"
+    sql = "SELECT revision, author, type, payload, v FROM events WHERE revision > ?"
     args: list[Any] = [state["revision"]]
     if upto is not None:
         sql += " AND revision <= ?"
         args.append(upto)
-    rows = [(r["revision"], r["author"], r["type"], json.loads(r["payload"])) for r in conn.execute(sql + " ORDER BY revision", args).fetchall()]
+    found = conn.execute(sql + " ORDER BY revision", args).fetchall()
+    newer = next((r for r in found if r["v"] > PAYLOAD_VERSION), None)
+    if newer is not None:
+        raise BandroomError(
+            "NEWER_PROJECT",
+            f"Revision {newer['revision']} was recorded by a newer Bandroom (payload version {newer['v']}; this one reads up to {PAYLOAD_VERSION})",
+            where=f"revision {newer['revision']}",
+            hint="Update Bandroom, then restart the AI app and the studio so they run the new version.",
+        )
+    rows = [(r["revision"], r["author"], r["type"], json.loads(r["payload"])) for r in found]
     apply_rows(state, rows, earlier=lambda revision: replay(conn, upto=revision))
 
 

@@ -18,6 +18,7 @@ from bandroom.core.exports import export_project, refresh_common_mid
 from bandroom.core.selection import load_selection
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.tracks import create_track as add_track
+from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
 from bandroom.core.state import library_body, agents, section_grid, section_room, section_ticks
@@ -275,8 +276,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "Change a track: give only what should change. instrument: a General MIDI program number (0-127) or its name, "
             "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). style: free text on how the track should be played. "
             "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
-            "bend_range: how far pitch bends reach, in semitones (1-24). The notes stay as they are. "
-            "Only the main agent may call this, on tracks it owns."
+            "bend_range: how far pitch bends reach, in semitones (1-24). new_name: a new name for the track (letters, digits, underscore). "
+            "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
         )
     )
     @_errors
@@ -287,9 +288,21 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         style: str | None = None,
         mix: dict[str, Any] | None = None,
         bend_range: int | None = None,
+        new_name: str | None = None,
     ) -> dict[str, Any]:
-        result = change_track(store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range)
+        result = change_track(store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name)
         return {**result, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Delete a track and all its clips. A revert brings them back. "
+            "Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
+        )
+    )
+    @_errors
+    @news
+    def delete_track(track: str) -> dict[str, Any]:
+        return {**remove_track(store, caller(), track), **refresh_midi()}
 
     @mcp.tool(
         description=(

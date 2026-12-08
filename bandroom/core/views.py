@@ -7,7 +7,7 @@ from typing import Any
 import mido
 
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
-from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, section_grid, section_layout, section_room, time_sig
+from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, main_agent, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
@@ -157,6 +157,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         "tempo_map": structure.get("tempo_map") or [],
         "tracks": tracks,
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
+        "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
         "programs": list(PROGRAMS),
     }
 

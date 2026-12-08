@@ -4,7 +4,8 @@ Each `golden/<name>_events.json` holds event rows exactly as a project
 database stores them: `full_song` uses every event type except `song_info_set`,
 `time_sig_key` uses `song_info_set` (title, key, time signature and their changes
 mid-song), and `note_tails` holds notes that ring past their section, same-pitch
-notes that overlap, and a tempo change between beats. If a change to the code
+notes that overlap, and a tempo change between beats; `track_changes` renames,
+locks, unlocks and deletes tracks. If a change to the code
 makes these rows replay differently, songs people already made would change. Refresh the expected outputs only after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
 and inspect the diff.
@@ -26,7 +27,7 @@ from bandroom.export.smf import export_bytes
 
 from .conftest import GOLDEN
 
-LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "time_sig_key")}
+LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "time_sig_key", "track_changes")}
 ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
@@ -156,3 +157,11 @@ def test_the_note_tails_log_holds_what_it_is_for() -> None:
     a = clips["A"]["notes"]
     assert [n["pitch"] for n in a[:2]] == ["C4", "C4"]  # the second C4 starts while the first still sounds
     assert a[2]["position"] == "2:3:0" and a[2]["duration"] > 960  # rings past the end of the 2-bar section
+
+
+def test_the_track_changes_log_holds_what_it_is_for() -> None:
+    rows = LOGS["track_changes"]
+    updates = [row["payload"] for row in rows if row["type"] == "track_updated"]
+    assert {"new_name"} <= set().union(*updates) and {"owner"} <= set().union(*updates)
+    assert [row["author"] for row in rows if row["type"] == "track_updated" and "owner" in row["payload"]] == ["human"] * 3
+    assert [row["payload"] for row in rows if row["type"] == "track_deleted"] == [{"track": "Pad"}]

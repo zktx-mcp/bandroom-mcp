@@ -1,4 +1,4 @@
-"""Changing a track's instrument: from the MCP tool and from the studio, through one core function."""
+"""Changing, renaming, locking and deleting tracks: from the MCP tools and from the studio, through one core function each."""
 
 from __future__ import annotations
 
@@ -90,3 +90,48 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     assert os.path.getsize(project.workspace.common_mid) > 0
     programs = [m.program for t in mido.MidiFile(project.workspace.common_mid).tracks for m in t if m.type == "program_change"]
     assert programs[0] == 40
+
+
+def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:  # noqa: F811
+    renamed = payload(tool(song, "set_track", {"track": "Piano", "new_name": "Keys"}))
+    assert renamed["track"] == "Keys"
+    summary = payload(tool(song, "get_state"))
+    assert [t["track"] for t in summary["tracks"]] == ["Keys", "Drums"]  # same place in the order
+    assert payload(tool(song, "get_state", {"detail": "clip", "section": "A", "track": "Keys"}))["clip"] is not None
+    assert error(tool(song, "set_track", {"track": "Keys", "new_name": "Drums"}))["code"] == "TRACK_EXISTS"
+    assert error(tool(song, "set_track", {"track": "Keys", "new_name": "2nd"}))["code"] == "BAD_TRACK"
+    deleted = payload(tool(song, "delete_track", {"track": "Drums"}))
+    assert deleted["deleted"] == "Drums" and deleted["tracks"] == ["Keys"]
+    assert "Drums" not in song["store"].state["clips"]
+    payload(tool(song, "revert"))
+    assert [t["track"] for t in payload(tool(song, "get_state"))["tracks"]] == ["Keys", "Drums"]
+
+
+def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:  # noqa: F811
+    store = song["store"]
+    set_track(store, "human", "Piano", owner="human")
+    for name, args in (("set_track", {"track": "Piano", "style": "soft"}), ("delete_track", {"track": "Piano"}),
+                       ("write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": []}]})):
+        assert error(tool(song, name, args))["code"] == "NOT_OWNER", name
+    assert error(tool(song, "set_track", {"track": "Piano", "owner": "ai.main"}))["code"] == "UNKNOWN_ARGUMENT"  # the AI cannot unlock
+    with pytest.raises(BandroomError) as err:
+        set_track(store, "ai.main", "Piano", owner="ai.main")
+    assert err.value.code in ("NOT_OWNER", "FORBIDDEN")
+    set_track(store, "human", "Piano", owner="ai.main")
+    assert payload(tool(song, "set_track", {"track": "Piano", "style": "soft"}))["style"] == "soft"
+
+
+def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:  # noqa: F811
+    status, body = post_track(studio, {"track": "Piano", "owner": "human"})
+    assert status == 200 and body["owner"] == "human"
+    status, body = post_track(studio, {"track": "Piano", "owner": "ai.main"})
+    assert status == 200 and body["owner"] == "ai.main"
+
+
+def post_track(studio: StudioServer, body: dict):
+    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
+    conn.request("POST", "/api/track", body=json.dumps(body), headers={"Content-Type": "application/json"})
+    res = conn.getresponse()
+    out = json.loads(res.read())
+    conn.close()
+    return res.status, out

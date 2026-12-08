@@ -206,7 +206,7 @@ function renderHeads() {
       el.style.borderLeftColor = trackColor(i);
       const muted = studio.muted.has(t.track);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<button class="mute" type="button"></button><div class="name"></div><div class="occurrence"></div>`;
+      el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name"></div><div class="detail"></div>`;
       const button = el.querySelector(".mute");
       button.textContent = "M";
       button.title = muted ? `Unmute ${t.track}` : `Mute ${t.track} while listening (the song is not changed)`;
@@ -216,14 +216,43 @@ function renderHeads() {
         toggleMute(t.track);
         button.blur(); // give Space back to play/stop
       };
+      const locked = t.owner === "human";
+      const lock = el.querySelector(".lock");
+      lock.textContent = locked ? "Locked" : "Lock";
+      lock.title = locked ? `Unlock ${t.track}: the AI may change it again` : `Lock ${t.track}: the AI may no longer change it`;
+      lock.setAttribute("aria-pressed", String(locked));
+      lock.onclick = (e) => {
+        e.stopPropagation(); // do not select the track
+        setOwner(t.track, locked ? song.main_agent : "human", lock);
+      };
       el.querySelector(".name").textContent = t.track;
-      el.querySelector(".occurrence").replaceChildren(instrumentPicker(t), document.createTextNode(` · ${t.owner}`));
-      el.title = `${t.instrument}\nowner: ${t.owner}${t.style ? "\n" + t.style : ""}`;
+      el.querySelector(".detail").replaceChildren(instrumentPicker(t));
+      el.title = `${t.instrument_name}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
       el.onclick = () => select(t.track);
       return el;
     }),
   );
-  if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="occurrence">No tracks yet</div></div>`;
+  if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
+}
+
+// Lock or unlock a track: recorded in the song as the person, and undone like any change.
+async function setOwner(track, owner, button) {
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ track, owner }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw data.error;
+    showError(data.export_warning ?? null, "track");
+    await load();
+  } catch (err) {
+    showError(err, "track");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // General MIDI families, eight programs each, for grouping the instrument list.

@@ -21,7 +21,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
 | main agent | The agent the person talks to. It is the only one that changes the song. |
 | role | What an agent may do: `main` changes the song; `player` reads it. |
-| owner | The agent that may write a track's clips. Every track is owned by the main agent. |
+| owner | Who may change a track: the main agent, or `human` when the person has locked it in the studio. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (entries made when the project was created). |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
