@@ -80,17 +80,17 @@ _MOVES_NOTES = ("clips_written", "structure_set", "song_info_set")
 
 def _check_no_nested_notes(state: dict[str, Any]) -> None:
     """No note may lie inside a longer note of the same pitch on its track: a MIDI file cannot keep the two apart."""
-    for track_id in sorted(state["clips"]):
-        found = nested_overlap(placed_notes(state, track_id))
+    for track_name in sorted(state["clips"]):
+        found = nested_overlap(placed_notes(state, track_name))
         if found is None:
             continue
         outer, inner = found
         name = pitch_name(inner.pitch)
         raise BandroomError(
             "NESTED_NOTES",
-            f"On {track_id}, the {name} at {inner.section} {format_position(inner.at, section_grid(state, inner.section))} "
+            f"On {track_name}, the {name} at {inner.section} {format_position(inner.at, section_grid(state, inner.section))} "
             f"starts and ends inside a longer {name} from {outer.section} {format_position(outer.at, section_grid(state, outer.section))}",
-            where=f"{track_id}@{inner.section}",
+            where=f"{track_name}@{inner.section}",
             hint=(
                 "In MIDI a note's end stops the earliest note of that pitch still sounding, so the shorter note would cut the longer one. "
                 "End the longer note before the shorter one starts, or let the shorter one end at or after the longer one."
@@ -213,15 +213,15 @@ def _check_song_still_fits(state: dict[str, Any], song: dict[str, Any]) -> None:
     grids = section_grids(song, sections)
     rooms = section_rooms(song, sections)
     lengths = {section["name"]: section["bars"] for section in sections}
-    for track_id, by_section in sorted(state["clips"].items()):
+    for track_name, by_section in sorted(state["clips"].items()):
         for section, entry in sorted(by_section.items()):
-            where = f"{track_id}@{section}"
+            where = f"{track_name}@{section}"
             try:
                 compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), room=rooms[section], where=where)
             except BandroomError as exc:
                 raise BandroomError(
                     "TIME_SIG_CONFLICT",
-                    f"With these time signatures the clip on {track_id} in {section} no longer fits: {exc.message}",
+                    f"With these time signatures the clip on {track_name} in {section} no longer fits: {exc.message}",
                     where=exc.where,
                     hint="Rewrite that clip for the new time signatures first, or keep the time signature there.",
                 ) from exc
@@ -378,16 +378,16 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             where=where,
             hint=f"To keep {name} as it is, leave copy_of out. For a new copy, pick a name the song does not use yet.",
         )
-        for track_id, by_section in sorted(state["clips"].items()):
+        for track_name, by_section in sorted(state["clips"].items()):
             if source in by_section:
                 try:
                     compile_clip(
-                        by_section[source]["clip"], grids[name], grids[name].bar_start(lengths[name] + 1), room=rooms[name], where=f"{track_id}@{source}"
+                        by_section[source]["clip"], grids[name], grids[name].bar_start(lengths[name] + 1), room=rooms[name], where=f"{track_name}@{source}"
                     )
                 except BandroomError as exc:
                     raise BandroomError(
                         "STRUCTURE_CONFLICT",
-                        f"Section {name} is too short for {track_id}'s clip from {source}: {exc.message}",
+                        f"Section {name} is too short for {track_name}'s clip from {source}: {exc.message}",
                         where=where,
                         hint=f"Give {name} at least as many bars as {source} has, and room after it for notes that run on.",
                     ) from exc
@@ -543,15 +543,15 @@ def _check_repeats_keep_their_time_sigs(song: dict[str, Any], sections: list[dic
 
 def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids: dict[str, Grid], rooms: dict[str, int], *, moved: set[str]) -> None:
     """A section that leaves the song must hold nothing, unless its clips move on as a copy under a new name."""
-    for track_id, by_section in sorted(state["clips"].items()):
+    for track_name, by_section in sorted(state["clips"].items()):
         for section, entry in sorted(by_section.items()):
-            where = f"{track_id}@{section}"
+            where = f"{track_name}@{section}"
             if section not in lengths:
                 if section in moved or clip_is_empty(entry["clip"]):
                     continue
                 raise BandroomError(
                     "STRUCTURE_CONFLICT",
-                    f"Section {section} still has notes or automation on {track_id}",
+                    f"Section {section} still has notes or automation on {track_name}",
                     where=where,
                     hint=(
                         f"Keep {section}; or empty its clips first (write_clips with \"notes\": [] and no automation on each track that plays it); "
@@ -563,7 +563,7 @@ def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids
             except BandroomError as exc:
                 raise BandroomError(
                     "STRUCTURE_CONFLICT",
-                    f"The new structure breaks the clip on {track_id} in {section}: {exc.message}",
+                    f"The new structure breaks the clip on {track_name} in {section}: {exc.message}",
                     where=exc.where,
                     hint="Keep the section long enough and leave room after it for notes that run on, or rewrite the clip first.",
                 ) from exc
@@ -644,18 +644,18 @@ def _effects_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
 
 def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     _require_role(state, author, ("main", "human"), "create tracks")
-    track_id = _string(p, "track", where="track")
+    track_name = _string(p, "track", where="track")
     _require(
-        bool(_NAME_RE.match(track_id)),
+        bool(_NAME_RE.match(track_name)),
         "BAD_TRACK",
-        f"Invalid track name {track_id!r}",
+        f"Invalid track name {track_name!r}",
         where="track",
         hint="Use letters, digits and underscores, starting with a letter (Piano, Drums).",
     )
     _require(
-        track_id not in state["tracks"],
+        track_name not in state["tracks"],
         "TRACK_EXISTS",
-        f"Track {track_id} already exists",
+        f"Track {track_name} already exists",
         where="track",
         hint="Use set_track to change it, or pick another id for a second track of the same instrument (for example Piano2).",
     )
@@ -663,14 +663,14 @@ def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     style = _string(p, "style", where="style", required=False)
     owner = main_agent(state)
     _require(owner is not None, "NO_MAIN", "There is no main agent to own the track")
-    out = {"track": track_id, "instrument": instrument, "style": style, "owner": owner}
+    out = {"track": track_name, "instrument": instrument, "style": style, "owner": owner}
     if p.get("mix") is not None:
         mix = {k: v for k, v in _mix(p["mix"]).items() if v is not None}
         if mix:
             out["mix"] = mix
     if p.get("bend_range") is not None:
         out["bend_range"] = _bend_range(p["bend_range"])
-    return track_id, out
+    return track_name, out
 
 
 MIX_KEYS = ("volume", "pan", "reverb", "chorus")
@@ -711,23 +711,23 @@ def _bend_range(value: Any) -> int:
 def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """Change a track's instrument, style, mix or bend range. The person may change any track; an agent only its own tracks, and only as the main agent."""
     _require_role(state, author, ("main", "human"), "change tracks")
-    track_id = _string(p, "track", where="track")
-    track = state["tracks"].get(track_id)
+    track_name = _string(p, "track", where="track")
+    track = state["tracks"].get(track_name)
     _require(
         track is not None,
         "TRACK_MISSING",
-        f"Track {track_id!r} does not exist",
+        f"Track {track_name!r} does not exist",
         where="track",
         hint=f"Existing tracks: {', '.join(sorted(state['tracks'])) or 'none'}.",
     )
     if author != "human" and track["owner"] != author:
         raise BandroomError(
             "NOT_OWNER",
-            f"{track_id} belongs to {track['owner']}",
+            f"{track_name} belongs to {track['owner']}",
             where="track",
-            hint=f"The owner of {track_id} is {track['owner']}. Ask the person to change it in the studio.",
+            hint=f"The owner of {track_name} is {track['owner']}. Ask the person to change it in the studio.",
         )
-    out: dict[str, Any] = {"track": track_id}
+    out: dict[str, Any] = {"track": track_name}
     if p.get("instrument") is not None:
         instrument = resolve_ref(state, _string(p, "instrument", where="instrument"), "instrument", where="instrument")
         was_drums = bool(library_body(state, track["instrument"]).get("drums", False))
@@ -751,42 +751,42 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             out["mix"] = changed
     if p.get("bend_range") is not None:
         bend_range = _bend_range(p["bend_range"])
-        for section, entry in sorted(state["clips"].get(track_id, {}).items()):
+        for section, entry in sorted(state["clips"].get(track_name, {}).items()):
             ticks = section_ticks(state, section) or 0
-            for curve in clip_curves(entry["clip"], section_grid(state, section), ticks, where=f"{track_id}@{section}"):
+            for curve in clip_curves(entry["clip"], section_grid(state, section), ticks, where=f"{track_name}@{section}"):
                 widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
                 _require(
                     widest <= bend_range,
                     "BEND_TOO_WIDE",
-                    f"{track_id}@{section} bends by {widest} semitones, more than a range of {bend_range}",
+                    f"{track_name}@{section} bends by {widest} semitones, more than a range of {bend_range}",
                     where="bend_range",
                     hint="Keep the range at least as wide as the widest bend written on this track, or rewrite that clip first.",
                 )
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_id}", where="track", hint="Give a different instrument, style, mix or bend_range.")
-    return track_id, out
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix or bend_range.")
+    return track_name, out
 
 
 # --- clips_written --------------------------------------------------------
 
 
 def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    track_id = _string(p, "track", where="track")
-    track = state["tracks"].get(track_id)
+    track_name = _string(p, "track", where="track")
+    track = state["tracks"].get(track_name)
     _require(
         track is not None,
         "TRACK_MISSING",
-        f"Track {track_id!r} does not exist",
+        f"Track {track_name!r} does not exist",
         where="track",
         hint=f"Existing tracks: {', '.join(sorted(state['tracks'])) or 'none'}.",
     )
     if track["owner"] != author:
         raise BandroomError(
             "NOT_OWNER",
-            f"{track_id} belongs to {track['owner']}",
+            f"{track_name} belongs to {track['owner']}",
             where="track",
-            hint=f"The owner of {track_id} is {track['owner']}. Only the owner writes to a track; tell the person what you would change.",
+            hint=f"The owner of {track_name} is {track['owner']}. Only the owner writes to a track; tell the person what you would change.",
         )
     _require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
     clips = p.get("clips")
@@ -808,20 +808,20 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         _require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
         grid = section_grid(state, section)
-        notes, compiler = compile_clip(clip, grid, ticks, room=section_room(state, section), where=f"{track_id}@{section}")
+        notes, compiler = compile_clip(clip, grid, ticks, room=section_room(state, section), where=f"{track_name}@{section}")
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
-        for curve in clip_curves(clip, grid, ticks, where=f"{track_id}@{section}"):
+        for curve in clip_curves(clip, grid, ticks, where=f"{track_name}@{section}"):
             widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
             _require(
                 widest <= bend_range,
                 "COMPILE_ERROR",
-                f"A bend of {widest} semitones is wider than {track_id}'s bend range of {bend_range}",
-                where=f"{track_id}@{section}.bend",
+                f"A bend of {widest} semitones is wider than {track_name}'s bend range of {bend_range}",
+                where=f"{track_name}@{section}.bend",
                 hint=f"Keep bends within ±{bend_range} semitones on this track, or widen its range first: set_track(track, bend_range=N), up to {MAX_BEND_SEMITONES}.",
             )
         out.append({"clip": clip, "compiled_hash": notes_hash(notes, compiler), "compiler": compiler})
-    target = f"{track_id}@{','.join(c['clip']['section'] for c in out)}"
-    return target, {"track": track_id, "clips": out}
+    target = f"{track_name}@{','.join(c['clip']['section'] for c in out)}"
+    return target, {"track": track_name, "clips": out}
 
 
 _PREPARERS = {

@@ -60,17 +60,17 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
-    pitched = [track_id for track_id, track in tracks if not library_body(state, track["instrument"]).get("drums", False)]
+    pitched = [track_name for track_name, track in tracks if not library_body(state, track["instrument"]).get("drums", False)]
     crowded = len(pitched) > len(PITCHED_CHANNELS)
     free_channels = iter(PITCHED_CHANNELS)
     out: dict[str, int | None] = {}
-    for track_id, track in tracks:
-        if track_id not in pitched:
-            out[track_id] = DRUM_CHANNEL
-        elif crowded and track_is_empty(state, track_id):
-            out[track_id] = None
+    for track_name, track in tracks:
+        if track_name not in pitched:
+            out[track_name] = DRUM_CHANNEL
+        elif crowded and track_is_empty(state, track_name):
+            out[track_name] = None
         else:
-            out[track_id] = next(free_channels, None)
+            out[track_name] = next(free_channels, None)
     return out
 
 
@@ -86,22 +86,22 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
 
     channels = track_channels(state)
     note_count = 0
-    for track_id, track in ordered_tracks(state):
+    for track_name, track in ordered_tracks(state):
         instrument = library_body(state, track["instrument"])
-        channel = channels[track_id]
+        channel = channels[track_name]
         if channel is None:
-            if track_is_empty(state, track_id):
+            if track_is_empty(state, track_name):
                 continue  # nothing to play and no channel left: not in the file
             raise BandroomError(
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 15 pitched tracks and the drums; this song has more that play",
-                where=track_id,
+                where=track_name,
                 hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or move the notes of several tracks onto fewer tracks.",
             )
         events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [
-            (0, _META, 0, mido.MetaMessage("track_name", name=track_id)),
+            (0, _META, 0, mido.MetaMessage("track_name", name=track_name)),
         ]
-        clips = state["clips"].get(track_id, {})
+        clips = state["clips"].get(track_name, {})
         authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
@@ -116,7 +116,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         lyrics: dict[str, list[tuple[int, int, str]]] = {}
         releases: dict[str, dict[tuple[int, int, int, int], list[int]]] = {}
         for section, entry in sorted(clips.items()):
-            where = f"{track_id}@{section}"
+            where = f"{track_name}@{section}"
             ticks = clip_section_ticks(layout, section)
             grid = section_grid(state, section)
             notes, compiler = compile_clip(entry["clip"], grid, ticks, room=section_room(state, section), where=where)
@@ -144,7 +144,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
-        sent = track_automation(state, track_id, track, instrument, layout)
+        sent = track_automation(state, track_name, track, instrument, layout)
         for (tick, number), value in sent.controllers.items():
             events.append((tick, _AUTOMATION, number, mido.Message("control_change", channel=channel, control=number, value=value)))
         for tick, value in sent.bends.items():

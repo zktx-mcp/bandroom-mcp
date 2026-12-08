@@ -24,9 +24,9 @@ class PlacedNote:
     at: int  # start tick inside the section
 
 
-def placed_notes(state: dict[str, Any], track_id: str) -> list[PlacedNote]:
+def placed_notes(state: dict[str, Any], track_name: str) -> list[PlacedNote]:
     """Every note of the track at every occurrence of its sections, in time order."""
-    clips = state["clips"].get(track_id, {})
+    clips = state["clips"].get(track_name, {})
     compiled: dict[str, list[tuple[int, int, int, int]]] = {}
     out: list[PlacedNote] = []
     for occurrence in section_layout(state):
@@ -35,7 +35,7 @@ def placed_notes(state: dict[str, Any], track_id: str) -> list[PlacedNote]:
             continue
         if occurrence.name not in compiled:
             compiled[occurrence.name], _ = compile_clip(
-                entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_id}@{occurrence.name}"
+                entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_name}@{occurrence.name}"
             )
         for start, duration, pitch, _ in compiled[occurrence.name]:
             out.append(PlacedNote(occurrence.start_tick + start, occurrence.start_tick + start + duration, pitch, occurrence.name, occurrence.index, start))

@@ -31,7 +31,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         return None
     total = sum(occurrence.bars for occurrence in section_layout(state))
     tracks = payload.get("tracks")
-    known = [track_id for track_id, _ in ordered_tracks(state)]
+    known = [track_name for track_name, _ in ordered_tracks(state)]
     if not isinstance(tracks, list) or not tracks or not all(isinstance(t, str) for t in tracks):
         raise BandroomError("BAD_SELECTION", "'tracks' must be a non-empty list of track names", where="tracks")
     missing = [t for t in tracks if t not in known]
@@ -66,7 +66,7 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
     """The stored selection, checked against the song as it is now and said in every useful way."""
     layout = section_layout(state)
     total = sum(occurrence.bars for occurrence in layout)
-    known = [track_id for track_id, _ in ordered_tracks(state)]
+    known = [track_name for track_name, _ in ordered_tracks(state)]
     tracks = [t for t in record.get("tracks", []) if t in known]
     first, last = record.get("from_bar"), record.get("to_bar")
     if not tracks or not isinstance(first, int) or not isinstance(last, int) or first > total:
@@ -109,16 +109,16 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
 def _ringing_in(state: dict[str, Any], tracks: list[str], start: int, layout: list[Any]) -> list[dict[str, Any]]:
     """Notes that start before the selection and still sound in it: they belong to an earlier section's clip."""
     out: list[dict[str, Any]] = []
-    for track_id in tracks:
+    for track_name in tracks:
         counts: dict[int, int] = {}
-        for note in placed_notes(state, track_id):
+        for note in placed_notes(state, track_name):
             if note.start < start < note.end:
                 counts[note.index] = counts.get(note.index, 0) + 1
         for index, count in sorted(counts.items()):
             occurrence = layout[index]
             out.append(
                 {
-                    "track": track_id,
+                    "track": track_name,
                     "section": occurrence.name,
                     "occurrence": sum(1 for other in layout[:index] if other.name == occurrence.name) + 1,
                     "notes": count,

@@ -253,8 +253,8 @@ def clip_is_empty(clip: dict[str, Any]) -> bool:
     return not clip.get("notes") and not clip.get("controllers") and not clip.get("bend") and not clip.get("pressure")
 
 
-def track_is_empty(state: dict[str, Any], track_id: str) -> bool:
-    return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_id, {}).values())
+def track_is_empty(state: dict[str, Any], track_name: str) -> bool:
+    return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_name, {}).values())
 
 
 def created_at_revision(state: dict[str, Any]) -> int:

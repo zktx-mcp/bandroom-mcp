@@ -53,15 +53,15 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "effects": effects_view(state),
         "tracks": [
             {
-                "track": track_id,
+                "track": track_name,
                 "instrument": track["instrument"],
                 "owner": track["owner"],
                 "style": track["style"],
                 "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
-                "sections": sorted(state["clips"].get(track_id, {})),
+                "sections": sorted(state["clips"].get(track_name, {})),
             }
-            for track_id, track in ordered_tracks(state)
+            for track_name, track in ordered_tracks(state)
         ],
         "library": library,
         "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
@@ -104,30 +104,30 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
     compiled_cache: dict[tuple[str, str], list[tuple[int, int, int, int]]] = {}
     channels = track_channels(state) if state["song"] else {}
     tracks = []
-    for track_id, track in ordered_tracks(state):
+    for track_name, track in ordered_tracks(state):
         body = library_body(state, track["instrument"])
-        clips = state["clips"].get(track_id, {})
+        clips = state["clips"].get(track_name, {})
         notes: list[list[int]] = []
         lyrics: list[list[Any]] = []
         for occurrence in layout:
             entry = clips.get(occurrence.name)
             if entry is None or ts is None:
                 continue
-            key = (track_id, occurrence.name)
+            key = (track_name, occurrence.name)
             if key not in compiled_cache:
                 compiled_cache[key], _ = compile_clip(
-                    entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_id}@{occurrence.name}"
+                    entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_name}@{occurrence.name}"
                 )
             notes += [[occurrence.start_tick + start, dur, pitch, vel] for start, dur, pitch, vel in compiled_cache[key]]
-            lyrics += [[occurrence.start_tick + start, dur, text] for start, dur, text in clip_lyrics(entry["clip"], section_grid(state, occurrence.name), where=f"{track_id}@{occurrence.name}")]
+            lyrics += [[occurrence.start_tick + start, dur, text] for start, dur, text in clip_lyrics(entry["clip"], section_grid(state, occurrence.name), where=f"{track_name}@{occurrence.name}")]
         tracks.append(
             {
-                "track": track_id,
+                "track": track_name,
                 "instrument": track["instrument"],
                 "instrument_name": instrument_name(body),
                 "program": body["program"],
                 "drums": bool(body.get("drums", False)),
-                "channel": channels.get(track_id),
+                "channel": channels.get(track_name),
                 "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "owner": track["owner"],
@@ -135,7 +135,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 "lyrics": sorted(lyrics),
-                "automation": _track_curves(state, track_id, track, body, layout) if ts else [],
+                "automation": _track_curves(state, track_name, track, body, layout) if ts else [],
             }
         )
     return {
@@ -161,13 +161,13 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _track_curves(state: dict[str, Any], track_id: str, track: dict[str, Any], body: dict[str, Any], layout: list[Any]) -> list[dict[str, Any]]:
+def _track_curves(state: dict[str, Any], track_name: str, track: dict[str, Any], body: dict[str, Any], layout: list[Any]) -> list[dict[str, Any]]:
     """What changes over time on a track, as the MIDI carries it: each value holds until the next point.
 
     Listed are the controllers the clips write, pitch bend (in semitones),
     channel pressure, and the sustain pedal when it was added automatically.
     """
-    sent = track_automation(state, track_id, track, body, layout)
+    sent = track_automation(state, track_name, track, body, layout)
     names = {number: name for name, number in CONTROLLER_NAMES.items()}
     out: list[dict[str, Any]] = []
     numbers = set(sent.written) | ({SUSTAIN} if sent.pedalled else set())
@@ -202,10 +202,10 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     if not occurrences:
         raise BandroomError("SECTION_MISSING", f"Unknown section {section!r}", where="section", hint=_sections_hint(state))
     clips = {}
-    for track_id, _ in ordered_tracks(state):
-        entry = state["clips"].get(track_id, {}).get(section)
+    for track_name, _ in ordered_tracks(state):
+        entry = state["clips"].get(track_name, {}).get(section)
         if entry:
-            clips[track_id] = {
+            clips[track_name] = {
                 "kind": entry["clip"].get("kind"),
                 "author": entry["author"],
                 "revision": entry["revision"],

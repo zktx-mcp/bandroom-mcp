@@ -41,7 +41,7 @@ def clip_section_ticks(layout: list[Any], name: str) -> int:
     raise BandroomError("SECTION_MISSING", f"Clips exist for section {name}, which is not in the song", where=name)
 
 
-def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any]) -> Automation:
+def track_automation(state: dict[str, Any], track_name: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any]) -> Automation:
     mix = track_mix(instrument, track.get("mix"))
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
@@ -49,16 +49,16 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     out = Automation(bend_range=track.get("bend_range", DEFAULT_BEND_RANGE))
     out.controllers = {(0, number): value for number, value in defaults.items()}
 
-    clips = state["clips"].get(track_id, {})
+    clips = state["clips"].get(track_name, {})
     automation = {
-        section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_id}@{section}")
+        section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_name}@{section}")
         for section, entry in sorted(clips.items())
     }
     out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
     uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
     chords = (state.get("structure") or {}).get("chords") or {}
-    rings_on = {section: _rings_on(state, track_id, section, entry["clip"], layout) for section, entry in clips.items()}
+    rings_on = {section: _rings_on(state, track_name, section, entry["clip"], layout) for section, entry in clips.items()}
 
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
@@ -105,8 +105,8 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     return out
 
 
-def _rings_on(state: dict[str, Any], track_id: str, section: str, clip: dict[str, Any], layout: list[Any]) -> bool:
+def _rings_on(state: dict[str, Any], track_name: str, section: str, clip: dict[str, Any], layout: list[Any]) -> bool:
     """Whether a note of this clip lasts past the end of its section."""
     ticks = clip_section_ticks(layout, section)
-    notes, _ = compile_clip(clip, section_grid(state, section), ticks, room=section_room(state, section), where=f"{track_id}@{section}")
+    notes, _ = compile_clip(clip, section_grid(state, section), ticks, room=section_room(state, section), where=f"{track_name}@{section}")
     return any(start + duration > ticks for start, duration, _, _ in notes)

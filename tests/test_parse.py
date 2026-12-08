@@ -1,6 +1,6 @@
 import pytest
 
-from bandroom.dsl.parse import TimeSig, format_position, parse_length, parse_pitch, parse_position, parse_time_sig
+from bandroom.dsl.parse import TimeSig, format_position, parse_duration, parse_pitch, parse_position, parse_time_sig
 from bandroom.errors import BandroomError
 
 
@@ -9,13 +9,13 @@ from bandroom.errors import BandroomError
     [("1n", 1920), ("2n", 960), ("4n", 480), ("8n", 240), ("16n", 120), ("32n", 60), ("4n.", 720), ("8n.", 360), ("8t", 160), ("4t", 320), (90, 90)],
 )
 def test_lengths(text, ticks):
-    assert parse_length(text) == ticks
+    assert parse_duration(text) == ticks
 
 
 @pytest.mark.parametrize("bad", ["3n", "4", "4n..", "1t", "", 0, -5, True])
 def test_bad_lengths(bad):
     with pytest.raises(BandroomError) as exc:
-        parse_length(bad, where="x")
+        parse_duration(bad, where="x")
     assert exc.value.code == "BAD_DURATION"
 
 

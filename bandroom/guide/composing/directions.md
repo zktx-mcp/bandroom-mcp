@@ -70,7 +70,7 @@ Tips:
 | Simpler | Fewer notes per beat: keep the strong-beat notes, drop the passing ones. |
 | Busier | Fill rests with passing notes or a repeated figure. |
 
-## Report
+## Whole-track changes, and what to report
 
 Directions about the whole track rather than its notes go to other tools: a different instrument, volume, pan or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_tempo` (see `tempo`).
 

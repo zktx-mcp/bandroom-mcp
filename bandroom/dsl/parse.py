@@ -5,7 +5,7 @@ platform.
 
 - position ``bar:beat:tick``: 1-based bar and beat, 0-based tick, relative to
   the start of the section. The beat unit is the time signature denominator.
-- length ``1n 2n 4n 8n 16n 32n`` with ``.`` for dotted and ``t`` for triplet
+- duration ``1n 2n 4n 8n 16n 32n`` with ``.`` for dotted and ``t`` for triplet
   (``8t`` = a third of a quarter note), or a plain tick count.
 - pitch: scientific pitch with C4 = 60 (``C4``, ``F#3``, ``Bb5``) or a MIDI
   number 0-127.
@@ -92,20 +92,20 @@ def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     return TimeSig(int(m.group(1)), int(m.group(2)))
 
 
-def parse_length(value: str | int, *, where: str | None = None) -> int:
-    """Return a length in ticks."""
+def parse_duration(value: str | int, *, where: str | None = None) -> int:
+    """Return a duration in ticks."""
     if isinstance(value, bool):
         value = str(value)
     if isinstance(value, int):
         if value <= 0:
-            raise BandroomError("BAD_DURATION", f"Length must be positive, got {value}", where=where)
+            raise BandroomError("BAD_DURATION", f"Duration must be positive, got {value}", where=where)
         return value
     text = str(value)
     m = _LENGTH_RE.match(text)
     if not m:
         raise BandroomError(
             "BAD_DURATION",
-            f"Invalid length {text!r}",
+            f"Invalid duration {text!r}",
             where=where,
             hint="Use 1n 2n 4n 8n 16n 32n, add '.' for dotted (4n.), use 8t for triplets, or give ticks as a number, not text (480 per quarter note).",
         )

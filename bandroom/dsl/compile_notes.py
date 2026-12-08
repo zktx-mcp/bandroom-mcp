@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.dsl.automation import parse_curves
-from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_length, parse_pitch, parse_position
+from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_duration, parse_pitch, parse_position
 from bandroom.errors import BandroomError
 
 COMPILER = "notes/1"
@@ -71,7 +71,7 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
             off = note["release_velocity"]
             if not isinstance(off, int) or isinstance(off, bool) or not 0 <= off <= 127:
                 raise BandroomError(
-                    "COMPILE_ERROR", f"release_velocity must be an integer 0-127, got {off!r}", where=f"{at}.release_velocity", hint="Use a whole number, or leave off_vel out."
+                    "COMPILE_ERROR", f"release_velocity must be an integer 0-127, got {off!r}", where=f"{at}.release_velocity", hint="Use a whole number, or leave release_velocity out."
                 )
         if "lyric" in note:
             _check_lyric(note["lyric"], where=f"{at}.lyric")
@@ -79,7 +79,7 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
             if key not in note:
                 raise BandroomError("COMPILE_ERROR", f"Note is missing '{key}'", where=at)
         start = parse_position(note["position"], grid, where=f"{at}.position")
-        duration = parse_length(note["duration"], where=f"{at}.duration")
+        duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
         if not isinstance(velocity, int) or isinstance(velocity, bool) or not 1 <= velocity <= 127:
@@ -124,7 +124,7 @@ def notes_lyrics(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> l
         if isinstance(note, dict) and "lyric" in note:
             at = f"{where}.notes[{i}]"
             start = parse_position(note["position"], grid, where=f"{at}.position")
-            out.append((start, parse_length(note["duration"], where=f"{at}.duration"), note["lyric"]))
+            out.append((start, parse_duration(note["duration"], where=f"{at}.duration"), note["lyric"]))
     out.sort()
     return out
 
@@ -141,7 +141,7 @@ def notes_releases(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) ->
             at = f"{where}.notes[{i}]"
             key = (
                 parse_position(note["position"], grid, where=f"{at}.position"),
-                parse_length(note["duration"], where=f"{at}.duration"),
+                parse_duration(note["duration"], where=f"{at}.duration"),
                 parse_pitch(note["pitch"], where=f"{at}.pitch"),
                 note.get("velocity", DEFAULT_VELOCITY),
             )
