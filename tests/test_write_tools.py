@@ -34,7 +34,7 @@ def build(empty) -> None:
 
 def test_ai_builds_a_song_from_nothing(empty) -> None:
     structure = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "chords": {"A": "C | G"}}))
-    assert structure["form"] == "A2 B1 A2" and structure["bars"] == 5
+    assert structure["form"] == "A2 B1 A2" and structure["bar_count"] == 5
     lead = payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute", "style": "airy"}))
     assert lead["instrument_name"] == "Flute" and lead["drums"] is False and lead["owner"] == MAIN_AGENT_ID
     drums = payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))

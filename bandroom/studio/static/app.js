@@ -20,7 +20,7 @@ const CURVE_MIN_H = 88;
 
 let song = null;
 let selected = null;
-// muted: ids of tracks switched off for listening. Only the screen's playback
+// muted: ids of tracks switched off for listening. Only the studio's playback
 // changes; the song and its MIDI export are untouched.
 export const studio = { song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null };
 
@@ -146,11 +146,11 @@ studio.barTicksAt = (tick) => {
 };
 
 const meterAt = (tick) => {
-  if (!barCount()) return song.song.time_sig;
+  if (!barCount()) return song.info.time_sig;
   const bar = song.bars[barIndexAt(tick)];
   return `${bar[1]}/${bar[2]}`;
 };
-const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.song.key;
+const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.info.key;
 
 // Every beat line up to the end, with whether it starts a bar.
 function beatLines() {
@@ -187,7 +187,7 @@ export function formatPosition(tick) {
 // --- drawing ---------------------------------------------------------------
 
 function render() {
-  const p = song.song;
+  const p = song.info;
   $("title").textContent = p.title;
   $("meta").textContent = `${p.key} · ${p.bpm} BPM · ${p.time_sig}`;
   $("revision").textContent = `revision ${song.revision}`;
@@ -754,7 +754,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
-// itself, the selection bar, controllers (play, undo/redo, on/off buttons), and
+// itself, the selection bar, controls (play, undo/redo, on/off buttons), and
 // moving the playhead (its line or the ruler), so the selected part can be
 // played back.
 function clearUnlessInside(spot) {

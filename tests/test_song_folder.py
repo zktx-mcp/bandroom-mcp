@@ -69,7 +69,7 @@ def test_a_whole_session_stays_in_the_song_folder(tmp_path: Path, isolated_home:
         capsys.readouterr()
     finally:
         isolated_home.chmod(stat.S_IRWXU)
-    assert tree(tmp_path, song) == before  # nothing outside the song folder was created or changed
+    assert tree(tmp_path, song) == before  # nothing outside the project folder was created or changed
     assert list(isolated_home.iterdir()) == []
     made = {str(p.relative_to(song)) for p in song.rglob("*") if p.is_file()}
     assert {".bandroom/project.db", ".bandroom/config.json", ".bandroom/cache/selection.json", "soundfonts/Default.sf3", "common.mid", "AGENTS.md", ".mcp.json"} <= made

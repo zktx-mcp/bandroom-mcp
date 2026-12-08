@@ -94,4 +94,4 @@ def _soundfonts(ws: Workspace) -> Check:
     fonts = song_soundfonts(ws)
     if fonts:
         return Check("soundfont", OK, f"plays with {fonts[0].name}" + (f" ({len(fonts)} in soundfonts/)" if len(fonts) > 1 else ""))
-    return Check("soundfont", WARN, f"none in {ws.soundfonts_dir}; the track screen needs one to play the song. {missing_hint(ws)}")
+    return Check("soundfont", WARN, f"none in {ws.soundfonts_dir}; the studio needs one to play the song. {missing_hint(ws)}")

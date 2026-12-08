@@ -2,6 +2,7 @@
  "clips": {
   "Drums": {
    "B": {
+    "author": "ai.main",
     "clip": {
      "kind": "notes",
      "notes": [
@@ -58,12 +59,12 @@
     },
     "compiled_hash": "c304cff0cc379933a362ad05b3ac73d4c5f1b376039eee10fba262f5d5e9f744",
     "compiler": "notes/1",
-    "revision": 15,
-    "written_by": "ai.main"
+    "revision": 15
    }
   },
   "Keys": {
    "A": {
+    "author": "ai.main",
     "clip": {
      "kind": "notes",
      "notes": [
@@ -90,10 +91,10 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "revision": 14,
-    "written_by": "ai.main"
+    "revision": 14
    },
    "A2": {
+    "author": "ai.main",
     "clip": {
      "kind": "notes",
      "notes": [
@@ -120,12 +121,12 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "revision": 24,
-    "written_by": "ai.main"
+    "revision": 24
    }
   },
   "Lead": {
    "A": {
+    "author": "ai.main",
     "clip": {
      "bend": {
       "points": [
@@ -259,10 +260,10 @@
     },
     "compiled_hash": "45335ab026a8cddb61c744af69b99b92830c5bd91a778220dc6680b11c18a7cf",
     "compiler": "notes/1",
-    "revision": 13,
-    "written_by": "ai.main"
+    "revision": 13
    },
    "A2": {
+    "author": "ai.main",
     "clip": {
      "bend": {
       "points": [
@@ -384,10 +385,10 @@
     },
     "compiled_hash": "8c7c13687a4c7426eb0debd8701658cac48f06935d8160eb35866e997995c83e",
     "compiler": "notes/1",
-    "revision": 25,
-    "written_by": "ai.main"
+    "revision": 25
    },
    "Intro": {
+    "author": "ai.main",
     "clip": {
      "kind": "notes",
      "notes": [
@@ -401,8 +402,7 @@
     },
     "compiled_hash": "5d2a9d18e04dbdcf68e83a8b7a7252542982c7c8465d32d1550af1416e76393b",
     "compiler": "notes/1",
-    "revision": 13,
-    "written_by": "ai.main"
+    "revision": 13
    }
   }
  },
@@ -428,7 +428,7 @@
    "kind": "agent",
    "versions": {
     "1": {
-     "added_by": "system",
+     "author": "system",
      "body": {
       "aliases": [
        "main"
@@ -437,7 +437,7 @@
       "invoke": "direct",
       "role": "main"
      },
-     "note": "The AI the person talks to.",
+     "description": "The AI the person talks to.",
      "revision": 2
     }
    }
@@ -446,17 +446,17 @@
    "kind": "agent",
    "versions": {
     "1": {
-     "added_by": "human",
+     "author": "human",
      "body": {
       "aliases": [
        "second",
        "helper"
       ],
       "app": "another-app",
-      "invoke": "screen",
+      "invoke": "computer_use",
       "role": "player"
      },
-     "note": "",
+     "description": "",
      "revision": 3
     }
    }
@@ -465,12 +465,12 @@
    "kind": "instrument",
    "versions": {
     "1": {
-     "added_by": "ai.main",
+     "author": "ai.main",
      "body": {
       "drums": true,
       "program": 0
      },
-     "note": "",
+     "description": "",
      "revision": 11
     }
    }
@@ -479,11 +479,11 @@
    "kind": "instrument",
    "versions": {
     "1": {
-     "added_by": "ai.main",
+     "author": "ai.main",
      "body": {
       "program": 4
      },
-     "note": "",
+     "description": "",
      "revision": 9
     }
    }
@@ -492,11 +492,11 @@
    "kind": "instrument",
    "versions": {
     "1": {
-     "added_by": "human",
+     "author": "human",
      "body": {
       "program": 11
      },
-     "note": "",
+     "description": "",
      "revision": 19
     }
    }
@@ -505,7 +505,7 @@
    "kind": "groove",
    "versions": {
     "1": {
-     "added_by": "human",
+     "author": "human",
      "body": {
       "accents": [
        1,
@@ -513,7 +513,7 @@
       ],
       "steps": 16
      },
-     "note": "",
+     "description": "",
      "revision": 5
     }
    }
@@ -522,7 +522,7 @@
    "kind": "motif",
    "versions": {
     "1": {
-     "added_by": "human",
+     "author": "human",
      "body": {
       "intervals": [
        2,
@@ -530,7 +530,7 @@
        1
       ]
      },
-     "note": "",
+     "description": "",
      "revision": 6
     }
    }
@@ -539,7 +539,7 @@
    "kind": "instrument",
    "versions": {
     "1": {
-     "added_by": "human",
+     "author": "human",
      "body": {
       "program": 40,
       "range": [
@@ -548,7 +548,7 @@
       ],
       "soundfont": "MuseScore_General"
      },
-     "note": "solo violin",
+     "description": "solo violin",
      "revision": 4
     }
    }

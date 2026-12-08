@@ -15,7 +15,7 @@
 | `time_sig_changes` | The whole list of time signature changes: `bar` (counted over the whole song, from 2) and `time_sig`. Each holds until the next one. An empty list removes them. |
 | `key_changes` | The whole list of key changes: `bar` and `key`. An empty list removes them. |
 
-The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, the number of `bars` and the length in `seconds`. `get_state` shows the same.
+The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count` and the length in `seconds`. `get_state` shows the same.
 
 ## How positions follow the time signature
 

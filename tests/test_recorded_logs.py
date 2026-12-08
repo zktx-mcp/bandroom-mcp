@@ -64,7 +64,7 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
         return set().union(*(row["payload"] for row in ROWS if row["type"] == type_))
 
     assert keys("project_created") == {"title", "key", "bpm", "time_sig", "template"}
-    assert keys("library_added") == {"item_id", "kind", "version", "body", "note"}
+    assert keys("library_added") == {"item_id", "kind", "version", "body", "description"}
     assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
     assert keys("structure_set") == {"sections", "chords", "tempo_map", "copies"}
     assert keys("tempo_set") == {"tempo_map"}

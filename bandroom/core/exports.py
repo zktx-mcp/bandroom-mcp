@@ -29,7 +29,7 @@ def refresh_common_mid(store: EventStore, ws: Workspace) -> dict[str, Any]:
             "EXPORT_FAILED",
             f"The change was recorded, but {ws.common_mid.name} could not be written: {exc.strerror or exc}",
             where=str(ws.common_mid),
-            hint="Check that the song folder can be written to and has free space; the next change writes the file again.",
+            hint="Check that the project folder can be written to and has free space; the next change writes the file again.",
         )
         return {"export_warning": error.to_dict()}
     return {}
@@ -48,9 +48,9 @@ def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None 
     if out is not None and ws.root.resolve() not in Path(out).resolve().parents:
         raise BandroomError(
             "OUTSIDE_PROJECT",
-            f"{out} is outside the song folder {ws.root}",
+            f"{out} is outside the project folder {ws.root}",
             where="output",
-            hint="Write it inside the song folder, for example exports/song.mid; copy it elsewhere from there.",
+            hint="Write it inside the project folder, for example exports/song.mid; copy it elsewhere from there.",
         )
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{revision:06d}.mid"

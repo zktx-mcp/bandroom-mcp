@@ -67,10 +67,10 @@ def apply_event(
     """
     if type_ == REVERTED:
         if state_at is None:
-            raise BandroomError("NO_HISTORY", f"Event {revision} restores an earlier state, which needs the event log", where=f"revision {revision}")
-        restored = state_at(payload["to_revision"])
+            raise BandroomError("NO_HISTORY", f"Event {revision} reverts to an earlier revision, which needs the event log", where=f"revision {revision}")
+        earlier = state_at(payload["to_revision"])
         state.clear()
-        state.update(restored)
+        state.update(earlier)
         state["revision"] = revision
         return
     handler = _HANDLERS.get(type_)
@@ -99,7 +99,7 @@ def _song_set(state: dict[str, Any], revision: int, author: str, p: dict[str, An
 
 def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     item = state["library"].setdefault(p["item_id"], {"kind": p["kind"], "versions": {}})
-    item["versions"][str(p["version"])] = {"body": p["body"], "note": p.get("note", ""), "added_by": author, "revision": revision}
+    item["versions"][str(p["version"])] = {"body": p["body"], "description": p.get("description", ""), "author": author, "revision": revision}
 
 
 def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -170,7 +170,7 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
             "clip": clip,
             "compiled_hash": entry["compiled_hash"],
             "compiler": entry["compiler"],
-            "written_by": author,
+            "author": author,
             "revision": revision,
         }
 
@@ -249,7 +249,7 @@ def main_agent(state: dict[str, Any]) -> str | None:
 
 
 def clip_is_empty(clip: dict[str, Any]) -> bool:
-    """A clip that plays nothing: no notes and no curves."""
+    """A clip that plays nothing: no notes and no automation."""
     return not clip.get("notes") and not clip.get("controllers") and not clip.get("bend") and not clip.get("pressure")
 
 
@@ -258,7 +258,7 @@ def track_is_empty(state: dict[str, Any], track_id: str) -> bool:
 
 
 def setup_revision(state: dict[str, Any]) -> int:
-    """The change that finished setting the song up: its main AI was registered. Going back stops here."""
+    """The change that finished setting the song up: its main AI was registered. A revert stops here."""
     main = main_agent(state)
     if main is None:
         return 1

@@ -49,7 +49,7 @@ def instrument_name(body: dict) -> str:
 
 
 def gm_item_id(program: int) -> str:
-    """The library id the screen and tools use for a General MIDI program, e.g. 73 -> gm.flute."""
+    """The library id the studio and tools use for a General MIDI program, e.g. 73 -> gm.flute."""
     slug = "".join(ch if ch.isalnum() else "_" for ch in PROGRAMS[program].lower())
     return "gm." + "_".join(part for part in slug.split("_") if part)
 

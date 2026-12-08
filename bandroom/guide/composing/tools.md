@@ -6,7 +6,7 @@
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
 | `get_state` | Read the song: the whole song in brief, one section, or one track's part in a section (see "Reading the song"). |
-| `get_selection` | The part of the song the person selected in the track screen. Call it when they say "this part" or "here". |
+| `get_selection` | The part of the song the person selected in the studio. Call it when they say "this part" or "here". |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
 | `set_song_info` | Change the title, key and time signature, and where the time signature or key changes. See `song_info`. |
@@ -14,7 +14,7 @@
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
 | `set_track` | Change a track's instrument, style, mix levels or pitch-bend range. The notes stay. |
-| `write_clips` | Write notes and curves: one clip per section on one track. |
+| `write_clips` | Write notes and automation: one clip per section on one track. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
 | `export_midi` | Write the song as it was after an earlier change (`at_revision`) to a file. The latest song is always in `common.mid` already. |
@@ -46,11 +46,11 @@ Every change is recorded in order; each result carries its number as `revision`.
 3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip in a call is wrong, nothing from that call is written; fix what the error points at and send the call again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
 
-`common.mid` in the song folder is rewritten after every change. If the song cannot be exported (more than 15 pitched tracks that play), the change is still recorded and the result carries an `export_warning`.
+`common.mid` in the project folder is rewritten after every change. If the song cannot be exported (more than 15 pitched tracks that play), the change is still recorded and the result carries an `export_warning`.
 
-## Going back
+## History
 
-`revert()` undoes the last change in effect, yours or the person's; `revert(to_revision=N)` puts the whole song as it was right after change N; `get_history(limit)` lists the changes. Nothing is lost by going back, and it can itself be taken back. Read `history` before using them.
+`revert()` undoes the last change in effect, yours or the person's; `revert(to_revision=N)` puts the whole song as it was right after change N; `get_history(limit)` lists the changes. Nothing is lost by a revert, and a revert can itself be undone. Read `history` before using them.
 
 ## Structure: sections and chords
 
@@ -63,7 +63,7 @@ Every change is recorded in order; each result carries its number as `revision`.
 - A name used twice is the same section: its clips and chords are shared, and it must have the same length each time.
 - **Chords** is one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` is read as beats, so write `G7`, not `G:7`. A section may have fewer chords bars than bars, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see "What the export adds").
 - **`sections` is always the whole list.** `chords`, when you pass it, replaces all chords: a section missing from it loses its chords. Leave `chords` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
-- **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_note`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
+- **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
 - The song's title, key and time signature, and changes of time signature or key at a bar, are set with `set_song_info` (see `song_info`).
 
 **Changing one repeat only.** Give that occurrence a new name that starts as a copy:
@@ -74,7 +74,7 @@ Every change is recorded in order; each result carries its number as `revision`.
 
 `copy_of` names a section the song has now. The new section starts with every track's clip and the chords of the old one; then rewrite only what should differ. Without `copy_of` a new section is empty on every track. To rename a section, add the new name with `copy_of` and leave the old name out. `copy_of` is for the call that creates the section: when you send the list again later, leave it out.
 
-**Removing a section.** A section whose clips still hold notes or curves cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no curves on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end. There is no tool to delete or rename a track; leave an unwanted track's clips empty.
+**Removing a section.** A section whose clips still hold notes or automation cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no automation on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end. There is no tool to delete or rename a track; leave an unwanted track's clips empty.
 
 ## Writing notes
 
@@ -110,11 +110,11 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
 - **One drum track.** All drum tracks share one MIDI channel, so a second one's mix and curves collide with the first's. A track cannot change between drums and a pitched instrument.
-- **15 pitched tracks** at most can play in the MIDI file, plus the drums. When a song has more, the tracks that play nothing (no notes, no curves) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or parts are combined.
+- **15 pitched tracks** at most can play in the MIDI file, plus the drums. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or parts are combined.
 
 ## What the export adds by itself
 
-You do not write these; the MIDI file and the track screen's playback get them.
+You do not write these; the MIDI file and the studio's playback get them.
 
 - **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every level the track does not set itself (see `mix`).
 - **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change the chords shows inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A clip with its own `sustain` curve gets no automatic pedal (see `automation`).
@@ -124,7 +124,7 @@ These are ordinary MIDI data; the person can change or delete them in a DAW.
 
 ## Talking about a part of the song
 
-The person can drag over tracks and bars in the track screen and then say "make this part …". `get_selection` returns what they selected; `directions` explains its fields and how to carry out what they ask.
+The person can drag over tracks and bars in the studio and then say "make this part …". `get_selection` returns what they selected; `directions` explains its fields and how to carry out what they ask.
 
 ## Checking your work
 
@@ -135,4 +135,4 @@ After writing, read back with `get_state` and check:
 - nothing is outside the instrument's sensible range;
 - the clip's `automation` are the ones you meant.
 
-Then ask the person to listen: the track screen plays the latest state.
+Then ask the person to listen: the studio plays the latest state.

@@ -1,4 +1,4 @@
-"""Edges of the tools: going back several steps, chords text, songs with many tracks, effects, reading."""
+"""Edges of the tools: reverting several steps, chords text, songs with many tracks, effects, reading."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def history_rows(song, limit=20) -> list[dict]:
     return payload(tool(song, "get_history", {"limit": limit}))["changes"]
 
 
-# --- going back -------------------------------------------------------------
+# --- reverting -------------------------------------------------------------
 
 
 def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F811
@@ -35,7 +35,7 @@ def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F81
     for _ in range(3):
         redo_to = payload(tool(empty, "get_history"))["redo_to"]
         back = payload(tool(empty, "revert", {"to_revision": redo_to}))
-        assert len(back["brought_back"]) == 1
+        assert len(back["redone"]) == 1
         pans.append(payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"])
     assert pans == [10, 20, 30]
     after = payload(tool(empty, "get_history"))
@@ -43,22 +43,22 @@ def test_several_undos_can_be_taken_back_one_by_one(empty) -> None:  # noqa: F81
     assert {c["revision"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
 
 
-def test_any_going_back_can_be_taken_back_with_was_at(empty) -> None:  # noqa: F811
+def test_any_revert_can_be_taken_back_with_was_at(empty) -> None:  # noqa: F811
     build(empty)
     before = empty["store"].latest_revision()
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     gone = payload(tool(empty, "revert", {"to_revision": before}))
-    assert [c["what"] for c in gone["undone"]] == ["tempo_set", "track_updated"]
+    assert [c["type"] for c in gone["undone"]] == ["tempo_set", "track_updated"]
     assert payload(tool(empty, "get_state"))["tempo_map"] == []
     back = payload(tool(empty, "revert", {"to_revision": gone["was_at"]}))
-    assert [c["what"] for c in back["brought_back"]] == ["tempo_set", "track_updated"]
+    assert [c["type"] for c in back["redone"]] == ["tempo_set", "track_updated"]
     state = payload(tool(empty, "get_state"))
     assert state["tempo_map"] == [{"bar": 3, "bpm": 80}] and state["tracks"][0]["mix"]["pan"] == 20
     # An undone change can be named directly as well.
     payload(tool(empty, "revert"))
     undone_revision = next(c["revision"] for c in history_rows(empty) if c.get("in_effect") is False)
-    assert payload(tool(empty, "revert", {"to_revision": undone_revision}))["brought_back"]
+    assert payload(tool(empty, "revert", {"to_revision": undone_revision}))["redone"]
 
 
 def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
@@ -66,7 +66,7 @@ def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
     rows = history_rows(empty, 2)
-    assert [(c["what"], c["target"]) for c in rows] == [("structure_set", "structure"), ("tempo_set", "tempo")]
+    assert [(c["type"], c["target"]) for c in rows] == [("structure_set", "structure"), ("tempo_set", "tempo")]
     assert payload(tool(empty, "get_state"))["tempo_map"] == [{"bar": 3, "bpm": 80}]  # the structure kept the tempo
     assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 9, "bpm": 80}]}))["code"] == "BAD_TEMPO"
 
@@ -74,16 +74,16 @@ def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
 def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "instrument": "Oboe"}))  # registers the oboe, then changes the track
-    assert [c["what"] for c in history_rows(empty, 2)] == ["track_updated", "library_added"]
+    assert [c["type"] for c in history_rows(empty, 2)] == ["track_updated", "library_added"]
     undone = payload(tool(empty, "revert"))
-    assert [c["what"] for c in undone["undone"]] == ["library_added", "track_updated"]
+    assert [c["type"] for c in undone["undone"]] == ["library_added", "track_updated"]
     state = payload(tool(empty, "get_state"))
     assert state["tracks"][0]["instrument"] == "gm.flute@1" and "gm.oboe@1" not in state["library"]["instrument"]
     # The next undo is the write before it, not a leftover.
-    assert [c["what"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
+    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
     # A new track with a new instrument is one step too.
     payload(tool(empty, "create_track", {"track": "Horn", "instrument": "French Horn"}))
-    assert [c["what"] for c in payload(tool(empty, "revert"))["undone"]] == ["library_added", "track_created"]
+    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["library_added", "track_created"]
 
 
 def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F811
@@ -128,19 +128,19 @@ def test_tempo_changes_stay_on_their_bars_and_say_so(empty) -> None:  # noqa: F8
     build(empty)  # 4 bars
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 60, "ramp": True}]}))
     longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
-    assert "4 to 6 bars" in longer["tempo_note"] and "set_tempo" in longer["tempo_note"]
+    assert "4 to 6 bars" in longer["tempo_warning"] and "set_tempo" in longer["tempo_warning"]
     shorter = error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     assert shorter["code"] == "BAD_TEMPO" and shorter["where"] == "tempo_map" and "Pass tempo_map" in shorter["hint"]
     fixed = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "tempo_map": []}))
-    assert "tempo_note" not in fixed
+    assert "tempo_warning" not in fixed
 
 
-def test_a_clip_with_only_curves_keeps_its_section_and_the_error_says_why(empty) -> None:  # noqa: F811
+def test_a_clip_with_only_automation_keeps_its_section_and_the_error_says_why(empty) -> None:  # noqa: F811
     build(empty)
     curve = {"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 90]]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "controllers": [curve]}]}))
     err = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))
-    assert err["code"] == "STRUCTURE_CONFLICT" and "curves" in err["message"] and "no curves" in err["hint"]
+    assert err["code"] == "STRUCTURE_CONFLICT" and "automation" in err["message"] and "no automation" in err["hint"]
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
     assert payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))["form"] == "B2"
 
@@ -165,7 +165,7 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:  # noqa: F8
     assert export_bytes(state).tracks == 2  # the conductor and Lead
     for i in range(15):
         written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
-    assert written["export_warning"]["code"] == "TOO_MANY_TRACKS" and "no curves" in written["export_warning"]["hint"]
+    assert written["export_warning"]["code"] == "TOO_MANY_TRACKS" and "no automation" in written["export_warning"]["hint"]
     assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
     # Emptying one track is the way out the guide gives.
     emptied = payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))

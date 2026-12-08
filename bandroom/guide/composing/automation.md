@@ -54,4 +54,4 @@ How curves behave:
 
 `get_state` with `detail="clip"` returns the clip exactly as written, curves included. Change it and send the whole clip back with `write_clips`; a clip written without its curves loses them.
 
-The person sees a track's curves under its piano roll in the track screen, with the automatic pedal among them, so you can point at them ("the expression line in bars 5-8").
+The person sees a track's curves under its piano roll in the studio, with the automatic pedal among them, so you can point at them ("the expression line in bars 5-8").

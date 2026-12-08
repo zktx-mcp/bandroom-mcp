@@ -40,7 +40,7 @@ from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS, types_of
 
 LIBRARY_KINDS = ("instrument", "groove", "rhythm", "voicing", "bassline", "motif", "progression", "agent")
-INVOKE_METHODS = ("direct", "screen", "manual")
+INVOKE_METHODS = ("direct", "computer_use", "manual")
 AGENT_ROLES = ("main", "player")
 # Key names a MIDI key-signature meta event can carry.
 KEYS = (
@@ -259,10 +259,10 @@ def _library_added(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         )
     body = p.get("body")
     _require(isinstance(body, dict), "BAD_PAYLOAD", "'body' must be an object", where="body")
-    note = _string(p, "note", where="note", required=False)
+    description = _string(p, "description", where="description", required=False)
     _BODY_CHECKS.get(kind, lambda s, i, b: None)(state, item_id, body)
     version = (latest_version(state, item_id) or 0) + 1
-    payload = {"item_id": item_id, "kind": kind, "version": version, "body": body, "note": note}
+    payload = {"item_id": item_id, "kind": kind, "version": version, "body": body, "description": description}
     return f"{item_id}@{version}", payload
 
 
@@ -551,10 +551,10 @@ def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids
                     continue
                 raise BandroomError(
                     "STRUCTURE_CONFLICT",
-                    f"Section {section} still has notes or curves on {track_id}",
+                    f"Section {section} still has notes or automation on {track_id}",
                     where=where,
                     hint=(
-                        f"Keep {section}; or empty its clips first (write_clips with \"notes\": [] and no curves on each track that plays it); "
+                        f"Keep {section}; or empty its clips first (write_clips with \"notes\": [] and no automation on each track that plays it); "
                         f"or rename it by adding a section with \"copy_of\": \"{section}\"."
                     ),
                 )
@@ -574,20 +574,20 @@ def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids
 
 def _reverted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """Put the song back as it was after an earlier change. Everything recorded since stays in the log."""
-    _require_role(state, author, ("main", "human"), "restore an earlier state")
+    _require_role(state, author, ("main", "human"), "revert the song")
     to_revision = p.get("to_revision")
     floor = setup_revision(state)
-    _require(state["revision"] > floor, "NOTHING_TO_UNDO", "There is no earlier change to go back to", hint="The song is as it was created.")
+    _require(state["revision"] > floor, "NOTHING_TO_UNDO", "There is no earlier change to revert to", hint="The song is as it was created.")
     _require(
         isinstance(to_revision, int) and not isinstance(to_revision, bool) and floor <= to_revision <= state["revision"],
         "BAD_REVISION",
         f"to_revision must be an earlier change, {floor}-{state['revision'] - 1}, got {to_revision!r}",
         where="to_revision",
-        hint=f"get_history lists the changes with their revision; any of them may be named, undone ones too. {floor} is the song as it was created; it cannot go back further.",
+        hint=f"get_history lists the changes with their revision; any of them may be named, undone ones too. {floor} is the song as it was created; the song cannot be reverted further.",
     )
     _require(to_revision != state["revision"], "NO_CHANGE", f"The song is already as it was after change {to_revision}", where="to_revision", hint="Give an earlier revision; get_history lists them.")
     kind = p.get("kind")
-    _require(kind in (None, "undo", "redo"), "BAD_PAYLOAD", f"Unknown restore kind {kind!r}", where="kind")
+    _require(kind in (None, "undo", "redo"), "BAD_PAYLOAD", f"Unknown revert kind {kind!r}", where="kind")
     out: dict[str, Any] = {"to_revision": to_revision}
     if kind:
         out["kind"] = kind
@@ -725,7 +725,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             "NOT_OWNER",
             f"{track_id} belongs to {track['owner']}",
             where="track_id",
-            hint=f"The owner of {track_id} is {track['owner']}. Ask the person to change it in the track screen.",
+            hint=f"The owner of {track_id} is {track['owner']}. Ask the person to change it in the studio.",
         )
     out: dict[str, Any] = {"track_id": track_id}
     if p.get("instrument") is not None:

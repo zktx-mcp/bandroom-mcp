@@ -1,4 +1,4 @@
-"""Read views of the state: compact ones for AI callers (summary by default) and the whole-song timeline for the track screen."""
+"""Read views of the state: compact ones for AI callers (summary by default) and the whole-song timeline for the studio."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def song_brief(state: dict[str, Any]) -> dict[str, Any]:
         "bpm": tempo_points(state)[0][1] if state["song"] else None,
         "time_sig": song.get("time_sig"),
         "form": " ".join(f"{inst.name}{inst.bars}" for inst in layout) or None,
-        "bars": sum(inst.bars for inst in layout),
-        "tracks": len(state["tracks"]),
+        "bar_count": sum(inst.bars for inst in layout),
+        "track_count": len(state["tracks"]),
         "revision": state["revision"],
     }
 
@@ -92,9 +92,9 @@ def _mix_levels(state: dict[str, Any], track: dict[str, Any]) -> dict[str, int]:
 
 
 def timeline(state: dict[str, Any]) -> dict[str, Any]:
-    """The whole song laid out in absolute ticks, for the track screen.
+    """The whole song laid out in absolute ticks, for the studio.
 
-    The screen only draws this; every musical decision (layout, compiling
+    The studio only draws this; every musical decision (layout, compiling
     clips) happens here.
     """
     layout = section_layout(state)
@@ -132,7 +132,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
                 "owner": track["owner"],
                 "style": track["style"],
-                "clips": {name: {"written_by": e["written_by"], "revision": e["revision"]} for name, e in sorted(clips.items())},
+                "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 "lyrics": sorted(lyrics),
                 "automation": _track_curves(state, track_id, track, body, layout) if ts else [],
@@ -140,11 +140,11 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "revision": state["revision"],
-        "song": {**{k: song.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state)[0][1] if state["song"] else None},
-        # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the screen keeps time with it.
+        "info": {**{k: song.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state)[0][1] if state["song"] else None},
+        # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the studio keeps time with it.
         "tempo_points": [[tick, mido.bpm2tempo(bpm)] for tick, bpm in tempo_points(state)] if state["song"] else [],
         "ppq": PPQ,
-        # Every bar as [start tick, beats in the bar, beat note value]. The screen does all bar and beat arithmetic with this.
+        # Every bar as [start tick, beats in the bar, beat note value]. The studio does all bar and beat arithmetic with this.
         "bars": [[bar.start, bar.numerator, bar.denominator] for bar in bar_table(state)],
         # The key from each point on, as [tick, key].
         "keys": _key_points(state),
@@ -207,7 +207,7 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
         if entry:
             clips[track_id] = {
                 "kind": entry["clip"].get("kind"),
-                "written_by": entry["written_by"],
+                "author": entry["author"],
                 "revision": entry["revision"],
                 "notes": len(entry["clip"].get("notes", [])) if entry["clip"].get("kind") == "notes" else None,
                 "automation": curve_names(entry["clip"]),
@@ -238,7 +238,7 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
         return {"track": track, "section": section, "clip": None, "hint": f"{track} has no clip in {section} yet."}
-    return {"track": track, "section": section, "clip": entry["clip"], "written_by": entry["written_by"], "revision": entry["revision"]}
+    return {"track": track, "section": section, "clip": entry["clip"], "author": entry["author"], "revision": entry["revision"]}
 
 
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:

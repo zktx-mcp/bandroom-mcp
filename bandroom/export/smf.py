@@ -96,13 +96,13 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 15 pitched tracks and the drums; this song has more that play",
                 where=track_id,
-                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no curves), or combine parts onto fewer tracks.",
+                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or combine parts onto fewer tracks.",
             )
         events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [
             (0, _META, 0, mido.MetaMessage("track_name", name=track_id)),
         ]
         clips = state["clips"].get(track_id, {})
-        authors = sorted({entry["written_by"] for entry in clips.values()})
+        authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
         events.append((0, _PROGRAM, 0, mido.Message("program_change", channel=channel, program=instrument["program"])))

@@ -16,7 +16,7 @@ The song starts at the tempo it was created with. `set_tempo` takes the whole li
 
 - `set_tempo` replaces the whole list; an empty list removes every change. Read the current `tempo_map` with `get_state` first and send back everything you want to keep.
 - A change on bar 1 replaces the starting tempo.
-- **Tempo changes stay on their bars.** When `set_structure` adds, removes or resizes sections, they do not move with the music; its result says so in `tempo_note`. Send the tempo changes again for the new bar numbers (with `set_tempo`, or as `tempo_map` in the same `set_structure` call).
+- **Tempo changes stay on their bars.** When `set_structure` adds, removes or resizes sections, they do not move with the music; its result says so in `tempo_warning`. Send the tempo changes again for the new bar numbers (with `set_tempo`, or as `tempo_map` in the same `set_structure` call).
 - `get_state` shows `tempo_map`, the starting `bpm` and the song's length in `seconds`.
 
 ## Gradual changes

@@ -1,12 +1,12 @@
-"""The soundfont a song plays with: a file in the song folder's ``soundfonts/``.
+"""The soundfont a song plays with: a file in the project folder's ``soundfonts/``.
 
 ``bandroom init`` downloads the default soundfont, MuseScore_General (MIT),
 and its license file from MuseScore's distribution server straight into the
-new song folder. Each file must match a fixed size and SHA-256 hash, or it is
+new project folder. Each file must match a fixed size and SHA-256 hash, or it is
 not kept. ``bandroom connect`` downloads it again when the folder has no
 soundfont. These are the only times Bandroom connects to the internet.
 
-The person may replace the soundfont or add others there. The track screen
+The person may replace the soundfont or add others there. The studio
 plays the first ``.sf2`` or ``.sf3`` file in alphabetical order. Hidden files
 (names starting with a dot, such as the ``._`` files macOS leaves on some
 drives) are not soundfonts.
@@ -64,7 +64,7 @@ def song_soundfont(ws: Workspace) -> Path | None:
 
 
 def install_default(ws: Workspace) -> list[Path]:
-    """Download the default soundfont and its license into the song folder. Files already there are kept."""
+    """Download the default soundfont and its license into the project folder. Files already there are kept."""
     ws.soundfonts_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for item in DEFAULT:
@@ -75,15 +75,15 @@ def install_default(ws: Workspace) -> list[Path]:
     return written
 
 
-def restore_if_missing(ws: Workspace) -> list[Path]:
-    """Download the default soundfont again when the song folder has no soundfont at all."""
+def download_if_missing(ws: Workspace) -> list[Path]:
+    """Download the default soundfont again when the project folder has no soundfont at all."""
     return [] if song_soundfont(ws) else install_default(ws)
 
 
 def missing_hint(ws: Workspace) -> str:
     return (
         f"Put a .sf2 or .sf3 soundfont in {ws.soundfonts_dir}, "
-        "or run `bandroom connect` in the song folder to download the default one again."
+        "or run `bandroom connect` in the project folder to download the default one again."
     )
 
 
@@ -113,7 +113,7 @@ def _download(item: Download, target: Path) -> None:
             "SOUNDFONT_DOWNLOAD",
             f"Could not download {item.name} from {item.url}: {getattr(exc, 'reason', None) or exc}",
             where=str(target),
-            hint="Check the internet connection, then run `bandroom connect` in the song folder. You can also put a .sf2 or .sf3 soundfont in soundfonts/ yourself.",
+            hint="Check the internet connection, then run `bandroom connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in soundfonts/ yourself.",
         ) from exc
     finally:
         partial.unlink(missing_ok=True)

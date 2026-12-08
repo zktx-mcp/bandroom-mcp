@@ -17,7 +17,7 @@ def build(song) -> None:
 def test_title_key_and_time_signature(empty) -> None:  # noqa: F811
     build(empty)
     out = payload(tool(empty, "set_song_info", {"title": "Waltz Inside", "key": "D", "time_sig": "3/4"}))
-    assert (out["title"], out["key"], out["time_sig"], out["bars"]) == ("Waltz Inside", "D", "3/4", 6)
+    assert (out["title"], out["key"], out["time_sig"], out["bar_count"]) == ("Waltz Inside", "D", "3/4", 6)
     conductor = track(song_file(empty), 0)
     assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 3, 4)]
     assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "D")]
@@ -76,10 +76,10 @@ def test_a_repeat_with_its_own_meter_needs_its_own_name(empty) -> None:  # noqa:
     assert err["code"] == "TIME_SIG_CONFLICT"
 
 
-def test_going_back_undoes_a_time_signature_change(empty) -> None:  # noqa: F811
+def test_revert_undoes_a_time_signature_change(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "set_song_info", {"time_sig": "6/8", "time_sig_changes": [{"bar": 5, "time_sig": "4/4"}]}))
-    assert [w for w in payload(tool(empty, "revert"))["undone"] if w["what"] == "song_info_set"]
+    assert [w for w in payload(tool(empty, "revert"))["undone"] if w["type"] == "song_info_set"]
     assert payload(tool(empty, "get_state"))["time_sig"] == "4/4" and payload(tool(empty, "get_state"))["time_sig_changes"] == []
 
 

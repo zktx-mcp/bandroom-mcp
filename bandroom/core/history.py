@@ -1,12 +1,12 @@
-"""History: what was changed, and going back.
+"""History: what was changed, and reverting.
 
-The event log only grows. Going back is itself a change: a ``reverted`` event
+The event log only grows. A revert is itself a change: a ``reverted`` event
 that puts the song as it was after an earlier event. So an undo can be undone,
 and nothing is ever lost.
 
 - **undo** steps back over the last change that is in effect.
 - **redo** steps forward again, while nothing new was changed since the undo.
-- **restore** goes to any earlier point.
+- **revert_to** goes to any earlier revision.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
     """Walk the log. Returns the events, the point each revision's state stands at, and what a redo would return to.
 
     The "point" of a revision is the latest ordinary change its state includes: after
-    an ordinary change it is that change, after going back it is the point of
+    an ordinary change it is that change, after a revert it is the revision of
     where it went.
     """
     events = store.outline()
@@ -84,13 +84,13 @@ def undo(store: EventStore, author: str) -> dict[str, Any]:
 def redo(store: EventStore, author: str) -> dict[str, Any]:
     events, _, stack = _trace(store)
     if not stack:
-        raise BandroomError("NOTHING_TO_REDO", "There is no undo to take back", hint="A redo is possible only right after an undo, before anything else changes.")
+        raise BandroomError("NOTHING_TO_REDO", "There is no undo to redo", hint="A redo is possible only right after an undo, before anything else changes.")
     return _go(store, author, stack[-1], "redo", events)
 
 
-def restore(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
+def revert_to(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
     events, _, stack = _trace(store)
-    # Going to where the last undo came from is a redo: the undos before it can still be taken back one by one.
+    # Going to where the last undo came from is a redo: the undos before it can still be undone one by one.
     kind = "redo" if stack and to_revision == stack[-1] else None
     return _go(store, author, to_revision, kind, events)
 
@@ -106,16 +106,16 @@ def _go(store: EventStore, author: str, to_revision: int, kind: str | None, even
     by_revision = {event.revision: event for event in after_events}
     return {
         "revision": appended.revision,
-        "restored_to": to_revision,
+        "reverted_to": to_revision,
         "was_at": appended.revision - 1,  # revert(to_revision=was_at) takes this step back
         "undone": [_brief(by_revision[revision]) for revision in sorted(before - after)],
-        "brought_back": [_brief(by_revision[revision]) for revision in sorted(after - before)],
+        "redone": [_brief(by_revision[revision]) for revision in sorted(after - before)],
         **status(store),
     }
 
 
 def _brief(event: Any) -> dict[str, Any]:
-    return {"revision": event.revision, "by": event.author, "what": event.type, "target": event.target}
+    return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
 
 
 def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
@@ -124,9 +124,9 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
     effective = in_effect(events)
     rows = []
     for event in reversed(events[-limit:] if limit > 0 else events):
-        row = {**_brief(event), "at": event.ts}
+        row = {**_brief(event), "time": event.ts}
         if event.type == "reverted":
-            row["restored_to"] = event.payload["to_revision"]
+            row["reverted_to"] = event.payload["to_revision"]
             if event.payload.get("kind"):
                 row["kind"] = event.payload["kind"]
         else:

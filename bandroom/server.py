@@ -21,9 +21,9 @@ from bandroom.workspace import TOKEN_ENV, Workspace, find_workspace
 INSTRUCTIONS = (
     "Bandroom is a local composing studio. Call `join` first to learn your agent id and role, "
     "then `get_state` to read the song. Before writing or changing music, read `get_guide`: it explains the tools, "
-    "what a song can express, and how to make notes sound played rather than sequenced. "
-    "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the track screen. "
-    "Every change is recorded in the project's event log and can be taken back with `revert`. Errors say where the problem is and, when there is a next step, give it as a `hint`."
+    "what a song can express, and how to make notes sound played rather than mechanical. "
+    "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the studio. "
+    "Every change is recorded in the project's event log and can be undone with `revert`. Errors say where the problem is and, when there is a next step, give it as a `hint`."
 )
 
 

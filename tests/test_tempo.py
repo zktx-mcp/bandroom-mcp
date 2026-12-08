@@ -1,4 +1,4 @@
-"""Tempo over time: sudden and gradual changes, from the tool to the MIDI and the screen's data."""
+"""Tempo over time: sudden and gradual changes, from the tool to the MIDI and the studio's data."""
 
 from __future__ import annotations
 

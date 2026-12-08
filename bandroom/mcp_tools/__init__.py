@@ -85,7 +85,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "(use this to change one repeat only, or to rename a section). "
             "chords: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces all chords, "
             "left out it is kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
-            "sections is always the whole list. A section whose clips still hold notes or curves cannot be dropped. "
+            "sections is always the whole list. A section whose clips still hold notes or automation cannot be dropped. "
             "Tempo changes stay on their bars when the song gets longer or shorter. Main AI only."
         )
     )
@@ -97,8 +97,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         if chords is None:  # not given: keep the chords of the sections that stay, as far as their new lengths reach
             bars = {s.get("name"): s.get("bars") for s in sections if isinstance(s, dict) and isinstance(s.get("bars"), int)}
             chords = {
-                name: " | ".join(part.strip() for part in chords.split("|")[: bars.get(name)])
-                for name, chords in (current.get("chords") or {}).items()
+                name: " | ".join(part.strip() for part in text.split("|")[: bars.get(name)])
+                for name, text in (current.get("chords") or {}).items()
                 if name in names
             }
         kept_tempo = tempo_map is None  # not given: keep the tempo changes
@@ -117,10 +117,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
                 ) from exc
             raise
         brief = views.song_brief(store.state)
-        out = {"revision": appended.revision, "form": brief["form"], "bars": brief["bars"]}
-        if kept_tempo and tempo_map and bars_before and brief["bars"] != bars_before:
-            out["tempo_note"] = (
-                f"The song went from {bars_before} to {brief['bars']} bars and its tempo changes stayed on their bars. "
+        out = {"revision": appended.revision, "form": brief["form"], "bar_count": brief["bar_count"]}
+        if kept_tempo and tempo_map and bars_before and brief["bar_count"] != bars_before:
+            out["tempo_warning"] = (
+                f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
                 "Check them with get_state and move them with set_tempo if they should follow the music."
             )
         return {**out, **refresh_midi()}
@@ -146,7 +146,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         given = {"title": title, "key": key, "time_sig": time_sig, "time_sig_changes": time_sig_changes, "key_changes": key_changes}
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
         song = views.summary(store.state)
-        shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bars", "seconds")}
+        shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bar_count", "seconds")}
         return {"revision": appended.revision, **shown, **refresh_midi()}
 
     @mcp.tool(
@@ -263,7 +263,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Read the part of the song the person selected in the track screen (tracks and bars). "
+            "Read the part of the song the person selected in the studio (tracks and bars). "
             "Call this when they say 'this part', 'here' or 'the selected part'. "
             "Returns selection=null when nothing is selected."
         )
@@ -275,7 +275,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         if selection is None:
             return {
                 "selection": None,
-                "hint": "Nothing is selected. Ask the person to drag over the tracks and bars in the track screen, or to name them (for example Piano@9-16).",
+                "hint": "Nothing is selected. Ask the person to drag over the tracks and bars in the studio, or to name them (for example Piano@9-16).",
             }
         return {"selection": selection}
 
@@ -292,23 +292,23 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Take changes back. Without to_revision: undo the last change that is in effect; call again to step further back. "
+            "Undo changes. Without to_revision: undo the last change that is in effect; call again to step further back. "
             "With to_revision: put the whole song as it was right after that change (structure, tracks, notes, mix, effects, tempo), "
             "including changes the person made since. Any revision from get_history may be named, undone changes too. "
-            "Nothing is lost: the result's was_at is where the song stood before, and revert(to_revision=was_at) takes this step back. "
-            "The result lists what was undone and brought back, and by whom; if any was by 'human', tell the person. Main AI only."
+            "Nothing is lost: the result's was_at is where the song stood before, and revert(to_revision=was_at) undoes this revert. "
+            "The result lists what was undone and redone, and their authors; if any was by 'human', tell the person. Main AI only."
         )
     )
     @_errors
     def revert(to_revision: int | None = None) -> dict[str, Any]:
         agent = caller()
-        result = song_history.undo(store, agent) if to_revision is None else song_history.restore(store, agent, to_revision)
+        result = song_history.undo(store, agent) if to_revision is None else song_history.revert_to(store, agent, to_revision)
         return {**result, **refresh_midi()}
 
     @mcp.tool(
         description=(
             "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
-            "notes sound played rather than sequenced. Without topic: the overview and the list of topics. "
+            "notes sound played rather than mechanical. Without topic: the overview and the list of topics. "
             "Read it before writing or changing music."
         )
     )

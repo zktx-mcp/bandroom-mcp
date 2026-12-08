@@ -99,7 +99,7 @@ def test_missing_soundfont_says_where_to_put_one(studio: StudioServer) -> None:
 
 
 def test_serves_the_songs_own_soundfont(studio: StudioServer) -> None:
-    status, body, headers = get(studio, "/api/soundfont")  # the one init downloaded into the song folder
+    status, body, headers = get(studio, "/api/soundfont")  # the one init downloaded into the project folder
     assert status == 200 and body.startswith(b"RIFF") and headers["X-Soundfont-Name"] == "Default.sf3"
     assert headers["Cache-Control"] == "no-store"
     (studio.ws.soundfonts_dir / "A_mine.sf2").write_bytes(b"RIFF....sfbk")
@@ -132,7 +132,7 @@ def test_without_a_port_it_moves_past_a_busy_one(project: InitResult, store: Eve
 
 
 def test_song_tells_the_screen_each_tracks_midi_channel(studio: StudioServer) -> None:
-    # The screen mutes a track by its channel, so it must match the MIDI the screen plays.
+    # The screen mutes a track by its channel, so it must match the MIDI the studio plays.
     song = json.loads(get(studio, "/api/song")[1])
     assert {t["id"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
 

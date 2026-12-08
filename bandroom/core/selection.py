@@ -1,7 +1,7 @@
-"""The part of the song the person has selected in the track screen.
+"""The part of the song the person has selected in the studio.
 
-The person drags over tracks and bars in the screen, then talks to the AI about
-"this part". The screen saves the selection here; the AI reads it with the
+The person drags over tracks and bars in the studio, then talks to the AI about
+"this part". The studio saves the selection here; the AI reads it with the
 `get_selection` tool. It is a pointer for the conversation, not a change to the
 song, so it lives in the project's cache folder and is never an event.
 """
@@ -99,7 +99,7 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
     if ringing:
         out["ringing_in"] = ringing
     if shared:
-        out["note"] = (
+        out["warning"] = (
             f"Section {', '.join(shared)} repeats elsewhere in the song and its clips are shared, "
             "so changing it changes every repeat. Ask whether the person means every repeat or only this one."
         )

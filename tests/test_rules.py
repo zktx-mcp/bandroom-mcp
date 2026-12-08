@@ -137,7 +137,7 @@ def test_every_declared_library_kind_is_accepted(store):
     for kind in LIBRARY_KINDS:
         if kind in ("instrument", "agent"):
             continue  # these two have their own body rules, covered above and below
-        appended = store.append("human", "library_added", {"item_id": f"{kind}.one", "kind": kind, "body": {"any": "shape"}, "note": "kept as given"})
+        appended = store.append("human", "library_added", {"item_id": f"{kind}.one", "kind": kind, "body": {"any": "shape"}, "description": "kept as given"})
         assert appended.target == f"{kind}.one@1"
         assert store.state["library"][f"{kind}.one"]["versions"]["1"]["body"] == {"any": "shape"}
     assert rejected(store, "human", "library_added", {"item_id": "x.one", "kind": "sample", "body": {}}).code == "BAD_KIND"
@@ -154,7 +154,7 @@ def test_an_instrument_may_carry_its_range_and_soundfont(store):
 def test_every_declared_way_to_reach_a_agent_is_accepted(store):
     from bandroom.core.rules import INVOKE_METHODS
 
-    assert set(INVOKE_METHODS) == {"direct", "screen", "manual"}
+    assert set(INVOKE_METHODS) == {"direct", "computer_use", "manual"}
     for n, invoke in enumerate(INVOKE_METHODS):
         store.append("human", "library_added", {"item_id": f"ai.p{n}", "kind": "agent", "body": {"app": "another-app", "invoke": invoke, "role": "player"}})
     assert rejected(store, "human", "library_added", {"item_id": "ai.px", "kind": "agent", "body": {"app": "another-app", "invoke": "telepathy", "role": "player"}}).code == "BAD_PAYLOAD"

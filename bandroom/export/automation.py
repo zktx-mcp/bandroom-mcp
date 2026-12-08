@@ -1,6 +1,6 @@
 """What a track sends besides its notes: controller values, pitch bend and channel pressure over the song.
 
-One place works this out, so the MIDI file and the track screen always agree.
+One place works this out, so the MIDI file and the studio always agree.
 
 Values are laid down in order, a later one replacing an earlier one at the same
 tick: the track's mix at the start, each section's reset to the defaults, the

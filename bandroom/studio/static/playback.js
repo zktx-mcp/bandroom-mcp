@@ -6,7 +6,7 @@ import { redrawPlayhead, showError, studio } from "./app.js";
 const $ = (id) => document.getElementById(id);
 const PROCESSOR = "/static/vendor/spessasynth_lib/spessasynth_processor.min.js";
 
-let engine = null; // { ctx, synth, revision }
+let engine = null; // { ctx, synth, sequencer }
 let starting = null;
 let frame = null;
 
@@ -56,13 +56,13 @@ async function songMidi() {
   return { binary: await res.arrayBuffer(), fileName: "common.mid" };
 }
 
-function loadInto(revision, midi) {
+function loadInto(sequencer, midi) {
   return new Promise((resolve) => {
-    revision.eventHandler.addEvent("songChange", "bandroom-load", () => {
-      revision.eventHandler.removeEvent("songChange", "bandroom-load");
+    sequencer.eventHandler.addEvent("songChange", "bandroom-load", () => {
+      sequencer.eventHandler.removeEvent("songChange", "bandroom-load");
       resolve();
     });
-    revision.loadNewSongList([midi]);
+    sequencer.loadNewSongList([midi]);
   });
 }
 
@@ -75,10 +75,10 @@ async function start() {
   await synth.soundBankManager.addSoundBank(font.data, "main");
   await synth.isReady;
   synth.connect(ctx.destination);
-  const revision = new Sequencer(synth, { skipToFirstNoteOn: false });
-  revision.loopCount = 0;
-  await loadInto(revision, await songMidi());
-  engine = { ctx, synth, revision };
+  const sequencer = new Sequencer(synth, { skipToFirstNoteOn: false });
+  sequencer.loopCount = 0;
+  await loadInto(sequencer, await songMidi());
+  engine = { ctx, synth, sequencer };
   studio.engine = engine; // the running sound engine: what each channel plays can be read from it
   applyMutes();
   status(font.name);
@@ -96,33 +96,33 @@ function applyMutes() {
 studio.onMute = applyMutes;
 
 async function reloadSong() {
-  const { revision } = engine;
-  const wasPlaying = !revision.paused;
-  const tick = studio.playhead ?? toTick(revision.currentTime); // stay at the same place in the music, even if its tempo changed
-  await loadInto(revision, await songMidi());
+  const { sequencer } = engine;
+  const wasPlaying = !sequencer.paused;
+  const tick = studio.playhead ?? toTick(sequencer.currentTime); // stay at the same place in the music, even if its tempo changed
+  await loadInto(sequencer, await songMidi());
   applyMutes();
-  revision.currentTime = Math.min(toSeconds(tick), revision.duration);
-  if (wasPlaying) revision.play();
-  else revision.pause();
+  sequencer.currentTime = Math.min(toSeconds(tick), sequencer.duration);
+  if (wasPlaying) sequencer.play();
+  else sequencer.pause();
 }
 
 // The sequencer takes a moment to act on a seek, and its clocks still report
-// the old position meanwhile. For that moment the screen goes by where the
+// the old position meanwhile. For that moment the studio goes by where the
 // person just put the playhead.
 const SEEK_SETTLE_MS = 250;
 let lastSeek = null; // { tick, at }
 
 function tickLoop() {
-  const { revision } = engine;
+  const { sequencer } = engine;
   const settling = lastSeek && performance.now() - lastSeek.at < SEEK_SETTLE_MS;
   if (settling) {
-    const moved = revision.paused ? 0 : (performance.now() - lastSeek.at) / 1000;
+    const moved = sequencer.paused ? 0 : (performance.now() - lastSeek.at) / 1000;
     studio.playhead = toTick(toSeconds(lastSeek.tick) + moved);
   } else {
-    studio.playhead = toTick(revision.paused ? revision.currentTime : revision.currentHighResolutionTime);
+    studio.playhead = toTick(sequencer.paused ? sequencer.currentTime : sequencer.currentHighResolutionTime);
   }
   redrawPlayhead({ follow: true });
-  if (revision.paused) {
+  if (sequencer.paused) {
     frame = null;
     setButton(false);
     return;
@@ -149,17 +149,17 @@ async function toggle() {
     return;
   }
   showError(null, "sound");
-  const { ctx, revision } = engine;
+  const { ctx, sequencer } = engine;
   await ctx.resume();
   // A position picked before the sound engine existed still counts.
-  if (first && studio.playhead) revision.currentTime = toSeconds(studio.playhead);
-  if (revision.paused) {
-    if (revision.currentTime >= revision.duration - 0.05) revision.currentTime = 0;
-    revision.play();
+  if (first && studio.playhead) sequencer.currentTime = toSeconds(studio.playhead);
+  if (sequencer.paused) {
+    if (sequencer.currentTime >= sequencer.duration - 0.05) sequencer.currentTime = 0;
+    sequencer.play();
     setButton(true);
     if (!frame) frame = requestAnimationFrame(tickLoop);
   } else {
-    revision.pause();
+    sequencer.pause();
     setButton(false);
   }
 }
@@ -167,7 +167,7 @@ async function toggle() {
 studio.onSeek = (tick) => {
   studio.playhead = tick;
   lastSeek = { tick, at: performance.now() };
-  if (engine) engine.revision.currentTime = toSeconds(tick);
+  if (engine) engine.sequencer.currentTime = toSeconds(tick);
   redrawPlayhead();
 };
 

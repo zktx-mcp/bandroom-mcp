@@ -45,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", help="write MIDI for the latest state or a past event")
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.add_argument("--at-revision", type=int, help="export the song as it was after this event")
-    p.add_argument("-o", "--output", type=Path, help="output file inside the song folder (default: common.mid, or exports/ with --at-revision)")
+    p.add_argument("-o", "--output", type=Path, help="output file inside the project folder (default: common.mid, or exports/ with --at-revision)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project")
@@ -56,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--project", type=Path, help="project folder to use when the working directory is not inside one")
     p.set_defaults(handler=_mcp)
 
-    p = sub.add_parser("studio", help="open the track screen on 127.0.0.1")
+    p = sub.add_parser("studio", help="open the studio on 127.0.0.1")
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.add_argument("--port", type=int, default=None, help="port to listen on (default: the first free port from 8765)")
     p.set_defaults(handler=_studio)
@@ -77,13 +77,13 @@ def _init(args: argparse.Namespace) -> int:
 
 
 def _connect(args: argparse.Namespace) -> int:
-    from bandroom.soundfont import restore_if_missing
+    from bandroom.soundfont import download_if_missing
     from bandroom.workspace import connect, find_workspace
 
     ws = find_workspace(args.path)
     entry = connect(ws)
     print(f"Updated {ws.mcp_json}: the MCP client can start Bandroom with {entry['command']}")
-    for path in restore_if_missing(ws):
+    for path in download_if_missing(ws):
         print(f"Downloaded {path.relative_to(ws.root)}")
     print("Reload the project settings in your MCP client.")
     return 0

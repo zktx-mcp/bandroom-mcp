@@ -1,12 +1,12 @@
-"""The track screen's local web server (`bandroom studio`).
+"""The studio's local web server (`bandroom studio`).
 
 It binds to 127.0.0.1 only and refuses requests whose Host or Origin is not
 this server, so other web pages cannot read or change the song. It serves the
-screen's files, the song as JSON and MIDI, and the soundfont, so the browser
+studio's files, the song as JSON and MIDI, and the soundfont, so the browser
 never talks to anything else.
 
 The server makes no musical decisions: it reads the state through core and
-hands it to the screen as it is. The screen writes the person's selection
+hands it to the studio as it is. The studio writes the person's selection
 (see ``core/selection.py``), track changes and undo/redo, which go through the
 same core functions and rules as the MCP tools, recorded as the author ``human``. After a
 change to the song, ``common.mid`` is rewritten.
@@ -55,7 +55,7 @@ class StudioServer(HTTPServer):
         super().__init__((HOST, port), StudioHandler)
 
     def status(self) -> dict[str, Any]:
-        """The latest revision and whether undo and redo are possible. The screen asks every second, so the log is read only when it grew."""
+        """The latest revision and whether undo and redo are possible. The studio asks every second, so the log is read only when it grew."""
         if self._status is None or self._status["revision"] != self.store.latest_revision():
             self._status = history.status(self.store)
         return self._status
@@ -118,7 +118,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 # The step is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             else:
-                self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the screen"))
+                self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
         except BandroomError as exc:
             self._error(400, exc)
 
@@ -146,7 +146,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         allowed = self.server.allowed_hosts()
         if host not in allowed or (origin is not None and origin not in {f"http://{h}" for h in allowed}):
-            self._error(403, BandroomError("FORBIDDEN_ORIGIN", "Only this computer's Bandroom screen may use this server"))
+            self._error(403, BandroomError("FORBIDDEN_ORIGIN", "Only this computer's Bandroom studio may use this server"))
             return False
         return True
 
@@ -171,7 +171,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(font.stat().st_size))
-        self.send_header("Cache-Control", "no-store")  # the song's sound stays in the song folder, not in the browser
+        self.send_header("Cache-Control", "no-store")  # the song's sound stays in the project folder, not in the browser
         self.send_header("X-Soundfont-Name", font.name)
         self.end_headers()
         with font.open("rb") as f:

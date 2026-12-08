@@ -1,4 +1,4 @@
-"""Going back: undo, redo and restoring an earlier point, from the tools and the screen."""
+"""History: undo, redo and reverting to an earlier revision, from the tools and the studio."""
 
 from __future__ import annotations
 
@@ -35,14 +35,14 @@ def test_undo_steps_back_one_change_at_a_time(empty) -> None:  # noqa: F811
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "pitch": "G4"}]}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     undone = payload(tool(empty, "revert"))
-    assert [c["what"] for c in undone["undone"]] == ["track_updated"] and undone["can_redo"] is True
+    assert [c["type"] for c in undone["undone"]] == ["track_updated"] and undone["can_redo"] is True
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 64 and notes(empty)[0][1] == "G4"
     undone = payload(tool(empty, "revert"))
-    assert [c["what"] for c in undone["undone"]] == ["clips_written"] and notes(empty)[0][1] == "E4"
+    assert [c["type"] for c in undone["undone"]] == ["clips_written"] and notes(empty)[0][1] == "E4"
     assert export_bytes(empty["store"].state).data == first  # exactly the song as it was
     # The log only grows: the two changes and the two steps back are all there.
     changes = payload(tool(empty, "get_history"))["changes"]
-    assert [c["what"] for c in changes[:4]] == ["reverted", "reverted", "track_updated", "clips_written"]
+    assert [c["type"] for c in changes[:4]] == ["reverted", "reverted", "track_updated", "clips_written"]
     assert [c.get("in_effect") for c in changes[2:5]] == [False, False, True]
 
 
@@ -56,7 +56,7 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
     history.undo(store, "human")
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == {"volume": 96, "pan": 64, "reverb": 55, "chorus": 0}
     back = history.redo(store, "human")
-    assert [c["what"] for c in back["brought_back"]] == ["track_updated"] and back["can_redo"] is True
+    assert [c["type"] for c in back["redone"]] == ["track_updated"] and back["can_redo"] is True
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 20
     history.redo(store, "human")
     assert state_hash({**store.state, "revision": 0}) == with_both and history.status(store)["can_redo"] is False
@@ -67,15 +67,15 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
     assert error(tool(empty, "revert", {"to_revision": 0}))["code"] == "BAD_REVISION"
 
 
-def test_restoring_an_earlier_point_and_taking_that_back(empty) -> None:  # noqa: F811
+def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # noqa: F811
     build(empty)
     after_build = empty["store"].latest_revision()
     at_creation = after_build - 4  # the song as it was created: build() made a structure, a library entry, a track and a clip
     full = state_hash({**empty["store"].state, "revision": 0})
-    restored = payload(tool(empty, "revert", {"to_revision": at_creation}))
-    assert {c["what"] for c in restored["undone"]} >= {"structure_set", "track_created", "clips_written"}
+    reverted = payload(tool(empty, "revert", {"to_revision": at_creation}))
+    assert {c["type"] for c in reverted["undone"]} >= {"structure_set", "track_created", "clips_written"}
     assert payload(tool(empty, "get_state"))["tracks"] == []
-    # Going back is a change too, so it can be taken back: restore the point before it.
+    # History is a change too, so it can be undone: revert the point before it.
     payload(tool(empty, "revert", {"to_revision": after_build}))
     assert state_hash({**empty["store"].state, "revision": 0}) == full
     assert error(tool(empty, "revert", {"to_revision": empty["store"].latest_revision()}))["code"] == "NO_CHANGE"
@@ -117,7 +117,7 @@ def post(server: StudioServer, path: str):
 def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
     assert json.loads(get(studio, "/api/status")[1]) == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
-    assert status == 200 and body["undone"][0]["what"] == "clips_written" and body["can_redo"] is True
+    assert status == 200 and body["undone"][0]["type"] == "clips_written" and body["can_redo"] is True
     assert "Drums" not in studio.store.state["clips"] or not studio.store.state["clips"]["Drums"]
     status, body = post(studio, "/api/redo")
     assert status == 200 and body["can_redo"] is False and studio.store.state["clips"]["Drums"]
@@ -126,8 +126,8 @@ def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
     assert post(studio, "/api/redo")[1]["error"]["code"] == "NOTHING_TO_REDO"
 
 
-def test_going_back_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:  # noqa: F811
-    """Undo and redo point at earlier points of the log, some of them going-back events themselves; a replay still applies each event once."""
+def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:  # noqa: F811
+    """Undo and redo point at earlier points of the log, some of them revert events themselves; a replay still applies each event once."""
     from bandroom.core import fold, replay
 
     build(empty)
@@ -150,7 +150,7 @@ def test_going_back_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> N
     assert notes(empty)[0][1] == "E4"
 
 
-def test_going_back_across_checkpoints_and_from_another_process(project) -> None:
+def test_revert_across_checkpoints_and_from_another_process(project) -> None:
     ws = project.workspace
     store = EventStore.open(ws.db_path, checkpoint_every=3)
     other = EventStore.open(ws.db_path, checkpoint_every=3)
@@ -160,7 +160,7 @@ def test_going_back_across_checkpoints_and_from_another_process(project) -> None
         history.undo(store, "human")
         history.undo(store, "human")
         history.redo(store, "human")
-        history.restore(store, "human", 4)
+        history.revert_to(store, "human", 4)
         history.undo(store, "human")
         full = replay_full(store)
         # A reader that was already open, one that starts at a checkpoint, and a full replay all agree.
@@ -205,7 +205,7 @@ def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: Stu
 
     monkeypatch.setattr(exports, "write_midi", refuse)
     before = studio.store.latest_revision()
-    # From the screen: the undo is made and answered, with the trouble told alongside.
+    # From the studio: the undo is made and answered, with the trouble told alongside.
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["revision"] == before + 1 and body["export_warning"]["code"] == "EXPORT_FAILED"
     # From a tool: the change is recorded and its revision returned.

@@ -1,4 +1,4 @@
-"""Track changes shared by the track screen and the MCP tools, so both make the same events."""
+"""Track changes shared by the studio and the MCP tools, so both make the same events."""
 
 from __future__ import annotations
 

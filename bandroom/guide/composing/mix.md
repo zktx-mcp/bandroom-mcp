@@ -54,7 +54,7 @@ Chorus:
 - A call that would change nothing is refused with `NO_CHANGE`.
 - `get_state` shows the type in use and the settings you made; a setting you have not made is at the type's own value above.
 - A track hears no chorus until its own `chorus` level is above 0.
-- The settings travel in the MIDI file as Roland GS messages. The track screen plays them; another synthesizer may use its own reverb and chorus instead.
+- The settings travel in the MIDI file as Roland GS messages. The studio plays them; another synthesizer may use its own reverb and chorus instead.
 
 ## How to use it
 

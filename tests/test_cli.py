@@ -43,7 +43,7 @@ def test_doctor(project, monkeypatch, capsys, isolated_home):
     out = capsys.readouterr().out
     assert "[  ok] project" in out
     assert "[  ok] .mcp.json" in out
-    assert "[  ok] soundfont" in out and "Default.sf3" in out  # init downloaded the default one into the song folder
+    assert "[  ok] soundfont" in out and "Default.sf3" in out  # init downloaded the default one into the project folder
 
     for font in project.workspace.soundfonts_dir.iterdir():
         font.unlink()

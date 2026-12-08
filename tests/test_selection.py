@@ -1,4 +1,4 @@
-"""The person's selection: saved by the track screen, read by the AI with `get_selection`."""
+"""The person's selection: saved by the studio, read by the AI with `get_selection`."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
         {"section": "A", "occurrence": 1, "bars_in_section": "2", "whole_section": False},
         {"section": "B", "occurrence": 1, "bars_in_section": "1", "whole_section": True},
     ]
-    assert "repeats" in sel["note"]  # A is shared with its second occurrence
+    assert "repeats" in sel["warning"]  # A is shared with its second occurrence
     assert sel["song_changed_since"] is False
     assert load_selection(project.workspace, store.state) == sel
 
@@ -35,7 +35,7 @@ def test_selection_notices_later_changes(project, store: EventStore) -> None:
     save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
     store.append("ai.main", "library_added", {"item_id": "keys.organ", "kind": "instrument", "body": {"program": 16}})
     sel = load_selection(project.workspace, store.state)
-    assert sel["song_changed_since"] is True and "note" not in sel  # B appears once
+    assert sel["song_changed_since"] is True and "warning" not in sel  # B appears once
 
 
 def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: EventStore) -> None:

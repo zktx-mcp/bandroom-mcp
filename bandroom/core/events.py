@@ -87,7 +87,7 @@ class EventStore:
         ]
 
     def outline(self) -> list[EventRow]:
-        """Every event without what it wrote. Only going-back events keep their payload: it says where they went."""
+        """Every event without what it wrote. Only revert events keep their payload: it says which revision they went to."""
         sql = "SELECT revision, ts, author, type, target, CASE WHEN type = 'reverted' THEN payload END AS payload FROM events ORDER BY revision"
         return [
             EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]) if r["payload"] else {})

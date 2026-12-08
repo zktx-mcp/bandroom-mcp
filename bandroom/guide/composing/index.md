@@ -21,7 +21,7 @@ Call `get_guide` with one of these names to read it.
 
 You can write notes and measure them, but you cannot hear the result. The person's ears decide.
 
-- Make a small part, let the person listen in the track screen, change it, repeat.
+- Make a small part, let the person listen in the studio, change it, repeat.
 - Use numbers to catch mistakes (overlapping notes, notes stuck on the grid), not as proof that it sounds good.
 - When you report, separate what you checked from what you could not.
 
@@ -31,4 +31,4 @@ You can write notes and measure them, but you cannot hear the result. The person
 2. Write the notes: chords, lines, accompaniment.
 3. Do a performance pass over every track (see `performance`). Keep it separate from writing the notes, so the feel can change without rewriting the music.
 4. Add what the notes alone cannot say: curves, the mix, tempo changes (see `automation`, `mix`, `tempo`).
-5. Check the numbers and ask the person to listen; the track screen plays the latest state.
+5. Check the numbers and ask the person to listen; the studio plays the latest state.

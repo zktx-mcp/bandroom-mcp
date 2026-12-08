@@ -1,6 +1,6 @@
 # Bandroom
 
-Bandroom is a local composing studio for AI apps. An AI app starts the Bandroom MCP server for a song folder and writes music through its tools: notes, expression curves, the mix, effects and tempo. Every change is recorded as an append-only event log that exports to MIDI, and any change can be taken back. You see and hear the song in a local track screen and finish the sound in your DAW.
+Bandroom is a local composing studio for AI apps. An AI app starts the Bandroom MCP server for a project folder and writes music through its tools: notes, automation, the mix, effects and tempo. Every change is recorded as an append-only event log that exports to MIDI, and any change can be undone. You see and hear the song in a local studio and finish the sound in your DAW.
 
 ## Requirements
 
@@ -43,7 +43,7 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 | `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest state or any past event |
 | `bandroom doctor [PATH]` | Check the environment and the project |
 | `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
-| `bandroom studio [PATH] [--port N]` | The track screen on `127.0.0.1` (first free port from 8765). It plays the song with the soundfont in the song folder's `soundfonts/` |
+| `bandroom studio [PATH] [--port N]` | The studio on `127.0.0.1` (first free port from 8765). It plays the song with the soundfont in the project folder's `soundfonts/` |
 
 ## MCP tools
 
@@ -52,13 +52,13 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 | `join` | Who you are (agent and role) and a summary of the song |
 | `get_state` | The song: a summary, one section, or one track's clip in a section |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played |
-| `get_selection` | The part of the song selected in the track screen |
+| `get_selection` | The part of the song selected in the studio |
 | `set_structure` | Sections and chords |
 | `set_song_info` | Title, key and time signature, and where the time signature or key changes mid-song |
 | `set_tempo` | Tempo changes, sudden or gradual |
 | `set_effects` | The song's reverb and chorus |
 | `create_track`, `set_track` | Tracks: instrument, playing direction, mix, pitch-bend range |
-| `write_clips` | Notes and curves (controllers, pitch bend, pressure), one clip per section |
+| `write_clips` | Notes and automation (controllers, pitch bend, pressure), one clip per section |
 | `get_history`, `revert` | Who changed what; undo, or return to any earlier state |
 | `export_midi` | Export MIDI, optionally as of a past change |
 

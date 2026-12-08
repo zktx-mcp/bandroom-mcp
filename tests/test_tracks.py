@@ -1,4 +1,4 @@
-"""Changing a track's instrument: from the MCP tool and from the track screen, through one core function."""
+"""Changing a track's instrument: from the MCP tool and from the studio, through one core function."""
 
 from __future__ import annotations
 

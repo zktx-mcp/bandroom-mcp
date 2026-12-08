@@ -14,7 +14,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_CHORDS` | A section's chords has more bars than the section, or beats that do not fill a bar. | One group of chords per bar between `|`; beats for every chord of a bar or for none (see `tools`). |
 | `BAD_TRACK` | A track id is not valid. | Letters, digits and underscore, starting with a letter. |
 | `BAD_PAYLOAD` | A list or object has the wrong shape: no sections, no clips, the same section twice in one `write_clips` call. | `where` names the argument. |
-| `STRUCTURE_CONFLICT` | The new structure would drop or cut notes or curves that are written. | Keep the section, empty its clips first (no notes and no curves), or rename it with `copy_of` (see `tools`). |
+| `STRUCTURE_CONFLICT` | The new structure would drop or cut notes or automation that are written. | Keep the section, empty its clips first (no notes and no automation), or rename it with `copy_of` (see `tools`). |
 | `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note starting after its section or ending after the song, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
 | `UNSUPPORTED_CLIP_KIND` | The clip's `kind` is one that cannot be written. | Write a `notes` clip. |
 | `BAD_POSITION` | An `at` is not a position in this time signature. | `bar:beat:tick`; beats from 1 to the beats in a bar; ticks from 0 to one short of a beat, 0–479 in quarter-note beats (or negative, down to −479). |
@@ -37,6 +37,6 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_ARGUMENT` | A `get_state` view needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide page. | The hint lists the pages. |
 
-`TOO_MANY_TRACKS`: more than 15 pitched tracks play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the song folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no curves) or combine parts; tracks that play nothing do not count.
+`TOO_MANY_TRACKS`: more than 15 pitched tracks play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no automation) or combine parts; tracks that play nothing do not count.
 
 If a call fails with text that is not in this form, an argument had the wrong type (for example text where an object is expected).
