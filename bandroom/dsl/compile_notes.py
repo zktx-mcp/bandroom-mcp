@@ -9,8 +9,8 @@ Clip shape::
 a word ends there, and with a newline when a line of the lyrics ends there.
 ``off_vel`` is optional: the note-off (release) velocity, 0-127.
 
-A notes clip may also carry curves (``controllers``, ``bend``, ``pressure``); see
-``curves.py``.
+A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``); see
+``automation.py``.
 
 A note starts inside its section but may run on into the sections after it;
 it must end by the end of the song wherever the section appears (``room``).
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bandroom.dsl.curves import parse_curves
+from bandroom.dsl.automation import parse_curves
 from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_length, parse_pitch, parse_position
 from bandroom.errors import BandroomError
 

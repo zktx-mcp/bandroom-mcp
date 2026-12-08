@@ -12,7 +12,7 @@ import pytest
 from mcp import Client
 
 from bandroom.core.rules import MIX_KEYS
-from bandroom.dsl.curves import CONTROL_NAMES, SHAPES
+from bandroom.dsl.automation import CONTROL_NAMES, SHAPES
 from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import create_server
@@ -77,7 +77,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("track settings", [*MIX_KEYS, "bend_range", "mix_set_here"]),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
-        ("selection fields", ["tracks", "bars", "ranges", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
+        ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "lyrics", "automation", "export_warning"]),
         ("errors met while composing", list(COMPOSING_ERRORS)),
     ],

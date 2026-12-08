@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from bandroom.dsl.curves import Curve, sample
+from bandroom.dsl.automation import Curve, sample
 from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME
 from bandroom.export.smf import export_bytes
 
@@ -156,14 +156,14 @@ def test_the_screen_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F8
             },
         )
     )
-    curves = {c["name"]: c for c in timeline(empty["store"].state)["tracks"][0]["automation"]}
-    assert list(curves) == ["expression", "bend", "pressure"]
+    automation = {c["name"]: c for c in timeline(empty["store"].state)["tracks"][0]["automation"]}
+    assert list(automation) == ["expression", "bend", "pressure"]
     # Controllers: exactly the values in the file, in absolute ticks, both times the section plays.
-    assert [tuple(p) for p in curves["expression"]["points"]] == controller(empty, EXPRESSION)
-    assert (curves["expression"]["min"], curves["expression"]["max"]) == (0, 127)
+    assert [tuple(p) for p in automation["expression"]["points"]] == controller(empty, EXPRESSION)
+    assert (automation["expression"]["min"], automation["expression"]["max"]) == (0, 127)
     # Bend in semitones over the track's range.
-    assert curves["bend"]["points"][0] == [0, -1.0] and (curves["bend"]["min"], curves["bend"]["max"]) == (-2, 2)
-    assert [0, 0] in curves["pressure"]["points"] and [960, 90] in curves["pressure"]["points"]
+    assert automation["bend"]["points"][0] == [0, -1.0] and (automation["bend"]["min"], automation["bend"]["max"]) == (-2, 2)
+    assert [0, 0] in automation["pressure"]["points"] and [960, 90] in automation["pressure"]["points"]
 
 
 def test_the_screen_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:  # noqa: F811
@@ -171,9 +171,9 @@ def test_the_screen_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> No
 
     build(empty, instrument="Acoustic Grand Piano")
     payload(write(empty, {"notes": [NOTE]}))
-    curves = timeline(empty["store"].state)["tracks"][0]["automation"]
-    assert [(c["name"], c.get("automatic")) for c in curves] == [("sustain", True)]
-    assert [tuple(p) for p in curves[0]["points"]] == controller(empty, SUSTAIN)
+    automation = timeline(empty["store"].state)["tracks"][0]["automation"]
+    assert [(c["name"], c.get("automatic")) for c in automation] == [("sustain", True)]
+    assert [tuple(p) for p in automation[0]["points"]] == controller(empty, SUSTAIN)
     # A track with notes only and no pedal has nothing to show.
     payload(tool(empty, "create_track", {"track": "Flute", "instrument": "Flute"}))
     payload(tool(empty, "write_clips", {"track": "Flute", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))

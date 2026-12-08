@@ -10,7 +10,7 @@ from __future__ import annotations
 import mido
 import pytest
 
-from bandroom.dsl.curves import CONTROL_NAMES
+from bandroom.dsl.automation import CONTROL_NAMES
 from bandroom.export.effects import gs_data
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import MidiFile, paired_notes, read_midi
@@ -39,13 +39,13 @@ def song(empty):  # noqa: F811
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
     shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
-    curves = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROL_NAMES]
-    curves += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
+    automation = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROL_NAMES]
+    automation += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
     lead = {
         "section": "A", "kind": "notes",
         "notes": [{"at": "1:1:7", "pitch": "E5", "dur": 457, "vel": 83, "off_vel": 41, "lyric": "la "}, {"at": "2:1:0", "pitch": "G5", "dur": "2n", "vel": 64},
                   {"at": "2:2:0", "pitch": "G5", "dur": 2400, "vel": 70}],  # overlaps the G5 before it and runs on into B
-        "controllers": curves,
+        "controllers": automation,
         "bend": {"points": [["1:1:0", 0], ["1:2:0", -7.5]]},
         "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
     }  # fmt: skip

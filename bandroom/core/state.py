@@ -258,7 +258,7 @@ def track_is_empty(state: dict[str, Any], track_id: str) -> bool:
 
 
 def setup_revision(state: dict[str, Any]) -> int:
-    """The change that finished setting the song up: its main AI was registered. A revert stops here."""
+    """The change that finished setting the song up: its main agent was registered. A revert stops here."""
     main = main_agent(state)
     if main is None:
         return 1

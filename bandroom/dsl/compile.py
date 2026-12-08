@@ -6,7 +6,7 @@ from typing import Any
 
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Lyric, Note, compile_notes, notes_lyrics, notes_releases
-from bandroom.dsl.curves import Curve, parse_curves
+from bandroom.dsl.automation import Curve, parse_curves
 from bandroom.dsl.parse import Grid, TimeSig
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
@@ -47,7 +47,7 @@ def clip_lyrics(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> li
 
 
 def clip_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
-    """Controller, bend and pressure curves of a clip. Only notes clips carry curves."""
+    """Controller, bend and pressure automation of a clip. Only notes clips carry automation."""
     if clip.get("kind") == "notes":
         return parse_curves(clip, grid, section_ticks, where=where)
     return []

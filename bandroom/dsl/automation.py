@@ -85,11 +85,11 @@ def control_number(value: Any, *, where: str) -> int:
 
 
 def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
-    """Validate and return the clip's curves. Raises COMPILE_ERROR pointing at the wrong part."""
+    """Validate and return the clip's automation. Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
     controllers = clip.get("controllers", [])
     if not isinstance(controllers, list):
-        raise BandroomError("COMPILE_ERROR", "'controllers' must be a list of curves", where=f"{where}.controllers")
+        raise BandroomError("COMPILE_ERROR", "'controllers' must be a list of automation", where=f"{where}.controllers")
     seen: set[int] = set()
     for i, item in enumerate(controllers):
         at = f"{where}.controllers[{i}]"
@@ -98,7 +98,7 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
         _no_unknown(item, {"controller", "points", "shape"}, where=at)
         number = control_number(item.get("controller"), where=f"{at}.controller")
         if number in seen:
-            raise BandroomError("COMPILE_ERROR", f"Controller {number} has two curves in this clip", where=at, hint="Put all its points in one curve.")
+            raise BandroomError("COMPILE_ERROR", f"Controller {number} has two automation in this clip", where=at, hint="Put all its points in one curve.")
         seen.add(number)
         out.append(Curve("controller", number, _points(item, grid, section_ticks, 0, 127, True, where=at), _shape(item, where=at)))
     for kind, low, high, whole in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, False), ("pressure", 0, 127, True)):

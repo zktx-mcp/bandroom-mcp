@@ -4,7 +4,7 @@ One place works this out, so the MIDI file and the studio always agree.
 
 Values are laid down in order, a later one replacing an earlier one at the same
 tick: the track's mix at the start, each section's reset to the defaults, the
-automatic pedal, then the curves written in the clips.
+automatic pedal, then the automation written in the clips.
 
 The reset comes at the start of every section the track plays, and also right
 after a section whose notes ring on past its end when the next section has no
@@ -19,7 +19,7 @@ from typing import Any
 
 from bandroom.core.state import section_grid, section_room
 from bandroom.dsl.compile import clip_curves, compile_clip
-from bandroom.dsl.curves import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
+from bandroom.dsl.automation import BEND_STEP, CONTROL_DEFAULTS, CONTROL_STEP, DEFAULT_BEND_RANGE, sample
 from bandroom.errors import BandroomError
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
 
@@ -30,7 +30,7 @@ class Automation:
     bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
     bend_range: int = DEFAULT_BEND_RANGE
-    written: set[int] = field(default_factory=set)  # the controllers the clips' curves write
+    written: set[int] = field(default_factory=set)  # the controllers the clips' automation write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
 
@@ -50,13 +50,13 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
     out.controllers = {(0, number): value for number, value in defaults.items()}
 
     clips = state["clips"].get(track_id, {})
-    curves = {
+    automation = {
         section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_id}@{section}")
         for section, entry in sorted(clips.items())
     }
-    out.written = {c.number for found in curves.values() for c in found if c.kind == "controller" and c.number is not None}
-    uses_bend = any(c.kind == "bend" for found in curves.values() for c in found)
-    uses_pressure = any(c.kind == "pressure" for found in curves.values() for c in found)
+    out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
+    uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
+    uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
     chords = (state.get("structure") or {}).get("chords") or {}
     rings_on = {section: _rings_on(state, track_id, section, entry["clip"], layout) for section, entry in clips.items()}
 
@@ -71,14 +71,14 @@ def track_automation(state: dict[str, Any], track_id: str, track: dict[str, Any]
 
     song_end = sum(inst.ticks for inst in layout)
     for i, inst in enumerate(layout):
-        if inst.name not in curves:
+        if inst.name not in automation:
             continue
         at = inst.start_tick
         reset(at)
         after = at + inst.ticks
-        if after < song_end and layout[i + 1].name not in curves and rings_on[inst.name]:
+        if after < song_end and layout[i + 1].name not in automation and rings_on[inst.name]:
             reset(after)  # no clip next, so no reset of its own: the ringing tail still meets one
-        here = curves[inst.name]
+        here = automation[inst.name]
         if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
             changes = [at + t for t in chord_starts(chords.get(inst.name), inst.bars, section_grid(state, inst.name))]
             for tick, value in pedal_changes(changes, at + inst.ticks):

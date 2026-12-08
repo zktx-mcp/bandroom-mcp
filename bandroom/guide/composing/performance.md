@@ -6,11 +6,11 @@ Positions and lengths below are in milliseconds. Convert with `ticks = ms × bpm
 
 ## 1. Timing
 
-Move each note by a small random amount, and push whole instruments slightly ahead of or behind the beat. The push matters as much as the randomness: it is what gives a part its character.
+Move each note by a small random amount, and offset whole instruments slightly ahead of or behind the beat. The offset matters as much as the randomness: it is what gives a part its character.
 
-Starting values (standard deviation of the random part, then the average push). Adjust by ear.
+Starting values (standard deviation of the random part, then the average offset; + is late, − is early). Adjust by ear.
 
-| Part | Random (ms) | Push (ms) | Why |
+| Part | Random (ms) | Offset (ms) | Why |
 |---|---|---|---|
 | Melody instrument | 10–12 | +5 to +10 (late) | A lead that sits slightly behind the beat sounds relaxed |
 | Piano, keys | 8–10 | 0 | Usually the time keeper |
@@ -19,7 +19,7 @@ Starting values (standard deviation of the random part, then the average push). 
 | Cello, low strings | 12–14 | about −6 (early) | Same reason |
 | Bass | 6–8 | about +6 (late) | Sits just behind the kick |
 | Kick, hi-hat | 4–5 | 0 | Tight |
-| Snare or rim on the backbeat | 4–5 | +5 to +10 (late) for a laid-back feel, −3 to −5 (early) for a pushing feel | The backbeat sets the feel |
+| Snare or rim on the backbeat | 4–5 | +5 to +10 (late) for a laid-back feel, −3 to −5 (early) for a feel ahead of the beat | The backbeat sets the feel |
 | Music box, mallets, drum machine, arpeggiator | 0–3 | 0 | Mechanical by nature; leave them |
 
 Notes that start together (a chord, or a kick and hi-hat) move together: one shared offset per group, plus 1–3 ms each, so the chord stays a chord. A note on the first beat of a section cannot start early; start it at `1:1:0`. Round every result to whole ticks.
@@ -32,7 +32,7 @@ Three layers, multiplied together:
 
 1. **Accent.** Strong beats louder than weak beats; the first note of a group louder than the rest.
 2. **Phrase arc.** Within each phrase (the notes between rests), grow towards the middle or the highest note and fall away at the end: about ±7% of the velocity. Higher notes slightly louder than lower ones.
-3. **Breath of the accompaniment.** Over each four bars, swell a little towards the middle and come back: about ±3%. Without it, a repeated pattern sounds pasted.
+3. **Four-bar swell in the accompaniment.** Over each four bars, swell a little towards the middle and come back: about ±3%. Without it, a repeated pattern sounds pasted.
 
 Then add random variation with a standard deviation of 3–6. Two consecutive hits of the same pattern should never have identical velocities.
 
@@ -94,7 +94,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 
 ## 6. What changes while a note sounds
 
-Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as curves in the clip (format in `automation`):
+Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as automation in the clip (format in `automation`):
 
 - **Dynamics inside a phrase:** `expression`. A sustained line with a flat expression sounds like an organ.
 - **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.
@@ -109,9 +109,9 @@ Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swel
 1. Tie common tones in sustained parts.
 2. Shape the phrase dynamics.
 3. Group notes that start together; give each group one offset, then roll or strum chords.
-4. Apply the instrument's push and the random timing; set lengths by articulation.
-5. Add velocity variation and the four-bar breath.
-6. Add the curves for sustained parts: expression over each phrase, delayed vibrato on long notes.
+4. Apply the instrument's offset and the random timing; set lengths by articulation.
+5. Add velocity variation and the four-bar swell.
+6. Add the automation for sustained parts: expression over each phrase, delayed vibrato on long notes.
 7. Fix unintended same-pitch overlaps; start every note inside its section and end it by the end of the song (see the limits in `tools`).
 
 ## 8. Check

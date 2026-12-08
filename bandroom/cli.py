@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="bandroom", description="Bandroom: a local MCP composing studio.")
+    parser = argparse.ArgumentParser(prog="bandroom", description="Bandroom: write music as MIDI with an AI assistant, through MCP.")
     parser.add_argument("--version", action="version", version=f"bandroom {__version__}")
     sub = parser.add_subparsers(dest="command")
 

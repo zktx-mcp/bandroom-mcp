@@ -4,7 +4,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 
 | Code | Means | Do |
 |---|---|---|
-| `NOT_MAIN` | Your role is not `main`; only the main AI changes the song. | Read, and tell the person what you would change. |
+| `NOT_MAIN` | Your role is not `main`; only the main agent changes the song. | Read, and tell the person what you would change. |
 | `NOT_OWNER` | The track belongs to someone else. | Do not write to it; tell the person. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
 | `TRACK_MISSING` | No track with that id. | The hint lists the tracks. Ids are exact, including capitals. |

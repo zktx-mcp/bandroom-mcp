@@ -11,7 +11,7 @@ from bandroom.core.state import bar_table, ordered_tracks, library_body, agents,
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.dsl.curves import CONTROL_NAMES, DEFAULT_BEND_RANGE
+from bandroom.dsl.automation import CONTROL_NAMES, DEFAULT_BEND_RANGE
 from bandroom.export.effects import DEFAULT_TYPES
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
@@ -222,7 +222,7 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
 
 
 def curve_names(clip: dict[str, Any]) -> list[str]:
-    """Which curves a clip carries, by name: its controllers, then bend and pressure."""
+    """Which automation a clip carries, by name: its controllers, then bend and pressure."""
     names = [str(c.get("controller")) for c in clip.get("controllers") or [] if isinstance(c, dict)]
     return names + [kind for kind in ("bend", "pressure") if clip.get(kind)]
 

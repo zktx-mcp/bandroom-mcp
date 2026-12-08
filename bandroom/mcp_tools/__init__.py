@@ -40,10 +40,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Read the song. detail='summary' (default): structure, tracks, library names, agents. "
+            "Read the song. detail='summary' (default): structure, tracks, library items, agents. "
             "detail='section': clips in one section (needs section). "
             "detail='notes': compiled notes of one track in one section (needs section and track). "
-            "detail='clip': that clip exactly as written, with lyrics, release velocities and curves; edit it and send it back with write_clips."
+            "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
         )
     )
     @_errors
@@ -86,7 +86,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "chords: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces all chords, "
             "left out it is kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
             "sections is always the whole list. A section whose clips still hold notes or automation cannot be dropped. "
-            "Tempo changes stay on their bars when the song gets longer or shorter. Main AI only."
+            "Tempo changes stay on their bars when the song gets longer or shorter. Main agent only."
         )
     )
     @_errors
@@ -132,7 +132,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "time_sig_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
             "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar counts over the whole song from 2; an empty list removes them. "
             "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
-            "Refused if a written clip, chords or tempo change would no longer fit. Main AI only."
+            "Refused if a written clip, chords or tempo change would no longer fit. Main agent only."
         )
     )
     @_errors
@@ -157,7 +157,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, 20-400. "
             "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
             "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
-            "An empty list removes all changes. Main AI only."
+            "An empty list removes all changes. Main agent only."
         )
     )
     @_errors
@@ -174,7 +174,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "chorus: {'type': chorus1|chorus2|chorus3|chorus4|feedback_chorus|flanger|short_delay|short_delay_feedback, "
             "'level', 'rate', 'depth', 'feedback', 'delay': 0-127}. A type brings its own values for every setting you have not set yourself; "
             "settings you set stay when the type changes. null for a setting returns it to the type's own value. reset: ['reverb'] and/or ['chorus'] returns the whole effect to the default (hall2, chorus3); "
-            "settings given for it in the same call are applied after the reset. Main AI only."
+            "settings given for it in the same call are applied after the reset. Main agent only."
         )
     )
     @_errors
@@ -196,9 +196,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "Add a track. track: a short id such as Piano or Drums (letters, digits, underscore, starting with a letter). "
             "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
             "get_guide('instruments') lists them), or 'drums' for the drum kit. "
-            "style: a short playing direction kept with the track. "
+            "style: free text on how the track should be played, kept with the track (it does not change the sound). "
             "mix: the track's own levels, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
-            "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). Main AI only."
+            "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). Main agent only."
         )
     )
     @_errors
@@ -244,10 +244,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @mcp.tool(
         description=(
             "Change a track: give only what should change. instrument: a General MIDI program number (0-127) or its name, "
-            "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). style: the playing direction. "
+            "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). style: free text on how the track should be played. "
             "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
             "bend_range: how far pitch bends reach, in semitones (1-24). The notes stay as they are. "
-            "Only the main AI may call this, on tracks it owns."
+            "Only the main agent may call this, on tracks it owns."
         )
     )
     @_errors
@@ -296,7 +296,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "With to_revision: put the whole song as it was right after that change (structure, tracks, notes, mix, effects, tempo), "
             "including changes the person made since. Any revision from get_history may be named, undone changes too. "
             "Nothing is lost: the result's was_at is where the song stood before, and revert(to_revision=was_at) undoes this revert. "
-            "The result lists what was undone and redone, and their authors; if any was by 'human', tell the person. Main AI only."
+            "The result lists what was undone and redone, and their authors; if any was by 'human', tell the person. Main agent only."
         )
     )
     @_errors

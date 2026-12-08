@@ -1,12 +1,12 @@
 # Directions: carrying out "make this part …"
 
-The person selects a part (see `get_selection`) and gives a direction, often in musical terms or in plain words. This page says how to carry each one out. A song holds notes (start, length, pitch, velocity) and curves (controllers such as expression, pitch bend, pressure; see `automation`). A note's velocity is fixed when it starts, so loudness that changes while notes are held is written as an `expression` curve.
+The person selects a part (see `get_selection`) and gives a direction, often in musical terms or in plain words. This page says how to carry each one out. A song holds notes (start, length, pitch, velocity) and automation (controllers such as expression, pitch bend, pressure; see `automation`). A note's velocity is fixed when it starts, so loudness that changes while notes are held is written as an `expression` curve.
 
 ## Which part they mean
 
 The person can drag over tracks and bars in the studio and then say "make this part …". `get_selection` returns:
 
-- `tracks`, `bars` (a range counted over the whole song, from 1) and `ranges` such as `Piano@9-16`;
+- `tracks`, `bars` (a range counted over the whole song, from 1) and `labels` such as `Piano@9-16`;
 - `sections`: for each section the bars fall in, its name, which `occurrence` of it this is (1 for the first time it plays), the `bars_in_section`, and `whole_section` (true when all of it is selected);
 - `ringing_in` when notes that start before the selection still sound in it: per track, the `section` and `occurrence` whose clip holds them and how many. To change them, change that section's clip;
 - `song_changed_since`: true if the song changed after the selection was made (`selected_at_revision` is the change it was made at); check that it still points at what they mean;
@@ -58,7 +58,7 @@ Tips:
 |---|---|---|
 | Looser, more human | Less stiff | Apply the performance pass from `performance` to the range. |
 | Tighter | Cleaner, more together | Move the notes back towards the grid by half to two thirds of their offset; narrow the velocity spread. |
-| Laid back / pushing | Behind the beat, ahead of the beat | Move the whole range later / earlier by 5–15 ms (more on the backbeat). |
+| Laid back / ahead | Behind the beat, ahead of the beat | Move the whole selection later / earlier by 5–15 ms (more on the backbeat). |
 | Ritardando, accelerando | Slow down, speed up | Tempo changes with `ramp` (`set_tempo`, see `tempo`): a plain change where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. Read the current `tempo_map` first and send the whole list back. |
 
 ## Texture

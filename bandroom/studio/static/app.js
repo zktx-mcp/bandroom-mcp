@@ -15,7 +15,7 @@ const DRUM_KEY_H = 20;
 const PX_PER_QUARTER = 28; // the piano roll's horizontal scale
 const HEAD_W = 200;
 const CURVE_COLORS = ["#ffd166", "#6ee7b7", "#f472b6", "#93c5fd", "#fca5a5", "#c4b5fd", "#fdba74", "#a7f3d0"];
-const CURVE_ROW_H = 16; // one name in the list beside the curves
+const CURVE_ROW_H = 16; // one name in the list beside the automation
 const CURVE_MIN_H = 88;
 
 let song = null;
@@ -208,9 +208,9 @@ function renderHeads() {
       el.classList.toggle("muted", muted);
       el.innerHTML = `<button class="mute" type="button"></button><div class="name"></div><div class="inst"></div>`;
       const button = el.querySelector(".mute");
-      button.textContent = muted ? "off" : "on";
-      button.title = muted ? `Turn ${t.id} back on` : `Turn ${t.id} off while listening (the song is not changed)`;
-      button.setAttribute("aria-pressed", String(!muted));
+      button.textContent = "M";
+      button.title = muted ? `Unmute ${t.id}` : `Mute ${t.id} while listening (the song is not changed)`;
+      button.setAttribute("aria-pressed", String(muted));
       button.onclick = (e) => {
         e.stopPropagation(); // do not select the track
         toggleMute(t.id);
@@ -459,13 +459,13 @@ function drawRoll() {
   drawCurves(track, w, scale, total);
 }
 
-// --- curves ------------------------------------------------------------------
+// --- automation ------------------------------------------------------------------
 // Under the piano roll: what the selected track sends besides its notes
 // (controllers, pitch bend, pressure), exactly as the MIDI carries it. Each
 // value holds until the next one. Every curve is drawn over the full height
 // between its own lowest and highest possible value.
 
-const hiddenCurves = new Set(); // "track:name" of curves switched off in the list
+const hiddenCurves = new Set(); // "track:name" of automation switched off in the list
 
 // The value in effect at a tick: the last point at or before it.
 function curveValueAt(points, tick) {
@@ -481,16 +481,16 @@ function curveValueAt(points, tick) {
 }
 
 function drawCurves(track, w, scale, total) {
-  const curves = track?.automation ?? [];
-  $("curves").hidden = !curves.length;
-  if (!curves.length) return;
-  const h = Math.max(CURVE_MIN_H, curves.length * CURVE_ROW_H + 8);
+  const automation = track?.automation ?? [];
+  $("automation").hidden = !automation.length;
+  if (!automation.length) return;
+  const h = Math.max(CURVE_MIN_H, automation.length * CURVE_ROW_H + 8);
   const pad = 6;
   const y = (c, v) => pad + (1 - (v - c.min) / (c.max - c.min)) * (h - 2 * pad);
 
   // the list: color, name, and the value where the playhead is
   const keys = canvas2d($("curve-keys"), HEAD_W, h);
-  curves.forEach((c, i) => {
+  automation.forEach((c, i) => {
     const off = hiddenCurves.has(`${track.id}:${c.name}`);
     const cy = 4 + i * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.globalAlpha = off ? 0.35 : 1;
@@ -522,7 +522,7 @@ function drawCurves(track, w, scale, total) {
   }
   ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
   ctx.fillRect(0, Math.round(h / 2), w, 1);
-  curves.forEach((c, i) => {
+  automation.forEach((c, i) => {
     if (hiddenCurves.has(`${track.id}:${c.name}`) || !c.points.length) return;
     ctx.strokeStyle = CURVE_COLORS[i % CURVE_COLORS.length];
     ctx.lineWidth = 1.5;
@@ -541,11 +541,11 @@ function drawCurves(track, w, scale, total) {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(Math.round(studio.playhead * scale), 0, 1, h);
   }
-  $("curves-scroll").scrollLeft = $("roll-scroll").scrollLeft;
+  $("automation-scroll").scrollLeft = $("roll-scroll").scrollLeft;
 }
 
 $("roll-scroll").addEventListener("scroll", () => {
-  $("curves-scroll").scrollLeft = $("roll-scroll").scrollLeft;
+  $("automation-scroll").scrollLeft = $("roll-scroll").scrollLeft;
 });
 
 $("curve-keys").addEventListener("click", (e) => {
@@ -724,7 +724,7 @@ function showSelection(described) {
   if (described) {
     const where = described.sections.map((s) => `${s.section}${s.whole_section ? "" : " " + s.bars_in_section}`).join(", ");
     $("selection-text").textContent = `${described.tracks.join(", ")} · bars ${described.bars} (${where})`;
-    $("selection-copy").dataset.text = described.ranges.join(" ");
+    $("selection-copy").dataset.text = described.labels.join(" ");
   }
   drawArrange();
 }
@@ -766,7 +766,7 @@ function clearUnlessInside(spot) {
 
 document.addEventListener("click", (e) => {
   if (!selection) return;
-  if (e.target.closest("button, input, select, textarea, a, #selection, #arrange, #roll, #curves")) return;
+  if (e.target.closest("button, input, select, textarea, a, #selection, #arrange, #roll, #automation")) return;
   saveSelection(null);
 });
 

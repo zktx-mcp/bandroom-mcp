@@ -90,7 +90,7 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
     out: dict[str, Any] = {
         "tracks": tracks,
         "bars": bars,
-        "ranges": [f"{t}@{bars}" for t in tracks],
+        "labels": [f"{t}@{bars}" for t in tracks],
         "sections": sections,
         "selected_at_revision": record.get("revision"),
         "song_changed_since": record.get("revision") != state["revision"],

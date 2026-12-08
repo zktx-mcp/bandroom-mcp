@@ -79,9 +79,9 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert set().union(*(entry["clip"] for entry in clips)) == {"section", "kind", "notes", "controllers", "bend", "pressure"}
     notes = [note for entry in clips for note in entry["clip"]["notes"]]
     assert set().union(*notes) == {"at", "pitch", "dur", "vel", "off_vel", "lyric"}
-    curves = [curve for entry in clips for curve in entry["clip"].get("controllers", [])]
-    assert {curve.get("shape", "linear") for curve in curves} == {"linear", "step", "smooth"}
-    assert any(isinstance(curve["controller"], int) for curve in curves) and any(isinstance(curve["controller"], str) for curve in curves)
+    automation = [curve for entry in clips for curve in entry["clip"].get("controllers", [])]
+    assert {curve.get("shape", "linear") for curve in automation} == {"linear", "step", "smooth"}
+    assert any(isinstance(curve["controller"], int) for curve in automation) and any(isinstance(curve["controller"], str) for curve in automation)
     effects = [row["payload"] for row in ROWS if row["type"] == "effects_set"]
     assert any(e.get("reverb") is None and "reverb" in e for e in effects)  # a whole effect back to its default
     assert any(None in (e.get("reverb") or {}).values() for e in effects)  # one setting back to its default

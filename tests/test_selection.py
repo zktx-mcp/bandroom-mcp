@@ -20,7 +20,7 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
     build_song(store)  # A2 B1 A2
     sel = save_selection(project.workspace, store.state, {"tracks": ["Drums", "Piano"], "from_bar": 2, "to_bar": 3})
     assert sel["tracks"] == ["Piano", "Drums"]  # song order
-    assert sel["bars"] == "2-3" and sel["ranges"] == ["Piano@2-3", "Drums@2-3"]
+    assert sel["bars"] == "2-3" and sel["labels"] == ["Piano@2-3", "Drums@2-3"]
     assert sel["sections"] == [
         {"section": "A", "occurrence": 1, "bars_in_section": "2", "whole_section": False},
         {"section": "B", "occurrence": 1, "bars_in_section": "1", "whole_section": True},
@@ -81,7 +81,7 @@ def post(server: StudioServer, body: object, headers: dict[str, str] | None = No
 
 def test_screen_saves_and_reads_the_selection(studio: StudioServer) -> None:  # noqa: F811
     status, body = post(studio, {"selection": {"tracks": ["Piano"], "from_bar": 4, "to_bar": 5}})
-    assert status == 200 and body["selection"]["ranges"] == ["Piano@4-5"]
+    assert status == 200 and body["selection"]["labels"] == ["Piano@4-5"]
     status, raw, _ = get(studio, "/api/selection")
     assert status == 200 and json.loads(raw)["selection"]["bars"] == "4-5"
     assert post(studio, {"selection": None}) == (200, {"selection": None})
@@ -97,7 +97,7 @@ def test_screen_refuses_foreign_pages_and_bad_input(studio: StudioServer) -> Non
 def test_ai_reads_what_the_screen_selected(song) -> None:  # noqa: F811
     assert payload(tool(song, "get_selection"))["selection"] is None
     save_selection(song["ws"], song["store"].state, {"tracks": ["Drums"], "from_bar": 3, "to_bar": 3})
-    assert payload(tool(song, "get_selection"))["selection"]["ranges"] == ["Drums@3"]
+    assert payload(tool(song, "get_selection"))["selection"]["labels"] == ["Drums@3"]
 
 
 def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store: EventStore) -> None:

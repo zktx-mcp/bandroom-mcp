@@ -92,7 +92,7 @@ def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:  # noqa: F8
 
 def test_a_misspelled_clip_field_is_refused(empty) -> None:  # noqa: F811
     build(empty)
-    for wrong in ("controller", "bends", "expression", "curves"):
+    for wrong in ("controller", "bends", "expression", "automation"):
         err = error(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], wrong: []}]}))
         assert err["code"] == "COMPILE_ERROR" and wrong in err["message"] and "controllers" in err["hint"]
 

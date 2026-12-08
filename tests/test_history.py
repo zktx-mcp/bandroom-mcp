@@ -80,7 +80,7 @@ def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # no
     assert state_hash({**empty["store"].state, "revision": 0}) == full
     assert error(tool(empty, "revert", {"to_revision": empty["store"].latest_revision()}))["code"] == "NO_CHANGE"
     assert error(tool(empty, "revert", {"to_revision": 999}))["code"] == "BAD_REVISION"
-    # The song cannot go back past its creation (which would remove the main AI itself).
+    # The song cannot go back past its creation (which would remove the main agent itself).
     too_far = error(tool(empty, "revert", {"to_revision": at_creation - 1}))
     assert too_far["code"] == "BAD_REVISION" and "created" in too_far["hint"]
 

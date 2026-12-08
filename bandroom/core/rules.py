@@ -34,7 +34,7 @@ from bandroom.core.state import (
     time_sig,
 )
 from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
-from bandroom.dsl.curves import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
 from bandroom.dsl.parse import Grid, TimeSig, chord_beats, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS, types_of
@@ -109,7 +109,7 @@ def _require_role(state: dict[str, Any], author: str, allowed: tuple[str, ...], 
         raise BandroomError(
             "NOT_MAIN" if "main" in allowed else "FORBIDDEN",
             f"{author} ({role}) may not {action}",
-            hint="Ask the main AI to do this." if "main" in allowed else None,
+            hint="Ask the main agent to do this." if "main" in allowed else None,
         )
 
 

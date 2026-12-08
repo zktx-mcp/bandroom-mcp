@@ -11,7 +11,7 @@ The song's reverb and chorus settings, when set, are system exclusive
 messages at the start of the conductor track (see ``effects.py``).
 
 Curves written in clips (controllers, pitch bend, channel pressure; see
-``dsl/curves.py``) are filled in between their points. At the start of every
+``dsl/automation.py``) are filled in between their points. At the start of every
 section a track plays, each controller the track uses anywhere returns to its
 default unless the clip sets it there, so a clip sounds the same wherever and
 however often its section appears.
@@ -29,7 +29,7 @@ import mido
 
 from bandroom.core.state import bar_table, ordered_tracks, library_body, section_grid, section_layout, section_room, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
-from bandroom.dsl.curves import DEFAULT_BEND_RANGE
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.automation import clip_section_ticks, track_automation
@@ -143,7 +143,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 # In MIDI lyric events a carriage return ends a line.
                 events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
 
-        # Controller values, pitch bend and pressure: the mix, the pedal and the clips' curves.
+        # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
         sent = track_automation(state, track_id, track, instrument, layout)
         for (tick, number), value in sent.controllers.items():
             events.append((tick, _CONTROL, number, mido.Message("control_change", channel=channel, control=number, value=value)))

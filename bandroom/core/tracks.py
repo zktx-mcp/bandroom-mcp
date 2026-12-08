@@ -8,7 +8,7 @@ from bandroom.core.events import EventStore
 from bandroom.core.gm import PROGRAMS, close_programs, find_program, gm_item_id, instrument_name
 from bandroom.core.rules import prepare
 from bandroom.core.state import apply_event, clone, latest_version, library_body
-from bandroom.dsl.curves import DEFAULT_BEND_RANGE
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.export.mix import track_mix
 from bandroom.errors import BandroomError
 

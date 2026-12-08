@@ -1,16 +1,18 @@
 # Using the Bandroom tools
 
+Read `words` first if a term here is new to you.
+
 ## The tools
 
 | Tool | Use |
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
-| `get_state` | Read the song: the whole song in brief, one section, or one track's part in a section (see "Reading the song"). |
+| `get_state` | Read the song: the whole song in brief, one section, or one track's clip in a section (see "Reading the song"). |
 | `get_selection` | The part of the song the person selected in the studio. Call it when they say "this part" or "here". |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
 | `set_song_info` | Change the title, key and time signature, and where the time signature or key changes. See `song_info`. |
-| `set_tempo` | Set the tempo changes: sudden or gradual. See `tempo`. |
+| `set_tempo` | Set the tempo changes: instant or gradual. See `tempo`. |
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
 | `set_track` | Change a track's instrument, style, mix levels or pitch-bend range. The notes stay. |
@@ -21,7 +23,7 @@
 
 Every change is recorded in order; each result carries its number as `revision`. Never edit the files in `.bandroom/`.
 
-**Your role.** `join` returns `role`. Only `main` can change the song. With any other role you can read, and tell the person what you would change. Every track is owned by the main AI.
+**Your role.** `join` returns `role`. Only `main` can change the song. With the `player` role you can read, and tell the person what you would change. Every track is owned by the main agent.
 
 **Errors** are `{code, message, where, hint}`: `where` points at the clip, note or field. Read `errors` for the ones you are likely to meet.
 
@@ -32,10 +34,10 @@ Every change is recorded in order; each result carries its number as `revision`.
 | `detail="summary"` (default) | `form` and `sections` (name, bars, the bar each starts at), `chords` per section, starting `bpm`, `tempo_map`, length in `seconds`, `effects`, and each track's instrument, `style`, `mix`, `bend_range` and the sections it plays. |
 | `detail="section"`, `section` | That section's chords and, per track, how many notes and which `automation` its clip has. |
 | `detail="notes"`, `section`, `track` | The notes as `[at, pitch, ticks, velocity]`, for checking. At most 400; `truncated` says if there were more. On a drum track the pitch is the drum number. |
-| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and curves. |
+| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
 
-- **Before changing a part, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its curves, lyrics and release velocities.
-- To send the structure again, take `sections` and `chords` from the summary as they are (`starts_at_bar` is ignored); do not parse `form` (section `A2` with 8 bars prints as `A28`).
+- **Before changing a part, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.
+- To send the structure again, take `sections` and `chords` from the summary as they are (`starts_at_bar` is ignored), not from `form`.
 - `section` and `track` go with a `detail`; with the summary they are refused. `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
 
@@ -84,7 +86,7 @@ Every change is recorded in order; each result carries its number as `revision`.
 ]}
 ```
 
-A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the curves `controllers`, `bend` and `pressure` (see `automation`). Any other field is refused. A clip replaces the track's earlier clip for that section.
+A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the automation `controllers`, `bend` and `pressure` (see `automation`). Any other field is refused. A clip replaces the track's earlier clip for that section.
 
 | Field | Values |
 |---|---|
@@ -109,7 +111,7 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 - **Repeats are identical.** A section that appears twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
-- **One drum track.** All drum tracks share one MIDI channel, so a second one's mix and curves collide with the first's. A track cannot change between drums and a pitched instrument.
+- **One drum track.** All drum tracks share one MIDI channel, so a second one's mix and automation collide with the first's. A track cannot change between drums and a pitched instrument.
 - **15 pitched tracks** at most can play in the MIDI file, plus the drums. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or parts are combined.
 
 ## What the export adds by itself

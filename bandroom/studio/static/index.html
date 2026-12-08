@@ -12,7 +12,7 @@
     <span id="title" class="title">…</span>
     <span id="meta" class="meta"></span>
     <span class="spacer"></span>
-    <span id="live" class="live" title="Changes made through the AI's tools appear here within a second">● live</span>
+    <span id="live" class="live" title="Changes made through the AI's tools appear here within a second">● synced</span>
     <span id="revision" class="revision"></span>
   </header>
 
@@ -27,7 +27,7 @@
     <span id="selection" class="selection" hidden title='Ask the AI about "this part", for example: make this part crescendo.'>
       <span class="selection-label">Selected</span>
       <span id="selection-text"></span>
-      <button id="selection-copy" type="button" title="Copy the range names to paste into the chat">Copy</button>
+      <button id="selection-copy" type="button" title="Copy the selection labels (such as Piano@9-16) to paste into the chat">Copy</button>
       <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
     </span>
     <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
@@ -54,9 +54,9 @@
       <canvas id="keys"></canvas>
       <div id="roll-scroll" class="roll-scroll"><canvas id="roll"></canvas></div>
     </div>
-    <div id="curves" class="curves" hidden title="What changes over time on this track besides the notes. Click a name to show or hide it.">
+    <div id="automation" class="automation" hidden title="What changes over time on this track besides the notes. Click a name to show or hide it.">
       <canvas id="curve-keys"></canvas>
-      <div id="curves-scroll" class="curves-scroll"><canvas id="curve-lane"></canvas></div>
+      <div id="automation-scroll" class="automation-scroll"><canvas id="curve-lane"></canvas></div>
     </div>
   </section>
 
