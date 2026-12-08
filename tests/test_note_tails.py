@@ -1,0 +1,149 @@
+"""Notes that run past their section, notes of one pitch that overlap, and tempo changes between beats."""
+
+import io
+
+import mido
+import pytest
+
+from bandroom.errors import BandroomError
+from bandroom.export.smf import export_bytes
+from bandroom.export.tempo import tempo_points
+from bandroom.midi.read import paired_notes, read_midi
+
+from .conftest import build_song
+
+BAR = 1920  # a 4/4 bar
+
+
+def write(store, section, notes, track="Piano"):
+    return store.append("ai.main", "clips_written", {"track": track, "clips": [{"section": section, "kind": "notes", "notes": notes}]})
+
+
+def piano_notes(store):
+    midi = read_midi(export_bytes(store.state).data)
+    notes, left = paired_notes(midi.track(1))
+    assert left == []
+    return notes
+
+
+def test_a_note_runs_on_into_the_next_section(store):
+    build_song(store)  # A(2) B(1) A(2): B is bar 3
+    write(store, "B", [{"at": "1:3:0", "pitch": "E4", "dur": "1n."}])  # 2880 ticks: through bar 4 and into bar 5
+    notes = [n for n in piano_notes(store) if n.pitch == 64]
+    assert [(n.start, n.duration) for n in notes] == [(2 * BAR + 960, 2880)]
+
+
+def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
+    build_song(store)
+    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 2}]})
+    write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": "1n."}])  # runs into B the first time, into C the second
+    notes = [n for n in piano_notes(store) if n.pitch == 67]
+    assert [(n.start, n.duration) for n in notes] == [(BAR, 2880), (4 * BAR, 2880)]
+
+
+def test_a_note_must_end_by_the_end_of_the_song_wherever_its_section_plays(store):
+    build_song(store)
+    store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    with pytest.raises(BandroomError) as exc:
+        write(store, "A", [{"at": "2:1:0", "pitch": "G4", "dur": 4800}])  # 2.5 bars: fits after the first A, not after the second
+    assert exc.value.code == "COMPILE_ERROR" and "end of the song" in exc.value.message
+    assert exc.value.where == "Piano@A.notes[0]"
+
+
+def test_a_note_must_start_inside_its_section(store):
+    build_song(store)
+    with pytest.raises(BandroomError) as exc:
+        write(store, "B", [{"at": "2:1:0", "pitch": "E4", "dur": "4n"}])
+    assert exc.value.code == "COMPILE_ERROR" and exc.value.where == "Piano@B.notes[0]"
+
+
+def test_the_structure_cannot_leave_a_running_note_past_the_end(store):
+    build_song(store)
+    write(store, "B", [{"at": "1:3:0", "pitch": "E4", "dur": "1n."}])
+    before = store.latest_seq()
+    with pytest.raises(BandroomError) as exc:
+        store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})  # B is now last
+    assert exc.value.code == "SKELETON_CONFLICT" and "end of the song" in exc.value.message
+    assert store.latest_seq() == before
+
+
+def test_same_pitch_notes_overlap_and_come_back_in_order(store):
+    build_song(store)
+    write(
+        store,
+        "A",
+        [
+            {"at": "1:1:0", "pitch": "C4", "dur": "2n", "vel": 80, "off_vel": 10},
+            {"at": "1:2:0", "pitch": "C4", "dur": "2n", "vel": 100, "off_vel": 100},
+            {"at": "1:4:0", "pitch": "C4", "dur": "4n", "vel": 60},  # starts on the tick the second one ends
+        ],
+    )
+    midi = read_midi(export_bytes(store.state).data)
+    first = [(e.tick, e.kind, e.get("velocity")) for e in midi.track(1) if e.kind in ("note_on", "note_off") and e.tick <= BAR]
+    assert first == [
+        (0, "note_on", 80),
+        (480, "note_on", 100),
+        (960, "note_off", 10),
+        (1440, "note_off", 100),  # an end before a start on the same tick
+        (1440, "note_on", 60),
+        (1920, "note_off", 0),
+    ]
+    notes, left = paired_notes(midi.track(1))
+    assert left == []
+    assert [(n.start, n.duration, n.velocity, n.release) for n in notes if n.start < BAR] == [(0, 960, 80, 10), (480, 960, 100, 100), (1440, 480, 60, 0)]
+
+
+def test_identical_notes_keep_their_own_releases(store):
+    build_song(store)
+    twin = {"at": "1:1:0", "pitch": "C4", "dur": "4n", "vel": 90}
+    write(store, "A", [{**twin, "off_vel": 20}, {**twin, "off_vel": 70}])
+    notes = [n for n in piano_notes(store) if n.start == 0]
+    assert sorted(n.release for n in notes) == [20, 70]
+
+
+def test_paired_notes_returns_what_has_no_partner():
+    track = mido.MidiTrack(
+        [
+            mido.Message("note_off", note=60, velocity=0, time=0),  # nothing sounding
+            mido.Message("note_on", note=62, velocity=90, time=10),
+            mido.Message("note_on", note=62, velocity=0, time=10),  # velocity 0 ends it, release 64
+            mido.Message("note_on", note=64, velocity=90, time=10),  # never ended
+        ]
+    )
+    buf = io.BytesIO()
+    mido.MidiFile(tracks=[track]).save(file=buf)
+    notes, left = paired_notes(read_midi(buf.getvalue()).events)
+    assert [(n.start, n.duration, n.pitch, n.release) for n in notes] == [(10, 10, 62, 64)]
+    assert [(e.tick, e.kind, e.get("note")) for e in left] == [(0, "note_off", 60), (30, "note_on", 64)]
+
+
+def test_a_tempo_change_may_sit_between_beats(store):
+    build_song(store)
+    store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]})
+    assert store.state["skeleton"]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
+    assert tempo_points(store.state)[1:] == [(BAR + 720, 100), (BAR + 840, 90)]
+    midi = read_midi(export_bytes(store.state).data)
+    assert [e.tick for e in midi.track(0) if e.kind == "set_tempo"] == [0, BAR + 720, BAR + 840]
+
+
+def test_a_tick_on_the_beat_is_recorded_as_no_tick(store):
+    build_song(store)
+    store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "tick": 0, "bpm": 100}]})
+    assert store.state["skeleton"]["tempo_map"] == [{"bar": 2, "bpm": 100}]
+
+
+@pytest.mark.parametrize(
+    "tempo_map, where",
+    [
+        ([{"bar": 2, "tick": 480, "bpm": 100}], "tempo_map[0].tick"),  # a whole beat: use beat instead
+        ([{"bar": 2, "tick": -1, "bpm": 100}], "tempo_map[0].tick"),
+        ([{"bar": 2, "tick": 1.5, "bpm": 100}], "tempo_map[0].tick"),
+        ([{"bar": 6, "tick": 10, "bpm": 60, "ramp": True}], "tempo_map[0].bar"),  # only beat 1 after the last bar
+        ([{"bar": 2, "tick": 200, "bpm": 100}, {"bar": 2, "tick": 100, "bpm": 90}], "tempo_map[1]"),  # out of order
+    ],
+)
+def test_tempo_ticks_are_checked(store, tempo_map, where):
+    build_song(store)
+    with pytest.raises(BandroomError) as exc:
+        store.append("ai.main", "tempo_set", {"tempo_map": tempo_map})
+    assert exc.value.code == "BAD_TEMPO" and exc.value.where == where and exc.value.hint

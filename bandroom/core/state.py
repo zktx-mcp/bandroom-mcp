@@ -335,6 +335,27 @@ def section_grids(project: dict[str, Any], sections: list[dict[str, Any]]) -> di
     return out
 
 
+def section_rooms(project: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, int]:
+    """How far a section's notes may run, in ticks from the section's start.
+
+    A note may continue past its section into whatever follows, but it must end
+    by the end of the song wherever the section appears: the tightest
+    appearance (the one nearest the end) sets the room.
+    """
+    meters = bar_meters(project, sum(section["bars"] for section in sections))
+    starts, tick = [], 0
+    for meter in meters:
+        starts.append(tick)
+        tick += meter.ticks_per_bar
+    out: dict[str, int] = {}
+    bar = 0
+    for section in sections:
+        room = tick - (starts[bar] if bar < len(starts) else tick)
+        out[section["name"]] = min(out.get(section["name"], room), room)
+        bar += section["bars"]
+    return out
+
+
 def repeat_meter_conflicts(project: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
     """Sections that repeat with different time signatures: (name, first start bar, other start bar)."""
     meters = bar_meters(project, sum(section["bars"] for section in sections))
@@ -354,6 +375,12 @@ def section_grid(state: dict[str, Any], name: str) -> Grid:
     """The bars of a section as clips count them. A section not in the song gets the song's starting time signature."""
     skeleton = state.get("skeleton") or {"sections": []}
     return section_grids(state["project"], skeleton["sections"]).get(name) or Grid((time_sig(state),))
+
+
+def section_room(state: dict[str, Any], name: str) -> int:
+    """How far notes in section ``name`` may run from its start (see ``section_rooms``). 0 for a section not in the song."""
+    skeleton = state.get("skeleton") or {"sections": []}
+    return section_rooms(state["project"], skeleton["sections"]).get(name, 0)
 
 
 def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:

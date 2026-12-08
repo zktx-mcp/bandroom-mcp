@@ -15,7 +15,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_TRACK` | A track id is not valid. | Letters, digits and underscore, starting with a letter. |
 | `BAD_PAYLOAD` | A list or object has the wrong shape: no sections, no clips, the same section twice in one `write_clips` call. | `where` names the argument. |
 | `SKELETON_CONFLICT` | The new structure would drop or cut notes or curves that are written. | Keep the section, empty its clips first (no notes and no curves), or rename it with `copy_of` (see `tools`). |
-| `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note past the end of the section, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
+| `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note starting after its section or ending after the song, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
 | `UNSUPPORTED_CLIP_KIND` | The clip's `kind` is one that cannot be written. | Write a `notes` clip. |
 | `BAD_POSITION` | An `at` is not a position in this time signature. | `bar:beat:tick`; beats from 1 to the beats in a bar; ticks from 0 to one short of a beat, 0–479 in quarter-note beats (or negative, down to −479). |
 | `BAD_LENGTH` | A `dur` is not a length. | `4n`, `8n.`, `8t`, or a whole number of ticks. |

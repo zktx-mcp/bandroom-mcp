@@ -13,7 +13,7 @@ import pytest
 from bandroom.dsl.curves import CONTROL_NAMES
 from bandroom.export.effects import gs_data
 from bandroom.export.smf import export_bytes
-from bandroom.midi.read import MidiFile, read_midi
+from bandroom.midi.read import MidiFile, paired_notes, read_midi
 
 from .midi_view import track
 from .test_server import payload, tool
@@ -22,7 +22,7 @@ from .test_write_tools import empty  # noqa: F401
 OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
-    "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks",
+    "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
     "program.at_start", "control.named", "control.by_number", "control.segment_shapes", "pressure.channel", "pitch_bend",
     "rpn.bend_range", "gs.reverb", "gs.chorus",
     "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
@@ -32,7 +32,7 @@ SUPPORTED = (
 
 @pytest.fixture
 def song(empty):  # noqa: F811
-    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "harmony": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}]}))
+    payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "harmony": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
     payload(tool(empty, "set_song", {"meter_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
@@ -42,7 +42,8 @@ def song(empty):  # noqa: F811
     curves += [{"control": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
     lead = {
         "section": "A", "kind": "notes",
-        "notes": [{"at": "1:1:7", "pitch": "E5", "dur": 457, "vel": 83, "off_vel": 41, "lyric": "la "}, {"at": "2:1:0", "pitch": "G5", "dur": "2n", "vel": 64}],
+        "notes": [{"at": "1:1:7", "pitch": "E5", "dur": 457, "vel": 83, "off_vel": 41, "lyric": "la "}, {"at": "2:1:0", "pitch": "G5", "dur": "2n", "vel": 64},
+                  {"at": "2:2:0", "pitch": "G5", "dur": 2400, "vel": 70}],  # overlaps the G5 before it and runs on into B
         "controls": curves,
         "bend": {"points": [["1:1:0", 0], ["1:2:0", -7.5]]},
         "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
@@ -64,14 +65,20 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "channel.one_per_track":
         assert {m.channel for m in msgs if not m.is_meta} == {0}
     elif feature == "note.on_off":
-        assert [(t, m.note) for t, m in lead if m.type == "note_on"] == [(7, 76), (1920, 79)]
-        assert [(t, m.note) for t, m in lead if m.type == "note_off"] == [(7 + 457, 76), (1920 + 960, 79)]
+        assert [(t, m.note) for t, m in lead if m.type == "note_on"] == [(7, 76), (1920, 79), (2400, 79)]
+        assert [(t, m.note) for t, m in lead if m.type == "note_off"] == [(7 + 457, 76), (1920 + 960, 79), (2400 + 2400, 79)]
     elif feature == "note.velocity":
-        assert [m.velocity for m in msgs if m.type == "note_on"] == [83, 64]
+        assert [m.velocity for m in msgs if m.type == "note_on"] == [83, 64, 70]
     elif feature == "note.release_velocity":
-        assert [m.velocity for m in msgs if m.type == "note_off"] == [41, 0]
+        assert [m.velocity for m in msgs if m.type == "note_off"] == [41, 0, 0]
     elif feature == "note.off_grid_ticks":
         assert (7, 76) in [(t, m.note) for t, m in lead if m.type == "note_on"]
+    elif feature == "note.same_pitch_overlap":
+        notes, left = paired_notes(midi.track(1))
+        assert left == [] and [(n.start, n.duration, n.velocity) for n in notes if n.pitch == 79] == [(1920, 960, 64), (2400, 2400, 70)]
+    elif feature == "note.cross_section":
+        b_starts = [t for t, m in conductor if m.type == "marker" and m.text == "B"]
+        assert b_starts == [3840] and (2400 + 2400, 79) in [(t, m.note) for t, m in lead if m.type == "note_off"]  # ends inside B
     elif feature == "program.at_start":
         assert [(t, m.program) for t, m in lead if m.type == "program_change"] == [(0, 40)]
     elif feature in ("control.named", "control.by_number"):
@@ -108,7 +115,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.marker":
         assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (3840, "B")]
     elif feature == "meta.tempo":
-        assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0)]  # the song was created at 96
+        assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats
     elif feature == "meta.time_signature":
         assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4)]
     elif feature == "meta.key_signature":

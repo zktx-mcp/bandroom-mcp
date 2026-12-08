@@ -11,6 +11,10 @@ Off with release velocity 64, as the MIDI specification defines it.
 Text in meta events (names, lyrics, markers) is kept as its raw bytes, read
 one byte per character, because files do not say which encoding they use;
 ``text_of`` reads it as UTF-8 when it is valid UTF-8.
+
+``paired_notes`` turns Note On and Note Off events into notes. Notes of one
+pitch on one channel may overlap; each Note Off ends the earliest note of that
+pitch still sounding (first in, first out).
 """
 
 from __future__ import annotations
@@ -74,6 +78,43 @@ def _event(message: Any, tick: int, track: int, order: int) -> Event:
         if isinstance(value, list):  # system exclusive data and other byte lists
             fields[name] = tuple(value)
     return Event(tick, track, order, kind, channel, tuple(sorted(fields.items())))
+
+
+@dataclass(frozen=True)
+class PairedNote:
+    start: int  # tick
+    duration: int  # ticks
+    track: int
+    channel: int
+    pitch: int
+    velocity: int
+    release: int  # Note Off velocity
+
+
+def paired_notes(events: list[Event] | tuple[Event, ...]) -> tuple[list[PairedNote], list[Event]]:
+    """Notes from their starts and ends, in start order, and the events left without a partner.
+
+    Events are taken in file order (tick, then position in the track). A Note
+    Off with no note sounding, and a Note On never ended, are returned as left over.
+    """
+    sounding: dict[tuple[int, int, int], list[Event]] = {}
+    notes: list[PairedNote] = []
+    left: list[Event] = []
+    for event in sorted(events, key=lambda e: (e.track, e.tick, e.order)):
+        if event.kind not in ("note_on", "note_off"):
+            continue
+        key = (event.track, event.channel or 0, event.get("note"))
+        if event.kind == "note_on":
+            sounding.setdefault(key, []).append(event)
+        elif sounding.get(key):
+            on = sounding[key].pop(0)
+            notes.append(PairedNote(on.tick, event.tick - on.tick, on.track, key[1], key[2], on.get("velocity"), event.get("velocity")))
+        else:
+            left.append(event)
+    left += [event for waiting in sounding.values() for event in waiting]
+    notes.sort(key=lambda n: (n.track, n.start, n.channel, n.pitch, n.duration))
+    left.sort(key=lambda e: (e.track, e.tick, e.order))
+    return notes, left
 
 
 TEXT_FIELDS = ("text", "name")

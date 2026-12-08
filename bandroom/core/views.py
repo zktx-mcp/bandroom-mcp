@@ -7,7 +7,7 @@ from typing import Any
 import mido
 
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
-from bandroom.core.state import bar_table, ordered_tracks, palette_body, performers, section_grid, section_layout, time_sig
+from bandroom.core.state import bar_table, ordered_tracks, palette_body, performers, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position
 from bandroom.errors import BandroomError
@@ -122,7 +122,9 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 continue
             key = (track_id, inst.name)
             if key not in compiled_cache:
-                compiled_cache[key], _ = compile_clip(entry["clip"], section_grid(state, inst.name), inst.ticks, where=f"{track_id}@{inst.name}")
+                compiled_cache[key], _ = compile_clip(
+                    entry["clip"], section_grid(state, inst.name), inst.ticks, room=section_room(state, inst.name), where=f"{track_id}@{inst.name}"
+                )
             notes += [[inst.start_tick + start, dur, pitch, vel] for start, dur, pitch, vel in compiled_cache[key]]
             lyrics += [[inst.start_tick + start, dur, text] for start, dur, text in clip_lyrics(entry["clip"], section_grid(state, inst.name), where=f"{track_id}@{inst.name}")]
         tracks.append(
@@ -258,7 +260,7 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
     grid = section_grid(state, section)
     notes: list[list[Any]] = []
     if entry:
-        compiled, _ = compile_clip(entry["clip"], grid, instances[0].ticks, where=f"{track}@{section}")
+        compiled, _ = compile_clip(entry["clip"], grid, instances[0].ticks, room=section_room(state, section), where=f"{track}@{section}")
         drums = bool(palette_body(state, state["tracks"][track]["instrument"]).get("drums", False))
         # Drum hits are drum numbers (36 kick, 38 snare), not pitches.
         notes = [[format_position(start, grid), pitch if drums else pitch_name(pitch), duration, velocity] for start, duration, pitch, velocity in compiled]

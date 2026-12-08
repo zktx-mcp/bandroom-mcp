@@ -25,6 +25,8 @@ from bandroom.core.state import (
     repeat_meter_conflicts,
     section_grid,
     section_grids,
+    section_room,
+    section_rooms,
     setup_seq,
     time_sig,
 )
@@ -177,12 +179,13 @@ def _check_song_still_fits(state: dict[str, Any], project: dict[str, Any]) -> No
     sections = state["skeleton"]["sections"]
     _check_repeats_keep_their_meter(project, sections)
     grids = section_grids(project, sections)
+    rooms = section_rooms(project, sections)
     lengths = {section["name"]: section["bars"] for section in sections}
     for track_id, by_section in sorted(state["clips"].items()):
         for section, entry in sorted(by_section.items()):
             where = f"{track_id}@{section}"
             try:
-                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), where=where)
+                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), room=rooms[section], where=where)
             except BandroomError as exc:
                 raise BandroomError(
                     "METER_CONFLICT",
@@ -326,6 +329,7 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
     old_names = {s["name"] for s in old_skeleton.get("sections", [])}
     _check_repeats_keep_their_meter(state["project"], normalized)
     grids = section_grids(state["project"], normalized)
+    rooms = section_rooms(state["project"], normalized)
     for name, source in sorted(copies.items()):
         where = f"sections.{name}.copy_of"
         _require(
@@ -345,13 +349,15 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
         for track_id, by_section in sorted(state["clips"].items()):
             if source in by_section:
                 try:
-                    compile_clip(by_section[source]["clip"], grids[name], grids[name].bar_start(lengths[name] + 1), where=f"{track_id}@{source}")
+                    compile_clip(
+                        by_section[source]["clip"], grids[name], grids[name].bar_start(lengths[name] + 1), room=rooms[name], where=f"{track_id}@{source}"
+                    )
                 except BandroomError as exc:
                     raise BandroomError(
                         "SKELETON_CONFLICT",
                         f"Section {name} is too short for {track_id}'s clip from {source}: {exc.message}",
                         where=where,
-                        hint=f"Give {name} at least as many bars as {source} has.",
+                        hint=f"Give {name} at least as many bars as {source} has, and room after it for notes that run on.",
                     ) from exc
 
     harmony = p.get("harmony") or {}
@@ -366,7 +372,7 @@ def _skeleton_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple
 
     tempos = _tempo_changes(bar_meters(state["project"], total_bars), p.get("tempo_map") or [])
 
-    _check_clips_still_fit(state, lengths, grids, moved=set(copies.values()))
+    _check_clips_still_fit(state, lengths, grids, rooms, moved=set(copies.values()))
     payload = {"sections": normalized, "harmony": {k: harmony[k] for k in sorted(harmony)}, "tempo_map": tempos}
     if copies:  # recorded only when used
         payload["copies"] = {k: copies[k] for k in sorted(copies)}
@@ -425,17 +431,18 @@ def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]
     """Check the tempo changes of a song whose bars have these time signatures and give them in their recorded form."""
     _require(isinstance(tempo_map, list), "BAD_PAYLOAD", "'tempo_map' must be a list", where="tempo_map")
     total_bars = len(meters)
-    last, last_ramp = (0, 0), False
+    last, last_ramp = (0, 0, 0), False
     tempos = []
     for i, change in enumerate(tempo_map):
         where = f"tempo_map[{i}]"
         _require(isinstance(change, dict), "BAD_PAYLOAD", "Each tempo change must be an object", where=where)
-        unknown = set(change) - {"bar", "beat", "bpm", "ramp"}
-        _require(not unknown, "BAD_TEMPO", f"Unknown tempo fields: {sorted(unknown)}", where=where, hint="A tempo change takes bar, beat, bpm and ramp.")
-        bar, beat, bpm, ramp = change.get("bar"), change.get("beat", 1), change.get("bpm"), change.get("ramp", False)
+        unknown = set(change) - {"bar", "beat", "tick", "bpm", "ramp"}
+        _require(not unknown, "BAD_TEMPO", f"Unknown tempo fields: {sorted(unknown)}", where=where, hint="A tempo change takes bar, beat, tick, bpm and ramp.")
+        bar, beat, tick = change.get("bar"), change.get("beat", 1), change.get("tick", 0)
+        bpm, ramp = change.get("bpm"), change.get("ramp", False)
         _require(isinstance(ramp, bool), "BAD_TEMPO", "ramp must be true or false", where=f"{where}.ramp", hint="Use ramp: true for a gradual change; leave it out for a sudden one.")
         # A gradual change may arrive exactly at the end of the song: the bar after the last one, beat 1.
-        at_end = ramp and bar == total_bars + 1 and beat == 1
+        at_end = ramp and bar == total_bars + 1 and beat == 1 and tick == 0
         _require(
             isinstance(bar, int) and not isinstance(bar, bool) and (1 <= bar <= total_bars or at_end),
             "BAD_TEMPO",
@@ -446,7 +453,8 @@ def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]
                 f"Only a gradual change (ramp: true) may sit on bar {total_bars + 1}, beat 1: it arrives as the song ends."
             ),
         )
-        beats_per_bar = meters[min(bar, total_bars) - 1].numerator if isinstance(bar, int) and not isinstance(bar, bool) and 1 <= bar <= total_bars + 1 and total_bars else 4
+        meter = meters[min(bar, total_bars) - 1] if isinstance(bar, int) and not isinstance(bar, bool) and 1 <= bar <= total_bars + 1 and total_bars else None
+        beats_per_bar = meter.numerator if meter else 4
         _require(
             isinstance(beat, int) and not isinstance(beat, bool) and 1 <= beat <= beats_per_bar,
             "BAD_TEMPO",
@@ -454,10 +462,18 @@ def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]
             where=f"{where}.beat",
             hint=f"Beats are whole numbers 1-{beats_per_bar}; leave beat out for the first beat.",
         )
-        # A sudden change may share its position with the gradual one before it: arrive, then jump (ritardando, then a tempo).
-        after_ramp = (bar, beat) == last and last_ramp and not ramp
+        beat_ticks = meter.ticks_per_beat if meter else 480
         _require(
-            (bar, beat) > last or after_ramp,
+            isinstance(tick, int) and not isinstance(tick, bool) and 0 <= tick < beat_ticks and not (at_end and tick),
+            "BAD_TEMPO",
+            f"A tempo change's tick must be within 0-{beat_ticks - 1}",
+            where=f"{where}.tick",
+            hint=f"tick places the change between beats: 0-{beat_ticks - 1} ticks after the beat ({beat_ticks} ticks to a beat here). Leave it out to change on the beat.",
+        )
+        # A sudden change may share its position with the gradual one before it: arrive, then jump (ritardando, then a tempo).
+        after_ramp = (bar, beat, tick) == last and last_ramp and not ramp
+        _require(
+            (bar, beat, tick) > last or after_ramp,
             "BAD_TEMPO",
             "Tempo changes must be in time order, one per position",
             where=where,
@@ -470,10 +486,12 @@ def _tempo_changes(meters: list[TimeSig], tempo_map: Any) -> list[dict[str, Any]
             where=f"{where}.bpm",
             hint="bpm is quarter notes per minute, a number from 20 to 400.",
         )
-        last, last_ramp = (bar, beat), ramp
+        last, last_ramp = (bar, beat, tick), ramp
         entry: dict[str, Any] = {"bar": bar, "bpm": bpm}
         if beat != 1:  # recorded only where it differs from a plain change at a bar line
             entry["beat"] = beat
+        if tick:
+            entry["tick"] = tick
         if ramp:
             entry["ramp"] = True
         tempos.append(entry)
@@ -500,7 +518,7 @@ def _check_repeats_keep_their_meter(project: dict[str, Any], sections: list[dict
         )
 
 
-def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids: dict[str, Grid], *, moved: set[str]) -> None:
+def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids: dict[str, Grid], rooms: dict[str, int], *, moved: set[str]) -> None:
     """A section that leaves the song must hold nothing, unless its clips move on as a copy under a new name."""
     for track_id, by_section in sorted(state["clips"].items()):
         for section, entry in sorted(by_section.items()):
@@ -518,13 +536,13 @@ def _check_clips_still_fit(state: dict[str, Any], lengths: dict[str, int], grids
                     ),
                 )
             try:
-                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), where=where)
+                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), room=rooms[section], where=where)
             except BandroomError as exc:
                 raise BandroomError(
                     "SKELETON_CONFLICT",
-                    f"The new length of section {section} breaks the clip on {track_id}: {exc.message}",
+                    f"The new structure breaks the clip on {track_id} in {section}: {exc.message}",
                     where=exc.where,
-                    hint="Keep the section long enough, or rewrite the clip first.",
+                    hint="Keep the section long enough and leave room after it for notes that run on, or rewrite the clip first.",
                 ) from exc
 
 
@@ -767,7 +785,7 @@ def _clips_written(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
         _require(section not in seen, "BAD_PAYLOAD", f"Section {section} appears twice in one write", where=f"{where}.section")
         seen.add(section)
         grid = section_grid(state, section)
-        notes, compiler = compile_clip(clip, grid, ticks, where=f"{track_id}@{section}")
+        notes, compiler = compile_clip(clip, grid, ticks, room=section_room(state, section), where=f"{track_id}@{section}")
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         for curve in clip_curves(clip, grid, ticks, where=f"{track_id}@{section}"):
             widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0

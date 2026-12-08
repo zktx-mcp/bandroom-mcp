@@ -66,10 +66,10 @@ def test_compile_errors_point_at_the_note(store):
         store,
         "ai.main",
         "clips_written",
-        {"track": "Piano", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE, {"at": "1:4:0", "pitch": "C4", "dur": "2n"}]}]},
+        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {"at": "2:4:0", "pitch": "C4", "dur": "2n"}]}]},
     )
     assert err.code == "COMPILE_ERROR"
-    assert err.where == "Piano@B.notes[1]"
+    assert err.where == "Piano@A.notes[1]"
     assert err.hint
 
 

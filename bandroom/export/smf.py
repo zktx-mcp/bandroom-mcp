@@ -26,7 +26,7 @@ from typing import Any
 
 import mido
 
-from bandroom.core.state import bar_table, ordered_tracks, palette_body, section_grid, section_layout, tick_at, track_is_empty
+from bandroom.core.state import bar_table, ordered_tracks, palette_body, section_grid, section_layout, section_room, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.curves import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
@@ -113,12 +113,12 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
 
         compiled: dict[str, list[tuple[int, int, int, int]]] = {}
         lyrics: dict[str, list[tuple[int, int, str]]] = {}
-        releases: dict[str, dict[tuple[int, int], int]] = {}
+        releases: dict[str, dict[tuple[int, int, int, int], list[int]]] = {}
         for section, entry in sorted(clips.items()):
             where = f"{track_id}@{section}"
             ticks = clip_section_ticks(layout, section)
             grid = section_grid(state, section)
-            notes, compiler = compile_clip(entry["clip"], grid, ticks, where=where)
+            notes, compiler = compile_clip(entry["clip"], grid, ticks, room=section_room(state, section), where=where)
             if notes_hash(notes, compiler) != entry["compiled_hash"]:
                 warnings.append(f"{where}: compiled notes differ from when the clip was written ({entry['compiler']} -> {compiler})")
             compiled[section] = notes
@@ -129,10 +129,13 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
             if inst.name not in compiled:
                 continue
             at = inst.start_tick
-            off = releases[inst.name]
-            for start, duration, pitch, velocity in compiled[inst.name]:
+            off = {note: iter(values) for note, values in releases[inst.name].items()}
+            # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
+            # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
+            for note in compiled[inst.name]:
+                start, duration, pitch, velocity = note
                 events.append((at + start, _ON, pitch, mido.Message("note_on", channel=channel, note=pitch, velocity=velocity)))
-                release = off.get((start, pitch), 0)
+                release = next(off[note], 0) if note in off else 0
                 events.append((at + start + duration, _OFF, pitch, mido.Message("note_off", channel=channel, note=pitch, velocity=release)))
                 note_count += 1
             for n, (start, _, text) in enumerate(lyrics[inst.name]):

@@ -22,7 +22,7 @@ from bandroom.core.selection import load_selection
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
-from bandroom.core.state import palette_body, performers, section_grid, section_ticks
+from bandroom.core.state import palette_body, performers, section_grid, section_room, section_ticks
 from bandroom.errors import BandroomError
 from bandroom.workspace import TOKEN_ENV, Workspace, load_config, resource_for_token
 
@@ -156,7 +156,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Set the song's tempo changes without touching the rest of the structure. tempo_map: the whole list, in time order, e.g. "
             "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
-            "bar: the bar counted over the whole song from 1; beat (optional, default 1); bpm: quarter notes per minute, 20-400. "
+            "bar: the bar counted over the whole song from 1; beat (optional, default 1); tick (optional, default 0): ticks after the beat, "
+            "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, 20-400. "
             "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
             "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
             "An empty list removes all changes. Main AI only."
@@ -227,7 +228,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         written = []
         for entry in appended.payload["clips"]:
             clip = entry["clip"]
-            notes, _ = compile_clip(clip, section_grid(state, clip["section"]), section_ticks(state, clip["section"]) or 0, where=f"{track}@{clip['section']}")
+            section = clip["section"]
+            notes, _ = compile_clip(
+                clip, section_grid(state, section), section_ticks(state, section) or 0, room=section_room(state, section), where=f"{track}@{section}"
+            )
             pitches = [n[2] for n in notes]
             written.append(
                 {

@@ -74,7 +74,7 @@ Every change is recorded in order; each result carries its number as `seq`. Neve
 
 `copy_of` names a section the song has now. The new section starts with every track's clip and the harmony of the old one; then rewrite only what should differ. Without `copy_of` a new section is empty on every track. To rename a section, add the new name with `copy_of` and leave the old name out. `copy_of` is for the call that creates the section: when you send the list again later, leave it out.
 
-**Removing a section.** A section whose clips still hold notes or curves cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no curves on each track that plays it), or rename it as above. A section cannot be made shorter than the notes in it. There is no tool to delete or rename a track; leave an unwanted track's clips empty.
+**Removing a section.** A section whose clips still hold notes or curves cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no curves on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end. There is no tool to delete or rename a track; leave an unwanted track's clips empty.
 
 ## Writing notes
 
@@ -104,7 +104,8 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 ## Limits that matter
 
 - **No note before a section starts.** The earliest position is `1:1:0`. A note meant to land slightly early on a section's first beat starts at `1:1:0`.
-- **No note past a section's end.** A note may end exactly at the end, not later. A sound that should ring across the boundary stops there and starts again in the next section.
+- **A note may run past its section's end** into what follows, written in the clip where it starts. It must end by the end of the song wherever that section plays. Controllers still reset at the next section's start (see `curves`), tail included.
+- **Same-pitch notes may overlap** on one track; the file keeps them all.
 - **Repeats are identical.** A section that appears twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
@@ -129,7 +130,7 @@ The person can drag over tracks and bars in the track screen and then say "make 
 
 After writing, read back with `get_state` and check:
 
-- no two notes of the same pitch overlap on one track (in MIDI one cuts the other);
+- same-pitch notes overlap only where meant (many synths cut the later one at the first one's end);
 - notes are not all on tick 0 and not all the same velocity;
 - nothing is outside the instrument's sensible range;
 - the clip's `curves` are the ones you meant.

@@ -10,6 +10,7 @@ The song starts at the tempo it was created with. `set_tempo` takes the whole li
 |---|---|
 | `bar` | The bar, counted over the whole song from 1 (not within a section). |
 | `beat` | Optional whole number, default 1. |
+| `tick` | Optional, default 0: ticks after the beat, for a change between beats. A quarter note is 480 ticks; the tick stays inside the beat (0–479 for a quarter-note beat). |
 | `bpm` | Quarter notes per minute, 20–400. Decimals allowed. |
 | `ramp` | Optional. `true`: the tempo moves here gradually from the change before it. Without it the tempo jumps here. |
 
