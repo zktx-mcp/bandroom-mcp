@@ -1,0 +1,644 @@
+{
+ "clips": {
+  "Drums": {
+   "B": {
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "1:1:0",
+       "dur": "16n",
+       "pitch": 36,
+       "vel": 80
+      },
+      {
+       "at": "1:2:0",
+       "dur": "16n",
+       "pitch": 38,
+       "vel": 90
+      },
+      {
+       "at": "1:3:0",
+       "dur": "16n",
+       "pitch": 36,
+       "vel": 80
+      },
+      {
+       "at": "1:4:0",
+       "dur": "16n",
+       "pitch": 38,
+       "vel": 90
+      },
+      {
+       "at": "2:1:0",
+       "dur": "16n",
+       "pitch": 36,
+       "vel": 80
+      },
+      {
+       "at": "2:2:0",
+       "dur": "16n",
+       "pitch": 38,
+       "vel": 90
+      },
+      {
+       "at": "2:3:0",
+       "dur": "16n",
+       "pitch": 36,
+       "vel": 80
+      },
+      {
+       "at": "2:4:0",
+       "dur": "16n",
+       "pitch": 38,
+       "vel": 90
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "c304cff0cc379933a362ad05b3ac73d4c5f1b376039eee10fba262f5d5e9f744",
+    "compiler": "notes/1",
+    "seq": 15,
+    "written_by": "ai.main"
+   }
+  },
+  "Keys": {
+   "A": {
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "Bb3",
+       "vel": 64
+      },
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "Db4",
+       "vel": 64
+      },
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "F4",
+       "vel": 64
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
+    "compiler": "notes/1",
+    "seq": 14,
+    "written_by": "ai.main"
+   },
+   "A2": {
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "Bb3",
+       "vel": 64
+      },
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "Db4",
+       "vel": 64
+      },
+      {
+       "at": "1:1:0",
+       "dur": "1n",
+       "pitch": "F4",
+       "vel": 64
+      }
+     ],
+     "section": "A2"
+    },
+    "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
+    "compiler": "notes/1",
+    "seq": 24,
+    "written_by": "ai.main"
+   }
+  },
+  "Lead": {
+   "A": {
+    "clip": {
+     "bend": {
+      "points": [
+       [
+        "1:1:0",
+        -1.5
+       ],
+       [
+        "1:1:120",
+        0
+       ],
+       [
+        "2:1:0",
+        0
+       ],
+       [
+        "2:2:0",
+        6.5
+       ]
+      ]
+     },
+     "controls": [
+      {
+       "control": "expression",
+       "points": [
+        [
+         "1:1:0",
+         60
+        ],
+        [
+         "1:3:0",
+         110
+        ],
+        [
+         "2:1:0",
+         80
+        ]
+       ],
+       "shape": "smooth"
+      },
+      {
+       "control": "modulation",
+       "points": [
+        [
+         "1:1:0",
+         0
+        ],
+        [
+         "1:2:240",
+         0
+        ],
+        [
+         "1:4:0",
+         50
+        ]
+       ]
+      },
+      {
+       "control": 74,
+       "points": [
+        [
+         "1:1:0",
+         40
+        ],
+        [
+         "2:1:0",
+         90
+        ]
+       ],
+       "shape": "step"
+      },
+      {
+       "control": "sustain",
+       "points": [
+        [
+         "1:1:0",
+         127
+        ],
+        [
+         "2:4:0",
+         0
+        ]
+       ],
+       "shape": "step"
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "1:1:7",
+       "dur": 444,
+       "lyric": "春",
+       "off_vel": 40,
+       "pitch": "F5",
+       "vel": 82
+      },
+      {
+       "at": "1:2:-6",
+       "dur": "4n.",
+       "lyric": "の ",
+       "pitch": 77,
+       "vel": 70
+      },
+      {
+       "at": "1:4:0",
+       "dur": "8t",
+       "lyric": "歌\n",
+       "pitch": "Db6"
+      },
+      {
+       "at": "2:1:0",
+       "dur": "2n",
+       "pitch": "C6",
+       "vel": 101
+      }
+     ],
+     "pressure": {
+      "points": [
+       [
+        "1:3:0",
+        0
+       ],
+       [
+        "1:4:0",
+        90
+       ]
+      ],
+      "shape": "linear"
+     },
+     "section": "A"
+    },
+    "compiled_hash": "45335ab026a8cddb61c744af69b99b92830c5bd91a778220dc6680b11c18a7cf",
+    "compiler": "notes/1",
+    "seq": 13,
+    "written_by": "ai.main"
+   },
+   "A2": {
+    "clip": {
+     "bend": {
+      "points": [
+       [
+        "1:1:0",
+        -1.5
+       ],
+       [
+        "1:1:120",
+        0
+       ],
+       [
+        "2:1:0",
+        0
+       ],
+       [
+        "2:2:0",
+        6.5
+       ]
+      ]
+     },
+     "controls": [
+      {
+       "control": "expression",
+       "points": [
+        [
+         "1:1:0",
+         60
+        ],
+        [
+         "1:3:0",
+         110
+        ],
+        [
+         "2:1:0",
+         80
+        ]
+       ],
+       "shape": "smooth"
+      },
+      {
+       "control": "modulation",
+       "points": [
+        [
+         "1:1:0",
+         0
+        ],
+        [
+         "1:2:240",
+         0
+        ],
+        [
+         "1:4:0",
+         50
+        ]
+       ]
+      },
+      {
+       "control": 74,
+       "points": [
+        [
+         "1:1:0",
+         40
+        ],
+        [
+         "2:1:0",
+         90
+        ]
+       ],
+       "shape": "step"
+      },
+      {
+       "control": "sustain",
+       "points": [
+        [
+         "1:1:0",
+         127
+        ],
+        [
+         "2:4:0",
+         0
+        ]
+       ],
+       "shape": "step"
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "1:1:7",
+       "dur": 444,
+       "lyric": "春",
+       "off_vel": 40,
+       "pitch": "F5",
+       "vel": 82
+      },
+      {
+       "at": "1:2:-6",
+       "dur": "4n.",
+       "lyric": "の ",
+       "pitch": 77,
+       "vel": 70
+      }
+     ],
+     "pressure": {
+      "points": [
+       [
+        "1:3:0",
+        0
+       ],
+       [
+        "1:4:0",
+        90
+       ]
+      ],
+      "shape": "linear"
+     },
+     "section": "A2"
+    },
+    "compiled_hash": "8c7c13687a4c7426eb0debd8701658cac48f06935d8160eb35866e997995c83e",
+    "compiler": "notes/1",
+    "seq": 25,
+    "written_by": "ai.main"
+   },
+   "Intro": {
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "at": "2:1:0",
+       "dur": 1920,
+       "pitch": "Bb4"
+      }
+     ],
+     "section": "Intro"
+    },
+    "compiled_hash": "5d2a9d18e04dbdcf68e83a8b7a7252542982c7c8465d32d1550af1416e76393b",
+    "compiler": "notes/1",
+    "seq": 13,
+    "written_by": "ai.main"
+   }
+  }
+ },
+ "effects": {
+  "chorus": {
+   "delay": 50,
+   "depth": 20,
+   "feedback": 8,
+   "level": 40,
+   "rate": 3,
+   "type": "chorus2"
+  },
+  "reverb": {
+   "damping": 3,
+   "pre_delay": 10,
+   "time": 100,
+   "type": "hall1"
+  }
+ },
+ "format": 1,
+ "palette": {
+  "ai.main": {
+   "kind": "performer",
+   "versions": {
+    "1": {
+     "added_by": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "note": "The AI the person talks to.",
+     "seq": 2
+    }
+   }
+  },
+  "ai.second": {
+   "kind": "performer",
+   "versions": {
+    "1": {
+     "added_by": "human",
+     "body": {
+      "aliases": [
+       "second",
+       "helper"
+      ],
+      "app": "another-app",
+      "invoke": "screen",
+      "role": "player"
+     },
+     "note": "",
+     "seq": 3
+    }
+   }
+  },
+  "gm.drum_kit": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "added_by": "ai.main",
+     "body": {
+      "drums": true,
+      "program": 0
+     },
+     "note": "",
+     "seq": 11
+    }
+   }
+  },
+  "gm.electric_piano_1": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "added_by": "ai.main",
+     "body": {
+      "program": 4
+     },
+     "note": "",
+     "seq": 9
+    }
+   }
+  },
+  "gm.vibraphone": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "added_by": "human",
+     "body": {
+      "program": 11
+     },
+     "note": "",
+     "seq": 19
+    }
+   }
+  },
+  "groove.half_time": {
+   "kind": "groove",
+   "versions": {
+    "1": {
+     "added_by": "human",
+     "body": {
+      "accents": [
+       1,
+       9
+      ],
+      "steps": 16
+     },
+     "note": "",
+     "seq": 5
+    }
+   }
+  },
+  "motif.rise": {
+   "kind": "motif",
+   "versions": {
+    "1": {
+     "added_by": "human",
+     "body": {
+      "intervals": [
+       2,
+       2,
+       1
+      ]
+     },
+     "note": "",
+     "seq": 6
+    }
+   }
+  },
+  "strings.violin": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "added_by": "human",
+     "body": {
+      "program": 40,
+      "range": [
+       "G3",
+       "A7"
+      ],
+      "soundfont": "MuseScore_General"
+     },
+     "note": "solo violin",
+     "seq": 4
+    }
+   }
+  }
+ },
+ "project": {
+  "bpm": 92.5,
+  "key": "Bbm",
+  "template": "ballad",
+  "time_sig": "4/4",
+  "title": "Format One 形式"
+ },
+ "seq": 29,
+ "skeleton": {
+  "harmony": {
+   "A": "Bbm Ebm | Dm7:3 G7:1",
+   "A2": "Bbm Ebm | Dm7:3 G7:1",
+   "B": "Gb | F7",
+   "Intro": "Bbm | Gb"
+  },
+  "sections": [
+   {
+    "bars": 2,
+    "name": "Intro"
+   },
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 2,
+    "name": "B"
+   },
+   {
+    "bars": 2,
+    "name": "A2"
+   }
+  ],
+  "tempo_map": [
+   {
+    "bar": 3,
+    "bpm": 92.5
+   },
+   {
+    "bar": 7,
+    "bpm": 92.5
+   },
+   {
+    "bar": 8,
+    "bpm": 80,
+    "ramp": true
+   },
+   {
+    "bar": 8,
+    "bpm": 92.5
+   },
+   {
+    "bar": 9,
+    "bpm": 70,
+    "ramp": true
+   }
+  ]
+ },
+ "tracks": {
+  "Drums": {
+   "instrument": "gm.drum_kit@1",
+   "mix": {
+    "reverb": 20
+   },
+   "order": 12,
+   "owner": "ai.main",
+   "persona": "brushes"
+  },
+  "Keys": {
+   "instrument": "gm.vibraphone@1",
+   "order": 10,
+   "owner": "ai.main",
+   "persona": "soft mallets"
+  },
+  "Lead": {
+   "bend_range": 8,
+   "instrument": "strings.violin@1",
+   "mix": {
+    "chorus": 30,
+    "reverb": 70,
+    "volume": 92
+   },
+   "order": 8,
+   "owner": "ai.main",
+   "persona": "singing, late vibrato"
+  }
+ }
+}
