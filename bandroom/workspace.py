@@ -6,11 +6,15 @@
     project.db       event log (the source of truth)
     config.json      machine-local settings: resource tokens
     cache/           the selection made in the track screen
+  soundfonts/        the soundfont the song plays with (bandroom init downloads the default)
   common.mid         always the latest export
   exports/           point-in-time exports
   AGENTS.md          project instructions for the assistant
   .mcp.json          tells the MCP client how to start the Bandroom MCP server
 ```
+
+Everything about a song lives in its folder. Bandroom keeps no settings or
+data anywhere else on the computer.
 """
 
 from __future__ import annotations
@@ -54,6 +58,10 @@ class Workspace:
         return self.dot / "cache"
 
     @property
+    def soundfonts_dir(self) -> Path:
+        return self.root / "soundfonts"
+
+    @property
     def exports_dir(self) -> Path:
         return self.root / "exports"
 
@@ -70,8 +78,7 @@ class Workspace:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding an event log. A bare `.bandroom/` is not one:
-        `~/.bandroom` is the machine-wide cache, and every folder under home walks up to it."""
+        """A project is a folder holding an event log. A `.bandroom/` folder without one is not a project."""
         return self.db_path.is_file()
 
 
@@ -101,12 +108,6 @@ def find_workspace(start: Path) -> Workspace:
         where=str(start),
         hint="Run `bandroom init` in your project folder first.",
     )
-
-
-def bandroom_home() -> Path:
-    """Machine-wide cache shared by all projects (soundfonts)."""
-    env = os.environ.get("BANDROOM_HOME")
-    return Path(env) if env else Path.home() / ".bandroom"
 
 
 # --- files ---------------------------------------------------------------

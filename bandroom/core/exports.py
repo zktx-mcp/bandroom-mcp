@@ -38,6 +38,13 @@ def export_project(store: EventStore, ws: Workspace, *, at_seq: int | None = Non
             hint="Leave it out to export the latest state.",
         )
     seq = latest if at_seq is None else at_seq
+    if out is not None and ws.root.resolve() not in Path(out).resolve().parents:
+        raise BandroomError(
+            "OUTSIDE_PROJECT",
+            f"{out} is outside the song folder {ws.root}",
+            where="output",
+            hint="Write it inside the song folder, for example exports/song.mid; copy it elsewhere from there.",
+        )
     if out is None:
         out = ws.common_mid if at_seq is None else ws.exports_dir / f"at-{seq:06d}.mid"
     result = write_midi(store.state_at(at_seq), out)

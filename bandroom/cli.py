@@ -38,14 +38,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--time-sig", default="4/4", help="time signature (default: 4/4)")
     p.set_defaults(handler=_init)
 
-    p = sub.add_parser("connect", help="rewrite .mcp.json for this folder and this Python (after moving the folder or reinstalling)")
+    p = sub.add_parser("connect", help="rewrite .mcp.json for this folder and this Python, and download the default soundfont again if the folder has none")
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.set_defaults(handler=_connect)
 
     p = sub.add_parser("export", help="write MIDI for the latest state or a past event")
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.add_argument("--at-seq", type=int, help="export the song as it was after this event")
-    p.add_argument("-o", "--output", type=Path, help="output file (default: common.mid, or exports/ with --at-seq)")
+    p.add_argument("-o", "--output", type=Path, help="output file inside the song folder (default: common.mid, or exports/ with --at-seq)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project")
@@ -69,16 +69,22 @@ def _init(args: argparse.Namespace) -> int:
     bpm = int(args.bpm) if float(args.bpm).is_integer() else args.bpm
     result = create_project(args.path, title=args.title, key=args.key, bpm=bpm, time_sig=args.time_sig)
     print(f"Created Bandroom project in {result.workspace.root}")
+    if result.soundfont_error:
+        print(f"warning: {result.soundfont_error.code}: {result.soundfont_error.message}", file=sys.stderr)
+        print(f"hint: {result.soundfont_error.hint}", file=sys.stderr)
     print("Next: open the project in your AI app, configure 'bandroom' from .mcp.json and ask the assistant to read AGENTS.md and join.")
     return 0
 
 
 def _connect(args: argparse.Namespace) -> int:
+    from bandroom.soundfont import restore_if_missing
     from bandroom.workspace import connect, find_workspace
 
     ws = find_workspace(args.path)
     entry = connect(ws)
     print(f"Updated {ws.mcp_json}: the MCP client can start Bandroom with {entry['command']}")
+    for path in restore_if_missing(ws):
+        print(f"Downloaded {path.relative_to(ws.root)}")
     print("Reload the project settings in your MCP client.")
     return 0
 

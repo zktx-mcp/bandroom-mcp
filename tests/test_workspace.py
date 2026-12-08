@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import sys
 
@@ -7,7 +8,7 @@ import pytest
 from bandroom.core.events import EventStore
 from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project
 from bandroom.errors import BandroomError
-from bandroom.workspace import MAIN_RESOURCE_ID, TOKEN_ENV, find_workspace, load_config
+from bandroom.workspace import MAIN_RESOURCE_ID, TOKEN_ENV, Workspace, find_workspace, load_config
 
 
 def test_init_creates_the_project_folder(project):
@@ -86,7 +87,7 @@ def test_find_workspace_outside_a_project(tmp_path):
 
 
 def test_the_home_cache_is_not_a_project(tmp_path):
-    # ~/.bandroom holds the shared soundfonts; folders under home must not walk up into it.
+    # A .bandroom folder without an event log is not a project; folders under it must not walk up into it.
     home = tmp_path / "home"
     (home / ".bandroom" / "soundfonts").mkdir(parents=True)
     work = home / "Documents" / "code"
@@ -98,3 +99,75 @@ def test_the_home_cache_is_not_a_project(tmp_path):
     # ...and a song can still be created right there.
     assert create_project(home, title="Home Song").workspace.root == home.resolve()
     assert find_workspace(work).root == home.resolve()
+
+
+def test_init_downloads_the_default_soundfont_into_the_song_folder(project, isolated_home):
+    fonts = sorted(p.name for p in project.workspace.soundfonts_dir.iterdir())
+    assert fonts == ["Default.sf3", "Default_License.md"] and project.soundfont_error is None
+    assert list(isolated_home.iterdir()) == []
+
+
+def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
+    from bandroom import soundfont
+
+    item = soundfont.DEFAULT[0]
+    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download(item.name, item.url, item.size, "0" * 64),))
+    result = create_project(tmp_path / "song")  # the song is made all the same
+    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH" and "bandroom connect" in result.soundfont_error.hint
+    assert list(result.workspace.soundfonts_dir.iterdir()) == []  # no partial or wrong file left behind
+
+
+def test_no_connection_still_makes_the_song(tmp_path, monkeypatch):
+    from bandroom import soundfont
+
+    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download("Gone.sf3", "https://example.test/missing/Gone.sf3", 10, "0" * 64),))
+    result = create_project(tmp_path / "song")
+    assert result.workspace.db_path.is_file()
+    assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD" and "internet" in result.soundfont_error.hint
+    assert list(result.workspace.soundfonts_dir.iterdir()) == []
+
+
+def test_the_default_is_the_mit_licensed_soundfont_from_musescore():
+    import importlib
+
+    from bandroom import soundfont
+
+    real = importlib.reload(soundfont).DEFAULT  # the module's own values, not the test stand-in
+    assert [d.name for d in real] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
+    assert all(d.url.startswith("https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/") for d in real)
+    assert real[0].size == 39_900_972 and all(len(d.sha256) == 64 for d in real)
+
+
+@pytest.mark.skipif(os.environ.get("BANDROOM_NETWORK_TESTS") != "1", reason="reaches the internet; set BANDROOM_NETWORK_TESTS=1")
+def test_the_default_downloads_and_matches(tmp_path):
+    import importlib
+
+    from bandroom import soundfont
+
+    importlib.reload(soundfont)
+    ws = Workspace(tmp_path)
+    written = soundfont.install_default(ws)
+    assert [p.name for p in written] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
+    assert "MIT license" in (ws.soundfonts_dir / "MuseScore_General_License.md").read_text(encoding="utf-8")
+
+
+def test_exports_stay_inside_the_song_folder(project, tmp_path):
+    from bandroom.core.exports import export_project
+
+    store = EventStore.open(project.workspace.db_path)
+    try:
+        with pytest.raises(BandroomError) as exc:
+            export_project(store, project.workspace, out=tmp_path / "elsewhere.mid")
+        assert exc.value.code == "OUTSIDE_PROJECT"
+        inside = export_project(store, project.workspace, out=project.workspace.exports_dir / "mine.mid")
+        assert inside["path"].endswith("exports/mine.mid")
+    finally:
+        store.close()
+
+
+def test_no_code_reads_the_home_folder():
+    import re
+    from pathlib import Path as P
+
+    source = "\n".join(p.read_text(encoding="utf-8") for p in (P(__file__).parent.parent / "bandroom").rglob("*.py"))
+    assert not re.search(r"Path\.home\(|expanduser|BANDROOM_HOME|environ\.get\(\"HOME", source)

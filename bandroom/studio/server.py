@@ -30,7 +30,8 @@ from bandroom.core.tracks import set_track
 from bandroom.core.views import timeline
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
-from bandroom.workspace import Workspace, bandroom_home
+from bandroom.soundfont import missing_hint, song_soundfont
+from bandroom.workspace import Workspace
 
 MAX_BODY = 4096
 HOST = "127.0.0.1"
@@ -44,13 +45,6 @@ TYPES = {
     ".svg": "image/svg+xml",
     ".json": "application/json",
 }
-
-
-def find_soundfont() -> Path | None:
-    folder = bandroom_home() / "soundfonts"
-    fonts = sorted(folder.glob("*.sf2")) if folder.is_dir() else []
-    preferred = [f for f in fonts if "generaluser" in f.name.lower()]
-    return (preferred or fonts or [None])[0]
 
 
 class StudioServer(HTTPServer):
@@ -164,22 +158,15 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._bytes(path.read_bytes(), TYPES.get(path.suffix, "application/octet-stream"))
 
     def _soundfont(self) -> None:
-        font = find_soundfont()
+        ws = self.server.ws
+        font = song_soundfont(ws)
         if font is None:
-            folder = bandroom_home() / "soundfonts"
-            self._error(
-                404,
-                BandroomError(
-                    "NO_SOUNDFONT",
-                    f"No .sf2 soundfont in {folder}",
-                    hint=f"Download GeneralUser GS from https://www.schristiancollins.com and put the .sf2 file in {folder}.",
-                ),
-            )
+            self._error(404, BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws)))
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(font.stat().st_size))
-        self.send_header("Cache-Control", "max-age=86400")
+        self.send_header("Cache-Control", "no-store")  # the song's sound stays in the song folder, not in the browser
         self.send_header("X-Soundfont-Name", font.name)
         self.end_headers()
         with font.open("rb") as f:

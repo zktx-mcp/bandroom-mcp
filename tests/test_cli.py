@@ -44,13 +44,16 @@ def test_doctor(project, monkeypatch, capsys, isolated_home):
     assert "[  ok] project" in out
     assert "[  ok] .mcp.json" in out
     assert "server" not in out  # the MCP client starts the server
-    assert "[warn] soundfont" in out
+    assert "[  ok] soundfont" in out and "Default.sf3" in out  # init downloaded the default one into the song folder
 
-    (isolated_home / "soundfonts").mkdir(parents=True)
-    (isolated_home / "soundfonts" / "GeneralUser-GS.sf2").write_bytes(b"")
+    for font in project.workspace.soundfonts_dir.iterdir():
+        font.unlink()
     main(["doctor", str(project.workspace.root)])
     out = capsys.readouterr().out
-    assert "[  ok] soundfont" in out
+    assert "[warn] soundfont" in out and "bandroom connect" in out
+    assert main(["connect", str(project.workspace.root)]) == 0
+    assert "Downloaded soundfonts/Default.sf3" in capsys.readouterr().out
+    assert list(isolated_home.iterdir()) == []  # nothing was written to the home folder
 
 
 def test_doctor_flags_a_broken_mcp_json_and_connect_repairs_it(project, capsys):

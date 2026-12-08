@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import urllib.error
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from bandroom import soundfont
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
 
@@ -14,10 +18,23 @@ GOLDEN = Path(__file__).parent / "golden"
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep the machine-wide cache inside the test's temp folder."""
-    home = tmp_path / "bandroom-home"
-    monkeypatch.setenv("BANDROOM_HOME", str(home))
+    """An empty home folder, and a small stand-in server for the default soundfont: tests never reach the internet."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(soundfont, "DEFAULT", tuple(soundfont.Download(name, f"https://example.test/{name}", len(data), hashlib.sha256(data).hexdigest()) for name, data in FAKE_SERVER.items()))
+    monkeypatch.setattr(soundfont, "fetch", fake_fetch)
     return home
+
+
+FAKE_SERVER = {"Default.sf3": b"RIFF\0\0\0\0sfbk", "Default_License.md": b"license text"}
+
+
+def fake_fetch(url: str):
+    name = url.rsplit("/", 1)[-1]
+    if name not in FAKE_SERVER:
+        raise urllib.error.URLError("no route to host")
+    return io.BytesIO(FAKE_SERVER[name])
 
 
 @pytest.fixture

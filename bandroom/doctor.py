@@ -8,11 +8,11 @@ from pathlib import Path
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
+from bandroom.soundfont import missing_hint, song_soundfonts
 from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
     Workspace,
-    bandroom_home,
     find_workspace,
     load_config,
     read_json,
@@ -32,7 +32,6 @@ class Check:
 def run_checks(path: Path) -> list[Check]:
     checks = [_python()]
     checks.extend(_project(path))
-    checks.append(_soundfonts())
     return checks
 
 
@@ -65,6 +64,7 @@ def _project(path: Path) -> list[Check]:
     except BandroomError as exc:
         return [*checks, Check("config", FAIL, exc.message)]
     checks.append(_mcp_json(ws, config))
+    checks.append(_soundfonts(ws))
     return checks
 
 
@@ -90,9 +90,8 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
     return Check(".mcp.json", OK, f"starts {command}")
 
 
-def _soundfonts() -> Check:
-    folder = bandroom_home() / "soundfonts"
-    fonts = sorted(folder.glob("*.sf2")) if folder.is_dir() else []
+def _soundfonts(ws: Workspace) -> Check:
+    fonts = song_soundfonts(ws)
     if fonts:
-        return Check("soundfont", OK, ", ".join(f.name for f in fonts))
-    return Check("soundfont", WARN, f"none in {folder}; the track screen needs one to play the song")
+        return Check("soundfont", OK, f"plays with {fonts[0].name}" + (f" ({len(fonts)} in soundfonts/)" if len(fonts) > 1 else ""))
+    return Check("soundfont", WARN, f"none in {ws.soundfonts_dir}; the track screen needs one to play the song. {missing_hint(ws)}")

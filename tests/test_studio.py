@@ -90,18 +90,20 @@ def test_static_files_stay_inside_the_static_folder(studio: StudioServer) -> Non
 
 
 def test_missing_soundfont_says_where_to_put_one(studio: StudioServer) -> None:
+    for font in studio.ws.soundfonts_dir.iterdir():
+        font.unlink()
     status, body, _ = get(studio, "/api/soundfont")
     assert status == 404
     error = json.loads(body)["error"]
-    assert error["code"] == "NO_SOUNDFONT" and "GeneralUser GS" in error["hint"]
+    assert error["code"] == "NO_SOUNDFONT" and "soundfonts" in error["hint"] and "bandroom connect" in error["hint"]
 
 
-def test_serves_the_soundfont(studio: StudioServer, isolated_home) -> None:
-    folder = isolated_home / "soundfonts"
-    folder.mkdir(parents=True)
-    (folder / "GeneralUser-GS.sf2").write_bytes(b"RIFF....sfbk")
-    status, body, headers = get(studio, "/api/soundfont")
-    assert status == 200 and body == b"RIFF....sfbk" and headers["X-Soundfont-Name"] == "GeneralUser-GS.sf2"
+def test_serves_the_songs_own_soundfont(studio: StudioServer) -> None:
+    status, body, headers = get(studio, "/api/soundfont")  # the one init copied into the song folder
+    assert status == 200 and body.startswith(b"RIFF") and headers["X-Soundfont-Name"] == "Default.sf3"
+    assert headers["Cache-Control"] == "no-store"
+    (studio.ws.soundfonts_dir / "A_mine.sf2").write_bytes(b"RIFF....sfbk")
+    assert get(studio, "/api/soundfont")[2]["X-Soundfont-Name"] == "A_mine.sf2"  # the first in alphabetical order
 
 
 def test_a_post_to_an_unknown_path_is_refused(studio: StudioServer) -> None:

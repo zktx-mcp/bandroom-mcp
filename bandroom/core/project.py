@@ -9,6 +9,7 @@ from pathlib import Path
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
 from bandroom.export.smf import write_midi
+from bandroom.soundfont import install_default
 from bandroom.workspace import (
     MAIN_RESOURCE_ID,
     Workspace,
@@ -27,6 +28,7 @@ GUIDE_END = "<!-- bandroom:end -->"
 class InitResult:
     workspace: Workspace
     main_resource: str
+    soundfont_error: BandroomError | None = None  # the song was made, but the default soundfont could not be downloaded
 
 
 def create_project(
@@ -80,6 +82,10 @@ def create_project(
     save_config(ws, {"resources": {MAIN_RESOURCE_ID: {"token": token}}})
     write_mcp_json(ws, token)
     write_guide(ws)
+    try:
+        install_default(ws)
+    except BandroomError as exc:
+        return InitResult(ws, MAIN_RESOURCE_ID, soundfont_error=exc)
     return InitResult(ws, MAIN_RESOURCE_ID)
 
 

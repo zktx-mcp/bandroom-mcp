@@ -8,6 +8,7 @@ This folder is a Bandroom song. Use the `bandroom` MCP tools for this project. T
 - When the person says "this part", "here" or "the selected part", call `get_selection`: it returns the tracks and bars they selected in the track screen.
 - Before writing or changing music, read `get_guide`: how to use the tools, what a song can express, and how to make the notes sound played rather than sequenced.
 - `common.mid` in this folder is rewritten after every change; the person takes it to a DAW. `export_midi` writes an earlier state to a separate file.
+- Keep every file you make for this song inside this folder. Bandroom keeps nothing about the song anywhere else.
 - Never edit files in `.bandroom/` directly. Every change goes through the tools so it is recorded, and `revert` can take it back.
 - Errors say where the problem is and usually give a `hint` with the next step. Follow it before trying something else.
 
@@ -18,4 +19,4 @@ The person sees and hears the song in a local web page, selects parts to talk ab
 - When they ask to see or hear the song, start the screen in the background: `bandroom studio` in this folder. If `bandroom` is not on PATH, use the Python from `.mcp.json`: `<python> -m bandroom studio`.
 - It prints the address (`http://127.0.0.1:<port>/`). Open it in the browser pane for them.
 - If you started one earlier in this session, open the same address again instead of starting another. A second one takes the next free port.
-- Playback needs a soundfont in `~/.bandroom/soundfonts/`. If the screen says `NO_SOUNDFONT`, pass its hint to the person.
+- The song plays with the soundfont in this folder's `soundfonts/` (the first `.sf2` or `.sf3` file in alphabetical order). `bandroom init` downloaded the default one there; if it is missing, `bandroom connect` downloads it again. If the screen says `NO_SOUNDFONT`, pass its hint to the person.

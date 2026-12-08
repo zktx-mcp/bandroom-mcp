@@ -6,11 +6,12 @@ Bandroom is a local composing studio for AI apps. An AI app starts the Bandroom 
 
 - macOS
 - Python 3.11+
+- An internet connection when creating a song, to download its soundfont (about 40 MB). Bandroom does not connect to the internet otherwise.
 - An AI app that can run local MCP servers over standard input and output (stdio)
 
 ## Quick start
 
-A project is a folder. Its full path must contain only ASCII characters.
+A project is a folder. Everything about the song stays in it; Bandroom keeps nothing anywhere else on the computer. Its full path must contain only ASCII characters.
 
 ```bash
 mkdir my-song && cd my-song
@@ -23,6 +24,7 @@ bandroom init --title "My Song" --key Am --bpm 96
 |---|---|
 | `.bandroom/project.db` | The event log — the source of truth |
 | `.bandroom/config.json` | Machine-local settings: access tokens |
+| `soundfonts/` | The soundfont the song plays with: MuseScore_General (MIT) and its license, downloaded by `init` from MuseScore's server and checked against a fixed hash. You can replace it or add your own |
 | `common.mid` | Always the latest MIDI export |
 | `exports/` | Point-in-time exports |
 | `AGENTS.md` | Project instructions for the assistant. Ask it to read this file if your app does not load it automatically. |
@@ -37,11 +39,11 @@ Open the same folder in your AI app. Configure the local MCP server from the `ba
 | Command | What it does |
 |---|---|
 | `bandroom init [PATH]` | Create a project in a folder |
-| `bandroom connect [PATH]` | Rewrite `.mcp.json` for this folder and this Python |
+| `bandroom connect [PATH]` | Rewrite `.mcp.json` for this folder and this Python, and download the default soundfont again if `soundfonts/` has none |
 | `bandroom export [PATH] [--at-seq N] [-o FILE]` | Write MIDI for the latest state or any past event |
 | `bandroom doctor [PATH]` | Check the environment and the project |
 | `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
-| `bandroom studio [PATH] [--port N]` | The track screen on `127.0.0.1` (first free port from 8765). Playback needs a `.sf2` soundfont such as [GeneralUser GS](https://www.schristiancollins.com) in `~/.bandroom/soundfonts/` |
+| `bandroom studio [PATH] [--port N]` | The track screen on `127.0.0.1` (first free port from 8765). It plays the song with the soundfont in the song folder's `soundfonts/` |
 
 ## MCP tools
 
