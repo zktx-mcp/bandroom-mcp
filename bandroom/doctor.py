@@ -56,6 +56,8 @@ def _project(path: Path) -> list[Check]:
             checks.append(Check("event log", OK, f"{store.latest_revision()} events, state {store.state_hash()[:12]}"))
         finally:
             store.close()
+    except BandroomError as exc:
+        checks.append(Check("event log", FAIL, f"{exc.message}. {exc.hint or ''}".strip()))
     except Exception as exc:  # report, don't crash the doctor
         checks.append(Check("event log", FAIL, str(exc)))
 

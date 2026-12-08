@@ -87,3 +87,18 @@ def test_doctor_catches_a_stale_mcp_json(project, tmp_path, capsys):
     write_json(ws.mcp_json, data)
     assert main(["doctor", str(ws.root)]) == 1
     assert "does not belong to this project" in capsys.readouterr().out
+
+
+def test_doctor_says_a_newer_project_needs_a_newer_bandroom(project, capsys, isolated_home):
+    import sqlite3
+
+    from bandroom.core.state import PAYLOAD_VERSION
+
+    conn = sqlite3.connect(project.workspace.db_path)
+    conn.execute("DROP TRIGGER events_no_update")
+    conn.execute("UPDATE events SET v = ? WHERE revision = 1", (PAYLOAD_VERSION + 1,))
+    conn.commit()
+    conn.close()
+    main(["doctor", str(project.workspace.root)])
+    out = capsys.readouterr().out
+    assert "[fail] event log" in out and "newer Bandroom" in out and "Update Bandroom" in out

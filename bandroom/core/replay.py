@@ -14,6 +14,8 @@ from bandroom.jsonutil import canonical_json
 
 def replay(conn: sqlite3.Connection, *, upto: int | None = None, use_checkpoints: bool = True) -> dict[str, Any]:
     """Return the state after event ``upto`` (latest when None)."""
+    # A checkpoint may stand in for the early events, so the whole log is checked here, not only the rows read.
+    _refuse_newer(conn.execute("SELECT revision, v FROM events WHERE v > ? ORDER BY revision LIMIT 1", (PAYLOAD_VERSION,)).fetchone())
     state = _load_checkpoint(conn, upto) if use_checkpoints else None
     if state is None:
         state = empty_state()
@@ -29,14 +31,7 @@ def apply_from(conn: sqlite3.Connection, state: dict[str, Any], *, upto: int | N
         sql += " AND revision <= ?"
         args.append(upto)
     found = conn.execute(sql + " ORDER BY revision", args).fetchall()
-    newer = next((r for r in found if r["v"] > PAYLOAD_VERSION), None)
-    if newer is not None:
-        raise BandroomError(
-            "NEWER_PROJECT",
-            f"Revision {newer['revision']} was recorded by a newer Bandroom (payload version {newer['v']}; this one reads up to {PAYLOAD_VERSION})",
-            where=f"revision {newer['revision']}",
-            hint="Update Bandroom, then restart the AI app and the studio so they run the new version.",
-        )
+    _refuse_newer(next((r for r in found if r["v"] > PAYLOAD_VERSION), None))
     rows = [(r["revision"], r["author"], r["type"], json.loads(r["payload"])) for r in found]
     apply_rows(state, rows, earlier=lambda revision: replay(conn, upto=revision))
 
@@ -56,3 +51,14 @@ def _load_checkpoint(conn: sqlite3.Connection, upto: int | None) -> dict[str, An
         args.append(upto)
     row = conn.execute(sql + " ORDER BY revision DESC LIMIT 1", args).fetchone()
     return json.loads(row["state"]) if row else None
+
+
+def _refuse_newer(row: Any) -> None:
+    if row is None:
+        return
+    raise BandroomError(
+        "NEWER_PROJECT",
+        f"Revision {row['revision']} was recorded by a newer Bandroom (payload version {row['v']}; this one reads up to {PAYLOAD_VERSION})",
+        where=f"revision {row['revision']}",
+        hint="Update Bandroom, then restart the AI app and the studio so they run the new version.",
+    )
