@@ -135,3 +135,10 @@ def test_song_tells_the_screen_each_tracks_midi_channel(studio: StudioServer) ->
     # The screen mutes a track by its channel, so it must match the MIDI the screen plays.
     song = json.loads(get(studio, "/api/song")[1])
     assert {t["id"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
+
+
+def test_the_screen_gets_every_bar(studio: StudioServer) -> None:
+    # The screen does all bar and beat arithmetic with this table: [start tick, beats, beat note value] per bar.
+    song = json.loads(get(studio, "/api/song")[1])
+    assert song["bars"] == [[n * 1920, 4, 4] for n in range(5)] and song["total_ticks"] == 5 * 1920
+    assert "ticks_per_bar" not in song and "ticks_per_beat" not in song

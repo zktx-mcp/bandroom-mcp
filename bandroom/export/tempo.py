@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bandroom.core.state import time_sig
+from bandroom.core.state import bar_table, tick_at
 
 # A gradual change is written as a small step this often, in ticks (480 per quarter note).
 RAMP_STEP = 120
@@ -18,11 +18,11 @@ RAMP_STEP = 120
 def tempo_points(state: dict[str, Any]) -> list[tuple[int, float]]:
     """(tick, bpm) wherever the tempo changes, in time order, starting at tick 0. Gradual changes are already stepped."""
     project = state["project"]
-    ts = time_sig(state)
+    bars = bar_table(state)
     changes = (state.get("skeleton") or {}).get("tempo_map") or []
     out: list[tuple[int, float]] = [(0, project["bpm"])]
     for change in changes:
-        tick = (change["bar"] - 1) * ts.ticks_per_bar + (change.get("beat", 1) - 1) * ts.ticks_per_beat
+        tick = tick_at(bars, change["bar"], change.get("beat", 1))
         before_tick, before_bpm = out[-1]
         if change.get("ramp") and tick > before_tick:
             for step in range(before_tick + RAMP_STEP, tick, RAMP_STEP):

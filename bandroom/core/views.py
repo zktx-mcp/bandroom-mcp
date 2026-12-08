@@ -7,7 +7,7 @@ from typing import Any
 import mido
 
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
-from bandroom.core.state import ordered_tracks, palette_body, performers, section_layout, time_sig
+from bandroom.core.state import bar_table, ordered_tracks, palette_body, performers, section_layout, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position
 from bandroom.errors import BandroomError
@@ -147,8 +147,8 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the screen keeps time with it.
         "tempo_points": [[tick, mido.bpm2tempo(bpm)] for tick, bpm in tempo_points(state)] if state["project"] else [],
         "ppq": PPQ,
-        "ticks_per_bar": ts.ticks_per_bar if ts else None,
-        "ticks_per_beat": ts.ticks_per_beat if ts else None,
+        # Every bar as [start tick, beats in the bar, beat note value]. The screen does all bar and beat arithmetic with this.
+        "bars": [[bar.start, bar.numerator, bar.denominator] for bar in bar_table(state)],
         "sections": [
             {"index": i.index, "name": i.name, "bars": i.bars, "start_bar": i.start_bar, "start_tick": i.start_tick, "ticks": i.ticks}
             for i in layout

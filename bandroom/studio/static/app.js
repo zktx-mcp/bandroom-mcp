@@ -11,7 +11,7 @@ const RULER_H = 36;
 const ROW_H = 44;
 const KEY_H = 12;
 const DRUM_KEY_H = 20;
-const PX_PER_BEAT = 28;
+const PX_PER_QUARTER = 28; // the piano roll's horizontal scale
 const HEAD_W = 200;
 const CURVE_COLORS = ["#ffd166", "#6ee7b7", "#f472b6", "#93c5fd", "#fca5a5", "#c4b5fd", "#fdba74", "#a7f3d0"];
 const CURVE_ROW_H = 16; // one name in the list beside the curves
@@ -114,7 +114,46 @@ const sectionColor = (name) => {
   return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
 };
 const pitchName = (p) => `${NAMES[p % 12]}${Math.floor(p / 12) - 1}`;
-const totalTicks = () => song.total_ticks || (song.ticks_per_bar || 1920) * 8;
+const totalTicks = () => song.total_ticks || (song.ppq || 480) * 32;
+
+// --- bars ------------------------------------------------------------------
+// song.bars holds every bar as [start tick, beats in the bar, beat note value],
+// sent by the server. All bar and beat arithmetic goes through it, so a song
+// whose time signature changes is drawn and counted right.
+
+const rollScale = () => PX_PER_QUARTER / (song?.ppq || 480);
+const barCount = () => song?.bars?.length ?? 0;
+const beatTicks = (bar) => ((song.ppq || 480) * 4) / bar[2];
+
+// Index (0-based) of the bar a tick falls in; the last bar for ticks at or past the end.
+function barIndexAt(tick) {
+  const bars = song.bars;
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (bars[mid][0] <= tick) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+// Start tick of bar n (1-based); bar count + 1 is the end of the song.
+const barStart = (n) => (n <= barCount() ? song.bars[n - 1][0] : totalTicks());
+studio.barTicksAt = (tick) => {
+  if (!barCount()) return (song?.ppq || 480) * 4;
+  const bar = song.bars[barIndexAt(tick)];
+  return bar[1] * beatTicks(bar);
+};
+
+// Every beat line up to the end, with whether it starts a bar.
+function beatLines() {
+  const out = [];
+  if (!barCount()) return out;
+  song.bars.forEach((bar, i) => {
+    for (let beat = 0; beat < bar[1]; beat++) out.push({ tick: bar[0] + beat * beatTicks(bar), isBar: beat === 0 });
+  });
+  out.push({ tick: totalTicks(), isBar: true });
+  return out;
+}
 
 function canvas2d(canvas, w, h) {
   const dpr = window.devicePixelRatio || 1;
@@ -130,10 +169,11 @@ function canvas2d(canvas, w, h) {
 }
 
 export function formatPosition(tick) {
-  if (!song?.ticks_per_bar) return "1 : 1";
-  const bar = Math.floor(tick / song.ticks_per_bar) + 1;
-  const beat = Math.floor((tick % song.ticks_per_bar) / song.ticks_per_beat) + 1;
-  return `${bar} : ${beat}`;
+  if (!barCount()) return "1 : 1";
+  const i = barIndexAt(tick);
+  const bar = song.bars[i];
+  const beat = Math.min(bar[1], Math.floor((tick - bar[0]) / beatTicks(bar)) + 1);
+  return `${i + 1} : ${Math.max(1, beat)}`;
 }
 
 // --- drawing ---------------------------------------------------------------
@@ -257,14 +297,14 @@ function drawArrange() {
     ctx.fillStyle = "#e8eaee";
     ctx.fillText(`${s.name} · ${s.bars}`, x0 + 6, 9);
   }
-  const bars = total / song.ticks_per_bar;
-  const step = x(song.ticks_per_bar) >= 22 ? 1 : x(song.ticks_per_bar) >= 8 ? 4 : 8;
+  const narrowest = Math.min(...song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
+  const step = narrowest >= 22 ? 1 : narrowest >= 8 ? 4 : 8;
   ctx.fillStyle = "#8a909c";
-  for (let b = 0; b < bars; b++) {
-    const bx = x(b * song.ticks_per_bar);
+  song.bars.forEach((bar, b) => {
+    const bx = x(bar[0]);
     ctx.fillRect(bx, 18, 1, b % step === 0 ? 18 : 5);
     if (b % step === 0) ctx.fillText(String(b + 1), bx + 3, 28);
-  }
+  });
 
   // lanes
   song.tracks.forEach((t, i) => {
@@ -302,8 +342,8 @@ function drawArrange() {
 
   const box = selectionBox();
   if (box) {
-    const x0 = x((box.fromBar - 1) * song.ticks_per_bar);
-    const x1 = x(box.toBar * song.ticks_per_bar);
+    const x0 = x(barStart(box.fromBar));
+    const x1 = x(barStart(box.toBar + 1));
     const y0 = RULER_H + box.fromRow * ROW_H;
     const y1 = RULER_H + (box.toRow + 1) * ROW_H;
     ctx.fillStyle = "rgba(90, 169, 255, 0.18)";
@@ -359,7 +399,7 @@ function drawRoll() {
   const rowOf = new Map(rows.map((p, i) => [p, i]));
   const h = Math.max(rows.length * kh, 1);
   const total = totalTicks();
-  const scale = PX_PER_BEAT / (song.ticks_per_beat || 480);
+  const scale = rollScale();
   const w = Math.max(Math.ceil(total * scale), $("roll-scroll").clientWidth);
 
   // keys
@@ -385,12 +425,9 @@ function drawRoll() {
     ctx.fillStyle = "#24282f";
     ctx.fillRect(0, i * kh + kh - 1, w, 1);
   });
-  if (song.ticks_per_beat) {
-    for (let t = 0, beat = 0; t <= total; t += song.ticks_per_beat, beat++) {
-      const isBar = t % song.ticks_per_bar === 0;
-      ctx.fillStyle = isBar ? "#3a404b" : "#262a31";
-      ctx.fillRect(Math.round(t * scale), 0, 1, h);
-    }
+  for (const line of beatLines()) {
+    ctx.fillStyle = line.isBar ? "#3a404b" : "#262a31";
+    ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
   for (const s of song.sections) {
     ctx.fillStyle = sectionColor(s.name);
@@ -467,11 +504,9 @@ function drawCurves(track, w, scale, total) {
   const ctx = canvas2d($("curve-lane"), w, h);
   ctx.fillStyle = "#1a1c21";
   ctx.fillRect(0, 0, w, h);
-  if (song.ticks_per_beat) {
-    for (let t = 0; t <= total; t += song.ticks_per_beat) {
-      ctx.fillStyle = t % song.ticks_per_bar === 0 ? "#3a404b" : "#23262d";
-      ctx.fillRect(Math.round(t * scale), 0, 1, h);
-    }
+  for (const line of beatLines()) {
+    ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
+    ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
   for (const s of song.sections) {
     ctx.fillStyle = sectionColor(s.name);
@@ -515,8 +550,8 @@ $("curve-keys").addEventListener("click", (e) => {
 });
 
 $("curve-lane").addEventListener("click", (e) => {
-  if (!song?.ticks_per_beat) return;
-  seekTo(snapBeat((e.clientX - $("curve-lane").getBoundingClientRect().left) / (PX_PER_BEAT / song.ticks_per_beat)));
+  if (!barCount()) return;
+  seekTo(snapBeat((e.clientX - $("curve-lane").getBoundingClientRect().left) / rollScale()));
 });
 
 // --- interaction -------------------------------------------------------------
@@ -547,13 +582,19 @@ let dragging = null; // the canvas whose playhead is being dragged
 let dragged = false; // a drag just ended; the click that follows must not jump
 
 const snapTo = (tick, step) => Math.max(0, Math.min(totalTicks(), Math.round(tick / step) * step));
-const snapBeat = (tick) => snapTo(tick, song.ticks_per_beat);
-const snapLine = (tick) => snapTo(tick, song.ticks_per_beat / 4); // sixteenths: smooth enough to aim
+// The nearest beat line, counting beats in the bar the tick is in.
+function snapBeat(tick) {
+  const bar = song.bars[barIndexAt(tick)];
+  const step = beatTicks(bar);
+  const snapped = bar[0] + Math.round((tick - bar[0]) / step) * step;
+  return Math.max(0, Math.min(totalTicks(), snapped));
+}
+const snapLine = (tick) => snapTo(tick, (song.ppq || 480) / 4); // sixteenths: smooth enough to aim
 
 function seekTo(tick) {
   if (studio.onSeek) studio.onSeek(tick);
   const scroll = $("roll-scroll");
-  const px = tick * (PX_PER_BEAT / song.ticks_per_beat);
+  const px = tick * rollScale();
   if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - 20) scroll.scrollLeft = Math.max(px - 40, 0);
 }
 
@@ -579,8 +620,8 @@ const views = {
     ruler: (e) => e.clientY - $("arrange").getBoundingClientRect().top < RULER_H,
   },
   roll: {
-    tick: (e) => (e.clientX - $("roll").getBoundingClientRect().left) / (PX_PER_BEAT / song.ticks_per_beat),
-    px: (tick) => tick * (PX_PER_BEAT / song.ticks_per_beat),
+    tick: (e) => (e.clientX - $("roll").getBoundingClientRect().left) / rollScale(),
+    px: (tick) => tick * rollScale(),
     ruler: () => false,
   },
 };
@@ -633,9 +674,8 @@ let pending = null; // the box being dragged
 const laneAt = (e) => {
   const rect = $("arrange").getBoundingClientRect();
   const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
-  const bars = totalTicks() / song.ticks_per_bar;
-  const bar = Math.floor(views.arrange.tick(e) / song.ticks_per_bar) + 1;
-  return { row: Math.max(0, Math.min(song.tracks.length - 1, row)), bar: Math.max(1, Math.min(bars, bar)) };
+  const bar = barIndexAt(Math.max(0, views.arrange.tick(e))) + 1;
+  return { row: Math.max(0, Math.min(song.tracks.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
 };
 
 function selectionBox() {
@@ -785,11 +825,11 @@ $("arrange").addEventListener("click", (e) => {
   const rect = e.currentTarget.getBoundingClientRect();
   const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
   if (row >= 0 && song.tracks[row]) select(song.tracks[row].id);
-  seekTo(Math.floor(views.arrange.tick(e) / song.ticks_per_bar) * song.ticks_per_bar);
+  seekTo(barStart(barIndexAt(Math.max(0, views.arrange.tick(e))) + 1));
 });
 
 $("roll").addEventListener("click", (e) => {
-  if (!song?.ticks_per_beat) return;
+  if (!barCount()) return;
   if (dragged) return void (dragged = false);
   clearUnlessInside(null);
   seekTo(snapBeat(views.roll.tick(e)));
@@ -804,7 +844,7 @@ export function redrawPlayhead({ follow = false } = {}) {
   if (follow && studio.playhead != null) {
     // Keep the playhead in view: page the piano roll when it runs off the right edge.
     const scroll = $("roll-scroll");
-    const px = studio.playhead * (PX_PER_BEAT / song.ticks_per_beat);
+    const px = studio.playhead * rollScale();
     if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - 20) scroll.scrollLeft = Math.max(px - 40, 0);
   }
 }

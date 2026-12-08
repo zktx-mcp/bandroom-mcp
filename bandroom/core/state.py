@@ -263,6 +263,58 @@ def time_sig(state: dict[str, Any]) -> TimeSig:
 
 
 @dataclass(frozen=True)
+class Bar:
+    """One bar of the song: where it starts and its time signature."""
+
+    number: int  # 1-based, counted over the whole song
+    start: int  # tick
+    numerator: int
+    denominator: int
+
+    @property
+    def beat_ticks(self) -> int:
+        return TimeSig(self.numerator, self.denominator).ticks_per_beat
+
+    @property
+    def ticks(self) -> int:
+        return self.numerator * self.beat_ticks
+
+    @property
+    def end(self) -> int:
+        return self.start + self.ticks
+
+
+def bar_table(state: dict[str, Any]) -> list[Bar]:
+    """Every bar of the song in order. All song-wide bar and beat arithmetic goes through this table."""
+    skeleton = state.get("skeleton")
+    if not skeleton or not state.get("project"):
+        return []
+    ts = time_sig(state)
+    total = sum(section["bars"] for section in skeleton["sections"])
+    return [Bar(n, (n - 1) * ts.ticks_per_bar, ts.numerator, ts.denominator) for n in range(1, total + 1)]
+
+
+def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:
+    """The tick of a song position. Bar len(bars)+1, beat 1 is the end of the song."""
+    if bar == len(bars) + 1 and bars:
+        return bars[-1].end + (beat - 1) * bars[-1].beat_ticks + tick
+    row = bars[bar - 1]
+    return row.start + (beat - 1) * row.beat_ticks + tick
+
+
+def bar_at(bars: list[Bar], tick: int) -> Bar:
+    """The bar a tick falls in (the last bar for ticks at or past the end)."""
+    lo, hi = 0, len(bars) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if bars[mid].start <= tick:
+            lo = mid
+        else:
+            hi = mid - 1
+    return bars[lo]
+
+
+@dataclass(frozen=True)
 class SectionInstance:
     index: int
     name: str
@@ -276,12 +328,13 @@ def section_layout(state: dict[str, Any]) -> list[SectionInstance]:
     skeleton = state.get("skeleton")
     if not skeleton or not state.get("project"):
         return []
-    ts = time_sig(state)
+    bars = bar_table(state)
     out: list[SectionInstance] = []
     bar = 1
     for i, section in enumerate(skeleton["sections"]):
-        ticks = section["bars"] * ts.ticks_per_bar
-        out.append(SectionInstance(i, section["name"], section["bars"], bar, (bar - 1) * ts.ticks_per_bar, ticks))
+        start = tick_at(bars, bar)
+        end = tick_at(bars, bar + section["bars"])
+        out.append(SectionInstance(i, section["name"], section["bars"], bar, start, end - start))
         bar += section["bars"]
     return out
 

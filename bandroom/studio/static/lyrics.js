@@ -40,7 +40,7 @@ function fill(el, index) {
 
 function update(tick) {
   if (!lines.length || !studio.song) return;
-  const bar = studio.song.ticks_per_bar;
+  const bar = studio.barTicksAt(tick); // the length of the bar the playhead is in
   // The current line is the first one that has not finished yet; it appears a bar early.
   let now = lines.findIndex((l) => l.end > tick);
   if (now >= 0 && lines[now].start - tick > bar) now = -1;
