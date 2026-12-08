@@ -1,25 +1,19 @@
 from __future__ import annotations
 
-import io
-
-import mido
-
 from bandroom.core.events import EventStore
 from bandroom.dsl.parse import parse_time_sig
 from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME, chord_starts, mix_for, pedal_changes
 from bandroom.export.smf import export_bytes
+from bandroom.midi.read import read_midi
 from tests.conftest import build_song
+
+from .midi_view import track
 
 FOUR_FOUR = parse_time_sig("4/4")
 
 
-def controls(track: mido.MidiTrack) -> list[tuple[int, int, int]]:
-    tick, out = 0, []
-    for message in track:
-        tick += message.time
-        if message.type == "control_change":
-            out.append((tick, message.control, message.value))
-    return out
+def controls(events) -> list[tuple[int, int, int]]:
+    return [(t, m.control, m.value) for t, m in events if m.type == "control_change"]
 
 
 def test_every_family_has_a_mix_and_only_pianos_pedal() -> None:
@@ -48,8 +42,8 @@ def test_pedal_lifts_at_each_change_and_at_the_end() -> None:
 
 def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:
     build_song(store)
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(store.state).data), charset="utf-8")
-    piano, drums = midi.tracks[1], midi.tracks[2]
+    midi = read_midi(export_bytes(store.state).data)
+    piano, drums = track(midi, 1), track(midi, 2)
     at_zero = {control: value for tick, control, value in controls(piano) if tick == 0 and control != SUSTAIN}
     assert at_zero == {VOLUME: 100, PAN: 64, REVERB: 45}
     assert {control for _, control, _ in controls(drums)} == {VOLUME, PAN, REVERB}
@@ -58,7 +52,6 @@ def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:
 def test_piano_pedal_covers_only_the_sections_it_plays(store: EventStore) -> None:
     build_song(store)  # A2 B1 A2 in 4/4 at 1920 ticks a bar; the piano plays A only
     store.append("ai.main", "skeleton_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "harmony": {"A": "C | F G"}})
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(store.state).data), charset="utf-8")
-    pedal = [(tick, value) for tick, control, value in controls(midi.tracks[1]) if control == SUSTAIN]
+    pedal = [(tick, value) for tick, control, value in controls(track(read_midi(export_bytes(store.state).data), 1)) if control == SUSTAIN]
     first_a = [(0, 0), (30, 127), (1920, 0), (1950, 127), (2880, 0), (2910, 127), (3840, 0)]
     assert pedal == first_a + [(tick + 5760, value) for tick, value in first_a]

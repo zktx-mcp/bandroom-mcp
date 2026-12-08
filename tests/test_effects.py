@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import io
-
-import mido
 
 from bandroom.core.state import state_hash
 from bandroom.export.effects import effect_messages, gs_data
-from bandroom.export.smf import export_bytes
 
+from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
 
 def sysex(song) -> list[tuple[int, ...]]:
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(song["store"].state).data), charset="utf-8")
-    return [m.data for m in midi.tracks[0] if m.type == "sysex"]
+    return [m.data for _, m in track(song_file(song), 0) if m.type == "sysex"]
 
 
 def test_gs_message_bytes() -> None:

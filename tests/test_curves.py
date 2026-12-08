@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import io
 
-import mido
 import pytest
 
 from bandroom.dsl.curves import Curve, sample
 from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME
 from bandroom.export.smf import export_bytes
 
+from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
@@ -26,14 +25,8 @@ def write(song, clip: dict, section="A"):
     return tool(song, "write_clips", {"track": "Lead", "clips": [{"section": section, "kind": "notes", **clip}]})
 
 
-def track_events(song) -> list[tuple[int, mido.Message]]:
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(song["store"].state).data), charset="utf-8")
-    tick, out = 0, []
-    for message in midi.tracks[1]:
-        tick += message.time
-        if not message.is_meta:
-            out.append((tick, message))
-    return out
+def track_events(song) -> list:
+    return track(song_file(song), 1, meta=False)
 
 
 def controller(song, number: int) -> list[tuple[int, int]]:

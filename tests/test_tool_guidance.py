@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import io
 
 import mido
 
-from bandroom.export.smf import export_bytes
 
+from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
@@ -23,13 +22,7 @@ def build(song) -> None:
 
 
 def tempos(song) -> list[tuple[int, float]]:
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(song["store"].state).data), charset="utf-8")
-    tick, out = 0, []
-    for message in midi.tracks[0]:
-        tick += message.time
-        if message.type == "set_tempo":
-            out.append((tick, round(mido.tempo2bpm(message.tempo), 1)))
-    return out
+    return [(t, round(mido.tempo2bpm(m.tempo), 1)) for t, m in track(song_file(song), 0) if m.type == "set_tempo"]
 
 
 def test_a_ritardando_may_arrive_as_the_song_ends(empty) -> None:  # noqa: F811

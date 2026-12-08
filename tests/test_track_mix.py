@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import io
-
-import mido
 
 from bandroom.core.state import state_hash
 from bandroom.export.mix import CHORUS, PAN, REVERB, VOLUME
-from bandroom.export.smf import export_bytes
 
+from .midi_view import song_file, track
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
@@ -20,14 +17,8 @@ def build(song) -> None:
     payload(tool(song, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}))
 
 
-def messages(song, track=1) -> list[tuple[int, mido.Message]]:
-    midi = mido.MidiFile(file=io.BytesIO(export_bytes(song["store"].state).data), charset="utf-8")
-    tick, out = 0, []
-    for message in midi.tracks[track]:
-        tick += message.time
-        if not message.is_meta:
-            out.append((tick, message))
-    return out
+def messages(song, index=1) -> list:
+    return track(song_file(song), index, meta=False)
 
 
 def at_start(song, track=1) -> dict[int, int]:

@@ -7,15 +7,15 @@ in the exported bytes, as written.
 
 from __future__ import annotations
 
-import io
-
 import mido
 import pytest
 
 from bandroom.dsl.curves import CONTROL_NAMES
 from bandroom.export.effects import gs_data
 from bandroom.export.smf import export_bytes
+from bandroom.midi.read import MidiFile, read_midi
 
+from .midi_view import track
 from .test_server import payload, tool
 from .test_write_tools import empty  # noqa: F401
 
@@ -48,23 +48,14 @@ def song(empty):  # noqa: F811
     }  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead]}))
     payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"at": "1:1:0", "pitch": 36, "dur": "8n", "vel": 100}]}]}))
-    data = export_bytes(empty["store"].state).data
-    return mido.MidiFile(file=io.BytesIO(data), charset="utf-8")
+    return read_midi(export_bytes(empty["store"].state).data)
 
 
-def events(track) -> list[tuple[int, mido.Message]]:
-    tick, out = 0, []
-    for message in track:
-        tick += message.time
-        out.append((tick, message))
-    return out
-
-
-def check(feature: str, midi: mido.MidiFile) -> None:
-    conductor, lead, drums = (events(t) for t in midi.tracks)
+def check(feature: str, midi: MidiFile) -> None:
+    conductor, lead, drums = (track(midi, i) for i in range(midi.track_count))
     msgs = [m for _, m in lead]
     if feature == "smf.type1":
-        assert midi.type == 1 and len(midi.tracks) == 3
+        assert midi.format == 1 and midi.track_count == 3
     elif feature == "smf.ppq480":
         assert midi.ticks_per_beat == 480
     elif feature == "channel.drums_on_10":
@@ -122,8 +113,8 @@ def check(feature: str, midi: mido.MidiFile) -> None:
     elif feature == "meta.key_signature":
         assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am")]  # the key the song was created in
     elif feature == "meta.end_of_track":
-        assert all(track[-1].type == "end_of_track" for track in midi.tracks)
-        assert all(events(track)[-1][0] == 3 * 1920 for track in midi.tracks)
+        ends = [track(midi, i)[-1] for i in range(midi.track_count)]
+        assert all(m.type == "end_of_track" and t == 3 * 1920 for t, m in ends)
     elif feature == "meta.text":
         assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"]
     else:  # pragma: no cover
