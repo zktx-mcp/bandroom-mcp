@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.dsl.curves import parse_curves
-from bandroom.dsl.parse import TimeSig, parse_length, parse_pitch, parse_position
+from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_length, parse_pitch, parse_position
 from bandroom.errors import BandroomError
 
 COMPILER = "notes/1"
@@ -32,7 +32,7 @@ Note = tuple[int, int, int, int]
 Lyric = tuple[int, int, str]
 
 
-def compile_notes(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *, where: str) -> list[Note]:
+def compile_notes(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Note]:
     unknown = set(clip) - CLIP_FIELDS
     if unknown:
         raise BandroomError(
@@ -81,7 +81,7 @@ def compile_notes(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *
                 "COMPILE_ERROR", f"Velocity must be an integer 1-127, got {velocity!r}", where=f"{at}.vel", hint="Round to a whole number from 1 to 127."
             )
         if start + duration > section_ticks:
-            bars = section_ticks // time_sig.ticks_per_bar
+            bars = as_grid(time_sig).bars_in(section_ticks)
             raise BandroomError(
                 "COMPILE_ERROR",
                 f"Note at {note['at']} lasting {note['dur']} runs past the end of the {bars}-bar section",
@@ -104,7 +104,7 @@ def _check_lyric(text: Any, *, where: str) -> None:
         )
 
 
-def notes_lyrics(clip: dict[str, Any], time_sig: TimeSig, *, where: str) -> list[Lyric]:
+def notes_lyrics(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> list[Lyric]:
     """The syllables of a notes clip, in time order. Notes without a lyric are skipped."""
     out: list[Lyric] = []
     for i, note in enumerate(clip.get("notes") or []):
@@ -116,7 +116,7 @@ def notes_lyrics(clip: dict[str, Any], time_sig: TimeSig, *, where: str) -> list
     return out
 
 
-def notes_releases(clip: dict[str, Any], time_sig: TimeSig, *, where: str) -> dict[tuple[int, int], int]:
+def notes_releases(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> dict[tuple[int, int], int]:
     """Release velocities by (start tick, pitch), for the notes that give one."""
     out: dict[tuple[int, int], int] = {}
     for i, note in enumerate(clip.get("notes") or []):

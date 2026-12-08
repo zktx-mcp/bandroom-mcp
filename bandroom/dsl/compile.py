@@ -7,7 +7,7 @@ from typing import Any
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Lyric, Note, compile_notes, notes_lyrics, notes_releases
 from bandroom.dsl.curves import Curve, parse_curves
-from bandroom.dsl.parse import TimeSig
+from bandroom.dsl.parse import Grid, TimeSig
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
@@ -15,7 +15,7 @@ CLIP_KINDS = ("drums", "comp", "bass", "arp", "melody", "notes")
 SUPPORTED_KINDS = ("notes",)
 
 
-def compile_clip(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *, where: str) -> tuple[list[Note], str]:
+def compile_clip(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, where: str) -> tuple[list[Note], str]:
     """Compile one clip to notes relative to its section. Returns (notes, compiler id)."""
     kind = clip.get("kind")
     if kind == "notes":
@@ -35,21 +35,21 @@ def compile_clip(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *,
     )
 
 
-def clip_lyrics(clip: dict[str, Any], time_sig: TimeSig, *, where: str) -> list[Lyric]:
+def clip_lyrics(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> list[Lyric]:
     """Sung syllables of a clip, relative to its section. Only notes clips carry lyrics."""
     if clip.get("kind") == "notes":
         return notes_lyrics(clip, time_sig, where=where)
     return []
 
 
-def clip_curves(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *, where: str) -> list[Curve]:
+def clip_curves(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Controller, bend and pressure curves of a clip. Only notes clips carry curves."""
     if clip.get("kind") == "notes":
         return parse_curves(clip, time_sig, section_ticks, where=where)
     return []
 
 
-def clip_releases(clip: dict[str, Any], time_sig: TimeSig, *, where: str) -> dict[tuple[int, int], int]:
+def clip_releases(clip: dict[str, Any], time_sig: TimeSig | Grid, *, where: str) -> dict[tuple[int, int], int]:
     """Release velocities of a clip's notes by (start tick, pitch)."""
     if clip.get("kind") == "notes":
         return notes_releases(clip, time_sig, where=where)

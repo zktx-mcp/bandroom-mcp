@@ -44,6 +44,42 @@ class TimeSig:
         return f"{self.numerator}/{self.denominator}"
 
 
+@dataclass(frozen=True)
+class Grid:
+    """The bars of a stretch of music (a section), each with its own time signature.
+
+    Positions inside a clip are counted on this grid. Bars past the last one
+    listed continue in the last one's time signature.
+    """
+
+    meters: tuple[TimeSig, ...]
+
+    def meter(self, bar: int) -> TimeSig:
+        """The time signature of bar ``bar`` (1-based)."""
+        return self.meters[min(bar, len(self.meters)) - 1]
+
+    def bar_start(self, bar: int) -> int:
+        """The tick where bar ``bar`` (1-based) starts."""
+        listed = min(bar - 1, len(self.meters))
+        start = sum(m.ticks_per_bar for m in self.meters[:listed])
+        return start + (bar - 1 - listed) * self.meters[-1].ticks_per_bar
+
+    def bars_in(self, ticks: int) -> int:
+        """How many whole bars fit in ``ticks``."""
+        bar = 0
+        while self.bar_start(bar + 2) <= ticks:
+            bar += 1
+        return bar
+
+    def __str__(self) -> str:
+        names = sorted({str(m) for m in self.meters})
+        return names[0] if len(names) == 1 else ", ".join(names)
+
+
+def as_grid(meter: TimeSig | Grid) -> Grid:
+    return meter if isinstance(meter, Grid) else Grid((meter,))
+
+
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     m = _TIME_SIG_RE.match(str(text))
     if not m or not 1 <= int(m.group(1)) <= 32:
@@ -101,7 +137,7 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
     return number
 
 
-def parse_position(value: str, time_sig: TimeSig, *, where: str | None = None) -> int:
+def parse_position(value: str, time_sig: TimeSig | Grid, *, where: str | None = None) -> int:
     """Return a tick offset from the start of the section.
 
     The tick part may be negative, to place something a little before a beat
@@ -117,22 +153,25 @@ def parse_position(value: str, time_sig: TimeSig, *, where: str | None = None) -
             hint="Use bar:beat:tick counted from 1, for example 1:1:0 or 5:3:240.",
         )
     bar, beat, tick = (int(g) for g in m.groups())
-    per_beat = time_sig.ticks_per_beat
-    total = (bar - 1) * time_sig.ticks_per_bar + (beat - 1) * per_beat + tick
-    if bar < 1 or not 1 <= beat <= time_sig.numerator or not -per_beat < tick < per_beat or total < 0:
+    grid = as_grid(time_sig)
+    meter = grid.meter(max(bar, 1))
+    per_beat = meter.ticks_per_beat
+    total = grid.bar_start(max(bar, 1)) + (beat - 1) * per_beat + tick
+    if bar < 1 or not 1 <= beat <= meter.numerator or not -per_beat < tick < per_beat or total < 0:
         raise BandroomError(
             "BAD_POSITION",
-            f"Position {value!r} is out of range for {time_sig}",
+            f"Position {value!r} is out of range for {meter}" + (f" (bar {bar} is in {meter})" if len(grid.meters) > 1 else ""),
             where=where,
             hint=(
-                f"Bars start at 1, beats run 1-{time_sig.numerator}, ticks run 0-{per_beat - 1}. "
+                f"Bars start at 1, beats run 1-{meter.numerator}, ticks run 0-{per_beat - 1}. "
                 f"A negative tick down to -{per_beat - 1} means that many ticks before the beat, but not before the section starts."
             ),
         )
     return total
 
 
-def format_position(ticks: int, time_sig: TimeSig) -> str:
-    bar, rest = divmod(ticks, time_sig.ticks_per_bar)
-    beat, tick = divmod(rest, time_sig.ticks_per_beat)
-    return f"{bar + 1}:{beat + 1}:{tick}"
+def format_position(ticks: int, time_sig: TimeSig | Grid) -> str:
+    grid = as_grid(time_sig)
+    bar = grid.bars_in(ticks) + 1
+    beat, tick = divmod(ticks - grid.bar_start(bar), grid.meter(bar).ticks_per_beat)
+    return f"{bar}:{beat + 1}:{tick}"

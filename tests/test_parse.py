@@ -76,3 +76,15 @@ def test_the_bar_table_places_every_bar_and_the_song_end():
     assert tick_at(bars, 2, 4, 10) == 1440 + 3 * 240 + 10
     assert tick_at(bars, 4) == 3 * 1440  # the bar after the last one is the end of the song
     assert [bar_at(bars, t).number for t in (0, 1439, 1440, 2880, 99999)] == [1, 1, 2, 3, 3]
+
+
+def test_positions_follow_each_bars_time_signature():
+    from bandroom.dsl.parse import Grid
+
+    grid = Grid((TimeSig(4, 4), TimeSig(3, 4), TimeSig(6, 8)))  # bars past the third stay in 6/8
+    for text, tick in (("1:1:0", 0), ("2:1:0", 1920), ("2:3:0", 2880), ("3:1:0", 3360), ("3:6:0", 4560), ("4:1:0", 4800), ("5:2:10", 6490)):
+        assert parse_position(text, grid) == tick and format_position(tick, grid) == text
+    with pytest.raises(BandroomError) as err:
+        parse_position("2:4:0", grid)  # bar 2 has three beats
+    assert err.value.code == "BAD_POSITION" and "beats run 1-3" in err.value.hint
+    assert grid.bars_in(1920 + 1440 + 1440) == 3 and grid.bar_start(5) == 6240

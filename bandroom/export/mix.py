@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import TimeSig
+from bandroom.dsl.parse import Grid, TimeSig, as_grid
 
 VOLUME, PAN, SUSTAIN, REVERB, CHORUS = 7, 10, 64, 91, 93
 CENTER = 64
@@ -89,17 +89,19 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
     )
 
 
-def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig) -> list[int]:
+def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig | Grid) -> list[int]:
     """Ticks, relative to the section, where the harmony changes.
 
     Bars are separated by ``|``. Chords in a bar share it evenly unless every
     one gives its beats (``Dm7:3 G7:1``). A bar without harmony changes once,
     at its start.
     """
+    grid = as_grid(time_sig)
     written = [bar.split() for bar in (harmony or "").split("|")]
     out: list[int] = []
     for bar in range(bars):
-        start = bar * time_sig.ticks_per_bar
+        start = grid.bar_start(bar + 1)
+        meter = grid.meter(bar + 1)
         chords = written[bar] if bar < len(written) else []
         beats = [_beats(chord) for chord in chords]
         if len(chords) < 2:
@@ -107,11 +109,11 @@ def chord_starts(harmony: str | None, bars: int, time_sig: TimeSig) -> list[int]
         elif all(b is not None for b in beats):
             at = 0.0
             for b in beats:
-                out.append(start + round(at * time_sig.ticks_per_beat))
+                out.append(start + round(at * meter.ticks_per_beat))
                 at += b or 0.0
         else:
-            out += [start + i * time_sig.ticks_per_bar // len(chords) for i in range(len(chords))]
-    return sorted({tick for tick in out if tick < bars * time_sig.ticks_per_bar})
+            out += [start + i * meter.ticks_per_bar // len(chords) for i in range(len(chords))]
+    return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
 
 
 def _beats(chord: str) -> float | None:

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import TimeSig, parse_position
+from bandroom.dsl.parse import Grid, TimeSig, parse_position
 from bandroom.errors import BandroomError
 
 # Names a clip may use instead of controller numbers.
@@ -85,7 +85,7 @@ def control_number(value: Any, *, where: str) -> int:
     )
 
 
-def parse_curves(clip: dict[str, Any], time_sig: TimeSig, section_ticks: int, *, where: str) -> list[Curve]:
+def parse_curves(clip: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Validate and return the clip's curves. Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
     controls = clip.get("controls", [])
@@ -127,7 +127,7 @@ def _shape(item: dict[str, Any], *, where: str) -> str:
     return shape
 
 
-def _points(item: dict[str, Any], time_sig: TimeSig, section_ticks: int, low: float, high: float, whole: bool, *, where: str) -> tuple[tuple[int, float], ...]:
+def _points(item: dict[str, Any], time_sig: TimeSig | Grid, section_ticks: int, low: float, high: float, whole: bool, *, where: str) -> tuple[tuple[int, float], ...]:
     points = item.get("points")
     if not isinstance(points, list) or not points:
         raise BandroomError("COMPILE_ERROR", "A curve needs a non-empty 'points' list", where=f"{where}.points", hint='Give [position, value] pairs, like [["1:1:0", 60], ["2:1:0", 110]].')
