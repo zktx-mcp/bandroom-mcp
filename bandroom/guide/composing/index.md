@@ -8,6 +8,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
 | `curves` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone. |
 | `mix` | You set how loud each track is, where it sits between left and right, how much reverb and chorus it gets, and which reverb and chorus the song uses. |
+| `meter` | You change the title, key or time signature, or the time signature or key changes in the middle of the song. |
 | `tempo` | You change the tempo: sudden changes, ritardando and accelerando, a held note. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `directions` | The person selected a part and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |

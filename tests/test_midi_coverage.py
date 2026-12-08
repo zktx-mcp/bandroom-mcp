@@ -33,6 +33,7 @@ SUPPORTED = (
 @pytest.fixture
 def song(empty):  # noqa: F811
     payload(tool(empty, "set_skeleton", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "harmony": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}]}))
+    payload(tool(empty, "set_song", {"meter_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
@@ -109,12 +110,12 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.tempo":
         assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0)]  # the song was created at 96
     elif feature == "meta.time_signature":
-        assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4)]
+        assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4)]
     elif feature == "meta.key_signature":
-        assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am")]  # the key the song was created in
+        assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840, "E")]  # the song's own key, then the change
     elif feature == "meta.end_of_track":
         ends = [track(midi, i)[-1] for i in range(midi.track_count)]
-        assert all(m.type == "end_of_track" and t == 3 * 1920 for t, m in ends)
+        assert all(m.type == "end_of_track" and t == 2 * 1920 + 1440 for t, m in ends)  # the last bar is 3/4
     elif feature == "meta.text":
         assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"]
     else:  # pragma: no cover

@@ -111,6 +111,93 @@ def _project_created(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tu
     return None, {"title": title, "key": key, "bpm": bpm, "time_sig": str(ts), "template": template}
 
 
+# --- song_set -------------------------------------------------------------
+
+SONG_FIELDS = ("title", "key", "time_sig", "meter_changes", "key_changes")
+
+
+def _song_set(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Change the song's title, key and time signature, and where in the song the time signature or key changes."""
+    _require_role(state, actor, ("main", "human"), "change the song's title, key or time signature")
+    unknown = set(p) - set(SONG_FIELDS)
+    _require(not unknown, "BAD_PAYLOAD", f"Unknown song fields: {sorted(unknown)}", hint=f"A song takes: {', '.join(SONG_FIELDS)}.")
+    project = state["project"]
+    skeleton = state.get("skeleton")
+    total_bars = sum(section["bars"] for section in skeleton["sections"]) if skeleton else None
+    out: dict[str, Any] = {}
+    if p.get("title") is not None:
+        title = _string(p, "title", where="title").strip()
+        _require(0 < len(title) <= 200, "BAD_PAYLOAD", "Title must be 1-200 characters", where="title")
+        out["title"] = title
+    if p.get("key") is not None:
+        key = _string(p, "key", where="key")
+        _require(key in KEYS, "BAD_KEY", f"Unknown key {key!r}", where="key", hint=f"Use one of: {' '.join(KEYS)}.")
+        out["key"] = key
+    if p.get("time_sig") is not None:
+        out["time_sig"] = str(parse_time_sig(_string(p, "time_sig", where="time_sig"), where="time_sig"))
+    if p.get("meter_changes") is not None:
+        out["meter_changes"] = _bar_changes(p["meter_changes"], "meter_changes", "time_sig", total_bars, lambda v, where: str(parse_time_sig(v, where=where)))
+    if p.get("key_changes") is not None:
+        out["key_changes"] = _bar_changes(p["key_changes"], "key_changes", "key", total_bars, _key_value)
+    out = {k: v for k, v in out.items() if project.get(k, [] if k.endswith("_changes") else None) != v}
+    _require(bool(out), "NO_CHANGE", "Nothing to change in the song", hint="Give a title, key, time signature or changes that differ from the current ones (get_state shows them).")
+    if skeleton:
+        _check_song_still_fits(state, {**project, **out})
+    return "song", out
+
+
+def _key_value(value: Any, where: str) -> str:
+    _require(value in KEYS, "BAD_KEY", f"Unknown key {value!r}", where=where, hint=f"Use one of: {' '.join(KEYS)}.")
+    return value
+
+
+def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, check: Any) -> list[dict[str, Any]]:
+    """Changes that take effect at a bar of the song: [{"bar": n, what: value}], in order, from bar 2."""
+    _require(isinstance(value, list), "BAD_PAYLOAD", f"'{field}' must be a list", where=field, hint=f'For example [{{"bar": 9, "{what}": ...}}]; an empty list removes them.')
+    out, last = [], 1
+    for i, change in enumerate(value):
+        where = f"{field}[{i}]"
+        _require(isinstance(change, dict) and set(change) == {"bar", what}, "BAD_PAYLOAD", f"Each change takes exactly bar and {what}", where=where)
+        bar = change["bar"]
+        code = "BAD_METER" if what == "time_sig" else "BAD_KEY"
+        _require(
+            isinstance(bar, int) and not isinstance(bar, bool) and bar > last and (total_bars is None or bar <= total_bars),
+            code,
+            f"{where}.bar must be a bar of the song after the one before it, from 2" + (f" to {total_bars}" if total_bars else ""),
+            where=f"{where}.bar",
+            hint=f"Bars count over the whole song. Bar 1 is the song's own {'time signature' if what == 'time_sig' else 'key'}: set it with {what}.",
+        )
+        out.append({"bar": bar, what: check(change[what], f"{where}.{what}")})
+        last = bar
+    return out
+
+
+def _check_song_still_fits(state: dict[str, Any], project: dict[str, Any]) -> None:
+    """With new time signatures, repeated sections, clips, harmony and tempo changes must all still fit."""
+    sections = state["skeleton"]["sections"]
+    _check_repeats_keep_their_meter(project, sections)
+    grids = section_grids(project, sections)
+    lengths = {section["name"]: section["bars"] for section in sections}
+    for track_id, by_section in sorted(state["clips"].items()):
+        for section, entry in sorted(by_section.items()):
+            where = f"{track_id}@{section}"
+            try:
+                compile_clip(entry["clip"], grids[section], grids[section].bar_start(lengths[section] + 1), where=where)
+            except BandroomError as exc:
+                raise BandroomError(
+                    "METER_CONFLICT",
+                    f"With these time signatures the clip on {track_id} in {section} no longer fits: {exc.message}",
+                    where=exc.where,
+                    hint="Rewrite that clip for the new time signatures first, or keep the time signature there.",
+                ) from exc
+    for name, chords in (state["skeleton"].get("harmony") or {}).items():
+        _harmony_text(name, chords, lengths[name], grids[name])
+    try:
+        _tempo_changes(bar_meters(project, sum(lengths[s["name"]] for s in sections)), state["skeleton"].get("tempo_map") or [])
+    except BandroomError as exc:
+        raise BandroomError(exc.code, f"With these time signatures a tempo change no longer fits: {exc.message}", where=exc.where, hint="Move that tempo change with set_tempo first.") from exc
+
+
 # --- palette_added --------------------------------------------------------
 
 
@@ -698,6 +785,7 @@ def _clips_written(state: dict[str, Any], actor: str, p: dict[str, Any]) -> tupl
 
 _PREPARERS = {
     "project_created": _project_created,
+    "song_set": _song_set,
     "palette_added": _palette_added,
     "skeleton_set": _skeleton_set,
     "tempo_set": _tempo_set,

@@ -17,7 +17,7 @@ from .test_server import error, payload, song, tool  # noqa: F401
 def test_overview_lists_every_topic(song):  # noqa: F811
     overview = payload(tool(song, "get_guide"))
     assert overview["topic"] == "index"
-    assert overview["topics"] == guide_topics() == ["curves", "directions", "errors", "history", "instruments", "mix", "performance", "tempo", "tools"]
+    assert overview["topics"] == guide_topics() == ["curves", "directions", "errors", "history", "instruments", "meter", "mix", "performance", "tempo", "tools"]
     for topic in overview["topics"]:
         assert f"`{topic}`" in overview["text"]
 

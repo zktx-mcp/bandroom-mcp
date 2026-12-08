@@ -84,6 +84,19 @@ def _project_created(state: dict[str, Any], seq: int, actor: str, p: dict[str, A
     state["project"] = {k: p[k] for k in ("title", "key", "bpm", "time_sig", "template")}
 
 
+def _song_set(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
+    project = state["project"]
+    for key in ("title", "key", "time_sig"):
+        if key in p:
+            project[key] = p[key]
+    for key in ("meter_changes", "key_changes"):  # held only while there are some
+        if key in p:
+            if p[key]:
+                project[key] = p[key]
+            else:
+                project.pop(key, None)
+
+
 def _palette_added(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any]) -> None:
     item = state["palette"].setdefault(p["item_id"], {"kind": p["kind"], "versions": {}})
     item["versions"][str(p["version"])] = {"body": p["body"], "note": p.get("note", ""), "added_by": actor, "seq": seq}
@@ -164,6 +177,7 @@ def _clips_written(state: dict[str, Any], seq: int, actor: str, p: dict[str, Any
 
 _HANDLERS = {
     "project_created": _project_created,
+    "song_set": _song_set,
     "palette_added": _palette_added,
     "skeleton_set": _skeleton_set,
     "tempo_set": _tempo_set,

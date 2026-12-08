@@ -54,6 +54,8 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "sections": [{"name": inst.name, "bars": inst.bars, "starts_at_bar": inst.start_bar} for inst in section_layout(state)],
         "harmony": skeleton.get("harmony") or {},
         "tempo_map": skeleton.get("tempo_map") or [],
+        "meter_changes": (state["project"] or {}).get("meter_changes") or [],
+        "key_changes": (state["project"] or {}).get("key_changes") or [],
         "seconds": song_seconds(state),
         "effects": effects_view(state),
         "tracks": [
@@ -149,6 +151,8 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         "ppq": PPQ,
         # Every bar as [start tick, beats in the bar, beat note value]. The screen does all bar and beat arithmetic with this.
         "bars": [[bar.start, bar.numerator, bar.denominator] for bar in bar_table(state)],
+        # The key from each point on, as [tick, key].
+        "keys": _key_points(state),
         "sections": [
             {"index": i.index, "name": i.name, "bars": i.bars, "start_bar": i.start_bar, "start_tick": i.start_tick, "ticks": i.ticks}
             for i in layout
@@ -184,6 +188,18 @@ def _track_curves(state: dict[str, Any], track_id: str, track: dict[str, Any], b
     if sent.pressures:
         out.append({"name": "pressure", "kind": "pressure", "min": 0, "max": 127, "points": sorted([tick, value] for tick, value in sent.pressures.items())})
     return out
+
+
+def _key_points(state: dict[str, Any]) -> list[list[Any]]:
+    project = state["project"]
+    if not project:
+        return []
+    bars = bar_table(state)
+    points = [[0, project["key"]]]
+    for change in project.get("key_changes") or []:
+        if change["bar"] <= len(bars):
+            points.append([bars[change["bar"] - 1].start, change["key"]])
+    return points
 
 
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:

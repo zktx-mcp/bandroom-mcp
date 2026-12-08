@@ -144,6 +144,13 @@ studio.barTicksAt = (tick) => {
   return bar[1] * beatTicks(bar);
 };
 
+const meterAt = (tick) => {
+  if (!barCount()) return song.project.time_sig;
+  const bar = song.bars[barIndexAt(tick)];
+  return `${bar[1]}/${bar[2]}`;
+};
+const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.project.key;
+
 // Every beat line up to the end, with whether it starts a bar.
 function beatLines() {
   const out = [];
@@ -608,7 +615,7 @@ function syncTransport() {
   $("position").textContent = formatPosition(tick);
   $("clock").textContent = `${clock(tick)} / ${clock(totalTicks())}`;
   const bpm = Math.round(studio.bpmAt(tick) * 10) / 10;
-  $("meta").textContent = `${song.project.key} · ${bpm} BPM · ${song.project.time_sig}`; // the tempo where the playhead is
+  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${meterAt(tick)}`; // key, tempo and time signature where the playhead is
 }
 
 

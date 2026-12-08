@@ -114,7 +114,7 @@ def test_stdio_server_started_from_mcp_json(song):
             return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
 
     names, joined, summary = asyncio.run(run())
-    assert names == ["create_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_skeleton", "set_tempo", "set_track", "write_clips"]
+    assert names == ["create_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_skeleton", "set_song", "set_tempo", "set_track", "write_clips"]
     assert payload(joined)["resource_id"] == MAIN_RESOURCE_ID
     assert [t["id"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 

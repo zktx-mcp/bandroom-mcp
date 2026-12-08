@@ -9,6 +9,7 @@
 | `get_selection` | The part of the song the person selected in the track screen. Call it when they say "this part" or "here". |
 | `get_guide` | This guide. |
 | `set_skeleton` | Set the song's structure: sections with bar counts and the harmony of each section. Replaces the whole structure each time. |
+| `set_song` | Change the title, key and time signature, and where the time signature or key changes. See `meter`. |
 | `set_tempo` | Set the tempo changes: sudden or gradual. See `tempo`. |
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
@@ -63,7 +64,7 @@ Every change is recorded in order; each result carries its number as `seq`. Neve
 - **Harmony** is one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` is read as beats, so write `G7`, not `G:7`. A section may have fewer harmony bars than bars, not more (`BAD_HARMONY`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see "What the export adds").
 - **`sections` is always the whole list.** `harmony`, when you pass it, replaces all harmony: a section missing from it loses its chords. Leave `harmony` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
 - **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_note`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
-- The song's key, time signature and title are set when the song is created and cannot be changed with these tools.
+- The song's title, key and time signature, and changes of time signature or key at a bar, are set with `set_song` (see `meter`).
 
 **Changing one repeat only.** Give that appearance a new name that starts as a copy:
 

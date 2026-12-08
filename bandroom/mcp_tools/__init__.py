@@ -130,6 +130,30 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
+            "Change the song's title, key or time signature, and where the time signature or key changes. Give only what should change. "
+            "title: text. key: e.g. 'C', 'Am', 'F#m', 'Bb' (the key at bar 1). time_sig: e.g. '4/4', '3/4', '6/8' (the time signature at bar 1). "
+            "meter_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
+            "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar counts over the whole song from 2; an empty list removes them. "
+            "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
+            "Refused if a written clip, harmony or tempo change would no longer fit. Main AI only."
+        )
+    )
+    @_errors
+    def set_song(
+        title: str | None = None,
+        key: str | None = None,
+        time_sig: str | None = None,
+        meter_changes: list[dict[str, Any]] | None = None,
+        key_changes: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        given = {"title": title, "key": key, "time_sig": time_sig, "meter_changes": meter_changes, "key_changes": key_changes}
+        appended = store.append(caller(), "song_set", {k: v for k, v in given.items() if v is not None})
+        song = views.summary(store.state)
+        shown = {k: song[k] for k in ("title", "key", "time_sig", "meter_changes", "key_changes", "bars", "seconds")}
+        return {"seq": appended.seq, **shown, **refresh_midi()}
+
+    @mcp.tool(
+        description=(
             "Set the song's tempo changes without touching the rest of the structure. tempo_map: the whole list, in time order, e.g. "
             "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
             "bar: the bar counted over the whole song from 1; beat (optional, default 1); bpm: quarter notes per minute, 20-400. "

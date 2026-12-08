@@ -25,6 +25,10 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
 | `BEND_TOO_WIDE` | The new `bend_range` is narrower than a bend already written. | Keep the range, or rewrite that clip first. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
+| `METER_CONFLICT` | A time signature change would give a repeated section different bars, or a written clip would no longer fit its bars. | Give that appearance its own name (`copy_of`), or rewrite the clip first (see `meter`). |
+| `BAD_METER` | A time signature change's bar is 1, past the end of the song, or not after the one before it. | Bars count over the whole song, from 2; set bar 1 with `time_sig`. |
+| `BAD_KEY` | Not a key, or a key change's bar is out of range. | `C`, `G`, `Bb`, `F#m`, ... (see `meter`). |
+| `BAD_TIME_SIG` | Not a time signature. | `4/4`, `3/4`, `6/8`: the lower number is 1, 2, 4, 8, 16 or 32. |
 | `BAD_TEMPO` | A tempo change is out of range or out of order, or a kept one no longer fits after `set_skeleton` made the song shorter. | See `tempo`. Bars count over the whole song; pass `tempo_map` with the structure when the length changes. |
 | `NO_CHANGE` | A `set_track`, `set_effects` or `revert` call would change nothing. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |

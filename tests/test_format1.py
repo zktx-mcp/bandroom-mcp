@@ -24,15 +24,18 @@ from bandroom.export.smf import export_bytes
 from .conftest import GOLDEN
 
 ROWS = json.loads((GOLDEN / "format1_events.json").read_text(encoding="utf-8"))
+# Logs recorded later, each fixed in the same way: event types added after format1's snapshot.
+LATER = {"song": json.loads((GOLDEN / "song_events.json").read_text(encoding="utf-8"))}
+FORMAT1_TYPES = {"project_created", "palette_added", "skeleton_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
 
-def stored(tmp_path: Path, checkpoint_every: int = 0) -> EventStore:
+def stored(tmp_path: Path, checkpoint_every: int = 0, rows: list | None = None) -> EventStore:
     """A project database holding the rows exactly as recorded, written without going through today's rules."""
     path = tmp_path / "format1.db"
     EventStore.open(path).close()  # creates the schema
     store = EventStore.open(path, checkpoint_every=checkpoint_every)
     store.conn.execute("BEGIN IMMEDIATE")
-    for row in ROWS:
+    for row in ROWS if rows is None else rows:
         store.conn.execute(
             "INSERT INTO events (seq, ts, actor, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (row["seq"], row["ts"], row["actor"], row["type"], row["target"], json.dumps(row["payload"], ensure_ascii=False), row["v"]),
@@ -50,7 +53,9 @@ def expect(name: str, data: bytes) -> None:
 
 
 def test_the_log_covers_the_whole_format() -> None:
-    assert {row["type"] for row in ROWS} == set(EVENT_TYPES)
+    assert {row["type"] for row in ROWS} == FORMAT1_TYPES
+    later = {row["type"] for rows in LATER.values() for row in rows}
+    assert FORMAT1_TYPES | later == set(EVENT_TYPES)  # every event type is in some golden log
     assert {row["v"] for row in ROWS} == {1}
     assert {row["actor"] for row in ROWS} == {"system", "human", "ai.main"}
     assert {row["payload"].get("kind") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
@@ -126,3 +131,17 @@ def test_the_rows_alone_fold_to_the_same_states_without_a_database() -> None:
     steps = json.loads((GOLDEN / "format1_steps.json").read_text(encoding="utf-8"))
     assert [[seq, state_hash(fold(rows, upto=seq))] for seq in range(1, len(rows) + 1)] == steps
     assert export_bytes(fold(rows)).data == (GOLDEN / "format1.mid").read_bytes()
+
+
+@pytest.mark.parametrize("name", sorted(LATER))
+def test_later_logs_replay_to_the_same_song_and_midi(tmp_path: Path, name: str) -> None:
+    rows = LATER[name]
+    store = stored(tmp_path, rows=rows)
+    try:
+        expect(f"{name}.mid", export_bytes(store.state).data)
+        steps = [[seq, state_hash(store.state_at(seq))] for seq in range(1, len(rows) + 1)]
+        expect(f"{name}_steps.json", (json.dumps(steps) + "\n").encode("utf-8"))
+        folded = fold([(r["seq"], r["actor"], r["type"], r["payload"]) for r in rows])
+        assert state_hash(folded) == store.state_hash()
+    finally:
+        store.close()
