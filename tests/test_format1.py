@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from bandroom.core import history, replay
+from bandroom.core.fold import fold
 from bandroom.core.events import EventStore
 from bandroom.core.state import EVENT_TYPES, state_hash
 from bandroom.export.smf import export_bytes
@@ -118,3 +119,10 @@ def test_its_history_reads_back(tmp_path: Path) -> None:
         assert history.status(store)["seq"] == len(ROWS)
     finally:
         store.close()
+
+
+def test_the_rows_alone_fold_to_the_same_states_without_a_database() -> None:
+    rows = [(row["seq"], row["actor"], row["type"], row["payload"]) for row in ROWS]
+    steps = json.loads((GOLDEN / "format1_steps.json").read_text(encoding="utf-8"))
+    assert [[seq, state_hash(fold(rows, upto=seq))] for seq in range(1, len(rows) + 1)] == steps
+    assert export_bytes(fold(rows)).data == (GOLDEN / "format1.mid").read_bytes()

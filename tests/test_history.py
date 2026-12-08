@@ -128,7 +128,7 @@ def test_the_screen_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
 
 def test_going_back_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:  # noqa: F811
     """Undo and redo point at earlier points of the log, some of them going-back events themselves; a replay still applies each event once."""
-    from bandroom.core import replay
+    from bandroom.core import fold, replay
 
     build(empty)
     store = empty["store"]
@@ -136,14 +136,14 @@ def test_going_back_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> N
         history.undo(store, "human")
         history.redo(store, "human")
     applied = 0
-    real = replay.apply_event
+    real = fold.apply_event
 
     def counting(*args, **kwargs):
         nonlocal applied
         applied += 1
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(replay, "apply_event", counting)
+    monkeypatch.setattr(fold, "apply_event", counting)
     rebuilt = replay.replay(store.conn, use_checkpoints=False)
     assert applied == store.latest_seq()  # each event once
     assert state_hash(rebuilt) == store.state_hash()

@@ -6,7 +6,8 @@ import json
 import sqlite3
 from typing import Any
 
-from bandroom.core.state import REVERTED, STATE_FORMAT, apply_event, clone, empty_state
+from bandroom.core.fold import apply_rows
+from bandroom.core.state import STATE_FORMAT, empty_state
 from bandroom.jsonutil import canonical_json
 
 
@@ -26,23 +27,8 @@ def apply_from(conn: sqlite3.Connection, state: dict[str, Any], *, upto: int | N
     if upto is not None:
         sql += " AND seq <= ?"
         args.append(upto)
-    rows = conn.execute(sql + " ORDER BY seq", args).fetchall()
-    events = [(row["seq"], row["actor"], row["type"], json.loads(row["payload"])) for row in rows]
-    # A going-back event needs the state of an earlier seq. Keep those states as the pass reaches them, so the
-    # log is walked once however often it goes back (replaying it again for each one grows without bound).
-    last_use = {payload["to_seq"]: seq for seq, _, type_, payload in events if type_ == REVERTED}
-    kept: dict[int, dict[str, Any]] = {state["seq"]: clone(state)} if state["seq"] in last_use else {}
-
-    def earlier(seq: int) -> dict[str, Any]:
-        # A state from before this pass began (it started at a checkpoint, or is catching up) is replayed on its own.
-        return clone(kept[seq]) if seq in kept else replay(conn, upto=seq)
-
-    for seq, actor, type_, payload in events:
-        apply_event(state, seq, actor, type_, payload, state_at=earlier)
-        if type_ == REVERTED and last_use[payload["to_seq"]] == seq:
-            kept.pop(payload["to_seq"], None)  # nothing later goes back there
-        if seq in last_use:
-            kept[seq] = clone(state)
+    rows = [(r["seq"], r["actor"], r["type"], json.loads(r["payload"])) for r in conn.execute(sql + " ORDER BY seq", args).fetchall()]
+    apply_rows(state, rows, earlier=lambda seq: replay(conn, upto=seq))
 
 
 def save_checkpoint(conn: sqlite3.Connection, state: dict[str, Any]) -> None:
