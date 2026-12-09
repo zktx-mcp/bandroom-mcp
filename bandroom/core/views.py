@@ -6,7 +6,6 @@ from typing import Any
 
 import mido
 
-from bandroom.core.tags import brief as tag_brief
 from bandroom.core.tags import listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
@@ -53,13 +52,14 @@ def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
 
 
 # How to read what the summary leaves out, one level down.
-READ_MORE = "More: get_state with detail='song', 'track' or 'section'; memos with get_tags."
+READ_MORE = "More: get_state with detail='song', 'track' (with the sections it plays) or 'section'; tags and memos with get_tags."
 
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:
     """The song at a glance: the parts that say where things are (sections, chords, tempo, time signature and key
-    changes), each track's instrument, owner and the sections it plays, agents and tags. What it leaves out is read one
-    level down (``READ_MORE``); names are never shortened."""
+    changes), each track's instrument (and its owner when not the main agent), agents, and how many tags there are.
+    What it leaves out, the sections each track plays and the tags among it, is read one level down (``READ_MORE``);
+    names are never shortened."""
     song = state["song"] or {}
     structure = state.get("structure") or {}
     layout = song_layout(state)
@@ -71,14 +71,20 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "time_sig_changes": song.get("time_sig_changes") or [],
         "key_changes": song.get("key_changes") or [],
         "seconds": song_seconds(state, layout),
-        "tracks": [
-            {"track": track_name, "instrument": track["instrument"], "owner": track["owner"], "sections": sorted(state["clips"].get(track_name, {}))}
-            for track_name, track in ordered_tracks(state)
-        ],
+        "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
         "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
-        "tags": tag_brief(state, layout),
+        "tag_count": sum(not tag["deleted"] for tag in state.get("tags", {}).values()),
         "read_more": READ_MORE,
     }
+
+
+def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dict[str, Any]:
+    """A track in the summary: its instrument, and its owner when that is not the main agent (every track is the
+    main agent's until the person locks it, or it is given to another agent)."""
+    out: dict[str, Any] = {"track": name, "instrument": track["instrument"]}
+    if track["owner"] != main_agent(state):
+        out["owner"] = track["owner"]
+    return out
 
 
 def song_view(state: dict[str, Any]) -> dict[str, Any]:

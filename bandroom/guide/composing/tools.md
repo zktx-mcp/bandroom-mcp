@@ -34,7 +34,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `chords`, `tempo_map`, `seconds`; each track's `instrument`, `owner` and the sections it plays; `agents`, `tags`. Names are never shortened; `read_more` says where the rest is. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `chords`, `tempo_map`, `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects` and the `library`. |
 | `detail="track"`, `track` | One track whole: instrument, `owner`, `style`, `mix`, `bend_range`, tuning, mode messages, instrument changes, texts, the sections it plays. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
@@ -95,7 +95,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the auto
 | `duration` | `1n 2n 4n 8n 16n 32n`, dotted `4n.`, triplet `8t`, or a whole number of ticks (a number, not text). |
 | `velocity` | 1–127, whole. Default 90. |
 | `release_velocity` | Optional, 0–127 (default 64, the neutral release): how the note is let go. |
-| `lyric` | Optional: the syllable sung on the note, at most 32 characters. End it with a space when a word ends there, and with a newline when a line ends there. |
+| `lyric` | Optional: the syllable sung on the note. End it with a space when a word ends there, and with a newline when a line ends there. |
 
 **Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick, down to one tick short of a beat back (−479), places a note just before a beat without arithmetic: `2:1:-6` is six ticks before bar 2. See `performance`.
 

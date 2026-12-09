@@ -122,10 +122,15 @@ def _go(store: EventStore, author: str, to_revision: int, step: str | None, even
     }
 
 
+def _memo_text(event: Any) -> str | None:
+    """The memo an event wrote, if it wrote one."""
+    return event.payload.get("text") if event.type in ("memo_written", "tag_created") else None
+
+
 def _news(event: Any, reader: str) -> dict[str, Any]:
     """A change as told to someone who did not make it: a memo comes with its first line, and says if it calls the reader."""
     out = _brief(event)
-    text = event.payload.get("text") if event.type in ("memo_written", "tag_created") else None
+    text = _memo_text(event)
     if text:
         out["first_line"] = first_line(text)
         if mentions_agent(text, reader):
@@ -140,13 +145,15 @@ def _brief(event: Any) -> dict[str, Any]:
 HISTORY_PAGE = 10  # changes in one answer unless more are asked for
 
 
-def history(store: EventStore, limit: int = HISTORY_PAGE) -> dict[str, Any]:
-    """The latest changes, newest first, and whether each is part of the song as it is now; how many are older and
-    how to read them when there are more."""
+def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = None, reader: str | None = None) -> dict[str, Any]:
+    """The latest changes (before revision ``before`` when given), newest first, and whether each is part of the song
+    as it is now; a memo someone else wrote that calls ``reader`` says so (``mentions_you``), as in changes_by_others.
+    How many are older and the page that goes on from here."""
     events, point, stack = _trace(store.outline())
     effective = in_effect(events)
+    listed = [event for event in events if before is None or event.revision < before]
     rows = []
-    for event in reversed(events[-limit:] if limit > 0 else events):
+    for event in reversed(listed[-limit:] if limit > 0 else listed):
         row = {**_brief(event), "time": event.ts}
         if event.type == "reverted":
             row["reverted_to"] = event.payload["to_revision"]
@@ -155,23 +162,44 @@ def history(store: EventStore, limit: int = HISTORY_PAGE) -> dict[str, Any]:
         elif event.type not in ANNOTATION_EVENTS:  # tags and memos stay whatever a revert does
             row["in_effect"] = event.revision in effective
         rows.append(row)
+    if reader is not None and rows:
+        written = store.events(after=rows[-1]["revision"] - 1, until=rows[0]["revision"])
+        calling = {event.revision for event in written if event.author != reader and mentions_agent(_memo_text(event) or "", reader)}
+        for row in rows:
+            if row["revision"] in calling:
+                row["mentions_you"] = True
     latest = events[-1].revision if events else 0
     floor = created_at_revision(store.state)
     out: dict[str, Any] = {"revision": latest, "changes": rows, "can_undo": point[latest] > floor, "can_redo": bool(stack), "created_at_revision": floor}
     if stack:
         out["redo_to"] = stack[-1]
-    if len(events) > len(rows):
-        out["older"] = len(events) - len(rows)
-        out["read_more"] = "More: get_history with a larger limit, or limit=0 for all."
+    if len(listed) > len(rows):
+        out["older"] = len(listed) - len(rows)
+        out["read_more"] = f"More: get_history with before={rows[-1]['revision']}, or limit=0 for all."
     return out
 
 
-def changes_by_others(store: EventStore, author: str, since: int, limit: int = 20) -> dict[str, Any] | None:
-    """The changes made after revision ``since`` by anyone but ``author``, oldest first, or None if there are none."""
-    others = [event for event in store.events(after=since) if event.author != author]
-    if not others:
+CHANGES_SHOWN = 2  # changes by others told whole in one answer, since every answer carries them (measured on the reference song in tests/test_server.py)
+
+
+def changes_by_others(store: EventStore, author: str, since: int) -> dict[str, Any] | None:
+    """The changes made after revision ``since`` by anyone but ``author``, or None if there are none.
+
+    ``CHANGES_SHOWN`` of them are told whole, oldest first: memos that call ``author`` are chosen before anything
+    else, since they are addressed to it, then the latest. The others are counted (``not_shown``, and
+    ``not_shown_mentions_you`` for the memos among them that call it) and read with get_history, from the revision
+    given back to ``since``."""
+    news = [_news(event, author) for event in store.events(after=since) if event.author != author]
+    if not news:
         return None
-    out: dict[str, Any] = {"changes": [_news(event, author) for event in others[-limit:]]}
-    if len(others) > limit:
-        out["older"] = len(others) - limit
+    first = sorted(news, key=lambda change: (not change.get("mentions_you"), -change["revision"]))[:CHANGES_SHOWN]
+    shown = sorted(first, key=lambda change: change["revision"])
+    out: dict[str, Any] = {"changes": shown}
+    rest = [change for change in news if change not in shown]
+    if rest:
+        out["not_shown"] = len(rest)
+        calling = sum(1 for change in rest if change.get("mentions_you"))
+        if calling:
+            out["not_shown_mentions_you"] = calling
+        out["read_more"] = f"The others: get_history with before={rest[-1]['revision'] + 1}, back to revision {since + 1} (memos that call you have mentions_you); read a memo with get_tags(tag)."
     return out

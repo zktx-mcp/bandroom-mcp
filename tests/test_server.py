@@ -15,7 +15,7 @@ from bandroom.errors import BandroomError
 from bandroom.server import resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
-from .conftest import call, error, payload, reference_song, registered_tools, tool
+from .conftest import REFERENCE_TRACKS, call, error, payload, reference_song, registered_tools, tool
 
 
 def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
@@ -182,8 +182,102 @@ def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     assert all("output_schema" not in t.model_dump(exclude_none=True) for t in registered_tools(empty))
     history = tool(empty, "get_history")
     assert len(history.content[0].text.encode()) <= 2048
-    assert payload(history)["older"] > 0 and "limit=0" in payload(history)["read_more"]
+    first = payload(history)
+    assert first["older"] > 0 and "limit=0" in first["read_more"]
+    cursor = int(first["read_more"].split("before=")[1].split(",")[0])
+    second = payload(tool(empty, "get_history", {"before": cursor}))  # the next page, as read_more says
+    assert [r["revision"] for r in second["changes"]] == list(range(cursor - 1, cursor - 11, -1))
+    assert second["older"] == first["older"] - 10 and f"before={cursor - 10}," in second["read_more"]
+    last = payload(tool(empty, "get_history", {"before": 4}))  # the last page: nothing older, nowhere further
+    assert [r["revision"] for r in last["changes"]] == [3, 2, 1] and "older" not in last and "read_more" not in last
     assert len(payload(tool(empty, "get_history", {"limit": 0}))["changes"]) == empty["store"].latest_revision()
+
+
+LONG_MEMO = "the chorus needs more air between the phrases, and the strings should come in later than they do now, " * 2
+
+
+def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, lock_all: bool = False) -> None:
+    """The person works for a while: mix moves on every track, locks Lead (or every track), writes in Lead, then
+    leaves memos that call the agent."""
+    for i in range(volumes):
+        store.append("human", "track_updated", {"track": REFERENCE_TRACKS[i % len(REFERENCE_TRACKS)][0], "mix": {"volume": 50 + i}})
+    for track, _, _ in REFERENCE_TRACKS[: len(REFERENCE_TRACKS) if lock_all else 0] or [("Lead", None, None)]:
+        store.append("human", "track_updated", {"track": track, "owner": "human"})
+    store.append("human", "clips_written", {"track": "Lead", "clips": [{"section": "Verse", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E5", "duration": "2n"}]}]})
+    for n in range(memos):
+        store.append("human", "tag_created", {"tag": f"Lead_air_{n}", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
+
+
+def test_what_others_changed_rides_on_an_answer_within_2_kb(empty):
+    """The largest default answer, the summary of the reference song with every track locked (so each says its
+    owner), with memos in English at their longest first line, and many more of them not shown."""
+    reference_song(empty)
+    edits_in_the_studio(empty["store"], memos=12, lock_all=True)
+    answer = tool(empty, "get_state")
+    assert len(answer.content[0].text.encode()) <= 2048
+    told = payload(answer)["changes_by_others"]
+    assert [len(c["first_line"]) for c in told["changes"]] == [120] * 2  # each memo by its first line, at its longest
+    assert (told["not_shown"], told["not_shown_mentions_you"]) == (16 + 8 + 1 + 10, 10)  # the rest only counted
+
+
+def test_a_memo_calling_the_agent_is_told_before_later_changes(empty):
+    reference_song(empty)
+    store = empty["store"]
+    store.append("human", "tag_created", {"tag": "Lead_air", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": "@ai.main rewrite the chorus melody"})
+    for volume in (40, 41, 42):
+        store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": volume}})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert [(c["type"], c.get("mentions_you")) for c in told["changes"]] == [("tag_created", True), ("track_updated", None)]
+    assert told["not_shown"] == 2 and "not_shown_mentions_you" not in told
+    seen = store.latest_revision()
+    for n in range(4):
+        store.append("human", "tag_created", {"tag": f"call_{n}", "location": None, "text": f"@ai.main question {n}"})
+        store.append("human", "memo_written", {"tag": f"call_{n}", "text": "and a thought for no one"})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert [(c["target"], c["type"]) for c in told["changes"]] == [("call_2", "tag_created"), ("call_3", "tag_created")]
+    assert (told["not_shown"], told["not_shown_mentions_you"]) == (6, 2)
+    # The ones only counted are found where read_more says, marked the same way, and read whole with get_tags.
+    before = int(told["read_more"].split("before=")[1].split(",")[0])
+    rows = payload(tool(empty, "get_history", {"before": before}))["changes"]
+    shown = {c["revision"] for c in told["changes"]}
+    calling = [(row["target"], row["type"]) for row in rows if row.get("mentions_you") and row["revision"] > seen and row["revision"] not in shown]
+    assert calling == [("call_1", "tag_created"), ("call_0", "tag_created")]  # newest first; the memos calling no one are not marked
+    assert payload(tool(empty, "get_history", {"before": seen + 2, "limit": 1}))["changes"][0]["mentions_you"]  # also as a page's last row
+    assert payload(tool(empty, "get_tags", {"tag": "call_0"}))["tags"][0]["memos"][0]["text"] == "@ai.main question 0"
+    store.append("ai.main", "memo_written", {"tag": "call_0", "text": "@ai.main a note to myself"})
+    assert not payload(tool(empty, "get_history", {"limit": 1}))["changes"][0].get("mentions_you")  # only others call you
+
+
+def test_the_rest_of_what_others_changed_is_read_from_where_it_says(empty):
+    reference_song(empty)
+    store = empty["store"]
+    seen = store.latest_revision()
+    edits_in_the_studio(store)
+    told = payload(tool(empty, "set_track", {"track": "Pad", "style": "slow swells"}))["changes_by_others"]  # its own change is in the history too
+    store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": 99}})  # the song goes on before the agent reads on
+    before = int(told["read_more"].split("before=")[1].split(",")[0])
+    assert f"back to revision {seen + 1} " in told["read_more"]
+    rows = []
+    for _ in range(5):  # page by page, as each page's read_more says
+        page = payload(tool(empty, "get_history", {"before": before}))
+        assert all(row["revision"] < before for row in page["changes"])
+        rows += page["changes"]
+        if rows[-1]["revision"] <= seen + 1:
+            break
+        before = int(page["read_more"].split("before=")[1].split(",")[0])
+    shown = {c["revision"] for c in told["changes"]}
+    hidden = [r["revision"] for r in rows if r["revision"] > seen and r["author"] == "human" and r["revision"] not in shown]
+    assert seen + 1 in hidden and len(hidden) == told["not_shown"] == len(set(hidden))  # every one that was only counted, each once
+
+
+def test_the_summary_says_a_track_owner_only_when_not_the_main_agent(empty):
+    reference_song(empty)
+    store = empty["store"]
+    store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    store.append("human", "track_updated", {"track": "Lead", "owner": "human"})
+    store.append("human", "track_updated", {"track": "Pad", "owner": "ai.second"})
+    owners = {t["track"]: t.get("owner") for t in payload(tool(empty, "get_state"))["tracks"]}
+    assert owners == {track: {"Lead": "human", "Pad": "ai.second"}.get(track) for track, _, _ in REFERENCE_TRACKS}
 
 
 def test_what_the_summary_leaves_out_is_read_one_level_down(empty):

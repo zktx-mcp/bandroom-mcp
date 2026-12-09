@@ -35,6 +35,12 @@ def test_a_tempo_right_after_a_ritardando(empty) -> None:
     assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 70}, {"bar": 3, "bpm": 96}]}))["hint"]
 
 
+def played(session) -> list[list[str]]:
+    """The sections each track plays, read one level below the summary."""
+    tracks = payload(tool(session, "get_state"))["tracks"]
+    return [payload(tool(session, "get_state", {"detail": "track", "track": t["track"]}))["sections"] for t in tracks]
+
+
 def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     build(empty)
     made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "chords": {"A": "C | G"}}))
@@ -42,7 +48,7 @@ def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     summary = payload(tool(empty, "get_state"))
     assert [s["name"] for s in summary["sections"]] == ["Intro", "A", "A2"]
     assert summary["chords"] == {"A": "C | G", "A2": "C | G"}  # the chords came along
-    assert all(track["sections"] == ["A", "A2"] for track in summary["tracks"])  # and every track's clip
+    assert all(sections == ["A", "A2"] for sections in played(empty))  # and every track's clip
     copied = payload(tool(empty, "get_state", {"detail": "clip", "section": "A2", "track": "Piano"}))["clip"]
     assert copied == {"section": "A2", "kind": "notes", "notes": [NOTE]}
     # Now one track can change in A2 without touching A.
@@ -69,7 +75,7 @@ def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) 
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
     assert [s["name"] for s in summary["sections"]] == ["Intro", "Verse", "Verse"] and summary["chords"] == {"Verse": "C | G"}
-    assert all(track["sections"] == ["Verse"] for track in summary["tracks"])
+    assert all(sections == ["Verse"] for sections in played(empty))
 
 
 def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:
@@ -80,7 +86,7 @@ def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:
     for track in ("Piano", "Cello"):
         payload(tool(empty, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
     payload(tool(empty, "set_structure", gone))
-    assert all(track["sections"] == [] for track in payload(tool(empty, "get_state"))["tracks"])
+    assert all(sections == [] for sections in played(empty))
 
 
 def test_a_misspelled_clip_field_is_refused(empty) -> None:

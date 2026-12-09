@@ -319,18 +319,5 @@ def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, 
     return out
 
 
-def brief(state: dict[str, Any], layout: Layout) -> list[dict[str, Any]]:
-    """One line per live tag for the song summary: where it is and the start of its first memo."""
-    out = []
-    for name, tag in state.get("tags", {}).items():
-        if tag["deleted"]:
-            continue
-        location = describe_location(state, layout, tag["location"])
-        memos = [m for m in tag["memos"] if not m["deleted"]]
-        where: dict[str, Any] = {"whole_song": True} if location is None else {"missing": True} if location.get("missing") else {"labels": location["labels"]}
-        out.append({"tag": name, **where, "memos": len(memos), "first_line": first_line(memos[0]["text"]) if memos else ""})
-    return out
-
-
 def mentions_agent(text: str, agent: str) -> bool:
     return agent in AGENT_MENTION_RE.findall(text)

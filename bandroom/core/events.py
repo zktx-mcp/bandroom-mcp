@@ -70,11 +70,12 @@ class EventStore:
     def latest_revision(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(revision), 0) FROM events").fetchone()[0]
 
-    def events(self, *, after: int = 0) -> list[EventRow]:
-        sql = "SELECT revision, ts, author, type, target, payload FROM events WHERE revision > ? ORDER BY revision"
+    def events(self, *, after: int = 0, until: int | None = None) -> list[EventRow]:
+        """The events after revision ``after``, up to and including ``until`` when given."""
+        sql = "SELECT revision, ts, author, type, target, payload FROM events WHERE revision > ? AND (? IS NULL OR revision <= ?) ORDER BY revision"
         return [
             EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]))
-            for r in self.conn.execute(sql, (after,))
+            for r in self.conn.execute(sql, (after, until, until))
         ]
 
     def outline(self) -> list[EventRow]:

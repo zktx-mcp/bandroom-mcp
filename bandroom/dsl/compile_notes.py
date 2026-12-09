@@ -30,7 +30,6 @@ COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
 # A note's release velocity when it gives none: 64, what the MIDI specification asks of a keyboard that does not sense one.
 DEFAULT_RELEASE_VELOCITY = 64
-MAX_LYRIC_CHARS = 32
 CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
 NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric")
 
@@ -113,10 +112,10 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
 
 
 def _check_lyric(text: Any, *, where: str) -> None:
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_LYRIC_CHARS:
+    if not isinstance(text, str) or not text.strip():
         raise BandroomError(
             "COMPILE_ERROR",
-            f"A lyric must be 1-{MAX_LYRIC_CHARS} characters of text, got {text!r}",
+            f"A lyric must be text that is not empty, got {text!r}",
             where=where,
             hint='Give one syllable per note, like "la". Add a trailing space to end a word and a newline to end a line.',
         )

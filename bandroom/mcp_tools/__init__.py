@@ -77,9 +77,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"agent_id": agent_id, "role": body.get("role"), "app": body.get("app"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
-        "Read the song. detail='summary' (default): the song at a glance (sections, chords, tempo, each track's instrument, owner and sections, agents, tags). "
+        "Read the song. detail='summary' (default): the song at a glance (sections, chords, tempo, each track's instrument and its owner when not the main agent, agents, how many tags). "
         "detail='song': all song info, effects and the library. "
-        "detail='track': one track whole, with its style, mix and settings (needs track). "
+        "detail='track': one track whole, with its style, mix, settings and the sections it plays (needs track). "
         "detail='section': chords and clips in one section (needs section). "
         "detail='notes': the notes as played, of one track in one section (needs section and track). "
         "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
@@ -361,7 +361,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @tool(
         "Read tags and their memos. tag: one tag; track: tags on that track; author: tags with something by that author; "
         "deleted=true includes deleted tags and memos. Each tag gives where it is in the song now (bars and labels), or missing=true "
-        "when its music is gone. get_state's summary lists the tags in brief."
+        "when its music is gone. get_state's summary counts the tags."
     )
     def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False) -> dict[str, Any]:
         state = store.state
@@ -386,10 +386,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @tool(
         "List the latest changes to the song, newest first: revision, author (your agent id, 'human' for the person, 'system' for the main agent's registration when the project was created), type and target. "
-        f"in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default {song_history.HISTORY_PAGE}; 0 lists all)."
+        f"in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default {song_history.HISTORY_PAGE}; 0 lists all). "
+        "before: list only changes before that revision, to read on from where a page or changes_by_others left off. "
+        "A memo by someone else that calls you has mentions_you."
     )
-    def get_history(limit: int = song_history.HISTORY_PAGE) -> dict[str, Any]:
-        return song_history.history(store, limit)
+    def get_history(limit: int = song_history.HISTORY_PAGE, before: int | None = None) -> dict[str, Any]:
+        return song_history.history(store, limit, before, reader=caller())
 
     @tool(
         "Undo changes. Without to_revision: undo the last change that is in effect; call again to step further back. "

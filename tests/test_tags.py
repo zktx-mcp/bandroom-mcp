@@ -122,7 +122,7 @@ def test_a_tag_whose_section_left_the_song_is_kept_as_missing(two_agents: EventS
     assert tags.view(two_agents.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
     two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
     assert tags.view(two_agents.state, "bridge")["location"]["missing"] is True  # a new B is not the B the tag was on
-    assert tags.brief(two_agents.state, song_layout(two_agents.state))[0]["missing"] is True
+    assert tags.listing(two_agents.state, song_layout(two_agents.state))[0]["location"]["missing"] is True
 
 
 def test_bad_input_is_refused_with_where_it_is(two_agents: EventStore) -> None:
@@ -249,10 +249,10 @@ def test_an_agent_marks_moves_and_reads_tags_through_the_tools(song) -> None:
     assert [t["tag"] for t in payload(tool(song, "get_tags", {"author": "ai.main"}))["tags"]] == ["Piano_A"]
 
     payload(tool(song, "delete_tag", {"tag": "Piano_A"}))
-    assert payload(tool(song, "get_state"))["tags"] == [] and payload(tool(song, "get_tags"))["tags"] == []
+    assert payload(tool(song, "get_state"))["tag_count"] == 0 and payload(tool(song, "get_tags"))["tags"] == []
     assert payload(tool(song, "get_tags", {"deleted": True}))["tags"][0]["deleted"] is True
     payload(tool(song, "restore_tag", {"tag": "Piano_A"}))
-    assert [t["tag"] for t in payload(tool(song, "get_state"))["tags"]] == ["Piano_A"]
+    assert payload(tool(song, "get_state"))["tag_count"] == 1 and [t["tag"] for t in payload(tool(song, "get_tags"))["tags"]] == ["Piano_A"]
     missing = error(tool(song, "get_tags", {"tag": "nope"}))
     assert (missing["code"], missing["where"]) == ("TAG_MISSING", "tag") and "Piano_A" in missing["hint"]
     assert (common.read_bytes(), common.stat().st_mtime_ns) == before  # tags and memos are not in the music

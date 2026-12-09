@@ -48,7 +48,16 @@ def test_export_writes_lyric_events_on_the_notes(store: EventStore) -> None:
     assert sung == [(0, "春"), (480, "の "), (960, "歌\r"), (5760, "春"), (6240, "の "), (6720, "歌\r")]
 
 
-@pytest.mark.parametrize("bad", ["", "   ", 7, "x" * 33])
+def test_a_lyric_of_any_length_is_kept_and_written_whole(store: EventStore) -> None:
+    build_song(store)
+    line = "a whole line sung on one note, as some MIDI files carry it, " * 4 + "\n"  # lyrics have no length limit
+    note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": line}
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [note]}]})
+    sung = [m.text for _, m in named(read_midi(export_bytes(store.state).data), "Piano") if m.type == "lyrics"]
+    assert sung == [line[:-1] + "\r"] * 2  # section A plays twice
+
+
+@pytest.mark.parametrize("bad", ["", "   ", 7])
 def test_bad_lyric_is_rejected(store: EventStore, bad: object) -> None:
     build_song(store)
     note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": bad}

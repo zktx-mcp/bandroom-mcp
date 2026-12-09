@@ -32,9 +32,10 @@ function build() {
 }
 
 function fill(el, index) {
-  el.textContent = "";
+  el.textContent = el.title = "";
   const line = lines[index];
   if (!line) return;
+  el.title = line.syllables.map((s) => s.text).join("");
   for (const s of line.syllables) {
     const span = document.createElement("span");
     span.className = "syl";

@@ -101,7 +101,7 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("song info fields", list(SONG_INFO_FIELDS)),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
-        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you", "created_at_revision"]),
+        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "lyrics", "automation", "export_warning", "changes_by_others"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),

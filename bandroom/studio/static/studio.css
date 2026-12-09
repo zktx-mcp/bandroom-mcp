@@ -133,7 +133,7 @@ button:disabled { opacity: .45; cursor: default; }
   border-bottom: 1px solid var(--line);
   overflow: hidden;
 }
-.lyrics-now, .lyrics-next { white-space: pre; }
+.lyrics-now, .lyrics-next { white-space: pre; } /* after .fits: a lyric keeps its spaces */
 .lyrics-now { height: 34px; font-size: 24px; font-weight: 700; letter-spacing: .5px; }
 .lyrics-next { height: 20px; font-size: 14px; color: var(--dim); }
 .lyrics-now .syl {
