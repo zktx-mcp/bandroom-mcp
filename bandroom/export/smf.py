@@ -230,18 +230,14 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
                 body = library_body(state, change["instrument"])
                 events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
                 events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
-        rpns = rpn_messages(channel, rpn_values(track))
-        events += [(0, _SETUP, n, message) for n, message in enumerate(rpns)]
+        events += [(0, _SETUP, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
         for n, entry in enumerate(track.get("mode_messages", [])):  # one whose place is no longer in the song is kept but not sent
             at = played_tick(bars, entry)
             if at is None:
                 continue
-            # Before the track's setup on the same tick. After a reset of all controllers the registered parameters
-            # go out again: synthesizers differ in whether the reset returns them to their defaults.
-            first = -10000 + n * 100
-            events.append((at, _SETUP, first, mode_message(channel, entry)))
-            if entry["message"] == "reset_all_controllers" and at > 0:
-                events += [(at, _SETUP, first + 1 + k, message) for k, message in enumerate(rpns)]
+            # Before the track's setup on the same tick. A reset of all controllers leaves registered parameters as
+            # they are (RP-015), so the tuning and bend range need not go out again.
+            events.append((at, _SETUP, -10000 + n, mode_message(channel, entry)))
 
         compiled: dict[str, list[tuple[int, int, int, int]]] = {}
         lyrics: dict[str, list[tuple[int, int, str]]] = {}

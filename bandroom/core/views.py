@@ -11,9 +11,9 @@ from bandroom.core.tags import listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.state import TRACK_EXTRAS, bar_table, ordered_tracks, library_body, agents, main_agent, played_tick, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
-from bandroom.dsl.parse import PPQ, format_position, pitch_name
+from bandroom.dsl.parse import PPQ, format_position, parse_pitch, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.dsl.automation import CONTROLLER_NAMES, DEFAULT_BEND_RANGE, parameter_name
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, controller_number, curve_name, parameter_description
 from bandroom.export.effects import DEFAULT_TYPES
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
@@ -187,12 +187,12 @@ def _track_curves(state: dict[str, Any], track_name: str, track: dict[str, Any],
     when it was added automatically.
     """
     sent = track_automation(state, track_name, track, body, layout)
-    names = {number: name for name, number in CONTROLLER_NAMES.items()}
+    drums = bool(body.get("drums"))
     out: list[dict[str, Any]] = []
     numbers = set(sent.written) | ({SUSTAIN} if sent.pedalled else set())
     for number in sorted(numbers):
         points = sorted([tick, value] for (tick, n), value in sent.controllers.items() if n == number)
-        row: dict[str, Any] = {"name": names.get(number, f"cc {number}"), "kind": "controller", "number": number, "min": 0, "max": 127, "points": points}
+        row: dict[str, Any] = {"name": curve_name("controller", number, drums=drums), "kind": "controller", "number": number, "min": 0, "max": 127, "points": points}
         if number == SUSTAIN and number not in sent.written:
             row["automatic"] = True
         out.append(row)
@@ -203,11 +203,14 @@ def _track_curves(state: dict[str, Any], track_name: str, track: dict[str, Any],
         out.append({"name": "pressure", "kind": "pressure", "min": 0, "max": 127, "points": sorted([tick, value] for tick, value in sent.pressures.items())})
     for pitch in sorted({pitch for _, pitch in sent.key_pressures}):
         points = sorted([tick, value] for (tick, p), value in sent.key_pressures.items() if p == pitch)
-        out.append({"name": f"pressure {pitch if body.get('drums') else pitch_name(pitch)}", "kind": "key_pressure", "pitch": pitch, "min": 0, "max": 127, "points": points})
+        out.append({"name": curve_name("key_pressure", pitch, drums=drums), "kind": "key_pressure", "pitch": pitch, "min": 0, "max": 127, "points": points})
     for number in sorted({number for _, number in sent.parameters}):
         # the value as data entry MSB, with the LSB as a fraction
         points = sorted([tick, msb + (lsb or 0) / 128] for (tick, n), (msb, lsb) in sent.parameters.items() if n == number)
-        out.append({"name": parameter_name(number), "kind": "parameter", "nrpn": [number >> 7, number & 127], "min": 0, "max": 127, "points": points})
+        row = {"name": curve_name("parameter", number, drums=drums), "kind": "parameter", "nrpn": [number >> 7, number & 127], "min": 0, "max": 127, "points": points}
+        if description := parameter_description(number):
+            row["description"] = description
+        out.append(row)
     return out
 
 
@@ -236,7 +239,7 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
                 "author": entry["author"],
                 "revision": entry["revision"],
                 "notes": len(entry["clip"].get("notes", [])) if entry["clip"].get("kind") == "notes" else None,
-                "automation": curve_names(entry["clip"]),
+                "automation": curve_names(entry["clip"], drums=bool(library_body(state, state["tracks"][track_name]["instrument"]).get("drums"))),
             }
     return {
         "section": section,
@@ -247,12 +250,13 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     }
 
 
-def curve_names(clip: dict[str, Any]) -> list[str]:
-    """Which automation a clip carries, by name: its controllers, then bend and pressure, key pressure by pitch and NRPNs."""
-    names = [str(c.get("controller")) for c in clip.get("controllers") or [] if isinstance(c, dict)]
+def curve_names(clip: dict[str, Any], *, drums: bool) -> list[str]:
+    """Which automation a written clip carries, by the names the studio shows: its controllers, then bend and
+    pressure, key pressure by pitch and NRPNs."""
+    names = [curve_name("controller", controller_number(c["controller"], where="controller"), drums=drums) for c in clip.get("controllers") or []]
     names += [kind for kind in ("bend", "pressure") if clip.get(kind)]
-    names += [f"key_pressure {c.get('pitch')}" for c in clip.get("key_pressure") or [] if isinstance(c, dict)]
-    return names + [f"nrpn {c.get('nrpn')}" for c in clip.get("parameters") or [] if isinstance(c, dict)]
+    names += [curve_name("key_pressure", parse_pitch(c["pitch"], where="pitch"), drums=drums) for c in clip.get("key_pressure") or []]
+    return names + [curve_name("parameter", c["nrpn"][0] * 128 + c["nrpn"][1], drums=drums) for c in clip.get("parameters") or []]
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
@@ -291,7 +295,7 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
         "format": ["at (bar:beat:tick in the section)", "pitch (a drum number on a drum track)", "duration ticks (PPQ 480)", "velocity"],
         "notes": notes[:MAX_NOTES],
         "truncated": len(notes) > MAX_NOTES,
-        "automation": curve_names(entry["clip"]) if entry else [],
+        "automation": curve_names(entry["clip"], drums=drums) if entry else [],
     }
 
 

@@ -532,7 +532,12 @@ function curveValueAt(points, tick) {
 
 function drawCurves(track, w, scale, total) {
   const automation = track?.automation ?? [];
-  const modes = track?.mode_messages ?? [];
+  const modes = []; // [tick, names]: messages on the same tick share one label
+  for (const [tick, message] of track?.mode_messages ?? []) {
+    const name = message.replaceAll("_", " ");
+    if (modes.length && modes.at(-1)[0] === tick) modes.at(-1)[1] += `, ${name}`;
+    else modes.push([tick, name]);
+  }
   $("automation").hidden = !automation.length && !modes.length;
   if (!automation.length && !modes.length) return;
   const h = Math.max(CURVE_MIN_H, (automation.length + (modes.length ? 1 : 0)) * CURVE_ROW_H + 8);
@@ -549,7 +554,8 @@ function drawCurves(track, w, scale, total) {
     keys.fillRect(8, cy - 4, 8, 8);
     keys.fillStyle = "#aab0bb";
     keys.textAlign = "left";
-    keys.fillText(c.automatic ? `${c.name} (automatic)` : c.name, 22, cy);
+    const label = c.description ? `${c.name} ${c.description}` : c.name;
+    keys.fillText(c.automatic ? `${label} (automatic)` : label, 22, cy);
     const value = curveValueAt(c.points, studio.playhead ?? 0);
     if (value != null) {
       keys.textAlign = "right";
@@ -569,7 +575,7 @@ function drawCurves(track, w, scale, total) {
     if (last != null) {
       keys.textAlign = "right";
       keys.fillStyle = "#d7dbe2";
-      keys.fillText(last.replaceAll("_", " "), HEAD_W - 8, cy);
+      keys.fillText(last, HEAD_W - 8, cy);
     }
   }
 
@@ -605,12 +611,12 @@ function drawCurves(track, w, scale, total) {
   // mode messages: a mark across the lane and the message's name
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  for (const [tick, message] of modes) {
+  for (const [tick, names] of modes) {
     const x = Math.round(tick * scale);
     ctx.fillStyle = "rgba(229, 231, 235, 0.55)";
     ctx.fillRect(x, 0, 1, h);
     ctx.fillStyle = "#e5e7eb";
-    ctx.fillText(message.replaceAll("_", " "), x + 3, 2 + automation.length * CURVE_ROW_H);
+    ctx.fillText(names, x + 3, 2 + automation.length * CURVE_ROW_H);
   }
   if (studio.playhead != null) {
     ctx.fillStyle = "#ffffff";

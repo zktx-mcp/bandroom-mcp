@@ -304,7 +304,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
                     "notes": len(notes),
                     "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
                     "lyrics": sum(1 for n in clip.get("notes", []) if "lyric" in n),
-                    "automation": views.curve_names(clip),
+                    "automation": views.curve_names(clip, drums=drums),
                 }
             )
         return {"revision": appended.revision, "track": track, "written": written, **refresh_midi()}

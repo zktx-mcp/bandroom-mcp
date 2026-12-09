@@ -17,7 +17,8 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `reset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` shows them under the track.
 - In the MIDI file they are registered parameters at the start of the track: fine tuning (RPN 1), coarse tuning (RPN 2) and modulation depth range (RPN 5), next to the bend range (RPN 0). Fine tuning is a 14-bit number, so 100 cents comes out a hair under (99.99).
-- They hold for the whole song. Drum tracks may be tuned too: the whole kit moves.
+- They hold for the whole song.
+- Drum channels commonly ignore channel tuning, the studio's synthesizer among them. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
 
 ## Mode messages
 
@@ -33,7 +34,7 @@ Channel mode messages change how the channel plays from a place in the song on. 
 | `poly_on` | 127 | Back to several notes at once (the usual). |
 | `all_notes_off` | 123 | Ends every note still on, as if its key were let go; the sound may ring out (release, pedal). |
 | `all_sound_off` | 120 | Silences the channel at once, ringing sound included. |
-| `reset_all_controllers` | 121 | Returns the channel's controllers, bend and pressure to rest. The track's tuning and bend range are sent again right after it, because synthesizers differ in whether the reset clears them. |
+| `reset_all_controllers` | 121 | Returns bend, both kinds of pressure, modulation, expression and the pedals (sustain, portamento, sostenuto, soft) to rest, as MIDI's recommended practice RP-015 asks. Volume, pan, effect sends, the sound controllers 70–79, the instrument, tuning, bend range and NRPN values stay. |
 | `omni_off`, `omni_on` | 124, 125 | Whether a receiving device listens to this channel only or to all channels. For files meant for hardware devices. |
 
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a place; they go out in list order.

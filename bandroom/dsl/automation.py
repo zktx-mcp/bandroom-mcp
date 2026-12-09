@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_position
+from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_position, pitch_name
 from bandroom.errors import BandroomError
 
 # Names a clip may use instead of controller numbers.
@@ -47,6 +47,7 @@ CONTROLLER_NAMES = {
     "reverb": 91,
     "chorus": 93,
 }
+_NAME_OF_CONTROLLER = {number: name for name, number in CONTROLLER_NAMES.items()}
 # Controllers a clip may not write: bank select, data entry and parameter numbers, channel mode messages. The export writes
 # them from the instrument, the track's tuning and bend range, the clip's parameters and the track's mode messages.
 RESERVED = {0, 32, 6, 38, 96, 97, 98, 99, 100, 101, *range(120, 128)}
@@ -61,15 +62,26 @@ GS_PART_PARAMETERS = {8: "vibrato rate", 9: "vibrato depth", 10: "vibrato delay"
 GS_DRUM_PARAMETERS = {24: "pitch", 25: "fine pitch", 26: "level", 28: "pan", 29: "reverb", 30: "chorus", 31: "delay"}
 
 
-def parameter_name(number: int) -> str:
-    """How the studio names an NRPN: its two numbers, and what it does when it is a GS parameter."""
+def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
+    """The one name of a curve, the same in tool results and in the studio: "expression", "cc 3", "bend", "pressure",
+    "key_pressure C5" (a drum number on a drum track), "nrpn 1:32"."""
+    if kind == "controller":
+        return _NAME_OF_CONTROLLER.get(number, f"cc {number}")
+    if kind == "key_pressure":
+        return f"key_pressure {number if drums else pitch_name(number)}"
+    if kind == "parameter":
+        return f"nrpn {number >> 7}:{number & 127}"
+    return kind
+
+
+def parameter_description(number: int) -> str | None:
+    """What a GS NRPN does, for the studio to show next to its name."""
     msb, lsb = number >> 7, number & 127
-    label = f"nrpn {msb}:{lsb}"
     if msb == 1 and lsb in GS_PART_PARAMETERS:
-        return f"{label} {GS_PART_PARAMETERS[lsb]}"
+        return GS_PART_PARAMETERS[lsb]
     if msb in GS_DRUM_PARAMETERS:
-        return f"{label} drum {lsb} {GS_DRUM_PARAMETERS[msb]}"
-    return label
+        return f"drum {lsb} {GS_DRUM_PARAMETERS[msb]}"
+    return None
 
 
 # What a controller returns to at the start of each section (see the export). Others return to 0.
@@ -117,10 +129,10 @@ def controller_number(value: Any, *, where: str) -> int:
 def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Validate and return the clip's automation. Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
-    for field, key, number_of, low, high, whole, example in (
-        ("controllers", "controller", controller_number, 0, 127, True, '{"controller": "expression", "points": [["1:1:0", 60]]}'),
-        ("key_pressure", "pitch", parse_pitch, 0, 127, True, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
-        ("parameters", "nrpn", _nrpn_number, 0, 127, False, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
+    for field, key, number_of, low, high, values, example in (
+        ("controllers", "controller", controller_number, 0, 127, WHOLE, '{"controller": "expression", "points": [["1:1:0", 60]]}'),
+        ("key_pressure", "pitch", parse_pitch, 0, 127, WHOLE, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
+        ("parameters", "nrpn", _nrpn_number, 0, 127, DATA_ENTRY, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
     ):
         curves = clip.get(field, [])
         if not isinstance(curves, list):
@@ -136,9 +148,9 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
             if number in seen:
                 raise BandroomError("COMPILE_ERROR", f"{key} {item.get(key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
             seen.add(number)
-            points, shapes = _points(item, grid, section_ticks, low, high, whole, where=at)
+            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
             out.append(Curve(kind, number, points, shapes))
-    for kind, low, high, whole in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, False), ("pressure", 0, 127, True)):
+    for kind, low, high, values in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, SEMITONES), ("pressure", 0, 127, WHOLE)):
         item = clip.get(kind)
         if item is None:
             continue
@@ -146,7 +158,7 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
         if not isinstance(item, dict):
             raise BandroomError("COMPILE_ERROR", f"'{kind}' must be an object with 'points'", where=at)
         _no_unknown(item, {"points", "shape"}, where=at)
-        points, shapes = _points(item, grid, section_ticks, low, high, whole, where=at)
+        points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
         out.append(Curve(kind, None, points, shapes))
     return out
 
@@ -176,8 +188,14 @@ def _shape(shape: Any, *, where: str) -> str:
     return shape
 
 
+# Whether a curve's values are whole numbers, and the hint for a value that does not fit.
+WHOLE = (True, "Use a whole number in the range.")
+SEMITONES = (False, "Bends are in semitones within the bend range; decimals are fine.")
+DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LSB in 128ths (64.5 is MSB 64, LSB 64).")
+
+
 def _points(
-    item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low: float, high: float, whole: bool, *, where: str
+    item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str
 ) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
     """The curve's points and the shape of the move from each one to the next."""
     default = _shape(item.get("shape", "linear"), where=f"{where}.shape")
@@ -193,10 +211,10 @@ def _points(
         shapes.append(_shape(point[2], where=f"{at}[2]") if len(point) == 3 else default)
         tick = parse_position(point[0], grid, where=at)
         value = point[1]
+        whole, hint = values
         ok = isinstance(value, int) if whole else isinstance(value, (int, float))
         if not ok or isinstance(value, bool) or not low <= value <= high:
             kind = "a whole number" if whole else "a number"
-            hint = "Round to a whole number." if whole else "Bends are in semitones; decimals are fine."
             raise BandroomError("COMPILE_ERROR", f"The value must be {kind} from {low} to {high}, got {value!r}", where=at, hint=hint)
         if tick >= section_ticks:
             raise BandroomError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")

@@ -89,7 +89,7 @@ def test_a_clip_reads_back_its_key_pressure_parameters_and_point_shapes(empty) -
         "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 80]]}],
     }  # fmt: skip
     written = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))["written"][0]
-    assert written["automation"] == ["expression", "key_pressure C5", "nrpn [1, 32]"]
+    assert written["automation"] == ["expression", "key_pressure C5", "nrpn 1:32"]
     assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"] == clip
     expression = [(t, m.value) for t, m in lead(empty) if m.type == "control_change" and m.control == 11 and t < BAR]
     assert expression[0] == (0, 40) and 1 < len([t for t, _ in expression if 0 < t < 960]) and [v for t, v in expression if t <= 960][-1] == 100
@@ -166,6 +166,35 @@ def test_the_studio_sees_every_curve_and_mode_message(empty) -> None:  # noqa: F
     lead_row, kit_row = timeline(empty["store"].state)["tracks"]
     assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages"] == [[BAR, "all_notes_off"]]
     curves = {c["name"]: c for c in lead_row["automation"]}
-    assert curves["pressure C5"]["points"] == [[0, 10], [BAR, 0], [2 * BAR, 10]]
-    assert curves["nrpn 1:32 cutoff"]["points"] == [[0, 64.5], [2 * BAR, 64.5]]
-    assert [c["name"] for c in kit_row["automation"]] == ["nrpn 26:38 drum 38 level"]
+    assert curves["key_pressure C5"]["points"] == [[0, 10], [BAR, 0], [2 * BAR, 10]]
+    assert curves["nrpn 1:32"]["points"] == [[0, 64.5], [2 * BAR, 64.5]] and curves["nrpn 1:32"]["description"] == "cutoff"
+    assert [(c["name"], c["description"]) for c in kit_row["automation"]] == [("nrpn 26:38", "drum 38 level")]
+
+
+def test_a_curve_has_the_same_name_in_tool_results_and_in_the_studio(empty) -> None:  # noqa: F811
+    song(empty)
+    clip = {
+        "section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "4n", "velocity": 90}],
+        "controllers": [{"controller": 11, "points": [["1:1:0", 90]]}, {"controller": 3, "points": [["1:1:0", 5]]}],
+        "key_pressure": [{"pitch": 72, "points": [["1:1:0", 10]]}],
+        "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 70]]}],
+    }  # fmt: skip
+    written = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))["written"][0]["automation"]
+    studio = [c["name"] for c in timeline(empty["store"].state)["tracks"][0]["automation"]]
+    assert written == ["expression", "cc 3", "key_pressure C5", "nrpn 1:32"]
+    assert sorted(written) == sorted(studio)
+
+
+def test_a_reset_of_all_controllers_leaves_the_registered_parameters(empty) -> None:  # noqa: F811
+    song(empty)
+    payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": 10, "mode_messages": [{"bar": 2, "message": "reset_all_controllers"}]}))
+    sent = track(read_midi(export_bytes(empty["store"].state).data), 1)
+    at_reset = [(m.control, m.value) for tick, m in sent if tick == BAR and m.type == "control_change"]
+    assert (121, 0) in at_reset and not {101, 100, 6} & {control for control, _ in at_reset}
+
+
+def test_a_parameter_value_out_of_range_gets_the_data_entry_hint(empty) -> None:  # noqa: F811
+    song(empty)
+    clip = {"section": "A", "kind": "notes", "notes": [], "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 127.5]]}]}
+    err = error(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
+    assert err["code"] == "COMPILE_ERROR" and "data entry" in err["hint"]

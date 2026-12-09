@@ -18,8 +18,8 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 |---|---|
 | `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
 | `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`). |
-| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. |
-| `key_pressure` | Pressure on one key (polyphonic aftertouch): a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. A swell on one note of a held chord. |
+| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it; the studio's synthesizer adds no effect of its own. |
+| `key_pressure` | Polyphonic key pressure, on one key: a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. Like channel pressure, it changes the sound only where the sound uses it. |
 | `parameters` | NRPN values (non-registered parameters): a list of curves, one per `nrpn` (see below). |
 | `points` | `[position, value]` pairs in time order, positions as for notes. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
 | `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). The curve's `shape` applies to every point that does not give its own. |
@@ -65,14 +65,14 @@ Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers
 - Values are 0–127, the data entry MSB. A fraction adds the data entry LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
 - Each value selects its NRPN again, so curves of several NRPNs may run at once. `[127, 127]` selects none and cannot be written.
 - **A parameter is not reset at section starts**: its resting value belongs to the synthesizer. It keeps its last value until a clip sets it again, so give a point at `1:1:0` in every clip where the value matters.
-- What an NRPN does depends on the synthesizer. Roland GS ones, which the studio plays, take 64 as "as the sound is":
+- What an NRPN does depends on the synthesizer. The studio plays the Roland GS ones below. The part ones (`[1, n]`) take 64 as "as the sound is"; the drum ones set an absolute value: level and sends 0–127 (a drum's level starts at 120), pan 64 for the center, pitch 64 for as it is.
 
 | `nrpn` | What it changes |
 |---|---|
 | `[1, 8]`, `[1, 9]`, `[1, 10]` | Vibrato rate, depth, delay |
 | `[1, 32]`, `[1, 33]` | Filter cutoff (brightness) and resonance |
 | `[1, 99]`, `[1, 100]`, `[1, 102]` | Envelope attack, decay, release |
-| `[24, n]`, `[25, n]` | Drum note `n`: pitch in semitones and in finer steps |
+| `[24, n]`, `[25, n]` | Drum note `n`: coarse pitch (in half-semitone steps in the studio) and fine pitch (cents) |
 | `[26, n]`, `[28, n]`, `[29, n]`, `[30, n]`, `[31, n]` | Drum note `n`: level, pan, reverb, chorus and delay send |
 
 The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 42]` is the closed hi-hat's level.

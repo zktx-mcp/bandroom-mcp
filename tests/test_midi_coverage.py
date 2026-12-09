@@ -165,9 +165,8 @@ def check(feature: str, midi: MidiFile) -> None:
             "mode.omni_mono_poly": [(0, 126, 1), (1920, 127, 0), (2400, 124, 0), (2400, 125, 0)],
         }[feature]  # fmt: skip
         assert all(item in modes for item in wanted)
-        if feature == "mode.reset_controllers":  # the track's registered parameters go out again after it
-            after = [(m.control, m.value) for t, m in lead if t == 3840 and m.type == "control_change"]
-            assert after[after.index((121, 0)) + 1 : after.index((121, 0)) + 5] == [(101, 0), (100, 0), (6, 12), (38, 0)]
+        if feature == "mode.reset_controllers":  # it leaves registered parameters as they are (RP-015): nothing goes out again
+            assert not [m for t, m in lead if t == 3840 and m.type == "control_change" and m.control in (101, 100, 6, 38)]
     elif feature == "gs.reverb":
         assert tuple(gs_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
         assert tuple(gs_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
