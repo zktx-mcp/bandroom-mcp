@@ -8,7 +8,7 @@ notes that overlap, and a tempo change between beats; `track_changes` renames,
 locks, unlocks and deletes tracks; `tags` writes tags and memos around a
 copied section, a renamed track and an undo; `sounds` chooses a variation by
 bank, drum kits, a second drum track and instruments that change mid-song. If a change to the code
-makes these rows replay differently, songs people already made would change. Refresh the expected outputs only after an
+makes these rows replay differently, this test shows what changed. Refresh the expected outputs after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
 and inspect the diff.
 """

@@ -27,6 +27,7 @@ from typing import Any
 
 import mido
 
+from bandroom.core.gm import instrument_name
 from bandroom.core.state import bar_table, ordered_tracks, library_body, section_grid, section_layout, section_room, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
@@ -51,13 +52,13 @@ class ExportResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def program_messages(channel: int, body: dict[str, Any], *, with_bank: bool = False) -> list[mido.Message]:
-    """Choose an instrument on a channel: the bank first when it is a variation (bank above 0), or on a track that
-    uses a variation somewhere (``with_bank``: a later change must set bank 0 again), then the program."""
-    out = []
-    if body.get("bank") or with_bank:
-        out += [mido.Message("control_change", channel=channel, control=0, value=body.get("bank", 0)), mido.Message("control_change", channel=channel, control=32, value=0)]
-    return out + [mido.Message("program_change", channel=channel, program=body["program"])]
+def program_messages(channel: int, body: dict[str, Any]) -> list[mido.Message]:
+    """Choose an instrument on a channel: bank select (CC0, CC32; bank 0 for a General MIDI sound), then the program."""
+    return [
+        mido.Message("control_change", channel=channel, control=0, value=body.get("bank", 0)),
+        mido.Message("control_change", channel=channel, control=32, value=0),
+        mido.Message("program_change", channel=channel, program=body["program"]),
+    ]
 
 
 def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
@@ -127,13 +128,14 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
             events.append((0, _PROGRAM, -1, drum_part_message(channel)))
-        changes = [(c, library_body(state, c["instrument"])) for c in track.get("instrument_changes", [])]
-        with_bank = any(body.get("bank") for body in [instrument, *(body for _, body in changes)])
-        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, with_bank=with_bank))]
-        for change, body in changes:  # changes past the end of a shortened song are kept but not played
+        events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=instrument_name(instrument))))
+        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
+        for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
             if change["bar"] <= len(bars):
+                body = library_body(state, change["instrument"])
                 at = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
-                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, with_bank=with_bank))]
+                events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=instrument_name(body))))
+                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         if bend_range != DEFAULT_BEND_RANGE:
             # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.

@@ -22,7 +22,7 @@ def messages(song, index=1) -> list:
 
 
 def at_start(song, track=1) -> dict[int, int]:
-    return {m.control: m.value for t, m in messages(song, track) if t == 0 and m.type == "control_change"}
+    return {m.control: m.value for t, m in messages(song, track) if t == 0 and m.type == "control_change" and m.control not in (0, 32)}  # mix, not the bank select
 
 
 def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
@@ -70,9 +70,9 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noq
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     events = messages(empty)
     # Registered parameter 0 (bend range): select, 12 semitones, 0 cents, deselect; in this order, before the mix.
-    setup = [(m.control, m.value) for t, m in events if t == 0 and m.type == "control_change"][:6]
+    setup = [(m.control, m.value) for t, m in events if t == 0 and m.type == "control_change" and m.control not in (0, 32)][:6]
     assert setup == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
-    bends = [m.pitch for _, m in events if m.type == "pitchwheel"]
+    bends = [m.pitch for t, m in events if m.type == "pitchwheel" and t < 3840]  # section A; B starts back at rest
     assert bends[0] == 0 and bends[-1] == round(-7 / 12 * 8192)
     # The range cannot shrink below a bend that is already written.
     err = error(tool(empty, "set_track", {"track": "Lead", "bend_range": 5}))

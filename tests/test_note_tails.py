@@ -181,19 +181,19 @@ def test_a_ringing_note_may_not_hold_a_shorter_one_in_the_next_section(store):
     assert exc.value.code == "NESTED_NOTES" and exc.value.where == "Piano@A" and "from B" in exc.value.message
 
 
-def test_a_ringing_tail_meets_the_same_reset_whatever_follows(store):
+def test_every_section_starts_clean_whatever_follows(store):
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
     clip = {"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "2n."}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})  # rings 2 beats into B, then into C; Piano has no clip in either
     midi = read_midi(export_bytes(store.state).data)
     expression = [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11]
-    assert expression == [(0, 40), (2 * BAR, 127), (3 * BAR, 40), (5 * BAR, 127)]  # back to rest where the tail enters B and where it enters C
+    assert expression == [(0, 40), (2 * BAR, 127), (3 * BAR, 40), (5 * BAR, 127)]  # back to rest at B and at C, where Piano has no clip
 
 
-def test_without_a_ringing_tail_nothing_is_added_after_a_section(store):
-    build_song(store)
+def test_a_section_without_a_clip_also_starts_clean(store):
+    build_song(store)  # A2 B1 A2; Piano has no clip in B
     clip = {"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E4", "duration": "4n"}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})
     midi = read_midi(export_bytes(store.state).data)
-    assert [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11] == [(0, 40), (3 * BAR, 40)]
+    assert [(e.tick, e.get("value")) for e in midi.track(1) if e.kind == "control_change" and e.get("control") == 11] == [(0, 40), (2 * BAR, 127), (3 * BAR, 40)]

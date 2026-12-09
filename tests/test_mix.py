@@ -44,9 +44,9 @@ def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:
     build_song(store)
     midi = read_midi(export_bytes(store.state).data)
     piano, drums = track(midi, 1), track(midi, 2)
-    at_zero = {control: value for tick, control, value in controllers(piano) if tick == 0 and control != SUSTAIN}
+    at_zero = {control: value for tick, control, value in controllers(piano) if tick == 0 and control not in (SUSTAIN, 0, 32)}  # not the bank select
     assert at_zero == {VOLUME: 100, PAN: 64, REVERB: 45}
-    assert {control for _, control, _ in controllers(drums)} == {VOLUME, PAN, REVERB}
+    assert {control for _, control, _ in controllers(drums)} == {0, 32, VOLUME, PAN, REVERB}
 
 
 def test_piano_pedal_covers_only_the_sections_it_plays(store: EventStore) -> None:

@@ -6,10 +6,13 @@ new project folder. Each file must match a fixed size and SHA-256 hash, or it is
 not kept. ``bandroom connect`` downloads it again when the folder has no
 soundfont. These are the only times Bandroom connects to the internet.
 
-The person may replace the soundfont or add others there. The studio
-plays the first ``.sf2`` or ``.sf3`` file in alphabetical order. Hidden files
-(names starting with a dot, such as the ``._`` files macOS leaves on some
-drives) are not soundfonts.
+The person may replace the soundfont or add others there, also in folders
+of their own (``soundfonts/piano/Salamander.sf2``). A track may play a sound
+from any of them; a track that names none plays from the default soundfont:
+the first ``.sf2`` or ``.sf3`` file, in alphabetical order, directly in
+``soundfonts/``. Soundfonts are named by their path inside ``soundfonts/``.
+Hidden files and folders (names starting with a dot, such as the ``._`` files
+macOS leaves on some drives) are skipped.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ def fetch(url: str) -> IO[bytes]:
 
 
 def song_soundfonts(ws: Workspace) -> list[Path]:
+    """The soundfonts directly in ``soundfonts/``, in alphabetical order."""
     folder = ws.soundfonts_dir
     if not folder.is_dir():
         return []
@@ -59,9 +63,31 @@ def song_soundfonts(ws: Workspace) -> list[Path]:
 
 
 def song_soundfont(ws: Workspace) -> Path | None:
-    """The soundfont the song plays with, or None when the folder has none."""
+    """The default soundfont: the one a track plays from when it names none. None when the folder has none."""
     fonts = song_soundfonts(ws)
     return fonts[0] if fonts else None
+
+
+def all_soundfonts(ws: Workspace) -> list[Path]:
+    """Every soundfont under ``soundfonts/``, folders included: the default first, then by path."""
+    folder = ws.soundfonts_dir
+    if not folder.is_dir():
+        return []
+    found = [
+        p for p in folder.rglob("*")
+        if p.is_file() and p.suffix.lower() in SUFFIXES and not any(part.startswith(".") for part in p.relative_to(folder).parts)
+    ]
+    default = song_soundfont(ws)
+    return sorted(found, key=lambda p: (p != default, p.relative_to(folder).as_posix().lower()))
+
+
+def soundfont_path(ws: Workspace, name: str) -> Path:
+    """A soundfont by its path inside ``soundfonts/``; refused if it is not one of them."""
+    known = {p.relative_to(ws.soundfonts_dir).as_posix(): p for p in all_soundfonts(ws)}
+    if name not in known:
+        listed = ", ".join(list(known)[:20]) or "none"
+        raise BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=f"Soundfonts: {listed}. get_sounds lists them.")
+    return known[name]
 
 
 def install_default(ws: Workspace) -> list[Path]:
@@ -125,6 +151,20 @@ def _download(item: Download, target: Path) -> None:
 
 def read_presets(path: Path) -> bytes:
     """The data of the soundfont's ``phdr`` chunk (its preset list), found without reading the samples."""
+    return _read_lists(path)[1]
+
+
+def read_info(path: Path) -> dict[str, str]:
+    """The soundfont's own description: name (INAM), copyright (ICOP), comment (ICMT) and the like, as text."""
+    return _read_lists(path)[0]
+
+
+_INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright", b"ICMT": "comment", b"IENG": "author", b"ICRD": "date", b"IPRD": "product"}
+
+
+def _read_lists(path: Path) -> tuple[dict[str, str], bytes]:
+    """Walk the soundfont's RIFF chunks: its INFO list and its preset list, skipping the samples."""
+    info: dict[str, str] = {}
     with path.open("rb") as f:
         head = f.read(12)
         if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
@@ -133,22 +173,54 @@ def read_presets(path: Path) -> bytes:
         while f.tell() + 8 <= end:
             chunk = f.read(8)
             size = int.from_bytes(chunk[4:8], "little")
-            if chunk[:4] == b"LIST" and f.read(4) == b"pdta":
-                stop = f.tell() + size - 4
-                while f.tell() + 8 <= stop:
-                    sub = f.read(8)
-                    sub_size = int.from_bytes(sub[4:8], "little")
-                    if sub[:4] == b"phdr":
-                        return f.read(sub_size)
+            if chunk[:4] != b"LIST":
+                f.seek(size + (size & 1), os.SEEK_CUR)
+                continue
+            kind = f.read(4)
+            stop = f.tell() + size - 4
+            if kind not in (b"INFO", b"pdta"):
+                f.seek(stop + (size & 1))
+                continue
+            while f.tell() + 8 <= stop:
+                sub = f.read(8)
+                sub_size = int.from_bytes(sub[4:8], "little")
+                if kind == b"pdta" and sub[:4] == b"phdr":
+                    return info, f.read(sub_size)
+                if kind == b"INFO" and sub[:4] in _INFO_KEYS:
+                    info[_INFO_KEYS[sub[:4]]] = f.read(sub_size).split(b"\0", 1)[0].decode("latin-1").strip()
+                    f.seek(sub_size & 1, os.SEEK_CUR)
+                else:
                     f.seek(sub_size + (sub_size & 1), os.SEEK_CUR)
-                break
-            f.seek(size + (size & 1) - (4 if chunk[:4] == b"LIST" else 0), os.SEEK_CUR)
+            f.seek(stop + (size & 1))
     raise BandroomError("BAD_SOUNDFONT", f"{path.name} has no preset list", hint="Use another .sf2 or .sf3 file.")
 
 
-def project_sounds(ws: Workspace) -> tuple[str | None, list[Sound]]:
-    """The name of the soundfont the song plays with and the sounds it offers; no soundfont, no sounds."""
-    path = song_soundfont(ws)
+def project_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str | None, list[Sound]]:
+    """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named.
+    No soundfont, no sounds."""
+    path = soundfont_path(ws, soundfont) if soundfont else song_soundfont(ws)
     if path is None:
         return None, []
-    return path.name, parse_presets(read_presets(path))
+    return path.relative_to(ws.soundfonts_dir).as_posix(), parse_presets(read_presets(path))
+
+
+def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
+    """Every soundfont under ``soundfonts/`` as the tools and the studio show it: path, folder, its own name,
+    size, how many sounds and drum kits, and which one is the default. One that cannot be read says so."""
+    out: list[dict[str, object]] = []
+    default = song_soundfont(ws)
+    for path in all_soundfonts(ws):
+        relative = path.relative_to(ws.soundfonts_dir)
+        row: dict[str, object] = {"soundfont": relative.as_posix(), "folder": relative.parent.as_posix() if relative.parent.parts else "", "size": path.stat().st_size}
+        if path == default:
+            row["default"] = True
+        try:
+            info, phdr = _read_lists(path)
+            sounds = parse_presets(phdr)
+            row.update({"name": info.get("name") or path.stem, "sounds": sum(1 for s in sounds if not s.drums), "drum_kits": sum(1 for s in sounds if s.drums)})
+            if info.get("copyright"):
+                row["copyright"] = info["copyright"]
+        except BandroomError as exc:
+            row.update({"name": path.stem, "error": exc.message})
+        out.append(row)
+    return out

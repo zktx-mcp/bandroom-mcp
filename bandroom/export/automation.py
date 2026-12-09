@@ -6,10 +6,9 @@ Values are laid down in order, a later one replacing an earlier one at the same
 tick: the track's mix at the start, each section's reset to the defaults, the
 automatic pedal, then the automation written in the clips.
 
-The reset comes at the start of every section the track plays, and also right
-after a section whose notes ring on past its end when the next section has no
-clip on the track: so such a tail meets the same values wherever its section
-plays, whatever follows it.
+The reset comes at the start of every section, whether the track has a clip
+there or not, so a section sounds the same wherever it plays and whatever came
+before it.
 """
 
 from __future__ import annotations
@@ -17,8 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.state import section_grid, section_room
-from bandroom.dsl.compile import clip_curves, compile_clip
+from bandroom.core.state import section_grid
+from bandroom.dsl.compile import clip_curves
 from bandroom.dsl.automation import BEND_STEP, CONTROLLER_DEFAULTS, CONTROLLER_STEP, DEFAULT_BEND_RANGE, sample
 from bandroom.errors import BandroomError
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
@@ -58,7 +57,6 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
     uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
     chords = (state.get("structure") or {}).get("chords") or {}
-    rings_on = {section: _rings_on(state, track_name, section, entry["clip"], layout) for section, entry in clips.items()}
 
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
@@ -69,15 +67,11 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
         if uses_pressure:
             out.pressures[at] = 0
 
-    song_end = sum(occurrence.ticks for occurrence in layout)
-    for i, occurrence in enumerate(layout):
+    for occurrence in layout:
+        at = occurrence.start_tick
+        reset(at)  # every section starts clean, whether or not the track has a clip there
         if occurrence.name not in automation:
             continue
-        at = occurrence.start_tick
-        reset(at)
-        after = at + occurrence.ticks
-        if after < song_end and layout[i + 1].name not in automation and rings_on[occurrence.name]:
-            reset(after)  # no clip next, so no reset of its own: the ringing tail still meets one
         here = automation[occurrence.name]
         if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
             changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, section_grid(state, occurrence.name))]
@@ -103,10 +97,3 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
                 else:
                     out.pressures[at + tick] = whole
     return out
-
-
-def _rings_on(state: dict[str, Any], track_name: str, section: str, clip: dict[str, Any], layout: list[Any]) -> bool:
-    """Whether a note of this clip lasts past the end of its section."""
-    ticks = clip_section_ticks(layout, section)
-    notes, _ = compile_clip(clip, section_grid(state, section), ticks, room=section_room(state, section), where=f"{track_name}@{section}")
-    return any(start + duration > ticks for start, duration, _, _ in notes)

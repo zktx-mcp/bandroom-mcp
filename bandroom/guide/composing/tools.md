@@ -109,7 +109,7 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 ## Limits that matter
 
 - **No note before a section starts.** The earliest position is `1:1:0`.
-- **A note may run past its section's end** into what follows, written in the clip where it starts. It must end by the end of the song wherever that section plays. Controllers reset at the next section's start (see `automation`), also under a note still ringing from this section, even where the next section has no clip on the track.
+- **A note may run past its section's end** into what follows, written in the clip where it starts. It must end by the end of the song wherever that section plays. Controllers reset at every section start (see `automation`), under a ringing note too.
 - **Same-pitch notes may overlap** on one track when they end in the order they start (otherwise `NESTED_NOTES`); the file keeps them all.
 - **Repeats are identical.** A section that plays twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.

@@ -33,7 +33,7 @@ The project's soundfont has more than the 128 General MIDI sounds. `get_sounds` 
 - **Variations**: another sound at the same program number, such as `Mellow Grand Piano` at program 0. `get_sounds()` says which programs have them; `get_sounds(program=0)` or `get_sounds(search="piano")` lists them with their `bank`.
 - **Drum kits**: `Standard`, `Room`, `Power`, `Brush`, `Jazz`, `Orchestra` and more, each at its own program number. `get_sounds()` lists them all.
 
-Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program). In the MIDI file a variation is a bank select (CC0, CC32) before its program change; a drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program.
+Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program). In the MIDI file every instrument is a bank select (CC0, CC32; bank 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name; a drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program.
 
 ## Changing instrument during the song
 
