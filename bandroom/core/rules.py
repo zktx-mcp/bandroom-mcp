@@ -7,6 +7,7 @@ A rejected event is never recorded.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from bandroom.core.tags import PREPARERS as TAG_PREPARERS
 from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
     ANNOTATION_KEYS,
+    SONG_PLACED,
     EVENT_TYPES,
     REVERTED,
     apply_event,
@@ -36,7 +38,7 @@ from bandroom.dsl.automation import Curve
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
 from bandroom.dsl.parse import Grid, chord_bars, chord_lengths, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError, require
-from bandroom.jsonutil import is_whole
+from bandroom.jsonutil import canonical_json, is_whole
 from bandroom.core.inputs import require_owner, track_of
 from bandroom.export.effects import EFFECTS, SETTINGS, types_of
 from bandroom.export.smf import MODE_CONTROLLERS
@@ -58,6 +60,7 @@ _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 class Prepared:
     target: str | None
     payload: dict[str, Any]  # as recorded
+    recorded: str  # the payload as the log holds it: the text the state was built from
     after: dict[str, Any]  # the state once the event is applied, as the next revision
 
 
@@ -81,8 +84,11 @@ def prepare(
             hint=f"Known agents: {', '.join([*SPECIAL_AUTHORS, *agents(state)])}.",
         )
     target, normalized = _PREPARERS[type_](state, author, payload)
+    # applied as the log holds it, and read once more for the caller: the state shares no object with anyone
+    recorded = canonical_json(normalized)
+    normalized = json.loads(recorded)
     after = clone(state)
-    apply_event(after, state["revision"] + 1, author, type_, normalized, state_at=state_at)
+    apply_event(after, state["revision"] + 1, author, type_, json.loads(recorded), state_at=state_at)
     if type_ in _CHANGES_SONG:
         require(
             _song_content(after) != _song_content(state),
@@ -92,7 +98,7 @@ def prepare(
         )
         if type_ in _MOVES_NOTES:
             _check_no_nested_notes(after)
-    return Prepared(target, normalized, after)
+    return Prepared(target, normalized, recorded, after)
 
 
 # Events after which notes may sit differently against each other: new clips, a new structure or new time signatures.
@@ -175,7 +181,6 @@ TRACK_RESETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning
 TUNING_SETTINGS = {"fine_tuning": (-100, 100, False), "coarse_tuning": (-64, 63, True), "modulation_depth_range": (0, 127, False)}
 # Channel mode messages a track may send (CC120-127 but local control, which sets up a device rather than playing music).
 MODE_MESSAGES = tuple(MODE_CONTROLLERS)
-_SONG_LISTS = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
 SMPTE_RATES = (24, 25, 29.97, 30)  # frames per second an SMPTE offset may count in
 _META_TEXT_LIMIT = 1000
 
@@ -196,9 +201,11 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     if p.get("time_sig") is not None:
         out["time_sig"] = str(parse_time_sig(_string(p, "time_sig", where="time_sig"), where="time_sig"))
     if p.get("time_sig_changes") is not None:
-        out["time_sig_changes"] = _bar_changes(p["time_sig_changes"], "time_sig_changes", "time_sig", total_bars, lambda v, where: str(parse_time_sig(v, where=where)))
+        out["time_sig_changes"] = _bar_changes(
+            p["time_sig_changes"], "time_sig_changes", "time_sig", total_bars, lambda v, where: str(parse_time_sig(v, where=where)), code="BAD_TIME_SIG", called="time signature"
+        )
     if p.get("key_changes") is not None:
-        out["key_changes"] = _bar_changes(p["key_changes"], "key_changes", "key", total_bars, _key_value)
+        out["key_changes"] = _bar_changes(p["key_changes"], "key_changes", "key", total_bars, _key_value, code="BAD_KEY", called="key")
     if p.get("copyright") is not None:
         out["copyright"] = _meta_text(p["copyright"], "copyright")
     if p.get("sequence_number") is not None:
@@ -212,7 +219,7 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
             out[field] = _timed_texts(layout, p[field], field)
-    out = {k: v for k, v in out.items() if song.get(k, [] if k in _SONG_LISTS else None) != v}
+    out = {k: v for k, v in out.items() if song.get(k, [] if k in SONG_PLACED else None) != v}
     reset = _reset(p.get("reset"), SONG_RESETTABLE, given=p)
     if [name for name in reset if name in song]:
         out["reset"] = [name for name in reset if name in song]
@@ -366,21 +373,22 @@ def _key_value(value: Any, where: str) -> str:
     return value
 
 
-def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, check: Any) -> list[dict[str, Any]]:
-    """Changes that take effect at a bar of the song: [{"bar": n, what: value}], in order, from bar 2."""
-    require(isinstance(value, list), "BAD_PAYLOAD", f"'{field}' must be a list", where=field, hint=f'For example [{{"bar": 9, "{what}": ...}}]; an empty list removes them.')
+def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, check: Any, *, code: str, called: str) -> list[dict[str, Any]]:
+    """Changes that take effect at a bar of the song: [{"bar": n, what: value}], in order, from bar 2. They are set
+    by bar alone, so they may come before the song has a structure. ``code`` answers every mistake in them; ``called``
+    is what the song's own value at bar 1 is called."""
+    require(isinstance(value, list), code, f"'{field}' must be a list", where=field, hint=f'For example [{{"bar": 9, "{what}": ...}}]; an empty list removes them.')
     out, last = [], 1
     for i, change in enumerate(value):
         where = f"{field}[{i}]"
-        require(isinstance(change, dict) and set(change) == {"bar", what}, "BAD_PAYLOAD", f"Each change takes exactly bar and {what}", where=where)
+        require(isinstance(change, dict) and set(change) == {"bar", what}, code, f"Each change takes exactly bar and {what}", where=where)
         bar = change["bar"]
-        code = "BAD_TIME_SIG" if what == "time_sig" else "BAD_KEY"
         require(
             is_whole(bar) and bar > last and (total_bars is None or bar <= total_bars),
             code,
             f"{where}.bar must be a bar of the song after the one before it, from 2" + (f" to {total_bars}" if total_bars else ""),
             where=f"{where}.bar",
-            hint=f"Bars count over the whole song. Bar 1 is the song's own {'time signature' if what == 'time_sig' else 'key'}: set it with {what}.",
+            hint=f"Bars count over the whole song. Bar 1 is the song's own {called}: set it with {what}.",
         )
         out.append({"bar": bar, what: check(change[what], f"{where}.{what}")})
         last = bar

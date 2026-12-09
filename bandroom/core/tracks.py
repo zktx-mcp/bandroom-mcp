@@ -9,15 +9,14 @@ from bandroom.core.events import EventStore
 from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import close_programs, find_program, gm_item_id
 from bandroom.core.rules import check_patch
-from bandroom.core.state import latest_version, library_body, ordered_tracks
+from bandroom.core.state import latest_version, library_body, ordered_tracks, split_ref
 from bandroom.core.views import describe_track
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import is_whole
 
 
 def resolve_program(value: int | str) -> int:
     """A General MIDI program from its number (0-127) or its name."""
-    if isinstance(value, bool):
-        value = str(value)
     if isinstance(value, int):
         number: int | None = value if 0 <= value <= 127 else None
     else:
@@ -56,12 +55,20 @@ def _instrument_item(
     ``{"program", "bank", "bank_lsb", "drums"}``; numbers at which the soundfont has a sound, with bank LSB 0, are
     that sound, and any other numbers are kept as they are, for a synthesizer that has a sound there.
     """
+    if not (is_whole(instrument) or isinstance(instrument, (str, dict))):
+        raise BandroomError(
+            "BAD_INSTRUMENT",
+            f"An instrument is a name, a program number or an object of numbers, got {instrument!r}",
+            where="instrument",
+            hint="For example 'Flute', 73, or " + _NUMBERS_HINT.removeprefix("For example "),
+        )
     other = soundfont if soundfont is not None and soundfont != _default_soundfont(sounds) else None
     if isinstance(instrument, str) and other is None:
-        # An instrument the song already has may be named as get_state shows it (gm.cello or gm.cello@1).
-        known = instrument.strip().split("@")[0]
-        if state["library"].get(known, {}).get("kind") == "instrument":
-            return known, None
+        # An instrument the song already has may be named as get_state shows it (gm.cello or gm.cello@1); the write
+        # rules pin the reference or refuse a version the library does not have.
+        ref = instrument.strip()
+        if state["library"].get(split_ref(ref)[0], {}).get("kind") == "instrument":
+            return ref, None
     listed = _listed(sounds, other)
     if isinstance(instrument, dict):
         numbers = _numbers(instrument)
@@ -256,7 +263,7 @@ def set_track(
     if instrument_changes is not None:
         resolved = []
         for i, change in enumerate(instrument_changes):
-            if isinstance(change, dict) and isinstance(change.get("instrument"), (str, int, dict)):
+            if isinstance(change, dict) and "instrument" in change:
                 change = dict(change)
                 font = change.pop("soundfont", None)
                 try:

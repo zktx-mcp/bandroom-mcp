@@ -31,6 +31,11 @@ MENTION_RE = re.compile(r"#([\w-]{1,40})")
 AGENT_MENTION_RE = re.compile(r"@([\w.-]+)")
 
 
+def first_line(text: str) -> str:
+    """A memo in brief: its first line, at most 120 characters."""
+    return text.splitlines()[0][:120] if text.strip() else ""
+
+
 # --- checks shared by the rules -------------------------------------------
 
 
@@ -323,7 +328,7 @@ def brief(state: dict[str, Any], layout: Layout) -> list[dict[str, Any]]:
         location = describe_location(state, layout, tag["location"])
         memos = [m for m in tag["memos"] if not m["deleted"]]
         where: dict[str, Any] = {"whole_song": True} if location is None else {"missing": True} if location.get("missing") else {"labels": location["labels"]}
-        out.append({"tag": name, **where, "memos": len(memos), "first_line": memos[0]["text"].splitlines()[0][:120] if memos else ""})
+        out.append({"tag": name, **where, "memos": len(memos), "first_line": first_line(memos[0]["text"]) if memos else ""})
     return out
 
 

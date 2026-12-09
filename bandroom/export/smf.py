@@ -224,14 +224,14 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             events.append((0, _PROGRAM, -1, drum_part_message(channel)))
         events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(instrument))))
         events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, patch))]
-        for change in track.get("instrument_changes", []):  # a change whose place is no longer in the song is kept but not played
+        for change in track.get("instrument_changes", []):  # a change whose position is no longer in the song is kept but not played
             at = layout.played_tick(change)
             if at is not None:
                 body = library_body(state, change["instrument"])
                 events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
                 events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
         events += [(0, _SETUP, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
-        for n, entry in enumerate(track.get("mode_messages", [])):  # one whose place is no longer in the song is kept but not sent
+        for n, entry in enumerate(track.get("mode_messages", [])):  # one whose position is no longer in the song is kept but not sent
             at = layout.played_tick(entry)
             if at is None:
                 continue
@@ -323,7 +323,7 @@ def program_name_message(name: str) -> mido.UnknownMetaMessage:
 
 
 def _timed_texts(layout: Layout, items: list[dict[str, Any]] | None, kind: str, rank: int) -> list[tuple[int, int, int, mido.MetaMessage]]:
-    """Text meta events placed on the song's bars; one whose place is no longer in the song is kept but not played."""
+    """Text meta events placed on the song's bars; one whose position is no longer in the song is kept but not played."""
     out = []
     for item in items or []:
         at = layout.played_tick(item)

@@ -82,7 +82,12 @@ def test_a_track_carries_program_and_device_names_and_texts(empty) -> None:
 
 def test_a_place_no_longer_in_the_song_is_kept_but_not_played(empty) -> None:
     build(empty)
-    payload(tool(empty, "set_song_info", {"markers": [{"bar": 4, "beat": 4, "text": "end"}]}))
-    payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}]}))  # bar 4 has no fourth beat now
+    played = payload(tool(empty, "set_song_info", {"markers": [{"bar": 4, "beat": 4, "text": "end"}]}))
+    assert "not_played" not in played
+    payload(tool(empty, "set_track", {"track": "Lead", "texts": [{"bar": 4, "text": "solo"}]}))
+    cut = payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}]}))  # bar 4 has no fourth beat now
+    assert cut["not_played"] == ["markers[0] at bar 4"]
     assert payload(tool(empty, "get_state"))["markers"] == [{"bar": 4, "beat": 4, "text": "end"}]
     assert "end" not in [text for _, _, text in metas(empty, 0)]
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))  # bar 4 is gone
+    assert shorter["not_played"] == ["markers[0] at bar 4", "Lead.texts[0] at bar 4"]

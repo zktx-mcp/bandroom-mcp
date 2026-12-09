@@ -19,7 +19,6 @@ from bandroom.core import replay
 from bandroom.core.rules import prepare
 from bandroom.core.state import clone, state_hash
 from bandroom.db import connect
-from bandroom.jsonutil import canonical_json
 
 @dataclass(frozen=True)
 class Appended:
@@ -42,6 +41,8 @@ class EventStore:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
         self._lock = threading.RLock()
+        # The latest state, caught up with what other processes record: replaying the whole log on every read costs a
+        # deep copy per revert in it, which grows with the log. A past state is replayed from the start.
         self._state = replay.replay(conn)
 
     @classmethod
@@ -99,7 +100,7 @@ class EventStore:
                 revision = prepared.after["revision"]
                 self.conn.execute(
                     "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
-                    (revision, ts or utc_now(), author, type_, prepared.target, canonical_json(prepared.payload)),
+                    (revision, ts or utc_now(), author, type_, prepared.target, prepared.recorded),
                 )
                 self.conn.execute("COMMIT")
             except BaseException:

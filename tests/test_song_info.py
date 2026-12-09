@@ -60,7 +60,7 @@ def test_changes_that_would_break_the_song_are_refused(empty) -> None:
     assert tempo["code"] == "BAD_TEMPO" and "set_tempo" in tempo["hint"]
     for wrong, code in (({"time_sig_changes": [{"bar": 1, "time_sig": "3/4"}]}, "BAD_TIME_SIG"), ({"time_sig_changes": [{"bar": 9, "time_sig": "3/4"}]}, "BAD_TIME_SIG"),
                         ({"time_sig_changes": [{"bar": 3, "time_sig": "3/5"}]}, "BAD_TIME_SIG"), ({"key_changes": [{"bar": 3, "key": "H"}]}, "BAD_KEY"),
-                        ({"key_changes": [{"bar": 3}]}, "BAD_PAYLOAD")):  # fmt: skip
+                        ({"key_changes": [{"bar": 3}]}, "BAD_KEY")):  # fmt: skip
         assert error(tool(empty, "set_song_info", wrong))["code"] == code, wrong
     assert empty["store"].latest_revision() == revision  # nothing refused was recorded
 

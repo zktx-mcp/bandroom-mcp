@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,21 +23,24 @@ def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
             "EXPORT_FAILED",
             f"{path} could not be written: {exc.strerror or exc}",
             where=str(path),
-            hint="Check that the place is a file name in a folder that can be written to and has free space.",
+            hint="Check that the path is a file name in a folder that can be written to and has free space.",
         ) from exc
     return result
 
 
-def refresh_common_mid(store: EventStore, ws: Workspace, since: int) -> dict[str, Any]:
-    """Rewrite common.mid when the song changed after revision ``since`` (tags and memos are not in it). The change is
-    already recorded, so a failure here is reported as ``export_warning``, not raised."""
+def with_common_mid(store: EventStore, ws: Workspace, act: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Do what a tool or the studio was asked, then rewrite common.mid if the song changed meanwhile (tags and memos are
+    not in it). The change is already recorded, so a file that cannot be written is told as ``export_warning``
+    alongside the answer, not instead of it."""
+    since = store.latest_revision()
+    result = act()
     if all(event.type in ANNOTATION_EVENTS for event in store.events(after=since)):
-        return {}
+        return result
     try:
         export_project(store, ws)
     except BandroomError as exc:
-        return {"export_warning": exc.to_dict()}
-    return {}
+        return {**result, "export_warning": exc.to_dict()}
+    return result
 
 
 def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Path | None = None) -> dict[str, Any]:

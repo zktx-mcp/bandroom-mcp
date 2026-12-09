@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from bandroom.core.events import EventStore
 from bandroom.core.gm import FAMILIES
 from bandroom.core import history
-from bandroom.core.exports import refresh_common_mid
+from bandroom.core.exports import with_common_mid
 from bandroom.core.selection import load_selection, save_selection
 from bandroom.core.tracks import set_track
 from bandroom.core.views import timeline
@@ -91,14 +91,7 @@ class StudioServer(HTTPServer):
     def __init__(self, ws: Workspace, store: EventStore, port: int = DEFAULT_PORT):
         self.ws = ws
         self.store = store
-        self._status: dict[str, Any] | None = None
         super().__init__((HOST, port), StudioHandler)
-
-    def status(self) -> dict[str, Any]:
-        """The latest revision and whether undo and redo are possible. The studio asks every second, so the log is read only when it grew."""
-        if self._status is None or self._status["revision"] != self.store.latest_revision():
-            self._status = history.status(self.store)
-        return self._status
 
     @property
     def url(self) -> str:
@@ -139,7 +132,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif path.startswith("/static/"):
             self._static(path.removeprefix("/static/"))
         elif path == "/api/status":
-            self._json(self.server.status())
+            self._json(history.status(self.server.store))
         elif path == "/api/song":
             self._json(timeline(self.server.store.state))
         elif path == "/api/song.mid":
@@ -155,7 +148,11 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif path == "/api/soundfonts":
             lsb = studio_bank_lsb(self.server.ws)
             listed = soundfont_list(self.server.ws)
-            self._json({"soundfonts": [{**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0)} for row in listed]})
+            # modified: when the file last changed, so the page reads a soundfont replaced under the same path again
+            self._json({"soundfonts": [
+                {**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0), "modified": str((self.server.ws.soundfonts_dir / str(row["soundfont"])).stat().st_mtime_ns)}
+                for row in listed
+            ]})
         elif path == "/api/sounds":
             name, sounds = soundfont_sounds(self.server.ws, query.get("soundfont"))
             self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
@@ -167,24 +164,31 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
     def _post(self, path: str, query: dict[str, str]) -> None:
-        store, ws = self.server.store, self.server.ws
-        since = store.latest_revision()
-        if path == "/api/selection":
-            body = self._body()
-            check_argument_names("/api/selection", body, ("selection",))
-            result = {"selection": save_selection(ws, store.state, body.get("selection"))}
-        elif path == "/api/track":
-            change = functools.partial(set_track, sounds=functools.partial(soundfont_sounds, ws))
-            result = call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
-        elif path in TAG_ACTIONS:
-            result = call_as_person(store, path, TAG_ACTIONS[path], self._body())
-        elif path in ("/api/undo", "/api/redo"):
-            result = (history.undo if path == "/api/undo" else history.redo)(store, "human")
-        else:
+        act = self._edit(path)
+        if act is None:
             self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
             return
-        # A change is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
-        self._json({**result, **refresh_common_mid(store, ws, since)})
+        self._json(with_common_mid(self.server.store, self.server.ws, act))
+
+    def _edit(self, path: str) -> Callable[[], dict[str, Any]] | None:
+        """What a request to ``path`` asks, to be made as the person; None for a path that edits nothing."""
+        store, ws = self.server.store, self.server.ws
+        if path == "/api/selection":
+
+            def select() -> dict[str, Any]:
+                body = self._body()
+                check_argument_names("/api/selection", body, ("selection",))
+                return {"selection": save_selection(ws, store.state, body.get("selection"))}
+
+            return select
+        if path == "/api/track":
+            change = functools.partial(set_track, sounds=functools.partial(soundfont_sounds, ws))
+            return lambda: call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
+        if path in TAG_ACTIONS:
+            return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._body())
+        if path in ("/api/undo", "/api/redo"):
+            return lambda: (history.undo if path == "/api/undo" else history.redo)(store, "human")
+        return None
 
     def _body(self) -> dict[str, Any]:
         try:

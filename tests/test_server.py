@@ -121,17 +121,26 @@ def test_the_working_directory_wins_over_the_project_path(project, tmp_path, mon
 
 
 @pytest.mark.parametrize(
-    ("tool_name", "args", "where"),
+    ("tool_name", "args", "where", "takes"),
     [
-        ("get_state", {"detail": "bogus"}, "detail"),
-        ("get_state", {"detail": "section", "section": 5}, "section"),
-        ("create_track", {"track": "Piano"}, "instrument"),
-        ("set_track", {"track": "Piano", "mix": "loud"}, "mix"),
+        ("get_state", {"detail": "bogus"}, "detail", "one of: summary, section, notes, clip"),
+        ("get_state", {"detail": "section", "section": 5}, "section", "text, or leave it out"),
+        ("create_track", {"track": "Lead"}, "instrument", "is required and takes a whole number or text or an object"),
+        ("set_track", {"track": "Piano", "mix": "loud"}, "mix", "an object, or leave it out"),
+        # a value is taken as it is, as the studio and the write rules take it
+        ("create_track", {"track": "Lead", "instrument": True}, "instrument", "a whole number or text or an object"),
+        ("create_track", {"track": "Lead", "instrument": 73.0}, "instrument", "a whole number"),
+        ("create_track", {"track": "Lead", "instrument": ["Flute"]}, "instrument", "a whole number or text or an object"),
+        ("set_track", {"track": "Piano", "bend_range": "12"}, "bend_range", "a whole number, or leave it out"),
+        ("create_tag", {"text": "x", "from_bar": True}, "from_bar", "a whole number, or leave it out"),
+        ("create_tag", {"text": "x", "tracks": "Piano"}, "tracks", "a list of text, or leave it out"),
     ],
 )
-def test_an_argument_of_the_wrong_type_is_an_error_like_any_other(song, tool_name, args, where):
+def test_an_argument_of_the_wrong_type_is_an_error_like_any_other(song, tool_name, args, where, takes):
+    revision = song["store"].latest_revision()
     refused = error(tool(song, tool_name, args))
-    assert refused["code"] == "BAD_ARGUMENT" and refused["where"] == where and refused["hint"]
+    assert (refused["code"], refused["where"]) == ("BAD_ARGUMENT", where) and takes in refused["message"]
+    assert song["store"].latest_revision() == revision
 
 
 def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
@@ -150,3 +159,14 @@ def test_export_midi_says_when_the_file_cannot_be_written(song):
     song["ws"].common_mid.mkdir()
     refused = error(tool(song, "export_midi"))
     assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
+
+
+def test_an_sdk_that_reads_arguments_some_other_way_stops_the_server_at_start(empty, monkeypatch):
+    """The strict check of argument values leans on how the MCP SDK reads them; if that changes, the server must not
+    start and then answer every call with a raw error."""
+    from bandroom.server import create_server
+
+    how = type(create_server(empty["store"], empty["ws"], empty["token"])._tool_manager.get_tool("join").fn_metadata)
+    monkeypatch.delattr(how, "pre_parse_json")
+    with pytest.raises(AttributeError, match="pre_parse_json"):
+        create_server(empty["store"], empty["ws"], empty["token"])

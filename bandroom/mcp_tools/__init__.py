@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from bandroom.core import tagging, tags, views
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
-from bandroom.core.exports import export_project, refresh_common_mid
+from bandroom.core.exports import export_project, with_common_mid
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names
@@ -53,8 +53,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
                 agent = identify(token, ws)
                 entered = calling.set(agent)
                 try:
-                    since = store.latest_revision()
-                    result = {**fn(*args, **kwargs), **refresh_common_mid(store, ws, since)}
+                    result = with_common_mid(store, ws, lambda: fn(*args, **kwargs))
                 finally:
                     calling.reset(entered)
                 seen = last_seen_revision(ws, agent)
@@ -123,8 +122,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         bars_before = song_layout(store.state).total_bars
         appended = store.append(caller(), "structure_set", {"sections": sections, "chords": chords, "tempo_map": tempo_map})
         state = store.state
-        brief = views.song_brief(state, song_layout(state))
-        out = {"revision": appended.revision, "form": brief["form"], "bar_count": brief["bar_count"]}
+        layout = song_layout(state)
+        brief = views.song_brief(state, layout)
+        out = {"revision": appended.revision, "form": brief["form"], "bar_count": brief["bar_count"], **_not_played(state, layout)}
         if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
             out["tempo_warning"] = (
                 f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
@@ -164,10 +164,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "markers": markers, "cue_points": cue_points, "texts": texts, "reset": reset,
         }
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
-        song = views.summary(store.state)
+        state = store.state
+        song = views.summary(state)
         meta = ("copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts")
         shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bar_count", "seconds", *meta) if k in song}
-        return {"revision": appended.revision, **shown}
+        return {"revision": appended.revision, **shown, **_not_played(state, song_layout(state))}
 
     @tool(
         "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
@@ -464,27 +465,50 @@ def _error_result(exc: BandroomError) -> CallToolResult:
     )
 
 
+def _not_played(state: dict[str, Any], layout: Any) -> dict[str, Any]:
+    """After a change to the song's bars: what stayed on bars or beats the song no longer has, when there is any."""
+    off = views.not_played(state, layout)
+    return {"not_played": off} if off else {}
+
+
 class BandroomServer(MCPServer):
     """The MCP server. Every failure of a call comes back as {code, message, where, hint}: the tool's name and argument names are checked
     against what the tool takes, argument values against their types, a tool's own refusal is passed on as it is, and anything that breaks unexpectedly is
     INTERNAL_ERROR (details go to the server's error output)."""
 
-    _accepted: dict[str, set[str]] | None = None
+    _accepted: dict[str, dict[str, Any]] | None = None  # each tool's arguments and their JSON schemas
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._values: dict[str, Callable[[dict[str, Any]], Any]] = {}  # each tool's check of its argument values
+        super().__init__(*args, **kwargs)
+
+    def add_tool(self, fn: Callable[..., Any], name: str | None = None, **options: Any) -> None:
+        """Register a tool, and keep how its argument values are read: found here, at start-up, so an MCP SDK that
+        reads them some other way fails at once rather than on every call."""
+        super().add_tool(fn, name, **options)
+        arguments = self._tool_manager.get_tool(name or fn.__name__).fn_metadata
+        model, unpack = arguments.arg_model, arguments.pre_parse_json
+        self._values[name or fn.__name__] = lambda given: model.model_validate(unpack(given), strict=True)
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self._accepted is None:
-            self._accepted = {tool.name: set((tool.input_schema or {}).get("properties", {})) for tool in await self.list_tools()}
+            self._accepted = {tool.name: (tool.input_schema or {}).get("properties", {}) for tool in await self.list_tools()}
         try:
             if name not in self._accepted:
                 raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
-            check_argument_names(name, (arguments or {}).keys(), self._accepted[name])
+            check_argument_names(name, (arguments or {}).keys(), set(self._accepted[name]))
+            try:
+                # Values are taken as they are, as the studio and the write rules take them: no true for 1, 73.0 for 73 or "12" for 12.
+                self._values[name](arguments or {})
+            except ValidationError as exc:
+                raise _argument_error(exc, self._accepted[name]) from exc
             try:
                 return await super().call_tool(name, arguments, context)
             except ToolError as exc:
                 if isinstance(exc.__cause__, BandroomError):
                     raise exc.__cause__ from None
                 if isinstance(exc.__cause__, ValidationError):
-                    raise _argument_error(exc.__cause__) from exc
+                    raise _argument_error(exc.__cause__, self._accepted[name]) from exc
                 logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
                 raise BandroomError(
                     "INTERNAL_ERROR",
@@ -495,15 +519,33 @@ class BandroomServer(MCPServer):
             return _error_result(exc)
 
 
-def _argument_error(exc: ValidationError) -> BandroomError:
-    """Argument values of the wrong type, named by argument."""
-    problems: dict[str, str] = {}
+_KINDS = {"integer": "a whole number", "number": "a number", "string": "text", "boolean": "true or false", "object": "an object", "array": "a list"}
+
+
+def _takes(schema: dict[str, Any]) -> str:
+    """What an argument takes, from its JSON schema: "a whole number or text", "a list of text", "one of: summary, section"."""
+    if "enum" in schema:
+        return "one of: " + ", ".join(map(str, schema["enum"]))
+    kinds = []
+    for option in schema.get("anyOf", [schema]):
+        kind = option.get("type")
+        if kind == "array" and option.get("items", {}).get("type") not in (None, "object"):
+            kinds.append(f"a list of {_takes(option['items'])}")
+        elif kind in _KINDS:
+            kinds.append(_KINDS[kind])
+    optional = ", or leave it out" if {"type": "null"} in schema.get("anyOf", []) else ""
+    return (" or ".join(kinds) or "a JSON value") + optional
+
+
+def _argument_error(exc: ValidationError, arguments: dict[str, Any]) -> BandroomError:
+    """Argument values of the wrong type, named by argument with what each takes. A value is taken as it is: true is not 1, nor 73.0 73."""
+    wrong: dict[str, str] = {}
     for error in exc.errors():
-        problems.setdefault(str(error["loc"][0]) if error["loc"] else "arguments", error["msg"])
-    first = next(iter(problems))
+        argument = str(error["loc"][0]) if error["loc"] else "arguments"
+        wrong.setdefault(argument, "is required and takes" if error["type"] == "missing" else "takes")
     return BandroomError(
         "BAD_ARGUMENT",
-        "; ".join(f"{argument}: {message}" for argument, message in problems.items()),
-        where=first,
-        hint="The tool's description says what each argument takes.",
+        "; ".join(f"{argument} {verb} {_takes(arguments.get(argument, {}))}" for argument, verb in wrong.items()),
+        where=next(iter(wrong)),
+        hint="The tool's description says what each argument means.",
     )

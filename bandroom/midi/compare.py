@@ -49,7 +49,7 @@ def describe(event: Event) -> str:
 
 
 def compare(left: MidiFile, right: MidiFile) -> list[Difference]:
-    """Every place where the two files mean something different, in time order. Empty when they mean the same."""
+    """Every position where the two files mean something different, in time order. Empty when they mean the same."""
     out: list[Difference] = []
     if left.format != right.format or left.ticks_per_beat != right.ticks_per_beat or left.track_count != right.track_count:
         head = lambda f: (f"format {f.format}", f"ticks_per_beat {f.ticks_per_beat}", f"tracks {f.track_count}")  # noqa: E731

@@ -1,6 +1,6 @@
 # Errors
 
-Every error is `{code, message, where, hint}`. `where` points at the place: `Cello@A.notes[3].position` is the `position` of the fourth note of the Cello's clip in section A; `tempo_map[1].bar`, `mix.pan`, `reverb.time` name the field. `hint`, when present, is the next step. A refused call records nothing, even when only one clip of several was wrong.
+Every error is `{code, message, where, hint}`. `where` points at the value: `Cello@A.notes[3].position` is the `position` of the fourth note of the Cello's clip in section A; `tempo_map[1].bar`, `mix.pan`, `reverb.time` name the field. `hint`, when present, is the next step. A refused call records nothing, even when only one clip of several was wrong.
 
 | Code | Means | Do |
 |---|---|---|

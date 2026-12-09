@@ -32,6 +32,7 @@ A track carries its own `program_name`, `device_name` and `texts`: see `set_trac
 - Positions in a clip (`bar:beat:tick`) count bars from the start of the section, each bar in its own time signature. In a section whose second bar is `3/4`, `2:3:0` is that bar's last beat and `2:4:0` is refused.
 - Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar. Tempo changes (`set_tempo`) take a `beat` within their bar.
 - The changes stay on their bars when sections are added, removed or resized, as tempo changes do. Move them with `set_song_info`.
+- Anything placed on bars or beats a shortened song no longer has (a change, marker or text here, or a track's instrument change, mode message or text) is kept but not played. The results of `set_structure` and `set_song_info` list it in `not_played`, as `markers[1] at bar 9` or `Lead.mode_messages[0] at bar 5`.
 
 ## Repeated sections
 
@@ -41,7 +42,7 @@ A section that plays more than once shares one clip, so it must have the same ti
 
 - `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
 - `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
-- `BAD_TIME_SIG`, `BAD_KEY`: a change's bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
+- `BAD_TIME_SIG`, `BAD_KEY`: a change is not `{bar, time_sig}` or `{bar, key}`; its bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
 - `BAD_META`: copyright, names or texts that are empty or longer than 1000 characters; a sequence number outside 0-65535; an SMPTE value out of range; markers, cue points or texts out of time order or at a bar or beat the song does not have.
 - `NO_CHANGE`: everything given is already so.
 

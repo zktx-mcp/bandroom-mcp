@@ -44,9 +44,9 @@ class Bar:
 
 @dataclass(frozen=True)
 class Occurrence:
-    """One place a section plays in the song."""
+    """One occurrence of a section in the song."""
 
-    index: int  # its place in the song's list of sections, from 0
+    index: int  # its index in the song's list of sections, from 0
     name: str
     number: int  # which occurrence of this section it is, from 1
     bars: int
@@ -124,7 +124,7 @@ class Layout:
         return row.start + (beat - 1) * row.beat_ticks + tick
 
     def played_tick(self, item: dict[str, Any]) -> int | None:
-        """The tick of something placed on the song's bars ({bar, beat?, tick?}), or None when that place is no longer in
+        """The tick of something placed on the song's bars ({bar, beat?, tick?}), or None when that position is no longer in
         the song (the song was shortened, or its bar got fewer beats): such things are kept but not played."""
         bar, beat, tick = item["bar"], item.get("beat", 1), item.get("tick", 0)
         if bar > len(self.bars) or beat > self.bars[bar - 1].numerator or tick >= self.bars[bar - 1].beat_ticks:

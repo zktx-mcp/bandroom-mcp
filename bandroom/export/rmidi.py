@@ -49,7 +49,7 @@ def rmidi_sounds(state: dict[str, Any]) -> list[dict[str, Any]]:
             free = [b for b in range(128) if (program, b, False) not in taken]
             to_bank = bank if (program, bank, False) not in taken else (free[0] if free else None)
         if to_program is None or to_bank is None:
-            raise BandroomError("TOO_MANY_SOUNDS", f"No free place for {instrument_name(body)} in the RMIDI soundfont", hint="Use fewer sounds at that program.")
+            raise BandroomError("TOO_MANY_SOUNDS", f"No free program or bank number for {instrument_name(body)} in the RMIDI soundfont", hint="Use fewer sounds at that program.")
         taken.add((to_program, to_bank, drums))
         out.append({
             "soundfont": soundfont or None, "program": program, "bank": bank, "drums": drums, "name": instrument_name(body),

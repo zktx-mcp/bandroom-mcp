@@ -38,6 +38,6 @@ Channel mode messages change how the channel plays from a position in the song o
 | `omni_off`, `omni_on` | 124, 125 | Whether a receiving device listens to this channel only or to all channels. For files meant for hardware devices. |
 
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
-- Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent.
+- Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (listed in `not_played`).
 - Every section already starts with the controllers the track uses back at their defaults (see `automation`); `reset_all_controllers` is for anything else, such as a file meant for a device.
 - `get_state` shows `mode_messages` under the track; the studio marks them under the piano roll.

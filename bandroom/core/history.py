@@ -15,7 +15,7 @@ from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.core.state import ANNOTATION_EVENTS, created_at_revision
-from bandroom.core.tags import mentions_agent
+from bandroom.core.tags import first_line, mentions_agent
 from bandroom.errors import BandroomError
 
 
@@ -127,7 +127,7 @@ def _news(event: Any, reader: str) -> dict[str, Any]:
     out = _brief(event)
     text = event.payload.get("text") if event.type in ("memo_written", "tag_created") else None
     if text:
-        out["first_line"] = text.splitlines()[0][:120]
+        out["first_line"] = first_line(text)
         if mentions_agent(text, reader):
             out["mentions_you"] = True
     return out

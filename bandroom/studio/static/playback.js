@@ -76,7 +76,7 @@ function loadInto(sequencer, midi) {
 }
 
 // --- soundfonts in the synthesizer ----------------------------------------------
-// Each soundfont is held as one bank named "<path>#<bank LSB>". Before a MIDI is loaded the
+// Each soundfont is held as one bank named "<path>@<when it changed>#<bank LSB>". Before a MIDI is loaded the
 // banks are brought in line with the folder as it is now: the default soundfont at bank LSB 0,
 // each soundfont a track names (and one being previewed) at its own bank LSB. A bank whose
 // soundfont is gone or has another bank LSB now is removed. A soundfont without a bank LSB of
@@ -97,10 +97,11 @@ async function alignBanks(target, extra) {
     await fetchSoundfont(null, 0); // the server answers why the default soundfont cannot be played
     throw { code: "NO_SOUNDFONT", message: "The default soundfont cannot be played" };
   }
-  const bank = (soundfont, lsb) => ({ id: `${soundfont}#${lsb}`, soundfont, lsb });
-  const fallbackBank = bank(fallback.soundfont, 0);
+  // A bank is a soundfont file as it is now at a bank LSB: one replaced under the same path is loaded again.
+  const bank = (f, lsb) => ({ id: `${f.soundfont}@${f.modified}#${lsb}`, soundfont: f.soundfont, lsb });
+  const fallbackBank = bank(fallback, 0);
   const playable = listed.filter((f) => !f.error);
-  const bankOf = new Map(playable.map((f) => [f.soundfont, f.default || !f.bank_lsb ? fallbackBank : bank(f.soundfont, f.bank_lsb)]));
+  const bankOf = new Map(playable.map((f) => [f.soundfont, f.default || !f.bank_lsb ? fallbackBank : bank(f, f.bank_lsb)]));
   const named = new Set((studio.song?.tracks ?? []).flatMap((t) => t.soundfonts ?? []).filter(Boolean));
   const missing = [...named].filter((f) => !bankOf.has(f));
   showError(missing.length ? { code: "SOUNDFONT_MISSING", message: `Soundfont ${missing.join(", ")} is not in soundfonts/ or cannot be read; those tracks play from the default one`, hint: "Put it back, or choose another sound for the track." } : null, "soundfont");
@@ -188,7 +189,7 @@ studio.onMute = applyMutes;
 async function reloadSong() {
   const { sequencer } = engine;
   const wasPlaying = !sequencer.paused;
-  const tick = studio.playhead ?? toTick(sequencer.currentTime); // stay at the same place in the music, even if its tempo changed
+  const tick = studio.playhead ?? toTick(sequencer.currentTime); // stay at the same position in the music, even if its tempo changed
   await syncBanks(engine);
   await loadInto(sequencer, await songMidi());
   applyMutes();

@@ -82,6 +82,9 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     # common.mid follows the change.
     assert os.path.getsize(project.workspace.common_mid) > 0
     assert programs(written(project.workspace.common_mid))[0] == 40
+    # An instrument is a name, a number or numbers, as the tools take it.
+    status, body = post(studio, "/api/track", {"track": "Piano", "instrument": ["Flute"]})
+    assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")
 
 
 def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:

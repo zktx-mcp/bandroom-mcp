@@ -10,7 +10,8 @@ const $ = (id) => document.getElementById(id);
 // The picker while it is open: the track, the soundfonts listed, the one whose sounds are shown, the sound picked
 // there (not applied yet) and whether the choice is being sent. Reset in one place, when the picker opens.
 let picker = null;
-const soundsOf = new Map(); // soundfont -> its sounds, read once
+const soundsOf = new Map(); // a soundfont as it is now (its path and when it changed) -> its sounds, read once
+const fileOf = (soundfont) => `${soundfont}@${picker.soundfonts.find((f) => f.soundfont === soundfont)?.modified}`;
 
 studio.openSoundPicker = async (t) => {
   picker = { track: t, soundfonts: [], shown: null, picked: null, sending: false };
@@ -70,10 +71,11 @@ async function showSoundfont(soundfont) {
   picker.picked = null;
   renderUse();
   renderSoundfonts();
-  if (!soundsOf.has(soundfont)) {
+  const file = fileOf(soundfont); // before the wait: the picker may be another one after it
+  if (!soundsOf.has(file)) {
     $("sounds-list").textContent = "reading…";
     try {
-      soundsOf.set(soundfont, (await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}`)).sounds);
+      soundsOf.set(file, (await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}`)).sounds);
     } catch (err) {
       if (picker.shown === soundfont) $("sounds-list").textContent = err.message ?? String(err);
       return;
@@ -85,13 +87,14 @@ async function showSoundfont(soundfont) {
 function isCurrent(s) {
   const { track, shown } = picker;
   const sameFont = shown === track.soundfont || (!track.soundfont && picker.soundfonts.find((f) => f.soundfont === shown)?.default);
-  return sameFont && s.program === track.program && s.drums === track.drums && (s.drums || s.bank === (track.bank ?? 0));
+  // numbers with a bank LSB are never a soundfont's sound (the server's rule in tracks._instrument_item)
+  return sameFont && !track.bank_lsb && s.program === track.program && s.drums === track.drums && (s.drums || s.bank === (track.bank ?? 0));
 }
 
 function renderSounds() {
   const { track, shown, picked } = picker;
   const query = $("sounds-search").value.trim().toLowerCase();
-  const sounds = (soundsOf.get(shown) ?? []).filter((s) => s.drums === track.drums && (!query || s.name.toLowerCase().includes(query)));
+  const sounds = (soundsOf.get(fileOf(shown)) ?? []).filter((s) => s.drums === track.drums && (!query || s.name.toLowerCase().includes(query)));
   const list = $("sounds-list");
   list.replaceChildren();
   if (!sounds.length) {

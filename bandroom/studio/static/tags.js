@@ -215,10 +215,10 @@ function tagCard(tag) {
   const where = !at ? "whole song" : at.missing ? "no longer in the song" : at.labels.join(" ");
   const head = document.createElement("div");
   head.className = "tag-head";
-  const place = document.createElement("span");
-  place.className = "hint";
-  place.textContent = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
-  head.append(tagName(tag), place);
+  const locationLabel = document.createElement("span");
+  locationLabel.className = "hint";
+  locationLabel.textContent = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
+  head.append(tagName(tag), locationLabel);
   if (tag.deleted) {
     head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.tag })));
   } else {

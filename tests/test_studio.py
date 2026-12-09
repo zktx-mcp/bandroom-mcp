@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -9,7 +10,7 @@ from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
 from bandroom.studio.server import MAX_BODY, StudioServer
 
-from .conftest import OTHER, PRESETS, get, post, request, use_soundfonts
+from .conftest import OTHER, PRESETS, get, post, request, soundfont_file, use_soundfonts
 
 
 def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
@@ -194,6 +195,12 @@ def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer
     status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2&bank_lsb=2")
     assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2" and body.startswith(b"RIFF")
     assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 404  # not one of the soundfonts
+    # A soundfont replaced under the same path is told apart, so the page reads its sounds and loads it again.
+    replaced = studio.ws.soundfonts_dir / "piano" / "Other.sf2"
+    replaced.write_bytes(soundfont_file(PRESETS))
+    os.utime(replaced, ns=(int(listed[2]["modified"]) + 1_000_000_000,) * 2)
+    again = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
+    assert [f["modified"] == g["modified"] for f, g in zip(listed, again)] == [True, True, False]
     playback = _picks(get(studio, "/api/playback.mid")[1])
     assert playback["Mellow Grand Piano"] == [("msb", 8), ("lsb", 0), ("program", 0)]
     assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 2), ("program", 0)]

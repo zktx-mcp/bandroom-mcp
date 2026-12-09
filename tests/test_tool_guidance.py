@@ -97,6 +97,11 @@ def test_instrument_names(empty) -> None:
     assert "Did you mean" not in error(tool(empty, "create_track", {"track": "Keys", "instrument": "Kazoo"}))["hint"]
     # An instrument the song already has can be named as get_state shows it.
     assert payload(tool(empty, "create_track", {"track": "Cello2", "instrument": "gm.cello@1"}))["instrument_name"] == "Cello"
+    missing = error(tool(empty, "create_track", {"track": "Cello3", "instrument": "gm.cello@7"}))  # a version the song does not have is not another one
+    assert (missing["code"], missing["where"]) == ("LIBRARY_MISSING", "instrument") and "gm.cello" in missing["hint"]
+    for wrong in (["Flute"], True):  # inside a change the arguments' types do not reach, the instrument is checked the same way
+        refused = error(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": wrong}]}))
+        assert (refused["code"], refused["where"]) == ("BAD_INSTRUMENT", "instrument_changes[0].instrument")
     assert error(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))["hint"]  # TRACK_EXISTS tells what to do
 
 

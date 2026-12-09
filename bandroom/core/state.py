@@ -14,11 +14,16 @@ import copy
 from collections.abc import Callable
 from typing import Any
 
+from bandroom.dsl.compile_notes import CLIP_FIELDS
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 SPECIAL_AUTHORS = ("human", "system")
 # Track fields held only when the track has them, shown only then.
+# Lists of things placed on the song's bars: the song's own and each track's. They stay on their bars when the song
+# changes, so a shortened song may keep some on bars or beats it no longer has; those are kept but not played.
+SONG_PLACED = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
+TRACK_PLACED = ("instrument_changes", "mode_messages", "texts")
 TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "instrument_changes", "mode_messages", "program_name", "device_name", "texts")
 
 
@@ -74,7 +79,7 @@ def apply_event(
         annotations = {key: state[key] for key in ANNOTATION_KEYS if key in state}
         state.clear()
         state.update({k: v for k, v in earlier.items() if k not in ANNOTATION_KEYS})
-        state.update(copy.deepcopy(annotations))  # tags point at tracks and sections by id, so they find them by any name
+        state.update(annotations)  # tags point at tracks and sections by id, so they find them by any name
         state["revision"] = revision
         return
     handler = _HANDLERS.get(type_)
@@ -206,7 +211,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
             track["mix"] = mix
         else:
             track.pop("mix", None)
-    if "new_name" in p:  # the track keeps its id, so its place in the song's order and its tags
+    if "new_name" in p:  # the track keeps its id, so its order among the tracks and its tags
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
             state["clips"][p["new_name"]] = state["clips"].pop(p["track"])
@@ -238,7 +243,7 @@ def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str,
     if p.get("text"):
         memos.append({"memo": 1, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
     state.setdefault("tags", {})[p["tag"]] = {
-        "location": copy.deepcopy(p["location"]),
+        "location": p["location"],
         "author": author,
         "revision": revision,
         "deleted": False,
@@ -250,7 +255,7 @@ def _tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str,
     tags = state["tags"]
     tag = tags[p["tag"]]
     if "location" in p:
-        tag["location"] = copy.deepcopy(p["location"])
+        tag["location"] = p["location"]
     if "new_name" in p:
         tags[p["new_name"]] = tags.pop(p["tag"])
 
@@ -370,8 +375,8 @@ def main_agent(state: dict[str, Any]) -> str | None:
 
 
 def clip_is_empty(clip: dict[str, Any]) -> bool:
-    """A clip that plays nothing: no notes and no automation."""
-    return not any(clip.get(field) for field in ("notes", "controllers", "bend", "pressure", "key_pressure", "parameters"))
+    """A clip that plays nothing: none of its fields but where it is and what kind holds anything."""
+    return not any(clip.get(field) for field in CLIP_FIELDS - {"section", "kind"})
 
 
 def track_is_empty(state: dict[str, Any], track_name: str) -> bool:

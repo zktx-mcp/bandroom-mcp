@@ -22,14 +22,17 @@ def apply_rows(state: dict[str, Any], rows: Iterable[Row], earlier: Callable[[in
     rows = list(rows)
     last_use = {payload["to_revision"]: revision for revision, _, type_, payload in rows if type_ == REVERTED}
     kept: dict[int, dict[str, Any]] = {state["revision"]: clone(state)} if state["revision"] in last_use else {}
+    now = state["revision"]
 
     def state_at(revision: int) -> dict[str, Any]:
-        return clone(kept[revision]) if revision in kept else earlier(revision)
+        if revision not in kept:
+            return earlier(revision)
+        # nothing later goes back there after its last use, so the kept state itself is handed over then
+        return kept.pop(revision) if last_use[revision] == now else clone(kept[revision])
 
     for revision, author, type_, payload in rows:
+        now = revision
         apply_event(state, revision, author, type_, payload, state_at=state_at)
-        if type_ == REVERTED and last_use[payload["to_revision"]] == revision:
-            kept.pop(payload["to_revision"], None)  # nothing later goes back there
         if revision in last_use:
             kept[revision] = clone(state)
 

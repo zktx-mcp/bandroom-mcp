@@ -5,15 +5,22 @@ import pytest
 
 from bandroom.core import replay
 from bandroom.core.events import EventStore
+from bandroom.core.rules import prepare
 from bandroom.core.state import state_hash
 from bandroom.core.tracks import create_track
 
 from .conftest import build_song
 
 
-def test_a_full_replay_gives_the_state_the_store_built_as_it_went(store):
+def test_a_write_makes_the_state_a_replay_of_its_record_gives_and_keeps_nothing_of_the_callers(store):
     build_song(store)
-    assert state_hash(replay.replay(store.conn)) == store.state_hash()
+    clips = [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E4", "duration": "4n"}]}]
+    prepared = prepare(store.state, "ai.main", "clips_written", {"track": "Piano", "clips": clips})
+    appended = store.append("ai.main", "clips_written", {"track": "Piano", "clips": clips})
+    clips[0]["notes"].clear()  # the caller goes on using its objects, and those it was given back
+    appended.payload["clips"][0]["clip"]["notes"].clear()
+    prepared.payload["clips"][0]["clip"]["notes"].clear()
+    assert state_hash(prepared.after) == state_hash(replay.replay(store.conn)) == store.state_hash()
 
 
 def test_state_at_a_past_event(store):
@@ -66,3 +73,14 @@ def test_concurrent_writers_leave_no_gaps(project):
     finally:
         check.close()
     assert revisions == list(range(1, 2 + 40 + 1))
+
+
+def test_reverts_to_the_same_revision_each_bring_it_back(store):
+    """A state the log goes back to more than once is copied for each use but the last, which takes it as it is."""
+    build_song(store)
+    back_to = store.latest_revision()
+    for name in ("Keys", "Pad"):
+        create_track(store, "ai.main", name, "Electric Piano 1")
+        store.append("human", "reverted", {"to_revision": back_to})
+        assert set(store.state["tracks"]) == set(store.state_at(back_to)["tracks"]) == {"Piano", "Drums"}
+    assert state_hash(replay.replay(store.conn)) == store.state_hash()

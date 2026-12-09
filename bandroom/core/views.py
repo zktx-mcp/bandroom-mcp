@@ -12,7 +12,7 @@ from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
 from bandroom.core.inputs import track_of
-from bandroom.core.state import TRACK_EXTRAS, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
+from bandroom.core.state import SONG_PLACED, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, Curve, curve_name, parameter_description
@@ -23,6 +23,15 @@ from bandroom.export.smf import track_channels
 from bandroom.export.tempo import tempo_points
 
 MAX_NOTES = 400
+def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
+    """What is kept on bars or beats the song no longer has, and so is not played: "markers[1] at bar 9",
+    "Lead.mode_messages[0] at bar 5"."""
+    song = state["song"] or {}
+    placed = [(field, song.get(field) or []) for field in SONG_PLACED]
+    placed += [(f"{name}.{field}", track.get(field) or []) for name, track in ordered_tracks(state) for field in TRACK_PLACED]
+    return [f"{where}[{i}] at bar {item['bar']}" for where, items in placed for i, item in enumerate(items) if layout.played_tick(item) is None]
+
+
 def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     """The song in a few words (laid out as ``layout``)."""
     song = state["song"] or {}
