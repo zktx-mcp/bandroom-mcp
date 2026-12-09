@@ -149,15 +149,21 @@ async function loadSongSoundfonts() {
   }
 }
 
-// Play one note with a sound, on a channel the song does not use, to hear it before choosing it.
-const PREVIEW_CHANNEL = 15;
+// Play a few notes with a sound, to hear it before choosing it: on a channel the song does not use, or, when the
+// song uses all 16, on a 17th (the synthesizer has more than 16 channels; the song's MIDI uses only the first 16).
 let previewOff = null;
+function previewChannel() {
+  const used = new Set((studio.song?.tracks ?? []).map((t) => t.channel));
+  for (let channel = 15; channel >= 0; channel--) if (channel !== 9 && !used.has(channel)) return channel;
+  return 16;
+}
 studio.previewSound = async ({ soundfont, program, bank, drums }) => {
   await ensureEngine();
   const lsb = soundfont ? await useSoundfont(soundfont) : 0;
   const { synth } = engine;
-  const channel = PREVIEW_CHANNEL;
   if (previewOff) previewOff();
+  const channel = previewChannel();
+  while (synth.midiChannels.length <= channel) synth.addNewChannel();
   synth.midiChannels[channel].setDrums(!!drums);
   synth.controllerChange(channel, 0, drums ? 0 : (bank ?? 0));
   synth.controllerChange(channel, 32, lsb);
