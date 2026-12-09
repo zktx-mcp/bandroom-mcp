@@ -79,7 +79,13 @@ async function start() {
   sequencer.loopCount = 0;
   await loadInto(sequencer, await songMidi());
   engine = { ctx, synth, sequencer };
-  studio.engine = engine; // the running sound engine: what each channel plays can be read from it
+  studio.engine = engine; // the running sound engine
+  // What each channel is set to play right now: program, bank and the sound's name in the soundfont.
+  studio.playing = () =>
+    engine.synth.midiChannels.map((c, channel) => {
+      const p = c._patch || {};
+      return { channel, program: p.program, bank: p.bankMSB, bank_lsb: p.bankLSB, name: p.name, drums: !!p.isDrum };
+    });
   applyMutes();
   status(font.name);
 }
@@ -87,7 +93,7 @@ async function start() {
 // Track on/off for listening: mute the track's MIDI channel in the synthesizer.
 function applyMutes() {
   if (!engine || !studio.song) return;
-  const off = new Set(studio.song.tracks.filter((t) => studio.muted.has(t.id)).map((t) => t.channel));
+  const off = new Set(studio.song.tracks.filter((t) => studio.muted.has(t.track)).map((t) => t.channel));
   for (const t of studio.song.tracks) {
     if (t.channel == null) continue;
     engine.synth.midiChannels[t.channel]?.setSystemParameter("isMuted", off.has(t.channel));
