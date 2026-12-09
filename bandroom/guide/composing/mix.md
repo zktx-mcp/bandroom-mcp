@@ -63,7 +63,7 @@ Chorus:
 - **Width comes from pan.** Spread instruments that share a register to opposite sides; keep the low end and the lead in the middle.
 - **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the volume.
 - `get_state` shows each track's `mix` as it actually plays, and the song's `effects`.
-- All drum tracks share one channel, so they share one mix: use a single drum track.
+- Each drum track has its own channel and so its own mix (the first plays on channel 10).
 
 ## What the export adds by itself
 

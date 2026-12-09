@@ -43,6 +43,6 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
 
-`TOO_MANY_TRACKS`: more than 15 pitched tracks play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no automation) or combine parts; tracks that play nothing do not count.
+`TOO_MANY_TRACKS`: more than 15 tracks besides the first drum track play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no automation) or combine parts; tracks that play nothing do not count.
 
 If a call fails with text that is not in this form, an argument had the wrong type (for example text where an object is expected).

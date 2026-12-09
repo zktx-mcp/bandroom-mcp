@@ -60,26 +60,36 @@ def program_messages(channel: int, body: dict[str, Any]) -> list[mido.Message]:
 
 
 def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
-    """The MIDI channel (0-15) each track plays on: drums on 10 (index 9), the rest in track order.
+    """The MIDI channel (0-15) each track plays on: the first drum track on 10 (index 9), the rest in track order.
 
-    There are 15 channels for pitched tracks. When a song has more pitched
-    tracks than that, the ones that play nothing give way: they get None and
-    are left out of the file. A track that plays and still finds no channel
-    gets None too; the export refuses such a song.
+    Every other channel is free for the other tracks, a second drum track among
+    them (it is made a drum part there, see ``drum_part_message``). When a song
+    has more such tracks than channels, the ones that play nothing give way: they
+    get None and are left out of the file. A track that plays and still finds no
+    channel gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
-    pitched = [track_name for track_name, track in tracks if not library_body(state, track["instrument"]).get("drums", False)]
-    crowded = len(pitched) > len(PITCHED_CHANNELS)
+    drums = [track_name for track_name, track in tracks if library_body(state, track["instrument"]).get("drums", False)]
+    others = [track_name for track_name, _ in tracks if not drums or track_name != drums[0]]
+    crowded = len(others) > len(PITCHED_CHANNELS)
     free_channels = iter(PITCHED_CHANNELS)
     out: dict[str, int | None] = {}
     for track_name, track in tracks:
-        if track_name not in pitched:
+        if drums and track_name == drums[0]:
             out[track_name] = DRUM_CHANNEL
         elif crowded and track_is_empty(state, track_name):
             out[track_name] = None
         else:
             out[track_name] = next(free_channels, None)
     return out
+
+
+def drum_part_message(channel: int) -> mido.Message:
+    """Roland GS: play this channel as a drum part (Use for Rhythm Part, map 1), for a drum track off channel 10."""
+    part = 0x10 | (0 if channel == DRUM_CHANNEL else channel + 1 if channel < DRUM_CHANNEL else channel)
+    address_and_data = [0x40, part, 0x15, 0x01]
+    checksum = (128 - sum(address_and_data) % 128) % 128
+    return mido.Message("sysex", data=[0x41, 0x10, 0x42, 0x12, *address_and_data, checksum])
 
 
 def export_bytes(state: dict[str, Any]) -> ExportResult:
@@ -103,7 +113,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
                 continue  # nothing to play and no channel left: not in the file
             raise BandroomError(
                 "TOO_MANY_TRACKS",
-                "A MIDI file carries 15 pitched tracks and the drums; this song has more that play",
+                "A MIDI file carries 16 channels: the first drum track and 15 others; this song has more tracks that play",
                 where=track_name,
                 hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or move the notes of several tracks onto fewer tracks.",
             )
@@ -114,6 +124,8 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
+        if instrument.get("drums", False) and channel != DRUM_CHANNEL:
+            events.append((0, _PROGRAM, -1, drum_part_message(channel)))
         events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
         for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
             if change["bar"] <= len(bars):

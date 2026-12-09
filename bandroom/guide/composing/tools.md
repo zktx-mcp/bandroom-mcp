@@ -51,7 +51,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip in a call is wrong, nothing from that call is written; fix what the error points at and send the call again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
 
-`common.mid` in the project folder is rewritten after every change. If the song cannot be exported (more than 15 pitched tracks that play), the change is still recorded and the result carries an `export_warning`.
+`common.mid` in the project folder is rewritten after every change. If the song cannot be exported (more than 15 tracks that play besides the first drum track), the change is still recorded and the result carries an `export_warning`.
 
 ## History
 
@@ -114,8 +114,8 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 - **Repeats are identical.** A section that plays twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
-- **One drum track.** All drum tracks share one MIDI channel, so a second one's mix and automation collide with the first's. A track cannot change between drums and a pitched instrument.
-- **15 pitched tracks** at most can play in the MIDI file, plus the drums. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or parts are combined.
+- **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
+- **15 tracks besides the first drum track** at most can play in the MIDI file. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or tracks are combined.
 
 ## What the export adds by itself
 

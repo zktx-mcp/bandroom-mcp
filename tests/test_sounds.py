@@ -105,3 +105,16 @@ def test_instrument_changes_are_checked(song) -> None:
     assert bad("Drums", [{"bar": 1, "beat": 3, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT"
     assert bad("Keys", [{"bar": 1, "beat": 3, "instrument": "Nothing"}])["where"] == "instrument_changes[0].instrument"
     assert payload(tool(song, "set_track", {"track": "Drums", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"
+
+
+def test_a_second_drum_track_gets_its_own_channel_as_a_drum_part(song) -> None:
+    for track in ("Drums", "Perc"):
+        payload(tool(song, "create_track", {"track": track, "instrument": "drums"}))
+        payload(tool(song, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 42, "duration": "8n"}]}]}))
+    payload(tool(song, "set_track", {"track": "Perc", "instrument": "Brush"}))
+    midi = read_midi(song["ws"].common_mid.read_bytes())
+    drums, perc = midi.track(1), midi.track(2)
+    assert {e.channel for e in drums if e.kind == "note_on"} == {9} and {e.channel for e in perc if e.kind == "note_on"} == {0}
+    sysex = [e for e in perc if e.kind == "sysex"]
+    assert len(sysex) == 1 and list(sysex[0].get("data")) == [0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x15, 0x01, 0x19]  # part 1 is a drum part
+    assert [e.get("program") for e in perc if e.kind == "program_change"] == [40]
