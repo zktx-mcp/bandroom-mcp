@@ -51,11 +51,12 @@ class ExportResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def program_messages(channel: int, body: dict[str, Any]) -> list[mido.Message]:
-    """Choose an instrument on a channel: bank select first when it is a variation (bank above 0), then the program."""
+def program_messages(channel: int, body: dict[str, Any], *, with_bank: bool = False) -> list[mido.Message]:
+    """Choose an instrument on a channel: the bank first when it is a variation (bank above 0), or on a track that
+    uses a variation somewhere (``with_bank``: a later change must set bank 0 again), then the program."""
     out = []
-    if body.get("bank"):
-        out += [mido.Message("control_change", channel=channel, control=0, value=body["bank"]), mido.Message("control_change", channel=channel, control=32, value=0)]
+    if body.get("bank") or with_bank:
+        out += [mido.Message("control_change", channel=channel, control=0, value=body.get("bank", 0)), mido.Message("control_change", channel=channel, control=32, value=0)]
     return out + [mido.Message("program_change", channel=channel, program=body["program"])]
 
 
@@ -126,12 +127,13 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
             events.append((0, _PROGRAM, -1, drum_part_message(channel)))
-        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
-        for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
+        changes = [(c, library_body(state, c["instrument"])) for c in track.get("instrument_changes", [])]
+        with_bank = any(body.get("bank") for body in [instrument, *(body for _, body in changes)])
+        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, with_bank=with_bank))]
+        for change, body in changes:  # changes past the end of a shortened song are kept but not played
             if change["bar"] <= len(bars):
                 at = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
-                body = library_body(state, change["instrument"])
-                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body))]
+                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, with_bank=with_bank))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         if bend_range != DEFAULT_BEND_RANGE:
             # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.

@@ -17,6 +17,7 @@ from bandroom.midi.read import MidiFile, paired_notes, read_midi
 
 from .midi_view import track
 from .test_server import payload, tool
+from .test_sounds import soundfont
 from .test_write_tools import empty  # noqa: F401
 
 OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
@@ -24,7 +25,7 @@ B_START = 3840  # section B starts at bar 3
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
-    "program.at_start", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
+    "program.at_start", "program.mid_track", "bank.select", "bank.drum_kits", "channel.second_drum_part", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
     "rpn.bend_range", "gs.reverb", "gs.chorus",
     "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
     "meta.end_of_track", "meta.text",
@@ -33,11 +34,17 @@ SUPPORTED = (
 
 @pytest.fixture
 def song(empty):  # noqa: F811
+    folder = empty["ws"].root / "soundfonts"
+    for old in folder.glob("*"):
+        old.unlink()
+    (folder / "Test.sf2").write_bytes(soundfont())  # a variation of program 0 at bank 8, and the Brush kit
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
     payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
-    payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
+    payload(tool(empty, "create_track", {"track": "Drums", "instrument": "Brush"}))
+    payload(tool(empty, "create_track", {"track": "Perc", "instrument": "drums"}))
+    payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Mellow Grand Piano"}]}))
     shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
     automation = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROLLER_NAMES]
     automation += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
@@ -50,15 +57,16 @@ def song(empty):  # noqa: F811
         "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
     }  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead]}))
-    payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n", "velocity": 100}]}]}))
+    for drums in ("Drums", "Perc"):
+        payload(tool(empty, "write_clips", {"track": drums, "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n", "velocity": 100}]}]}))
     return read_midi(export_bytes(empty["store"].state).data)
 
 
 def check(feature: str, midi: MidiFile) -> None:
-    conductor, lead, drums = (track(midi, i) for i in range(midi.track_count))
+    conductor, lead, drums, perc = (track(midi, i) for i in range(midi.track_count))
     msgs = [m for _, m in lead]
     if feature == "smf.type1":
-        assert midi.format == 1 and midi.track_count == 3
+        assert midi.format == 1 and midi.track_count == 4
     elif feature == "smf.ppq480":
         assert midi.ticks_per_beat == 480
     elif feature == "channel.drums_on_10":
@@ -84,7 +92,17 @@ def check(feature: str, midi: MidiFile) -> None:
         at_b = {(m.type, getattr(m, "control", None)): m for t, m in lead if t == B_START and m.type != "note_off"}
         assert at_b[("control_change", 11)].value == 127 and at_b[("pitchwheel", None)].pitch == 0 and at_b[("aftertouch", None)].value == 0
     elif feature == "program.at_start":
-        assert [(t, m.program) for t, m in lead if m.type == "program_change"] == [(0, 40)]
+        assert [(t, m.program) for t, m in lead if m.type == "program_change"][0] == (0, 40)
+    elif feature == "program.mid_track":
+        assert [(t, m.program) for t, m in lead if m.type == "program_change"] == [(0, 40), (1920, 0)]  # bar 2: the piano variation
+    elif feature == "bank.select":
+        at_bar_2 = [(m.type, getattr(m, "control", None), getattr(m, "value", None)) for t, m in lead if t == 1920 and m.type in ("control_change", "program_change")]
+        assert at_bar_2[:3] == [("control_change", 0, 8), ("control_change", 32, 0), ("program_change", None, None)]
+    elif feature == "bank.drum_kits":
+        assert [(t, m.channel, m.program) for t, m in drums if m.type == "program_change"] == [(0, 9, 40)]  # Brush
+    elif feature == "channel.second_drum_part":
+        channel = {m.channel for _, m in perc if m.type == "note_on"}.pop()
+        assert channel not in (9, 0) and [m.data[4:8] for _, m in perc if m.type == "sysex"] == [(0x40, 0x10 | (channel + 1), 0x15, 0x01)]
     elif feature in ("controller.named", "controller.by_number"):
         numbers = CONTROLLER_NAMES.values() if feature == "controller.named" else OTHER_CONTROLLERS
         for number in numbers:
@@ -104,7 +122,7 @@ def check(feature: str, midi: MidiFile) -> None:
         values = [m.pitch for t, m in lead if m.type == "pitchwheel" and t < B_START]
         assert values[0] == 0 and values[-1] == round(-7.5 / 12 * 8192)
     elif feature == "rpn.bend_range":
-        setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change"][:6]
+        setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change" and m.control not in (0, 32)][:6]  # after the bank select
         assert setup == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
     elif feature == "gs.reverb":
         assert tuple(gs_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]

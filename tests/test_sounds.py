@@ -85,7 +85,11 @@ def test_a_track_changes_instrument_during_the_song(song) -> None:
     payload(tool(song, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
     midi = read_midi(song["ws"].common_mid.read_bytes())
     picks = [(e.tick, e.kind, e.get("control"), e.get("value"), e.get("program")) for e in midi.track(1) if e.kind in ("control_change", "program_change") and e.get("control") in (None, 0, 32)]
-    assert picks == [(0, "program_change", None, None, 4), (3840, "control_change", 0, 8, None), (3840, "control_change", 32, 0, None), (3840, "program_change", None, None, 0), (5760 + 960, "program_change", None, None, 48)]
+    assert picks == [
+        (0, "control_change", 0, 0, None), (0, "control_change", 32, 0, None), (0, "program_change", None, None, 4),  # a track that uses a variation selects bank 0 too
+        (3840, "control_change", 0, 8, None), (3840, "control_change", 32, 0, None), (3840, "program_change", None, None, 0),
+        (5760 + 960, "control_change", 0, 0, None), (5760 + 960, "control_change", 32, 0, None), (5760 + 960, "program_change", None, None, 48),
+    ]
     assert payload(tool(song, "get_state"))["tracks"][0]["instrument_changes"][0]["bar"] == 3
     # after the clip, one undo takes back the change with the instruments it added to the library
     payload(tool(song, "revert"))

@@ -6,7 +6,8 @@ database stores them: `full_song` uses every event type except `song_info_set`,
 mid-song), and `note_tails` holds notes that ring past their section, same-pitch
 notes that overlap, and a tempo change between beats; `track_changes` renames,
 locks, unlocks and deletes tracks; `tags` writes tags and memos around a
-copied section, a renamed track and an undo. If a change to the code
+copied section, a renamed track and an undo; `sounds` chooses a variation by
+bank, drum kits, a second drum track and instruments that change mid-song. If a change to the code
 makes these rows replay differently, songs people already made would change. Refresh the expected outputs only after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
 and inspect the diff.
@@ -28,7 +29,7 @@ from bandroom.export.smf import export_bytes
 
 from .conftest import GOLDEN
 
-LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "tags", "time_sig_key", "track_changes")}
+LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "sounds", "tags", "time_sig_key", "track_changes")}
 ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 

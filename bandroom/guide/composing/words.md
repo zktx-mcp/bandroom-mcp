@@ -13,6 +13,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | track | One instrument. Its name is short, such as `Piano`; the tools take it as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
 | automation | Values that change over time while notes sound: controllers, pitch bend and pressure. Each one is a curve: points joined in time. |
+| sound | What an instrument plays, from the project's soundfont: a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
 | controller | A MIDI control change, such as volume, expression or the sustain pedal, by name or number. |
 | mix | A track's four mix settings: volume, pan, and the reverb and chorus sends. |
 | effects | The reverb and chorus the whole song uses. |

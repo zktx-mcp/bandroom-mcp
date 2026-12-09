@@ -23,8 +23,8 @@ from bandroom.jsonutil import sha256_hex
 STATE_FORMAT = 1
 # The version of the event payloads this Bandroom writes and reads. Each event records the one it was written
 # with (column `v`); a log holding a later version was written by a newer Bandroom and is not opened, because
-# this one would read it wrongly. 2: track_updated takes new_name and owner; track_deleted. 3: tags and memos.
-PAYLOAD_VERSION = 3
+# this one would read it wrongly. 2: track_updated takes new_name and owner; track_deleted. 3: tags and memos. 4: instruments with a bank or a soundfont name, track instrument_changes.
+PAYLOAD_VERSION = 4
 SPECIAL_AUTHORS = ("human", "system")
 
 
