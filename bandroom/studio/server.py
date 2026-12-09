@@ -20,12 +20,15 @@ change to the song, ``common.mid`` is rewritten.
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
+import traceback
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from bandroom.core.events import EventStore
 from bandroom.core import history
@@ -40,7 +43,7 @@ from bandroom.core.sounds import Sound
 from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
 from bandroom.export.smf import export_bytes, soundfont_patch
 from bandroom.soundfont import (
-    missing_hint, soundfont_sounds, default_soundfont, soundfont_bytes, soundfont_list, soundfont_path, studio_bank_lsb,
+    chosen_soundfont, soundfont_sounds, soundfont_bytes, soundfont_list, studio_bank_lsb,
 )
 from bandroom.workspace import Workspace
 
@@ -59,16 +62,28 @@ TYPES = {
 
 
 
-# The person's tag and memo edits: each path calls the same core function as the MCP tool of that name.
+# The person's tag and memo edits: each path calls the same core function as the MCP tool of that name, with the
+# arguments that function takes after the store and the author.
 TAG_ACTIONS = {
-    "/api/tags/create": (tagging.create_tag, ("text", "tag", "tracks", "from_bar", "to_bar", "status")),
-    "/api/tags/set": (tagging.set_tag, ("tag", "new_name", "tracks", "from_bar", "to_bar", "whole_song")),
-    "/api/tags/delete": (tagging.delete_tag, ("tag",)),
-    "/api/tags/restore": (tagging.restore_tag, ("tag",)),
-    "/api/memos/write": (tagging.write_memo, ("tag", "text", "memo", "status")),
-    "/api/memos/delete": (tagging.delete_memo, ("tag", "memo")),
-    "/api/memos/restore": (tagging.restore_memo, ("tag", "memo")),
+    "/api/tags/create": tagging.create_tag,
+    "/api/tags/set": tagging.set_tag,
+    "/api/tags/delete": tagging.delete_tag,
+    "/api/tags/restore": tagging.restore_tag,
+    "/api/memos/write": tagging.write_memo,
+    "/api/memos/delete": tagging.delete_memo,
+    "/api/memos/restore": tagging.restore_memo,
 }
+
+
+def call_as_person(store: EventStore, path: str, action: Callable[..., Any], body: dict[str, Any]) -> Any:
+    """Call a core function as the person, with the request body as its arguments: names it does not take are refused,
+    and so is one it needs that is missing."""
+    params = list(inspect.signature(action).parameters.values())[2:]  # after the store and the author
+    check_argument_names(path, body, [p.name for p in params])
+    for p in params:
+        if p.default is p.empty and p.name not in body:
+            raise BandroomError("BAD_ARGUMENT", f"'{p.name}' is required", where=p.name)
+    return action(store, "human", **body)
 
 class StudioServer(HTTPServer):
     def __init__(self, ws: Workspace, store: EventStore, port: int = DEFAULT_PORT):
@@ -97,79 +112,83 @@ class StudioHandler(BaseHTTPRequestHandler):
     server_version = "bandroom-studio"
 
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
+        self._answer(self._get)
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._answer(self._post)
+
+    def _answer(self, handle: Callable[[str, dict[str, str]], None]) -> None:
+        """Every request gets an answer: an error the person can act on is 400 with {code, message, where, hint},
+        one Bandroom did not expect is 500 (its details go to the studio's error output)."""
         if not self._local_request():
             return
         url = urlsplit(self.path)
-        path, query = url.path, {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
-            if path in ("/", "/index.html"):
-                self._file(STATIC / "index.html")
-            elif path.startswith("/static/"):
-                self._static(path.removeprefix("/static/"))
-            elif path == "/api/status":
-                self._json(self.server.status())
-            elif path == "/api/song":
-                self._json(timeline(self.server.store.state))
-            elif path == "/api/song.mid":
-                self._bytes(export_bytes(self.server.store.state).data, "audio/midi")
-            elif path == "/api/playback.mid":
-                patch = soundfont_patch(studio_bank_lsb(self.server.ws))
-                self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
-            elif path == "/api/rmidi.mid":
-                patch = rmidi_patch(rmidi_sounds(self.server.store.state))
-                self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
-            elif path == "/api/rmidi":
-                self._json(self._rmidi())
-            elif path == "/api/soundfonts":
-                lsb = studio_bank_lsb(self.server.ws)
-                listed = soundfont_list(self.server.ws)
-                self._json({"soundfonts": [{**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0)} for row in listed]})
-            elif path == "/api/sounds":
-                name, sounds = soundfont_sounds(self.server.ws, query.get("soundfont"))
-                self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
-            elif path == "/api/soundfont":
-                self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
-            elif path == "/api/selection":
-                self._json({"selection": load_selection(self.server.ws, self.server.store.state)})
-            else:
-                self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
+            handle(url.path, {k: v[-1] for k, v in parse_qs(url.query).items()})
         except BandroomError as exc:
             self._error(400, exc)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom doctor` checks the project."))
 
-    def do_POST(self) -> None:  # noqa: N802
-        if not self._local_request():
-            return
-        path = urlsplit(self.path).path
-        try:
-            if path == "/api/selection":
-                body = self._body()
-                check_argument_names("/api/selection", body, ("selection",))
-                self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
-            elif path == "/api/track":
-                body = self._body()
-                check_argument_names("/api/track", body, ("track", "instrument", "soundfont", "style", "owner"))
-                track = body.get("track")
-                if not isinstance(track, str):
-                    raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
-                result = set_track(
-                    self.server.store, "human", track, instrument=body.get("instrument"), soundfont=body.get("soundfont"),
-                    style=body.get("style"), owner=body.get("owner"), sounds=lambda font=None: soundfont_sounds(self.server.ws, font),
-                )
-                self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
-            elif path in TAG_ACTIONS:
-                action, accepted = TAG_ACTIONS[path]
-                body = self._body()
-                check_argument_names(path, body, accepted)
-                self._json(action(self.server.store, "human", **body))
-            elif path in ("/api/undo", "/api/redo"):
-                step = history.undo if path == "/api/undo" else history.redo
-                result = step(self.server.store, "human")
-                # The step is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
-                self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
-            else:
-                self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
-        except BandroomError as exc:
-            self._error(400, exc)
+    def _get(self, path: str, query: dict[str, str]) -> None:
+        if path in ("/", "/index.html"):
+            self._file(STATIC / "index.html")
+        elif path.startswith("/static/"):
+            self._static(path.removeprefix("/static/"))
+        elif path == "/api/status":
+            self._json(self.server.status())
+        elif path == "/api/song":
+            self._json(timeline(self.server.store.state))
+        elif path == "/api/song.mid":
+            self._bytes(export_bytes(self.server.store.state).data, "audio/midi")
+        elif path == "/api/playback.mid":
+            patch = soundfont_patch(studio_bank_lsb(self.server.ws))
+            self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
+        elif path == "/api/rmidi.mid":
+            patch = rmidi_patch(rmidi_sounds(self.server.store.state))
+            self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
+        elif path == "/api/rmidi":
+            self._json(self._rmidi())
+        elif path == "/api/soundfonts":
+            lsb = studio_bank_lsb(self.server.ws)
+            listed = soundfont_list(self.server.ws)
+            self._json({"soundfonts": [{**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0)} for row in listed]})
+        elif path == "/api/sounds":
+            name, sounds = soundfont_sounds(self.server.ws, query.get("soundfont"))
+            self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
+        elif path == "/api/soundfont":
+            self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
+        elif path == "/api/selection":
+            self._json({"selection": load_selection(self.server.ws, self.server.store.state)})
+        else:
+            self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
+
+    def _post(self, path: str, query: dict[str, str]) -> None:
+        if path == "/api/selection":
+            body = self._body()
+            check_argument_names("/api/selection", body, ("selection",))
+            self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
+        elif path == "/api/track":
+            body = self._body()
+            check_argument_names("/api/track", body, ("track", "instrument", "soundfont", "owner"))
+            track = body.get("track")
+            if not isinstance(track, str):
+                raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
+            result = set_track(
+                self.server.store, "human", track, instrument=body.get("instrument"), soundfont=body.get("soundfont"),
+                owner=body.get("owner"), sounds=lambda font=None: soundfont_sounds(self.server.ws, font),
+            )
+            self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
+        elif path in TAG_ACTIONS:
+            self._json(call_as_person(self.server.store, path, TAG_ACTIONS[path], self._body()))
+        elif path in ("/api/undo", "/api/redo"):
+            step = history.undo if path == "/api/undo" else history.redo
+            result = step(self.server.store, "human")
+            # The step is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
+            self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
+        else:
+            self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
 
     def _body(self) -> dict[str, Any]:
         try:
@@ -213,34 +232,27 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _soundfont(self, name: str | None, bank_lsb: str) -> None:
         """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
-        ws = self.server.ws
-        font = soundfont_path(ws, name) if name else default_soundfont(ws)
-        if font is None:
-            self._error(404, BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws)))
-            return
         if not bank_lsb.isdigit() or int(bank_lsb) > 127:
             raise BandroomError("BAD_ARGUMENT", "bank_lsb must be 0-127", where="bank_lsb")
-        data = soundfont_bytes(font, int(bank_lsb))
+        try:
+            font, data = soundfont_bytes(self.server.ws, name, int(bank_lsb))
+        except BandroomError as exc:  # no such soundfont, or not one that can be played: not found
+            self._error(404, exc)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")  # the song's sound stays in the project folder, not in the browser
-        self.send_header("X-Soundfont-Name", font.relative_to(ws.soundfonts_dir).as_posix())
+        self.send_header("X-Soundfont-Name", quote(font))  # percent-encoded: headers are Latin-1
         self.end_headers()
         self.wfile.write(data)
 
     def _rmidi(self) -> dict[str, Any]:
         """What the studio needs to build the RMIDI file: the sounds to copy and from which soundfont, and a file name."""
         ws, state = self.server.ws, self.server.store.state
-        default = default_soundfont(ws)
         sounds = rmidi_sounds(state)
-        for sound in sounds:
-            if sound["soundfont"] is None:
-                if default is None:
-                    raise BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws))
-                sound["soundfont"] = default.relative_to(ws.soundfonts_dir).as_posix()
-            else:
-                soundfont_path(ws, sound["soundfont"])  # refused if it is gone
+        for sound in sounds:  # each refused if it is gone; the default one stands for a sound that names none
+            sound["soundfont"] = chosen_soundfont(ws, sound["soundfont"]).relative_to(ws.soundfonts_dir).as_posix()
         title = (state.get("song") or {}).get("title") or ws.root.name
         return {"sounds": sounds, "title": title}
 

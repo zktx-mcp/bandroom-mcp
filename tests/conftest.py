@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import struct
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,17 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
-FAKE_SERVER = {"Default.sf3": b"RIFF\0\0\0\0sfbk", "Default_License.md": b"license text"}
+def soundfont_file(presets: list[tuple[str, int, int]]) -> bytes:
+    """A soundfont with a preset list of (name, program, bank) and nothing else, enough to be read."""
+    records = b"".join(struct.pack("<20sHHHIII", name.encode(), program, bank, 0, 0, 0, 0) for name, program, bank in presets)
+    phdr = records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)
+    pdta = b"pdta" + b"phdr" + struct.pack("<I", len(phdr)) + phdr
+    sdta = b"sdta" + b"smpl" + struct.pack("<I", 4) + b"\0\0\0\0"
+    body = b"sfbk" + b"LIST" + struct.pack("<I", len(sdta)) + sdta + b"LIST" + struct.pack("<I", len(pdta)) + pdta
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+FAKE_SERVER = {"Default.sf3": soundfont_file([("Grand Piano", 0, 0), ("Standard", 0, 128)]), "Default_License.md": b"license text"}
 
 
 def fake_fetch(url: str):

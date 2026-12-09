@@ -194,10 +194,10 @@ def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: Stu
 
     song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["agents"][MAIN_AGENT_ID]["token"]}
 
-    def refuse(state, path):
+    def refuse(path, data):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(exports, "write_midi", refuse)
+    monkeypatch.setattr(exports, "atomic_write_bytes", refuse)
     before = studio.store.latest_revision()
     # From the studio: the undo is made and answered, with the trouble told alongside.
     status, body = post(studio, "/api/undo")

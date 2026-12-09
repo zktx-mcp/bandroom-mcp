@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
@@ -50,19 +52,42 @@ def create_project(
             where=str(root),
             hint="Use this project as it is, or make a new folder for a new song.",
         )
-    if not root.exists():
-        root.mkdir(parents=True)
+    ws.cache_dir.mkdir(parents=True, exist_ok=True)
+    token = new_token()
+    save_config(ws, {"agents": {MAIN_AGENT_ID: {"token": token}}})
 
-    ws.dot.mkdir(exist_ok=True)
-    ws.cache_dir.mkdir(exist_ok=True)
-    ws.exports_dir.mkdir(exist_ok=True)
+    # The event log is written under another name and moved into place after every other file of the project: a
+    # refused or broken init leaves no project, and running it again starts over. Only the soundfont download, which
+    # `bandroom connect` repeats, comes after.
+    draft = ws.db_path.with_name(f".{ws.db_path.name}.new")
+    drafts = (draft, draft.with_name(f"{draft.name}-wal"), draft.with_name(f"{draft.name}-shm"))
+    for leftover in drafts:  # from an init that was cut off
+        leftover.unlink(missing_ok=True)
+    try:
+        state = _first_events(draft, title=title or root.name, key=key, bpm=bpm, time_sig=time_sig, main_app=main_app)
+        ws.exports_dir.mkdir(exist_ok=True)
+        write_midi(state, ws.common_mid)
+        write_mcp_json(ws, token)
+        write_guide(ws)
+        os.rename(draft, ws.db_path)  # closed, so SQLite has folded its write-ahead log into the file
+    finally:
+        for leftover in drafts:
+            leftover.unlink(missing_ok=True)
+    try:
+        install_default(ws)
+    except BandroomError as exc:
+        return InitResult(ws, MAIN_AGENT_ID, soundfont_error=exc)
+    return InitResult(ws, MAIN_AGENT_ID)
 
-    store = EventStore.open(ws.db_path)
+
+def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> dict[str, Any]:
+    """Record the song and its main agent; the state they make."""
+    store = EventStore.open(db_path)
     try:
         store.append(
             "human",
             "project_created",
-            {"title": title or root.name, "key": key, "bpm": bpm, "time_sig": time_sig, "template": None},
+            {"title": title, "key": key, "bpm": bpm, "time_sig": time_sig, "template": None},
         )
         store.append(
             "system",
@@ -74,19 +99,9 @@ def create_project(
                 "description": "The main agent: the AI app the person talks to.",
             },
         )
-        write_midi(store.state, ws.common_mid)
+        return store.state
     finally:
         store.close()
-
-    token = new_token()
-    save_config(ws, {"agents": {MAIN_AGENT_ID: {"token": token}}})
-    write_mcp_json(ws, token)
-    write_guide(ws)
-    try:
-        install_default(ws)
-    except BandroomError as exc:
-        return InitResult(ws, MAIN_AGENT_ID, soundfont_error=exc)
-    return InitResult(ws, MAIN_AGENT_ID)
 
 
 def guide_text() -> str:

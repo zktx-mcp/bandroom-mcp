@@ -224,13 +224,11 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     for track_name, _ in ordered_tracks(state):
         entry = state["clips"].get(track_name, {}).get(section)
         if entry:
-            compiled = layout.compile_clip(entry["clip"], where=f"{track_name}@{section}")
             clips[track_name] = {
                 "kind": entry["clip"].get("kind"),
                 "author": entry["author"],
                 "revision": entry["revision"],
-                "notes": len(compiled.notes),
-                "automation": curve_names(compiled.curves, drums=bool(library_body(state, state["tracks"][track_name]["instrument"]).get("drums"))),
+                **clip_brief(state, layout, track_name, entry["clip"]),
             }
     return {
         "section": section,
@@ -238,6 +236,21 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
         "start_bars": [occurrence.start_bar for occurrence in occurrences],
         "chords": (state.get("structure") or {}).get("chords", {}).get(section),
         "clips": clips,
+    }
+
+
+def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dict[str, Any]) -> dict[str, Any]:
+    """What a written clip holds: how many notes, their range (drum numbers on a drum track), how many carry a lyric,
+    and the automation by name."""
+    compiled = layout.compile_clip(clip, where=f"{track_name}@{clip['section']}")
+    drums = bool(library_body(state, state["tracks"][track_name]["instrument"]).get("drums"))
+    name = str if drums else pitch_name
+    pitches = [note.pitch for note in compiled.notes]
+    return {
+        "notes": len(compiled.notes),
+        "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
+        "lyrics": sum(1 for note in compiled.notes if note.lyric),
+        "automation": curve_names(compiled.curves, drums=drums),
     }
 
 

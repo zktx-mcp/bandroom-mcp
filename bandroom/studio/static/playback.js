@@ -37,7 +37,7 @@ async function fetchSoundfont(soundfont = null, bankLsb = 0) {
     throw body.error || { code: "NO_SOUNDFONT", message: "Could not load the soundfont" };
   }
   const total = Number(res.headers.get("Content-Length")) || 0;
-  const name = res.headers.get("X-Soundfont-Name") || "soundfont";
+  const name = decodeURIComponent(res.headers.get("X-Soundfont-Name") || "soundfont");
   const reader = res.body.getReader();
   const chunks = [];
   let loaded = 0;

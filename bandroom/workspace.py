@@ -78,7 +78,8 @@ class Workspace:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding an event log. A `.bandroom/` folder without one is not a project."""
+        """A project is a folder holding an event log. ``bandroom init`` puts the log in place last, once the song is
+        created, so a folder with one is a whole project; a `.bandroom/` folder without one is not a project."""
         return self.db_path.is_file()
 
 
@@ -147,14 +148,20 @@ def new_token() -> str:
     return secrets.token_urlsafe(24)
 
 
+CONFIG_HINT = "Run `bandroom connect` in the project folder: it writes the settings again, then restart the MCP client there."
+
+
 def load_config(ws: Workspace) -> dict[str, Any]:
-    if not ws.config_path.exists():
-        raise BandroomError(
-            "CONFIG_MISSING",
-            f"{ws.config_path} is missing",
-            hint="The project folder is incomplete. Create a new project with `bandroom init`.",
-        )
-    return read_json(ws.config_path)
+    """The machine-local settings: ``{"agents": {agent_id: {"token": ...}}}``."""
+    try:
+        config = read_json(ws.config_path)
+    except FileNotFoundError as exc:
+        raise BandroomError("CONFIG_MISSING", f"{ws.config_path} is missing", hint=CONFIG_HINT) from exc
+    except (OSError, ValueError) as exc:
+        raise BandroomError("BAD_CONFIG", f"{ws.config_path} cannot be read", hint=CONFIG_HINT) from exc
+    if not isinstance(config, dict) or not isinstance(config.get("agents"), dict):
+        raise BandroomError("BAD_CONFIG", f"{ws.config_path} holds no agents", hint=CONFIG_HINT)
+    return config
 
 
 def save_config(ws: Workspace, config: dict[str, Any]) -> None:
@@ -201,8 +208,17 @@ def write_mcp_json(ws: Workspace, token: str) -> None:
 
 
 def connect(ws: Workspace) -> dict[str, Any]:
-    """Rewrite the main agent's .mcp.json entry for this folder and this Python."""
-    token = load_config(ws)["agents"][MAIN_AGENT_ID]["token"]
+    """Rewrite the main agent's .mcp.json entry for this folder and this Python. Settings that are missing or cannot be
+    read are written again, with a new token for the main agent."""
+    try:
+        config = load_config(ws)
+    except BandroomError:
+        config = {"agents": {}}
+    entry = config["agents"].get(MAIN_AGENT_ID)
+    if not isinstance(entry, dict) or not isinstance(entry.get("token"), str):
+        config["agents"][MAIN_AGENT_ID] = {"token": new_token()}
+        save_config(ws, config)
+    token = config["agents"][MAIN_AGENT_ID]["token"]
     write_mcp_json(ws, token)
     return mcp_entry(ws, token)
 

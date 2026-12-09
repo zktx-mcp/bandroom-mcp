@@ -12,9 +12,17 @@ from bandroom.workspace import Workspace, atomic_write_bytes
 
 
 def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
-    """Export a state and write it to a file (atomically)."""
+    """Export a state and write it to a file (atomically). EXPORT_FAILED when the file cannot be written."""
     result = export_bytes(state)
-    atomic_write_bytes(path, result.data)
+    try:
+        atomic_write_bytes(path, result.data)
+    except OSError as exc:
+        raise BandroomError(
+            "EXPORT_FAILED",
+            f"{path} could not be written: {exc.strerror or exc}",
+            where=str(path),
+            hint="Check that the place is a file name in a folder that can be written to and has free space.",
+        ) from exc
     return result
 
 
@@ -24,14 +32,6 @@ def refresh_common_mid(store: EventStore, ws: Workspace) -> dict[str, Any]:
         export_project(store, ws)
     except BandroomError as exc:
         return {"export_warning": exc.to_dict()}
-    except OSError as exc:
-        error = BandroomError(
-            "EXPORT_FAILED",
-            f"The change was recorded, but {ws.common_mid.name} could not be written: {exc.strerror or exc}",
-            where=str(ws.common_mid),
-            hint="Check that the project folder can be written to and has free space; the next change writes the file again.",
-        )
-        return {"export_warning": error.to_dict()}
     return {}
 
 
@@ -50,7 +50,7 @@ def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None 
             "OUTSIDE_PROJECT",
             f"{out} is outside the project folder {ws.root}",
             where="output",
-            hint="Write it inside the project folder, for example exports/song.mid; copy it elsewhere from there.",
+            hint=f"Write it inside the project folder, for example {ws.exports_dir / 'song.mid'}; copy it elsewhere from there.",
         )
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{revision:06d}.mid"

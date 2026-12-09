@@ -23,11 +23,14 @@ import os
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from collections.abc import Callable
+from typing import IO, TypeVar
 
 from bandroom.core.sounds import Sound, parse_presets
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace
+
+T = TypeVar("T")
 
 SUFFIXES = (".sf2", ".sf3")
 TIMEOUT_S = 60
@@ -80,9 +83,32 @@ def soundfont_path(ws: Workspace, name: str) -> Path:
     """A soundfont by its path inside ``soundfonts/``; refused if it is not one of them."""
     known = {p.relative_to(ws.soundfonts_dir).as_posix(): p for p in all_soundfonts(ws)}
     if name not in known:
-        listed = ", ".join(list(known)[:20]) or "none"
-        raise BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=f"Soundfonts: {listed}. get_sounds lists them.")
+        raise BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=_listing(ws))
     return known[name]
+
+
+def chosen_soundfont(ws: Workspace, name: str | None) -> Path:
+    """A soundfont by its path inside ``soundfonts/``, or the default one without a name. Refused when there is none,
+    with the soundfonts there are."""
+    if name:
+        return soundfont_path(ws, name)
+    default = default_soundfont(ws)
+    if default is not None:
+        return default
+    if all_soundfonts(ws):  # only in folders, so none is the default
+        raise BandroomError(
+            "NO_SOUNDFONT",
+            "No soundfont directly in soundfonts/, so none is the default one",
+            where="soundfont",
+            hint=f"{_listing(ws)} Name one as the soundfont, or move one directly into soundfonts/ to make it the default.",
+        )
+    raise BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", where="soundfont", hint=missing_hint(ws))
+
+
+def _listing(ws: Workspace, *, besides: Path | None = None) -> str:
+    """The soundfonts there are, by path, for a hint."""
+    paths = [p.relative_to(ws.soundfonts_dir).as_posix() for p in all_soundfonts(ws) if p != besides]
+    return f"Soundfonts: {', '.join(paths[:20]) or 'none'}. get_sounds lists them."
 
 
 def install_default(ws: Workspace) -> list[Path]:
@@ -149,14 +175,14 @@ def read_presets(path: Path) -> bytes:
     return _read_lists(path)[1]
 
 
-def read_info(path: Path) -> dict[str, str]:
-    """The soundfont's own description: name (INAM), copyright (ICOP), comment (ICMT) and the like, as text."""
-    return _read_lists(path)[0]
+def soundfont_bytes(ws: Workspace, soundfont: str | None, bank_lsb: int = 0) -> tuple[str, bytes]:
+    """A soundfont's path inside ``soundfonts/`` and its file (the default one unless named), with every preset moved
+    to bank LSB ``bank_lsb`` (the high byte of its bank number, as the studio's synthesizer reads it) so several
+    soundfonts can play side by side. 0 leaves the file as it is."""
+    return _read(ws, soundfont, lambda path: _moved_to_bank_lsb(path, bank_lsb))
 
 
-def soundfont_bytes(path: Path, bank_lsb: int = 0) -> bytes:
-    """The soundfont file, with every preset moved to bank LSB ``bank_lsb`` (the high byte of its bank number, as
-    the studio's synthesizer reads it) so several soundfonts can play side by side. 0 leaves the file as it is."""
+def _moved_to_bank_lsb(path: Path, bank_lsb: int) -> bytes:
     data = path.read_bytes()
     if not bank_lsb:
         return data
@@ -167,7 +193,7 @@ def soundfont_bytes(path: Path, bank_lsb: int = 0) -> bytes:
     return bytes(out)
 
 
-_INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright", b"ICMT": "comment", b"IENG": "author", b"ICRD": "date", b"IPRD": "product"}
+_INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright"}  # what the soundfont list shows of its own description
 
 
 def _read_lists(path: Path) -> tuple[dict[str, str], bytes, int]:
@@ -205,13 +231,19 @@ def _read_lists(path: Path) -> tuple[dict[str, str], bytes, int]:
     raise BandroomError("BAD_SOUNDFONT", f"{path.name} has no preset list", hint="Use another .sf2 or .sf3 file.")
 
 
-def soundfont_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str | None, list[Sound]]:
-    """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named.
-    No soundfont, no sounds."""
-    path = soundfont_path(ws, soundfont) if soundfont else default_soundfont(ws)
-    if path is None:
-        return None, []
-    return path.relative_to(ws.soundfonts_dir).as_posix(), parse_presets(read_presets(path))
+def soundfont_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str, list[Sound]]:
+    """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named."""
+    return _read(ws, soundfont, lambda path: parse_presets(read_presets(path)))
+
+
+def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tuple[str, T]:
+    """Read the chosen soundfont (``chosen_soundfont``). Refused, with the other soundfonts, when it is missing or
+    cannot be read."""
+    path = chosen_soundfont(ws, soundfont)
+    try:
+        return path.relative_to(ws.soundfonts_dir).as_posix(), read(path)
+    except BandroomError as exc:
+        raise BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}") from exc
 
 
 def studio_bank_lsb(ws: Workspace) -> dict[str, int]:

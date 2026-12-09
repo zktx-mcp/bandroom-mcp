@@ -1,6 +1,7 @@
 import sys
 
 import mido
+import pytest
 
 from bandroom.cli import main
 from bandroom.core.events import EventStore
@@ -87,3 +88,51 @@ def test_doctor_catches_a_stale_mcp_json(project, tmp_path, capsys):
     write_json(ws.mcp_json, data)
     assert main(["doctor", str(ws.root)]) == 1
     assert "does not belong to this project" in capsys.readouterr().out
+
+
+def test_a_refused_init_leaves_nothing_and_can_be_run_again(tmp_path, capsys):
+    root = tmp_path / "song"
+    assert main(["init", str(root), "--key", "H"]) == 1
+    assert "BAD_KEY" in capsys.readouterr().err
+    assert sorted(p.name for p in (root / ".bandroom").iterdir()) == ["cache", "config.json"]  # no event log: not a project
+    assert not (root / "common.mid").exists()
+    assert main(["init", str(root), "--key", "B"]) == 0
+
+
+def test_connect_writes_a_missing_or_broken_config_again(project, capsys):
+    ws = project.workspace
+    for broken in (None, "{not json"):
+        if broken is None:
+            ws.config_path.unlink()
+        else:
+            ws.config_path.write_text(broken)
+        main(["doctor", str(ws.root)])
+        out = capsys.readouterr().out
+        assert "[fail] config" in out and "bandroom connect" in out
+        assert main(["connect", str(ws.root)]) == 0
+        assert main(["doctor", str(ws.root)]) == 0 and "[  ok] .mcp.json" in capsys.readouterr().out
+
+
+def test_export_errors_are_clear(project, tmp_path, capsys, monkeypatch):
+    root = project.workspace.root
+    assert main(["export", str(root), "-o", str(root / "exports")]) == 1  # a folder, not a file
+    assert "EXPORT_FAILED" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path)
+    assert main(["export", str(root), "-o", "elsewhere.mid"]) == 1
+    err = capsys.readouterr().err
+    assert "OUTSIDE_PROJECT" in err and str(root / "exports" / "song.mid") in err
+
+
+@pytest.mark.parametrize("in_the_way", [".mcp.json", "common.mid"])
+def test_an_init_that_cannot_write_a_file_leaves_no_project(tmp_path, capsys, in_the_way):
+    root = tmp_path / "song"
+    root.mkdir()
+    if in_the_way == ".mcp.json":
+        (root / ".mcp.json").write_text("[1,2")  # not JSON: init will not overwrite it
+    else:
+        (root / "common.mid").mkdir()  # a folder where the MIDI file goes
+    assert main(["init", str(root)]) == 1
+    assert "hint:" in capsys.readouterr().err
+    assert not (root / ".bandroom" / "project.db").exists()
+    (root / in_the_way).unlink() if in_the_way == ".mcp.json" else (root / in_the_way).rmdir()
+    assert main(["init", str(root)]) == 0 and (root / "AGENTS.md").is_file()

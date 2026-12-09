@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import struct
 
 import pytest
 
@@ -11,6 +10,7 @@ from bandroom.errors import BandroomError
 from bandroom.midi.read import read_midi
 from bandroom.soundfont import read_presets
 
+from .conftest import soundfont_file
 from .test_server import error, payload, tool
 from .test_write_tools import empty  # noqa: F401
 
@@ -18,13 +18,7 @@ PRESETS = [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric 
 
 
 def soundfont(presets=PRESETS) -> bytes:
-    """A soundfont with a preset list and nothing else, enough to be read."""
-    records = b"".join(struct.pack("<20sHHHIII", name.encode(), program, bank, 0, 0, 0, 0) for name, program, bank in presets)
-    phdr = records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)
-    pdta = b"pdta" + b"phdr" + struct.pack("<I", len(phdr)) + phdr
-    sdta = b"sdta" + b"smpl" + struct.pack("<I", 4) + b"\0\0\0\0"
-    body = b"sfbk" + b"LIST" + struct.pack("<I", len(sdta)) + sdta + b"LIST" + struct.pack("<I", len(pdta)) + pdta
-    return b"RIFF" + struct.pack("<I", len(body)) + body
+    return soundfont_file(presets)
 
 
 @pytest.fixture
@@ -170,14 +164,30 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
     assert {e.get("value") for i in (1, 3) for e in midi.track(i) if e.kind == "control_change" and e.get("control") == 32} == {0}
 
 
-def test_a_soundfont_moves_to_its_own_bank_lsb(tmp_path) -> None:
+def test_a_soundfont_moves_to_its_own_bank_lsb(song, tmp_path) -> None:
     from bandroom.soundfont import soundfont_bytes
 
-    path = tmp_path / "t.sf2"
-    path.write_bytes(soundfont())
-    assert soundfont_bytes(path) == path.read_bytes()
+    assert soundfont_bytes(song["ws"], None) == ("Test.sf2", soundfont())
     moved = tmp_path / "moved.sf2"
-    moved.write_bytes(soundfont_bytes(path, 3))
+    moved.write_bytes(soundfont_bytes(song["ws"], "Test.sf2", 3)[1])
     banks = [int.from_bytes(read_presets(moved)[i + 22 : i + 24], "little") for i in range(0, 38 * len(PRESETS), 38)]
     assert banks == [3 << 8 | bank for _, _, bank in PRESETS]
     assert int.from_bytes(read_presets(moved)[-16:-14], "little") == 0  # the end marker is left alone
+
+
+def test_without_a_default_soundfont_the_error_names_the_others(fonts) -> None:
+    (fonts["ws"].root / "soundfonts" / "Test.sf2").unlink()
+    refused = error(tool(fonts, "get_sounds"))
+    assert refused["code"] == "NO_SOUNDFONT" and "piano/Concert.sf2" in refused["hint"]
+
+
+def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None:
+    from bandroom.cli import main
+
+    (fonts["ws"].root / "soundfonts" / "A_cut.sf2").write_bytes(b"RIFF")
+    refused = error(tool(fonts, "get_sounds"))
+    assert refused["code"] == "BAD_SOUNDFONT" and refused["where"] == "soundfont" and "piano/Concert.sf2" in refused["hint"]
+    changed = error(tool(fonts, "create_track", {"track": "Keys", "instrument": 0, "soundfont": "A_cut.sf2"}))
+    assert changed["code"] == "BAD_SOUNDFONT" and "piano/Concert.sf2" in changed["hint"]
+    main(["doctor", str(fonts["ws"].root)])
+    assert "[warn] soundfont" in capsys.readouterr().out

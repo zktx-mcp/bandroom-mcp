@@ -8,7 +8,7 @@ from pathlib import Path
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.soundfont import all_soundfonts, default_soundfont, missing_hint
+from bandroom.soundfont import all_soundfonts, soundfont_sounds
 from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
@@ -64,7 +64,7 @@ def _project(path: Path) -> list[Check]:
     try:
         config = load_config(ws)
     except BandroomError as exc:
-        return [*checks, Check("config", FAIL, exc.message)]
+        return [*checks, Check("config", FAIL, f"{exc.message}. {exc.hint}")]
     checks.append(_mcp_json(ws, config))
     checks.append(_soundfonts(ws))
     return checks
@@ -93,7 +93,10 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
 
 
 def _soundfonts(ws: Workspace) -> Check:
-    default, count = default_soundfont(ws), len(all_soundfonts(ws))
-    if default:
-        return Check("soundfont", OK, f"plays with {default.name}" + (f" ({count} in soundfonts/)" if count > 1 else ""))
-    return Check("soundfont", WARN, f"none in {ws.soundfonts_dir}; the studio needs one to play the song. {missing_hint(ws)}")
+    """The default soundfont, which tracks play from unless they name another, must be there and readable."""
+    try:
+        default, _ = soundfont_sounds(ws)
+    except BandroomError as exc:
+        return Check("soundfont", WARN, f"{exc.message}; the studio needs one to play the song. {exc.hint}")
+    count = len(all_soundfonts(ws))
+    return Check("soundfont", OK, f"plays with {default}" + (f" ({count} in soundfonts/)" if count > 1 else ""))

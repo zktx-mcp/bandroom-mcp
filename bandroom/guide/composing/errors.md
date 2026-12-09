@@ -43,9 +43,9 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `SOUNDFONT_MISSING` | No soundfont at that path in `soundfonts/`. | `get_sounds()` lists them by path, such as `piano/Grand.sf2`. |
 | `BAD_META` | Copyright, a name, a marker, cue point or text, a sequence number or an SMPTE offset is not valid, or markers, cue points or texts are out of time order or off the song's bars. | `where` names the field; see `song_info`. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
-| `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
+| `BAD_ARGUMENT` | An argument is missing or its value has the wrong type (`where` names it: text where an object is expected, a `detail` that does not exist), or a `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Give what the tool's description asks for. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
+| `CONFIG_MISSING`, `BAD_CONFIG` | The project's settings for this computer are missing or cannot be read. | Ask the person to run `bandroom connect` in the project folder and restart the MCP client there. |
+| `INTERNAL_ERROR` | Bandroom failed in a way it did not expect. | Read the song with `get_state` to see whether a change was recorded, and tell the person; `bandroom doctor` checks the project. |
 
 `TOO_MANY_TRACKS`: more than 15 tracks besides the first drum track play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no automation) or combine parts; tracks that play nothing do not count.
-
-If a call fails with text that is not in this form, an argument had the wrong type (for example text where an object is expected).

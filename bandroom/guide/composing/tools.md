@@ -35,7 +35,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 | `get_state` with | Returns |
 |---|---|
 | `detail="summary"` (default) | `form` and `sections` (name, bars, the bar each starts at), `chords` per section, starting `bpm`, `tempo_map`, length in `seconds`, `effects`, and each track's instrument, `style`, `mix`, `bend_range` and the sections it plays. |
-| `detail="section"`, `section` | That section's chords and, per track, how many notes and which `automation` its clip has. |
+| `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking. At most 400; `truncated` says if there were more. On a drum track the pitch is the drum number. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
 

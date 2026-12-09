@@ -35,7 +35,7 @@ def resolve_program(value: int | str) -> int:
 
 # What a soundfont offers: given None, the default soundfont's path and sounds; given a path inside soundfonts/,
 # that soundfont's. It raises SOUNDFONT_MISSING for a path that is not one, BAD_SOUNDFONT for a file it cannot read.
-Soundfonts = Callable[[str | None], tuple[str | None, list[Sound]]]
+Soundfonts = Callable[[str | None], tuple[str, list[Sound]]]
 
 DRUM_KIT_ID = "gm.drum_kit"
 _DRUM_WORDS = {"drums", "drum", "drumkit", "drum kit", "drum_kit", "percussion"}
@@ -61,7 +61,7 @@ def _instrument_item(
         if sounds is None:
             raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
         path, listed = sounds(soundfont)
-        item_id, body = _soundfont_item(instrument, path or soundfont, listed)
+        item_id, body = _soundfont_item(instrument, path, listed)
         return _with_entry(state, item_id, body)
     if isinstance(instrument, str):
         # An instrument the song already has may be named as get_state shows it (gm.cello or gm.cello@1).
@@ -112,7 +112,6 @@ def _patch_item(
         if sounds is None:
             raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
         path, listed = sounds(soundfont)
-        path = path or soundfont
     elif sounds is not None:
         try:
             listed = sounds(None)[1]

@@ -157,3 +157,43 @@ def test_the_working_directory_wins_over_the_project_path(project, tmp_path, mon
     with pytest.raises(BandroomError) as exc:
         resolve_workspace(None)
     assert exc.value.code == "NOT_A_PROJECT"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args", "where"),
+    [
+        ("get_state", {"detail": "bogus"}, "detail"),
+        ("get_state", {"detail": "section", "section": 5}, "section"),
+        ("create_track", {"track": "Piano"}, "instrument"),
+        ("set_track", {"track": "Piano", "mix": "loud"}, "mix"),
+    ],
+)
+def test_an_argument_of_the_wrong_type_is_an_error_like_any_other(song, tool_name, args, where):
+    refused = error(tool(song, tool_name, args))
+    assert refused["code"] == "BAD_ARGUMENT" and refused["where"] == where and refused["hint"]
+
+
+def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
+    from bandroom.core import views
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(views, "summary", broken)
+    refused = error(tool(song, "get_state"))
+    assert refused["code"] == "INTERNAL_ERROR" and "doctor" in refused["hint"] and "boom" not in refused["message"]
+
+
+def test_export_midi_says_when_the_file_cannot_be_written(song):
+    song["ws"].common_mid.unlink()
+    song["ws"].common_mid.mkdir()
+    refused = error(tool(song, "export_midi"))
+    assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
+
+
+def test_every_tool_is_in_the_readme(song):
+    from pathlib import Path
+
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    names = asyncio.run(create_server(song["store"], song["ws"], song["token"]).list_tools())
+    assert [t.name for t in names if f"`{t.name}`" not in readme] == []

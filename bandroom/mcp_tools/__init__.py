@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 from collections.abc import Callable
 from importlib import resources
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
+from pydantic import ValidationError
 
 from bandroom.core import tagging, tags, views
 from bandroom.core.events import EventStore
@@ -23,7 +26,7 @@ from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
-from bandroom.core.state import library_body, agents
+from bandroom.core.state import agents
 from bandroom.errors import BandroomError
 from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
 
@@ -257,23 +260,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
         state = store.state
-        drums = library_body(state, state["tracks"][track]["instrument"]).get("drums", False)
-        name = (lambda pitch: str(pitch)) if drums else views.pitch_name  # drum tracks are read by drum number
         layout = song_layout(state)
-        written = []
-        for entry in appended.payload["clips"]:
-            clip = entry["clip"]
-            compiled = layout.compile_clip(clip, where=f"{track}@{clip['section']}")
-            pitches = [note.pitch for note in compiled.notes]
-            written.append(
-                {
-                    "section": clip["section"],
-                    "notes": len(compiled.notes),
-                    "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
-                    "lyrics": sum(1 for note in compiled.notes if note.lyric),
-                    "automation": views.curve_names(compiled.curves, drums=drums),
-                }
-            )
+        written = [{"section": entry["clip"]["section"], **views.clip_brief(state, layout, track, entry["clip"])} for entry in appended.payload["clips"]]
         return {"revision": appended.revision, "track": track, "written": written, **refresh_midi()}
 
     @mcp.tool(
@@ -349,8 +337,6 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None) -> dict[str, Any]:
         caller()
         name, listed = soundfont_sounds(ws, soundfont)
-        if name is None:
-            raise BandroomError("NO_SOUNDFONT", "The project has no soundfont", hint="Ask the person to run `bandroom connect` in the project folder.")
         return {"soundfonts": soundfont_list(ws), "soundfont": name, **sound_list(listed, program=program, search=search)}
 
     @mcp.tool(
@@ -577,16 +563,44 @@ def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class BandroomServer(MCPServer):
-    """The MCP server, with every call's argument names checked against what the tool takes."""
+    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: argument names are checked
+    against what the tool takes, argument values against their types, and anything that breaks unexpectedly is
+    INTERNAL_ERROR (details go to the server's error output)."""
 
     _accepted: dict[str, set[str]] | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self._accepted is None:
             self._accepted = {tool.name: set((tool.input_schema or {}).get("properties", {})) for tool in await self.list_tools()}
-        if name in self._accepted:
-            try:
+        try:
+            if name in self._accepted:
                 check_argument_names(name, (arguments or {}).keys(), self._accepted[name])
-            except BandroomError as exc:
-                return _error_result(exc)
-        return await super().call_tool(name, arguments, context)
+            try:
+                return await super().call_tool(name, arguments, context)
+            except ToolError as exc:
+                if isinstance(exc.__cause__, ValidationError):
+                    raise _argument_error(exc.__cause__) from exc
+                if name in self._accepted:
+                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
+                    raise BandroomError(
+                        "INTERNAL_ERROR",
+                        f"{name} failed unexpectedly",
+                        hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
+                    ) from exc
+                raise
+        except BandroomError as exc:
+            return _error_result(exc)
+
+
+def _argument_error(exc: ValidationError) -> BandroomError:
+    """Argument values of the wrong type, named by argument."""
+    problems: dict[str, str] = {}
+    for error in exc.errors():
+        problems.setdefault(str(error["loc"][0]) if error["loc"] else "arguments", error["msg"])
+    first = next(iter(problems))
+    return BandroomError(
+        "BAD_ARGUMENT",
+        "; ".join(f"{argument}: {message}" for argument, message in problems.items()),
+        where=first,
+        hint="The tool's description says what each argument takes.",
+    )

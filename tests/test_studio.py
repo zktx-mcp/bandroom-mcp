@@ -198,7 +198,7 @@ def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer
     assert json.loads(get(studio, "/api/sounds?soundfont=piano/Other.sf2")[1])["sounds"][2] == {"name": "Studio Kit", "program": 0, "bank": 0, "drums": True}
     status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2&bank_lsb=2")
     assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2" and body.startswith(b"RIFF")
-    assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 400
+    assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 404  # not one of the soundfonts
     playback = _picks(get(studio, "/api/playback.mid")[1])
     assert playback["Mellow Grand Piano"] == [("msb", 8), ("lsb", 0), ("program", 0)]
     assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 2), ("program", 0)]
@@ -226,3 +226,36 @@ def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> N
     assert rmidi["Concert Grand (piano/Concert.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
     assert rmidi["Studio Kit (piano/Concert.sf2)"][-1] == ("program", 1)
     assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]
+
+
+def post(server: StudioServer, path: str, body: dict) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
+    res = conn.getresponse()
+    data = json.loads(res.read())
+    conn.close()
+    return res.status, data
+
+
+def test_a_soundfont_with_any_name_is_served(studio: StudioServer) -> None:
+    from urllib.parse import quote, unquote
+
+    (studio.ws.soundfonts_dir / "ピアノ.sf2").write_bytes(b"RIFF....sfbk")
+    status, body, headers = get(studio, "/api/soundfont?soundfont=" + quote("ピアノ.sf2"))
+    assert status == 200 and body.startswith(b"RIFF") and unquote(headers["X-Soundfont-Name"]) == "ピアノ.sf2"
+
+
+def test_a_tag_edit_without_its_name_is_refused(studio: StudioServer) -> None:
+    status, data = post(studio, "/api/tags/delete", {})
+    assert status == 400 and data["error"]["code"] == "BAD_ARGUMENT" and data["error"]["where"] == "tag"
+
+
+def test_an_unexpected_failure_still_answers(studio: StudioServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    import bandroom.studio.server as server_module
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(server_module, "timeline", broken)
+    status, body, _ = get(studio, "/api/song")
+    assert status == 500 and json.loads(body)["error"]["code"] == "INTERNAL_ERROR"
