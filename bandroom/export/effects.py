@@ -29,11 +29,16 @@ def types_of(effect: str) -> tuple[str, ...]:
     return _TYPES[effect]
 
 
-def gs_data(address: int, value: int) -> list[int]:
-    """The bytes of a GS "data set" message for patch parameter 40 01 <address>, without the F0/F7 frame."""
-    body = [0x40, 0x01, address, value]
-    checksum = (128 - sum(body) % 128) & 0x7F
+def gs_data(address: tuple[int, int, int], value: int) -> list[int]:
+    """The bytes of a Roland GS "data set" message (device 10, model 42) for a three-byte address, without the F0/F7 frame."""
+    body = [*address, value]
+    checksum = -sum(body) % 128
     return [0x41, 0x10, 0x42, 0x12, *body, checksum]
+
+
+def gs_patch_data(address: int, value: int) -> list[int]:
+    """A GS "data set" message for patch parameter 40 01 <address>, such as the reverb and chorus settings."""
+    return gs_data((0x40, 0x01, address), value)
 
 
 def effect_messages(effects: dict[str, Any] | None) -> list[list[int]]:
@@ -46,8 +51,8 @@ def effect_messages(effects: dict[str, Any] | None) -> list[list[int]]:
     for effect in EFFECTS:
         chosen = (effects or {}).get(effect) or {}
         if "type" in chosen:
-            out.append(gs_data(_TYPE_ADDRESS[effect], _TYPES[effect].index(chosen["type"])))
+            out.append(gs_patch_data(_TYPE_ADDRESS[effect], _TYPES[effect].index(chosen["type"])))
         for name, (address, _) in SETTINGS[effect].items():
             if name in chosen:
-                out.append(gs_data(address, chosen[name]))
+                out.append(gs_patch_data(address, chosen[name]))
     return out

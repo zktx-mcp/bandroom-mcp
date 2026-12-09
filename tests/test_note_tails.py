@@ -7,6 +7,7 @@ import pytest
 
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
+from bandroom.core.layout import song_layout
 from bandroom.export.tempo import tempo_points
 from bandroom.midi.read import paired_notes, read_midi
 
@@ -86,11 +87,11 @@ def test_same_pitch_notes_overlap_and_come_back_in_order(store):
         (960, "note_off", 10),
         (1440, "note_off", 100),  # an end before a start on the same tick
         (1440, "note_on", 60),
-        (1920, "note_off", 0),
+        (1920, "note_off", 64),  # no release velocity given: the neutral 64
     ]
     notes, left = paired_notes(midi.track(1))
     assert left == []
-    assert [(n.start, n.duration, n.velocity, n.release) for n in notes if n.start < BAR] == [(0, 960, 80, 10), (480, 960, 100, 100), (1440, 480, 60, 0)]
+    assert [(n.start, n.duration, n.velocity, n.release) for n in notes if n.start < BAR] == [(0, 960, 80, 10), (480, 960, 100, 100), (1440, 480, 60, 64)]
 
 
 def test_identical_notes_keep_their_own_releases(store):
@@ -121,7 +122,7 @@ def test_a_tempo_change_may_sit_between_beats(store):
     build_song(store)
     store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]})
     assert store.state["structure"]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
-    assert tempo_points(store.state)[1:] == [(BAR + 720, 100), (BAR + 840, 90)]
+    assert tempo_points(store.state, song_layout(store.state))[1:] == [(BAR + 720, 100), (BAR + 840, 90)]
     midi = read_midi(export_bytes(store.state).data)
     assert [e.tick for e in midi.track(0) if e.kind == "set_tempo"] == [0, BAR + 720, BAR + 840]
 

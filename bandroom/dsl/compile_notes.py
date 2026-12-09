@@ -7,7 +7,7 @@ Clip shape::
 
 ``lyric`` is optional: the syllable sung on that note. End it with a space when
 a word ends there, and with a newline when a line of the lyrics ends there.
-``release_velocity`` is optional: the note-off (release) velocity, 0-127.
+``release_velocity`` is optional: the note-off (release) velocity, 0-127, 64 when left out.
 
 A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``,
 ``key_pressure``, ``parameters``); see ``automation.py``.
@@ -20,21 +20,28 @@ in time order.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
-from bandroom.dsl.automation import parse_curves
 from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_duration, parse_pitch, parse_position
 from bandroom.errors import BandroomError
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
+# A note's release velocity when it gives none: 64, what the MIDI specification asks of a keyboard that does not sense one.
+DEFAULT_RELEASE_VELOCITY = 64
 MAX_LYRIC_CHARS = 32
 CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
 
-# A compiled note: (start_tick, duration_ticks, pitch, velocity), start relative to the section.
-Note = tuple[int, int, int, int]
-# A sung syllable: (start_tick, duration_ticks, text), start relative to the section.
-Lyric = tuple[int, int, str]
+
+class Note(NamedTuple):
+    """A compiled note. Its first four fields are what the note sounds like, and what a clip's hash covers."""
+
+    start: int  # tick, from the section start
+    duration: int  # ticks
+    pitch: int
+    velocity: int
+    release_velocity: int = DEFAULT_RELEASE_VELOCITY
+    lyric: str | None = None  # the syllable sung on it
 
 
 def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, room: int, where: str) -> list[Note]:
@@ -101,10 +108,8 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
                 where=at,
                 hint="A note may run on into the next sections, but it must end by the end of the song wherever this section plays. Shorten the note.",
             )
-        out.append((start, duration, pitch, velocity))
-    out.sort()
-    parse_curves(clip, grid, section_ticks, where=where)  # a clip with a wrong curve is a wrong clip
-    return out
+        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", DEFAULT_RELEASE_VELOCITY), note.get("lyric")))
+    return sorted(out, key=lambda n: n[:4])  # identical notes keep their clip order
 
 
 def _check_lyric(text: Any, *, where: str) -> None:
@@ -115,35 +120,3 @@ def _check_lyric(text: Any, *, where: str) -> None:
             where=where,
             hint='Give one syllable per note, like "la". Add a trailing space to end a word and a newline to end a line.',
         )
-
-
-def notes_lyrics(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> list[Lyric]:
-    """The syllables of a notes clip, in time order. Notes without a lyric are skipped."""
-    out: list[Lyric] = []
-    for i, note in enumerate(clip.get("notes") or []):
-        if isinstance(note, dict) and "lyric" in note:
-            at = f"{where}.notes[{i}]"
-            start = parse_position(note["position"], grid, where=f"{at}.position")
-            out.append((start, parse_duration(note["duration"], where=f"{at}.duration"), note["lyric"]))
-    out.sort()
-    return out
-
-
-def notes_releases(clip: dict[str, Any], grid: TimeSig | Grid, *, where: str) -> dict[Note, list[int]]:
-    """Release velocities of the notes that give one, by the compiled note.
-
-    Notes of the same pitch may overlap, even start together, so the key is
-    the whole note; identical notes keep their releases in clip order.
-    """
-    out: dict[Note, list[int]] = {}
-    for i, note in enumerate(clip.get("notes") or []):
-        if isinstance(note, dict) and "release_velocity" in note:
-            at = f"{where}.notes[{i}]"
-            key = (
-                parse_position(note["position"], grid, where=f"{at}.position"),
-                parse_duration(note["duration"], where=f"{at}.duration"),
-                parse_pitch(note["pitch"], where=f"{at}.pitch"),
-                note.get("velocity", DEFAULT_VELOCITY),
-            )
-            out.setdefault(key, []).append(note["release_velocity"])
-    return out

@@ -178,3 +178,21 @@ def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> No
     payload(tool(empty, "create_track", {"track": "Flute", "instrument": "Flute"}))
     payload(tool(empty, "write_clips", {"track": "Flute", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
     assert timeline(empty["store"].state)["tracks"][1]["automation"] == []
+
+
+def test_balance_returns_to_the_centre(empty) -> None:  # noqa: F811
+    build(empty)
+    payload(write(empty, {"notes": [NOTE], "controllers": [{"controller": 8, "points": [["1:2:0", 64], ["2:1:0", 70]]}]}))
+    balance = controller(empty, 8)
+    assert balance[0] == (0, 64) and (3840, 64) in balance  # at the start, and again where B starts
+
+
+def test_an_empty_clip_gets_no_automatic_pedal(empty) -> None:  # noqa: F811
+    build(empty, instrument="Acoustic Grand Piano")
+    payload(write(empty, {"notes": []}))
+    assert controller(empty, SUSTAIN) == []
+
+
+def test_a_position_with_anything_after_it_is_refused(empty) -> None:  # noqa: F811
+    build(empty)
+    assert error(write(empty, {"notes": [{**NOTE, "position": "1:1:0\n"}]}))["code"] == "BAD_POSITION"

@@ -22,7 +22,6 @@ from bandroom.soundfont import soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
-from bandroom.dsl.compile import compile_clip
 from bandroom.core.layout import song_layout
 from bandroom.core.state import library_body, agents
 from bandroom.errors import BandroomError
@@ -264,16 +263,15 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         written = []
         for entry in appended.payload["clips"]:
             clip = entry["clip"]
-            section = clip["section"]
-            notes, _ = compile_clip(clip, layout.grids[section], layout.section_ticks(section), room=layout.rooms[section], where=f"{track}@{section}")
-            pitches = [n[2] for n in notes]
+            compiled = layout.compile_clip(clip, where=f"{track}@{clip['section']}")
+            pitches = [note.pitch for note in compiled.notes]
             written.append(
                 {
                     "section": clip["section"],
-                    "notes": len(notes),
+                    "notes": len(compiled.notes),
                     "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
-                    "lyrics": sum(1 for n in clip.get("notes", []) if "lyric" in n),
-                    "automation": views.curve_names(clip, drums=drums),
+                    "lyrics": sum(1 for note in compiled.notes if note.lyric),
+                    "automation": views.curve_names(compiled.curves, drums=drums),
                 }
             )
         return {"revision": appended.revision, "track": track, "written": written, **refresh_midi()}

@@ -11,7 +11,7 @@ import mido
 import pytest
 
 from bandroom.dsl.automation import CONTROLLER_NAMES
-from bandroom.export.effects import gs_data
+from bandroom.export.effects import gs_patch_data
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import MidiFile, paired_notes, read_midi
 
@@ -95,7 +95,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "note.velocity":
         assert [m.velocity for m in msgs if m.type == "note_on"] == [83, 64, 70]
     elif feature == "note.release_velocity":
-        assert [m.velocity for m in msgs if m.type == "note_off"] == [41, 0, 0]
+        assert [m.velocity for m in msgs if m.type == "note_off"] == [41, 64, 64]  # 64 when the note gives none
     elif feature == "note.off_grid_ticks":
         assert (7, 76) in [(t, m.note) for t, m in lead if m.type == "note_on"]
     elif feature == "note.same_pitch_overlap":
@@ -168,11 +168,11 @@ def check(feature: str, midi: MidiFile) -> None:
         if feature == "mode.reset_controllers":  # it leaves registered parameters as they are (RP-015): nothing goes out again
             assert not [m for t, m in lead if t == 3840 and m.type == "control_change" and m.control in (101, 100, 6, 38)]
     elif feature == "gs.reverb":
-        assert tuple(gs_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
-        assert tuple(gs_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_patch_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_patch_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
     elif feature == "gs.chorus":
-        assert tuple(gs_data(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
-        assert tuple(gs_data(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_patch_data(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_patch_data(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
     elif feature == "meta.sequence_number":
         assert conductor[0][1].type == "sequence_number" and conductor[0][1].number == 3
     elif feature == "meta.copyright":

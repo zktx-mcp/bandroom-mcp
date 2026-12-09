@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from bandroom.dsl.compile import Compiled, compile_clip
 from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
 
@@ -92,6 +93,15 @@ class Layout:
             hint = f"Sections: {', '.join(sorted(self.grids))}." if self.grids else "The song has no sections yet."
             raise BandroomError("SECTION_MISSING", f"Unknown section {name!r}", where=where, hint=hint)
         return name
+
+    def compile_clip(self, clip: dict[str, Any], *, where: str) -> Compiled:
+        """A clip compiled on the bars of its section (``clip["section"]``, a section of the song)."""
+        section = clip["section"]
+        return compile_clip(clip, self.grids[section], self.section_ticks(section), room=self.rooms[section], where=where)
+
+    def compile_track(self, track_name: str, clips: dict[str, Any]) -> dict[str, Compiled]:
+        """Every clip of a track (``state["clips"][track_name]``) compiled, by section."""
+        return {section: self.compile_clip(entry["clip"], where=f"{track_name}@{section}") for section, entry in sorted(clips.items())}
 
     def first(self, name: str) -> Occurrence | None:
         return next((o for o in self.occurrences if o.name == name), None)

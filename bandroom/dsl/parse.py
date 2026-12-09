@@ -20,10 +20,10 @@ from bandroom.errors import BandroomError
 
 PPQ = 480
 
-_LENGTH_RE = re.compile(r"^(1|2|4|8|16|32)n(\.?)$|^(2|4|8|16|32)t$")
-_PITCH_RE = re.compile(r"^([A-Ga-g])(#|b)?(-1|[0-9])$")
-_POSITION_RE = re.compile(r"^(\d+):(\d+):(-?\d+)$")
-_TIME_SIG_RE = re.compile(r"^(\d{1,2})/(1|2|4|8|16|32)$")
+_LENGTH_RE = re.compile(r"(1|2|4|8|16|32)n(\.?)|(2|4|8|16|32)t")
+_PITCH_RE = re.compile(r"([A-Ga-g])(#|b)?(-1|[0-9])")
+_POSITION_RE = re.compile(r"(\d+):(\d+):(-?\d+)")
+_TIME_SIG_RE = re.compile(r"(\d{1,2})/(1|2|4|8|16|32)")
 _STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
@@ -81,7 +81,7 @@ def as_grid(time_sig: TimeSig | Grid) -> Grid:
 
 
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
-    m = _TIME_SIG_RE.match(str(text))
+    m = _TIME_SIG_RE.fullmatch(str(text))
     if not m or not 1 <= int(m.group(1)) <= 32:
         raise BandroomError(
             "BAD_TIME_SIG",
@@ -101,7 +101,7 @@ def parse_duration(value: str | int, *, where: str | None = None) -> int:
             raise BandroomError("BAD_DURATION", f"Duration must be positive, got {value}", where=where)
         return value
     text = str(value)
-    m = _LENGTH_RE.match(text)
+    m = _LENGTH_RE.fullmatch(text)
     if not m:
         raise BandroomError(
             "BAD_DURATION",
@@ -139,7 +139,7 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
     if isinstance(value, int):
         number = value
     else:
-        m = _PITCH_RE.match(str(value))
+        m = _PITCH_RE.fullmatch(str(value))
         if not m:
             raise BandroomError(
                 "BAD_PITCH",
@@ -161,7 +161,7 @@ def parse_position(value: str, grid: TimeSig | Grid, *, where: str | None = None
     without doing the arithmetic: ``2:1:-6`` is six ticks before bar 2. It may
     not reach back past the beat before, or before the start of the section.
     """
-    m = _POSITION_RE.match(str(value))
+    m = _POSITION_RE.fullmatch(str(value))
     if not m:
         raise BandroomError(
             "BAD_POSITION",

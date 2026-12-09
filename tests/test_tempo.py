@@ -9,6 +9,7 @@ import pytest
 
 from bandroom.core import views
 from bandroom.export.smf import export_bytes
+from bandroom.core.layout import song_layout
 from bandroom.export.tempo import tempo_points
 
 from .test_server import error, payload, tool
@@ -33,7 +34,7 @@ def midi_tempos(song) -> list[tuple[int, float]]:
 
 def test_a_song_without_changes_keeps_its_one_tempo(empty) -> None:  # noqa: F811
     build(empty)
-    assert tempo_points(empty["store"].state) == [(0, 96)]
+    assert tempo_points(empty["store"].state, song_layout(empty["store"].state)) == [(0, 96)]
     summary = payload(tool(empty, "get_state"))
     assert summary["bpm"] == 96 and summary["seconds"] == 20.0  # 8 bars of 4 beats at 96 bpm
 
@@ -58,7 +59,7 @@ def test_tempo_changes_leave_the_structure_alone(empty) -> None:  # noqa: F811
     state = empty["store"].state
     assert state["structure"]["sections"] == [{"name": "A", "bars": 8}] and state["structure"]["chords"] == {"A": "C | G"}
     # A change on bar 1 is the starting tempo everywhere it is reported.
-    assert tempo_points(state)[0] == (0, 72) and payload(tool(empty, "join"))["song"]["bpm"] == 72
+    assert tempo_points(state, song_layout(state))[0] == (0, 72) and payload(tool(empty, "join"))["song"]["bpm"] == 72
     assert payload(tool(empty, "set_tempo", {"tempo_map": []}))["bpm"] == 96
 
 

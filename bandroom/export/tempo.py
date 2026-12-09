@@ -10,16 +10,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from bandroom.core.layout import song_layout
+from bandroom.core.layout import Layout
 
 # A gradual change is written as a small step this often, in ticks (480 per quarter note).
 RAMP_STEP = 120
 
 
-def tempo_points(state: dict[str, Any]) -> list[tuple[int, float]]:
+def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float]]:
     """(tick, bpm) wherever the tempo changes, in time order, starting at tick 0. Gradual changes are already stepped."""
     song = state["song"]
-    layout = song_layout(state)
     changes = (state.get("structure") or {}).get("tempo_map") or []
     out: list[tuple[int, float]] = [(0, song["bpm"])]
     for change in changes:

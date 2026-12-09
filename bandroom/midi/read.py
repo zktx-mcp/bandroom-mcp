@@ -53,10 +53,13 @@ class MidiFile:
 
 def read_midi(data: bytes) -> MidiFile:
     """Parse the bytes of a .mid file. Raises BAD_MIDI when they are not one."""
+    hint = "Check that the file is a Standard MIDI File (.mid)."
     try:
         parsed = mido.MidiFile(file=io.BytesIO(data), charset="latin1", clip=False)
-    except (OSError, EOFError, ValueError, KeyError, IndexError) as exc:
-        raise BandroomError("BAD_MIDI", f"Not a readable MIDI file: {exc}", hint="Check that the file is a Standard MIDI File (.mid).") from exc
+    except Exception as exc:  # the parser's errors have no common class: whatever it cannot read is not a MIDI file here
+        raise BandroomError("BAD_MIDI", f"Not a readable MIDI file: {exc}", hint=hint) from exc
+    if parsed.ticks_per_beat <= 0:  # the header's top bit set: times in SMPTE frames, not in beats
+        raise BandroomError("BAD_MIDI", "The file counts time in SMPTE frames, not in ticks per beat", hint=f"{hint} Save it with its times in beats.")
     events: list[Event] = []
     for index, track in enumerate(parsed.tracks):
         tick = 0

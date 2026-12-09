@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bandroom.core.layout import Layout
-from bandroom.dsl.compile import clip_curves
-from bandroom.dsl.automation import BEND_STEP, CONTROLLER_DEFAULTS, CONTROLLER_STEP, DEFAULT_BEND_RANGE, sample
+from bandroom.dsl.compile import Compiled
+from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, controller_rest, sample
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
 
 
@@ -35,7 +35,8 @@ class Automation:
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
 
-def track_automation(state: dict[str, Any], track_name: str, track: dict[str, Any], instrument: dict[str, Any], layout: Layout) -> Automation:
+def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: dict[str, Any], layout: Layout, compiled: dict[str, Compiled]) -> Automation:
+    """``compiled`` holds the track's clips, compiled, by section (``Layout.compile_track``)."""
     mix = track_mix(instrument, track.get("mix"))
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
@@ -43,11 +44,7 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
     out = Automation(bend_range=track.get("bend_range", DEFAULT_BEND_RANGE))
     out.controllers = {(0, number): value for number, value in defaults.items()}
 
-    clips = state["clips"].get(track_name, {})
-    automation = {
-        section: clip_curves(entry["clip"], layout.grids[section], layout.section_ticks(section), where=f"{track_name}@{section}")
-        for section, entry in sorted(clips.items())
-    }
+    automation = {section: clip.curves for section, clip in compiled.items()}
     out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
     uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
@@ -57,7 +54,7 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
         for number in sorted(out.written):
-            out.controllers[(at, number)] = defaults.get(number, CONTROLLER_DEFAULTS.get(number, 0))
+            out.controllers[(at, number)] = defaults.get(number, controller_rest(number))
         if uses_bend:
             out.bends[at] = 0
         if uses_pressure:
@@ -71,13 +68,12 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
         if occurrence.name not in automation:
             continue
         here = automation[occurrence.name]
-        if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
+        # The pedal holds notes: a section where the track plays none gets no pedal.
+        if mix.pedal and compiled[occurrence.name].notes and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
             changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, layout.grids[occurrence.name])]
             for tick, value in pedal_changes(changes, at + occurrence.ticks):
-                # A lift where the next section starts gives way to that section's own first change.
-                if value or (tick, SUSTAIN) not in out.controllers:
-                    out.controllers[(tick, SUSTAIN)] = value
-                    out.pedalled = True
+                out.controllers[(tick, SUSTAIN)] = value
+                out.pedalled = True
         for curve in here:
             last: int | None = None
             for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):

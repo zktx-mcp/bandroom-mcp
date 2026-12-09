@@ -1,9 +1,11 @@
 """Standard MIDI File export (SMF type 1, PPQ 480).
 
 Track 0 is the conductor: tempo, time signature, key signature and section
-markers. Every instrument gets its own track with its name, the agents that
-wrote it (a text meta event), a program change and its notes. Sung syllables
-are written as lyric meta events on their notes. Drums use channel 10. Each
+markers. Every song track gets a MIDI track with its name, the agents that
+wrote it (a text meta event), a program change and its notes, on a channel of
+its own (see ``track_channels``). Sung syllables are written as lyric meta
+events on their notes. The first drum track plays on channel 10; another drum
+track is made a drum part on its own channel with a GS message. Each
 track also starts with its mix (volume, pan, reverb send, chorus send: the
 instrument family's defaults unless the track sets its own), and piano
 tracks get sustain pedal changes that follow the chords (see ``mix.py``).
@@ -15,9 +17,10 @@ parameters at its start; its channel mode messages sit on the song's bars.
 
 Curves written in clips (controllers, pitch bend, channel and key pressure, NRPN
 values; see ``dsl/automation.py``) are filled in between their points. At the
-start of every section a track plays, each controller the track uses anywhere
-returns to its default unless the clip sets it there, so a clip sounds the same
-wherever and however often its section plays.
+start of every section, whether or not the track has a clip there, each
+controller the track uses anywhere returns to its default unless the clip sets
+it there, so a clip sounds the same wherever and however often its section
+plays (see ``automation.py``).
 
 The same state always produces the same bytes.
 """
@@ -34,12 +37,11 @@ import mido
 from bandroom.core.gm import instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.state import ordered_tracks, library_body, track_is_empty
-from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.automation import track_automation
-from bandroom.export.effects import effect_messages
+from bandroom.export.effects import effect_messages, gs_data
 from bandroom.export.tempo import tempo_points
 
 DRUM_CHANNEL = 9
@@ -167,9 +169,7 @@ def mode_message(channel: int, entry: dict[str, Any]) -> mido.Message:
 def drum_part_message(channel: int) -> mido.Message:
     """Roland GS: play this channel as a drum part (Use for Rhythm Part, map 1), for a drum track off channel 10."""
     part = 0x10 | (0 if channel == DRUM_CHANNEL else channel + 1 if channel < DRUM_CHANNEL else channel)
-    address_and_data = [0x40, part, 0x15, 0x01]
-    checksum = (128 - sum(address_and_data) % 128) % 128
-    return mido.Message("sysex", data=[0x41, 0x10, 0x42, 0x12, *address_and_data, checksum])
+    return mido.Message("sysex", data=gs_data((0x40, part, 0x15), 0x01))
 
 
 def midi_instrument_name(body: dict[str, Any]) -> str:
@@ -238,38 +238,28 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             # they are (RP-015), so the tuning and bend range need not go out again.
             events.append((at, _SETUP, -10000 + n, mode_message(channel, entry)))
 
-        compiled: dict[str, list[tuple[int, int, int, int]]] = {}
-        lyrics: dict[str, list[tuple[int, int, str]]] = {}
-        releases: dict[str, dict[tuple[int, int, int, int], list[int]]] = {}
-        for section, entry in sorted(clips.items()):
-            where = f"{track_name}@{section}"
-            grid = layout.grids[section]
-            notes, compiler = compile_clip(entry["clip"], grid, layout.section_ticks(section), room=layout.rooms[section], where=where)
-            if notes_hash(notes, compiler) != entry["compiled_hash"]:
-                warnings.append(f"{where}: compiled notes differ from when the clip was written ({entry['compiler']} -> {compiler})")
-            compiled[section] = notes
-            lyrics[section] = clip_lyrics(entry["clip"], grid, where=where)
-            releases[section] = clip_releases(entry["clip"], grid, where=where)
+        compiled = layout.compile_track(track_name, clips)
+        for section, clip in compiled.items():
+            entry = clips[section]
+            if clip.hash != entry["compiled_hash"]:
+                warnings.append(f"{track_name}@{section}: compiled notes differ from when the clip was written ({entry['compiler']} -> {clip.compiler})")
 
         for occurrence in layout.occurrences:
             if occurrence.name not in compiled:
                 continue
             at = occurrence.start_tick
-            off = {note: iter(values) for note, values in releases[occurrence.name].items()}
             # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
             # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
-            for note in compiled[occurrence.name]:
-                start, duration, pitch, velocity = note
-                events.append((at + start, _ON, pitch, mido.Message("note_on", channel=channel, note=pitch, velocity=velocity)))
-                release = next(off[note], 0) if note in off else 0
-                events.append((at + start + duration, _OFF, pitch, mido.Message("note_off", channel=channel, note=pitch, velocity=release)))
+            for n, note in enumerate(compiled[occurrence.name].notes):
+                events.append((at + note.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))
+                end = at + note.start + note.duration
+                events.append((end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity)))
+                if note.lyric:  # in MIDI lyric events a carriage return ends a line
+                    events.append((at + note.start, _LYRIC, n, mido.MetaMessage("lyrics", text=note.lyric.replace("\n", "\r"))))
                 note_count += 1
-            for n, (start, _, text) in enumerate(lyrics[occurrence.name]):
-                # In MIDI lyric events a carriage return ends a line.
-                events.append((at + start, _LYRIC, n, mido.MetaMessage("lyrics", text=text.replace("\n", "\r"))))
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
-        sent = track_automation(state, track_name, track, instrument, layout)
+        sent = track_automation(state, track, instrument, layout, compiled)
         for (tick, number), value in sent.controllers.items():
             events.append((tick, _AUTOMATION, number, mido.Message("control_change", channel=channel, control=number, value=value)))
         for tick, value in sent.bends.items():
@@ -315,7 +305,7 @@ def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
     for change in song.get("key_changes") or []:
         if change["bar"] <= layout.total_bars:
             events.append((layout.tick(change["bar"]), _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
-    for tick, bpm in tempo_points(state):
+    for tick, bpm in tempo_points(state, layout):
         events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
     for occurrence in layout.occurrences:  # each section's name, then the song's own markers
         events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.name)))

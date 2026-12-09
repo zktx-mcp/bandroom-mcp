@@ -30,7 +30,7 @@ from bandroom.core.state import (
     role_of,
     created_at_revision,
 )
-from bandroom.dsl.compile import clip_curves, compile_clip, notes_hash
+from bandroom.dsl.automation import Curve
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
 from bandroom.dsl.parse import Grid, chord_beats, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError
@@ -411,12 +411,11 @@ def _refit_clips(state: dict[str, Any], layout: Layout, copies: dict[str, str], 
                     ),
                 )
             try:
-                notes, compiler = compile_clip(entry["clip"], layout.grids[section], layout.section_ticks(section), room=layout.rooms[section], where=f"{track_name}@{section}")
+                compiled = layout.compile_clip({**entry["clip"], "section": section}, where=f"{track_name}@{section}")
             except BandroomError as exc:
                 raise conflict(track_name, section, exc) from exc
-            compiled_hash = notes_hash(notes, compiler)
-            if (compiled_hash, compiler) != (entry["compiled_hash"], entry["compiler"]):
-                out.setdefault(track_name, {})[section] = {"compiled_hash": compiled_hash, "compiler": compiler}
+            if (compiled.hash, compiled.compiler) != (entry["compiled_hash"], entry["compiler"]):
+                out.setdefault(track_name, {})[section] = {"compiled_hash": compiled.hash, "compiler": compiled.compiler}
     return out
 
 
@@ -980,7 +979,8 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     layout = song_layout(state)
     if p.get("bend_range") is not None:
         bend_range = _bend_range(p["bend_range"])
-        _check_bends(track_name, [entry["clip"] for _, entry in sorted(state["clips"].get(track_name, {}).items())], layout, bend_range, where="bend_range")
+        written = sorted(state["clips"].get(track_name, {}).items())
+        _check_bends(track_name, [(section, layout.compile_clip(entry["clip"], where=f"{track_name}@{section}").curves) for section, entry in written], bend_range, where="bend_range")
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
     if p.get("instrument_changes") is not None:
@@ -1057,11 +1057,10 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
     return out
 
 
-def _check_bends(track_name: str, clips: list[dict[str, Any]], layout: Layout, bend_range: int, *, where: str) -> None:
-    """Every bend written in these clips of a track must stay within the track's bend range."""
-    for clip in clips:
-        section = clip["section"]
-        for curve in clip_curves(clip, layout.grids[section], layout.section_ticks(section), where=f"{track_name}@{section}"):
+def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve, ...]]], bend_range: int, *, where: str) -> None:
+    """Every bend in these clips of a track (their compiled curves, by section) must stay within the track's bend range."""
+    for section, curves in curves_by_section:
+        for curve in curves:
             widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
             _require(
                 widest <= bend_range,
@@ -1129,9 +1128,9 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         section = layout.section(clip.get("section"), where=f"{where}.section")
         _require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
-        notes, compiler = compile_clip(clip, layout.grids[section], layout.section_ticks(section), room=layout.rooms[section], where=f"{track_name}@{section}")
-        _check_bends(track_name, [clip], layout, track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
-        out.append({"clip": clip, "compiled_hash": notes_hash(notes, compiler), "compiler": compiler})
+        compiled = layout.compile_clip(clip, where=f"{track_name}@{section}")
+        _check_bends(track_name, [(section, compiled.curves)], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
+        out.append({"clip": clip, "compiled_hash": compiled.hash, "compiler": compiled.compiler})
     target = f"{track_name}@{','.join(c['clip']['section'] for c in out)}"
     return target, {"track": track_name, "clips": out}
 

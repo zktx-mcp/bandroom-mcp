@@ -84,12 +84,23 @@ def parameter_description(number: int) -> str | None:
     return None
 
 
-# What a controller returns to at the start of each section (see the export). Others return to 0.
-CONTROLLER_DEFAULTS = {11: 127, 71: 64, 72: 64, 73: 64, 74: 64, 75: 64, 76: 64, 77: 64, 78: 64}
+# Where a controller rests when nothing sets it: balance in the centre, expression full, and the sound controllers
+# 71-78 (resonance to vibrato delay) at 64, where they change nothing. One not listed rests at 0. Each section starts
+# with its controllers back here (see the export); volume, pan, reverb and chorus go back to the track's mix instead.
+CONTROLLER_RESTS = {8: 64, 11: 127, **{number: 64 for number in range(71, 79)}}
+
+
+def controller_rest(number: int) -> int:
+    return CONTROLLER_RESTS.get(number, 0)
+
 
 # How far apart the filled-in values are, in ticks (480 per quarter note).
 CONTROLLER_STEP = 20
 BEND_STEP = 10
+
+
+# The kinds of curve, in the order a clip's curves are listed.
+CURVE_KINDS = ("controller", "bend", "pressure", "key_pressure", "parameter")
 
 
 @dataclass(frozen=True)
@@ -160,7 +171,7 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
         _no_unknown(item, {"points", "shape"}, where=at)
         points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
         out.append(Curve(kind, None, points, shapes))
-    return out
+    return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind))
 
 
 def _nrpn_number(value: Any, *, where: str) -> int:

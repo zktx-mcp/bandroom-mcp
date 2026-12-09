@@ -3,14 +3,13 @@
 Two files mean the same when every track holds the same events at the same
 ticks. Differences that carry no meaning are ignored: how times are split into
 deltas, running status, a Note On with velocity 0 written for a Note Off, and
-the order of events at the same tick when that order changes nothing.
+the order at one tick of events that do not act on each other.
 
-Order at the same tick does matter within a group whose messages build on
-each other, so inside each group it is compared as written:
-- one channel's notes of one pitch (an Off and an On at the same tick),
-- one channel's parameter-number messages (CC 6, 38, 96-101: select a
-  parameter, then set it),
-- one channel's other controller of one number, program, pitch bend and pressure,
+Events at one tick are compared in the order written within each group of
+events that act on each other:
+- all messages of one channel (a bank select, then the program it picks; a
+  program, then the notes that use it; a reset, then new controller values;
+  the pedal, then the note offs it holds),
 - all system exclusive messages of a track (a type resets the settings sent before it),
 - each kind of meta event of a track.
 """
@@ -22,9 +21,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.midi.read import Event, MidiFile
-
-PARAMETER_CONTROLLERS = {6, 38, 96, 97, 98, 99, 100, 101}
-
 
 @dataclass(frozen=True)
 class Difference:
@@ -40,15 +36,11 @@ class Difference:
 
 def group_of(event: Event) -> str:
     """The events whose order at one tick matters to each other share a group."""
-    channel = f"channel {event.channel + 1}" if event.channel is not None else ""
-    if event.kind in ("note_on", "note_off", "polytouch"):
-        return f"{channel} note {event.get('note')}"
-    if event.kind == "control_change":
-        number = event.get("control")
-        return f"{channel} parameter numbers" if number in PARAMETER_CONTROLLERS else f"{channel} controller {number}"
+    if event.channel is not None:
+        return f"channel {event.channel + 1}"
     if event.kind == "sysex":
         return "system exclusive"
-    return f"{channel} {event.kind}".strip()
+    return event.kind
 
 
 def describe(event: Event) -> str:

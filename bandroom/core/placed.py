@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.layout import Layout, Occurrence
-from bandroom.dsl.compile import compile_clip
 
 
 @dataclass(frozen=True)
@@ -25,19 +24,13 @@ class PlacedNote:
 
 def placed_notes(state: dict[str, Any], layout: Layout, track_name: str) -> list[PlacedNote]:
     """Every note of the track at every occurrence of its sections, in time order."""
-    clips = state["clips"].get(track_name, {})
-    compiled: dict[str, list[tuple[int, int, int, int]]] = {}
+    compiled = layout.compile_track(track_name, state["clips"].get(track_name, {}))
     out: list[PlacedNote] = []
     for occurrence in layout.occurrences:
-        entry = clips.get(occurrence.name)
-        if entry is None:
-            continue
         if occurrence.name not in compiled:
-            compiled[occurrence.name], _ = compile_clip(
-                entry["clip"], layout.grids[occurrence.name], occurrence.ticks, room=layout.rooms[occurrence.name], where=f"{track_name}@{occurrence.name}"
-            )
-        for start, duration, pitch, _ in compiled[occurrence.name]:
-            out.append(PlacedNote(occurrence.start_tick + start, occurrence.start_tick + start + duration, pitch, occurrence, start))
+            continue
+        for note in compiled[occurrence.name].notes:
+            out.append(PlacedNote(occurrence.start_tick + note.start, occurrence.start_tick + note.start + note.duration, note.pitch, occurrence, note.start))
     out.sort(key=lambda n: (n.start, n.end, n.pitch))
     return out
 

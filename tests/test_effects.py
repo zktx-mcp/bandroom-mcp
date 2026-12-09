@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from bandroom.core.state import state_hash
-from bandroom.export.effects import effect_messages, gs_data
+from bandroom.export.effects import effect_messages, gs_patch_data
 
 from .midi_view import song_file, track
 from .test_server import error, payload, tool
@@ -17,8 +17,8 @@ def sysex(song) -> list[tuple[int, ...]]:
 
 def test_gs_message_bytes() -> None:
     # Roland GS "data set": maker 41, device 10, model 42, command 12, address 40 01 30, value, checksum.
-    assert gs_data(0x30, 4) == [0x41, 0x10, 0x42, 0x12, 0x40, 0x01, 0x30, 0x04, 0x0B]
-    assert sum(gs_data(0x34, 90)[4:]) % 128 == 0  # address, value and checksum add up to a multiple of 128
+    assert gs_patch_data(0x30, 4) == [0x41, 0x10, 0x42, 0x12, 0x40, 0x01, 0x30, 0x04, 0x0B]
+    assert sum(gs_patch_data(0x34, 90)[4:]) % 128 == 0  # address, value and checksum add up to a multiple of 128
     assert effect_messages(None) == [] and effect_messages({}) == []
 
 
@@ -35,7 +35,7 @@ def test_effects_reach_the_midi_type_first(empty) -> None:  # noqa: F811
     made = payload(tool(empty, "set_effects", {"reverb": {"time": 90, "type": "hall1", "level": 70}, "chorus": {"type": "chorus2"}}))
     assert made["effects"] == {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2"}}
     # The type goes first (it resets the rest), then the settings; the reverb before the chorus.
-    assert sysex(empty) == [tuple(gs_data(0x30, 3)), tuple(gs_data(0x33, 70)), tuple(gs_data(0x34, 90)), tuple(gs_data(0x38, 1))]
+    assert sysex(empty) == [tuple(gs_patch_data(0x30, 3)), tuple(gs_patch_data(0x33, 70)), tuple(gs_patch_data(0x34, 90)), tuple(gs_patch_data(0x38, 1))]
     # Only what changes is recorded, and the rest stays.
     changed = payload(tool(empty, "set_effects", {"reverb": {"time": 110, "damping": 5}}))
     assert changed["effects"]["reverb"] == {"type": "hall1", "time": 110, "level": 70, "damping": 5}
