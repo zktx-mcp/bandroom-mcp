@@ -17,12 +17,19 @@ const HEAD_W = 200;
 const CURVE_COLORS = ["#ffd166", "#6ee7b7", "#f472b6", "#93c5fd", "#fca5a5", "#c4b5fd", "#fdba74", "#a7f3d0"];
 const CURVE_ROW_H = 16; // one name in the list beside the automation
 const CURVE_MIN_H = 88;
+const TAG_COLOR = "#e0b354";
+const TAG_LIT = "#ffd98a";
+const TAG_HIT = 7; // how far down from a lane's top a press picks its tag
+let tagMarks = []; // where each tag is drawn, for picking it with the pointer
 
 let song = null;
 let selected = null;
 // muted: ids of tracks switched off for listening. Only the studio's playback
 // changes; the song and its MIDI export are untouched.
-export const studio = { song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null };
+export const studio = {
+  song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null,
+  focusTag: null, hoverTag: null, // the tag picked in the memo pad or on the lanes, and the one under the pointer
+};
 
 // --- time ------------------------------------------------------------------
 // The song's tempo may change, so seconds and ticks are converted through a
@@ -90,6 +97,9 @@ async function load() {
   render();
   syncTransport();
   loadSelection();
+  studio.selection = () => selection;
+  studio.reload = load;
+  studio.redraw = drawArrange;
   document.dispatchEvent(new CustomEvent("song", { detail: song }));
 }
 
@@ -376,6 +386,29 @@ function drawArrange() {
   // section boundaries over the lanes
   ctx.fillStyle = "#3a404b";
   for (const s of song.sections) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
+
+  // tags: a strip along the top of each tagged lane (or under the ruler for a tag on every track)
+  tagMarks = [];
+  for (const tag of song.tags || []) {
+    const at = tag.location;
+    if (tag.deleted || !at || at.missing) continue;
+    const x0 = x(barStart(at.from_bar));
+    const x1 = x(barStart(at.to_bar + 1));
+    const lit = studio.focusTag === tag.tag || studio.hoverTag === tag.tag;
+    const lanes = at.tracks.length ? at.tracks.map((n) => song.tracks.findIndex((t) => t.track === n)).filter((i) => i >= 0) : [-1];
+    for (const row of lanes) {
+      const y = row < 0 ? RULER_H - 4 : RULER_H + row * ROW_H;
+      ctx.fillStyle = lit ? TAG_LIT : TAG_COLOR;
+      ctx.fillRect(x0 + 1, y + 1, x1 - x0 - 2, lit ? 5 : 4);
+      if (lit && row >= 0) {
+        ctx.strokeStyle = TAG_LIT;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
+        ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
+      }
+      tagMarks.push({ tag: tag.tag, x0, x1, y0: y, y1: y + TAG_HIT });
+    }
+  }
 
   const box = selectionBox();
   if (box) {
@@ -804,6 +837,17 @@ for (const [id, view] of Object.entries(views)) {
   canvas.addEventListener("pointerdown", (e) => {
     if (!song?.sections.length || e.button !== 0) return;
     const onLine = nearHead(view, e);
+    if (view === views.arrange && !onLine) {
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      const mark = tagMarks.find((m) => px >= m.x0 && px <= m.x1 && py >= m.y0 && py <= m.y1);
+      if (mark) {
+        document.dispatchEvent(new CustomEvent("tag-picked", { detail: mark.tag }));
+        dragged = true; // not a click that moves the playhead
+        e.preventDefault();
+        return;
+      }
+    }
     if (!onLine && !view.ruler(e)) {
       if (view === views.arrange && song.tracks.length) {
         selecting = laneAt(e);

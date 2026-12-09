@@ -15,7 +15,7 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 
 ## Studio
 
-The person sees and hears the song in a local web page, selects tracks and bars to talk about, changes instruments, locks tracks you should not change, and undoes or redoes changes there.
+The person sees and hears the song in a local web page, selects tracks and bars to talk about, tags them and writes memos, changes instruments, locks tracks you should not change, and undoes or redoes changes there.
 
 - When they ask to see or hear the song, start the studio in the background: `bandroom studio` in this folder. If `bandroom` is not on PATH, use the Python from `.mcp.json`: `<python> -m bandroom studio`.
 - It prints the address (`http://127.0.0.1:<port>/`). Open it for them if you have a browser tool; otherwise give them the address.

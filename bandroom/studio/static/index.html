@@ -27,6 +27,7 @@
     <span id="selection" class="selection" hidden title='Ask your assistant about "this part", for example: make this part crescendo.'>
       <span class="selection-label">Selected</span>
       <span id="selection-text"></span>
+      <button id="selection-tag" type="button" title="Put a tag on the selected bars and write a memo about them">Tag</button>
       <button id="selection-copy" type="button" title="Copy the selection labels (such as Piano@9-16) to paste into the chat">Copy</button>
       <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
     </span>
@@ -46,6 +47,18 @@
       <div id="heads"></div>
     </div>
     <div class="arrange-body"><canvas id="arrange"></canvas></div>
+  </section>
+
+  <section id="memos" class="memos">
+    <div class="memos-bar">
+      <span class="memos-title">Tags and memos</span>
+      <span id="memos-count" class="hint"></span>
+      <span class="spacer"></span>
+      <label class="hint"><input id="memos-deleted" type="checkbox"> deleted</label>
+      <button id="memos-collapse" type="button" title="Show only the first line of each memo">Collapse all</button>
+      <button id="memos-hide" type="button" title="Hide or show the memos">Hide</button>
+    </div>
+    <div id="memo-list" class="memo-list"></div>
   </section>
 
   <section class="editor">
@@ -73,5 +86,6 @@
   <script type="module" src="/static/app.js"></script>
   <script type="module" src="/static/playback.js"></script>
   <script type="module" src="/static/lyrics.js"></script>
+  <script type="module" src="/static/tags.js"></script>
 </body>
 </html>

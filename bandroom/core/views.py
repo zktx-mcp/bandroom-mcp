@@ -7,6 +7,7 @@ from typing import Any
 import mido
 
 from bandroom.core.tags import brief as tag_brief
+from bandroom.core.tags import listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
 from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, main_agent, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
@@ -160,6 +161,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         "tracks": tracks,
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
+        "tags": tag_listing(state, with_deleted=True),
         "programs": list(PROGRAMS),
     }
 

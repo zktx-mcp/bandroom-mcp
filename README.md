@@ -20,6 +20,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 | Agent | An AI app connected to the project. The main agent is the one you talk to; it may change the song. |
 | Style | A note kept with a track on how it should be played. It does not change the sound. |
 | Studio | The local web page where you see and hear the song and select tracks and bars. |
+| Tag, memo | A name on part of the song and notes under it, for you and the AI to talk about the music. Not in the MIDI file; undo and revert do not touch them. |
 | Soundfont | A file of instrument sounds the studio plays the song with. |
 
 ## Requirements
@@ -54,7 +55,7 @@ Then:
 1. Open the project folder in your AI app. If it reads `.mcp.json`, approve the `bandroom` server when prompted. Otherwise, use the app’s local MCP settings to load the command, arguments and environment from the `bandroom` entry. Keep the token private. Ask the assistant to read `AGENTS.md` and call `join` when it starts working on the project.
 2. Ask for music, for example: "Write an 8-bar piano intro in A minor, slow and quiet."
 3. Ask to hear it, for example: "Open the studio." The assistant starts the studio and gives you its address (`http://127.0.0.1:8765/` unless that port is busy).
-4. In the studio, drag over tracks and bars to make a selection, then tell the assistant what to change there ("make this part louder").
+4. In the studio, drag over tracks and bars to make a selection, then tell the assistant what to change there ("make this part louder"). Press **Tag** to name the selection and write a memo about it. The assistant can read and answer memos too.
 5. Take `common.mid` from the folder into your DAW. It is rewritten after every change.
 
 ## What is in a project folder
@@ -94,6 +95,7 @@ Then:
 | `set_effects` | The song's reverb and chorus |
 | `create_track`, `set_track` | Tracks: instrument, style, mix, pitch-bend range |
 | `write_clips` | Notes and automation, one clip per section |
+| `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |
 | `export_midi` | Write MIDI for the latest or an earlier revision |
 

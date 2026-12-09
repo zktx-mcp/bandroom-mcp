@@ -28,6 +28,7 @@ from bandroom.core.exports import refresh_common_mid
 from bandroom.core.selection import load_selection, save_selection
 from bandroom.core.tracks import set_track
 from bandroom.core.views import timeline
+from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
@@ -47,6 +48,18 @@ TYPES = {
     ".json": "application/json",
 }
 
+
+
+# The person's tag and memo edits: each path calls the same core function as the MCP tool of that name.
+TAG_ACTIONS = {
+    "/api/tags/create": (tagging.create_tag, ("memo", "tag", "tracks", "from_bar", "to_bar", "status")),
+    "/api/tags/set": (tagging.set_tag, ("tag", "new_name", "tracks", "from_bar", "to_bar", "whole_song")),
+    "/api/tags/delete": (tagging.delete_tag, ("tag",)),
+    "/api/tags/restore": (tagging.restore_tag, ("tag",)),
+    "/api/memos/write": (tagging.write_memo, ("tag", "text", "memo", "status")),
+    "/api/memos/delete": (tagging.delete_memo, ("tag", "memo")),
+    "/api/memos/restore": (tagging.restore_memo, ("tag", "memo")),
+}
 
 class StudioServer(HTTPServer):
     def __init__(self, ws: Workspace, store: EventStore, port: int = DEFAULT_PORT):
@@ -115,6 +128,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
                 result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"), owner=body.get("owner"))
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
+            elif path in TAG_ACTIONS:
+                action, accepted = TAG_ACTIONS[path]
+                body = self._body()
+                check_argument_names(path, body, accepted)
+                self._json(action(self.server.store, "human", **body))
             elif path in ("/api/undo", "/api/redo"):
                 step = history.undo if path == "/api/undo" else history.redo
                 result = step(self.server.store, "human")

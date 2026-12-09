@@ -142,6 +142,7 @@ def describe_location(state: dict[str, Any], location: dict[str, Any] | None) ->
     first, last = places[0][0], places[-1][1]
     bars = f"{first}-{last}" if last > first else str(first)
     out["bars"] = bars
+    out["from_bar"], out["to_bar"] = first, last
     out["labels"] = [f"{t}@{bars}" for t in location["tracks"]] or [f"@{bars}"]
     return out
 

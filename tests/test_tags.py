@@ -11,6 +11,7 @@ from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 
 from .conftest import build_song
+from .test_studio import studio  # noqa: F401
 
 
 @pytest.fixture
@@ -128,3 +129,38 @@ def test_undo_steps_over_tags_and_takes_them_along_with_a_track_renamed_back(son
     assert "in_effect" not in rows[1] and rows[1]["type"] == "memo_written"  # a memo is never undone
     history.redo(song, "human")
     assert tags.view(song.state, "hook")["location"]["labels"] == ["Keys@1"]
+
+
+def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:  # noqa: F811
+    import http.client
+    import json
+
+    def post(path, body):
+        conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
+        conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
+        res = conn.getresponse()
+        out = json.loads(res.read())
+        conn.close()
+        return res.status, out
+
+    status, made = post("/api/tags/create", {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "memo": "keep this"})
+    assert status == 200 and made["tag"] == "Piano_A" and made["author"] == "human"
+    assert post("/api/memos/write", {"tag": "Piano_A", "text": "@ai.main softer here"})[0] == 200
+    assert post("/api/tags/set", {"tag": "Piano_A", "new_name": "intro"})[1]["tag"] == "intro"
+    assert post("/api/tags/delete", {"tag": "intro"})[1]["deleted"] is True
+    assert "deleted" not in post("/api/tags/restore", {"tag": "intro"})[1]
+    status, err = post("/api/memos/write", {"tag": "intro", "txt": "x"})
+    assert status == 400 and err["error"]["code"] == "UNKNOWN_ARGUMENT"
+    song = studio_song(studio)
+    assert [t["tag"] for t in song["tags"]] == ["intro"] and len(song["tags"][0]["memos"]) == 2
+
+
+def studio_song(studio):
+    import http.client
+    import json
+
+    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
+    conn.request("GET", "/api/song")
+    out = json.loads(conn.getresponse().read())
+    conn.close()
+    return out
