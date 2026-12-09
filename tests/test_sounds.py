@@ -42,7 +42,7 @@ def test_the_preset_list_is_read_without_the_samples(tmp_path) -> None:
     path.write_bytes(soundfont())
     sounds = parse_presets(read_presets(path))
     assert [(s.name, s.program, s.bank) for s in sounds] == [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric Piano", 4, 0), ("Standard", 0, 128), ("Brush", 40, 128)]
-    assert sound_list(sounds) == {"general_midi": 2, "variations": 1, "programs_with_variations": [0], "drum_kits": [{"name": "Standard", "program": 0}, {"name": "Brush", "program": 40}]}
+    assert sound_list(sounds) == {"general_midi_sounds": 2, "variations": 1, "programs_with_variations": [0], "drum_kits": [{"name": "Standard", "program": 0}, {"name": "Brush", "program": 40}]}
     (tmp_path / "bad.sf2").write_bytes(b"RIFF\x04\0\0\0WAVE")
     with pytest.raises(BandroomError) as err:
         read_presets(tmp_path / "bad.sf2")

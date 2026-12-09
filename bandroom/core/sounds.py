@@ -57,7 +57,7 @@ def sound_list(sounds: list[Sound], *, program: int | None = None, search: str |
         return {"sounds": [row(s) for s in found]}
     variations = [s for s in sounds if 0 < s.bank < DRUM_BANK]
     return {
-        "general_midi": sum(1 for s in sounds if s.bank == 0),
+        "general_midi_sounds": sum(1 for s in sounds if s.bank == 0),
         "variations": len(variations),
         "programs_with_variations": sorted({s.program for s in variations}),
         "drum_kits": [{"name": s.name, "program": s.program} for s in sounds if s.drums],

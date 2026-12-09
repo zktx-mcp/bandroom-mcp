@@ -37,7 +37,7 @@ from bandroom.export.effects import effect_messages
 from bandroom.export.tempo import tempo_points
 
 DRUM_CHANNEL = 9
-PITCHED_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
+OTHER_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
 
 # Order of simultaneous events: meta, program change, channel setup, controller, note off, lyric, note on.
 _META, _PROGRAM, _SETUP, _AUTOMATION, _OFF, _LYRIC, _ON = range(7)
@@ -72,8 +72,8 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     tracks = ordered_tracks(state)
     drums = [track_name for track_name, track in tracks if library_body(state, track["instrument"]).get("drums", False)]
     others = [track_name for track_name, _ in tracks if not drums or track_name != drums[0]]
-    crowded = len(others) > len(PITCHED_CHANNELS)
-    free_channels = iter(PITCHED_CHANNELS)
+    crowded = len(others) > len(OTHER_CHANNELS)
+    free_channels = iter(OTHER_CHANNELS)
     out: dict[str, int | None] = {}
     for track_name, track in tracks:
         if drums and track_name == drums[0]:
