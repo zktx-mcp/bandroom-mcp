@@ -842,7 +842,7 @@ def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         "TRACK_EXISTS",
         f"Track {track_name} already exists",
         where="track",
-        hint="Use set_track to change it, or pick another id for a second track of the same instrument (for example Piano2).",
+        hint="Use set_track to change it, or pick another name for a second track of the same instrument (for example Piano2).",
     )
     instrument = resolve_ref(state, _string(p, "instrument", where="instrument"), "instrument", where="instrument")
     style = _string(p, "style", where="style", required=False)

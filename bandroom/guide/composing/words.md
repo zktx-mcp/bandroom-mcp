@@ -16,7 +16,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
 | mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
 | sound | What an instrument plays, from a soundfont in `soundfonts/` (the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
-| controller | A MIDI control change, such as volume, expression or the sustain pedal, by name or number. |
+| controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
 | mix | A track's four mix settings: volume, pan, and the reverb and chorus sends. |
 | effects | The reverb and chorus the whole song uses. |

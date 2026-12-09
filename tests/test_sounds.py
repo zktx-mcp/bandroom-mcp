@@ -62,7 +62,8 @@ def test_a_variation_and_a_drum_kit_reach_the_midi(song) -> None:
     midi = read_midi(song["ws"].common_mid.read_bytes())
     keys_setup = [(e.kind, e.get("control"), e.get("value"), e.get("program")) for e in midi.track(1) if e.tick == 0 and e.kind in ("control_change", "program_change")][:3]
     assert keys_setup == [("control_change", 0, 8, None), ("control_change", 32, 0, None), ("program_change", None, None, 0)]
-    assert [e.get("program") for e in midi.track(2) if e.kind == "program_change"] == [40] and midi.track(2)[0].channel in (9, None)
+    assert [e.get("program") for e in midi.track(2) if e.kind == "program_change"] == [40]
+    assert {e.channel for e in midi.track(2) if e.kind == "note_on"} == {9}  # the first drum track plays on channel 10
 
 
 def test_a_general_midi_name_comes_before_a_soundfont_name(song) -> None:

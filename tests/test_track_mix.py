@@ -1,4 +1,4 @@
-"""A track's own mix levels and pitch-bend range, from the tools to the MIDI bytes."""
+"""A track's own mix settings and pitch-bend range, from the tools to the MIDI bytes."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def at_start(song, track=1) -> dict[int, int]:
     return {m.control: m.value for t, m in messages(song, track) if t == 0 and m.type == "control_change" and m.control not in (0, 32)}  # mix, not the bank select
 
 
-def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
+def test_a_track_plays_with_its_own_mix(empty) -> None:  # noqa: F811
     build(empty)
     made = payload(tool(empty, "create_track", {"track": "Strings", "instrument": "String Ensemble 1", "mix": {"volume": 78, "pan": 40}}))
     # What it plays with: its own volume and pan, the family's reverb, no chorus.
@@ -35,7 +35,7 @@ def test_a_track_plays_with_its_own_levels(empty) -> None:  # noqa: F811
     assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24}
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 90, CHORUS: 24}
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == changed["mix"]
-    # null gives a level back to the instrument's default; the others stay.
+    # null gives a setting back to the instrument's default; the others stay.
     back = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"pan": None, "chorus": None}}))
     assert back["mix"] == {"volume": 78, "pan": 64, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]
     assert at_start(empty) == {VOLUME: 78, PAN: 64, REVERB: 90}
@@ -51,14 +51,14 @@ def test_a_track_without_settings_stores_no_mix_or_bend_range(empty) -> None:  #
     assert state_hash(empty["store"].state) == before
 
 
-def test_mix_curves_return_to_the_tracks_own_level(empty) -> None:  # noqa: F811
+def test_mix_curves_return_to_the_tracks_own_mix(empty) -> None:  # noqa: F811
     build(empty)
     payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 2 (warm)", "mix": {"volume": 60}}))
     fade = {"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{"controller": "volume", "points": [["1:1:0", 60], ["2:4:0", 10]]}]}
     payload(tool(empty, "write_clips", {"track": "Pad", "clips": [fade, {"section": "B", "kind": "notes", "notes": [NOTE]}]}))
     volume = [(t, m.value) for t, m in messages(empty) if m.type == "control_change" and m.control == VOLUME]
     assert volume[0] == (0, 60) and min(v for _, v in volume) == 10
-    assert volume[-1] == (3840, 60)  # section B starts from the track's own level again
+    assert volume[-1] == (3840, 60)  # section B starts from the track's own mix again
 
 
 def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noqa: F811

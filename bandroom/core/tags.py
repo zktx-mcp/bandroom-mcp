@@ -284,7 +284,7 @@ def view(state: dict[str, Any], name: str, *, with_deleted: bool = False) -> dic
     out: dict[str, Any] = {
         "tag": name,
         "author": tag["author"],
-        "revision": tag["revision"],
+        "created_at_revision": tag["revision"],
         "location": describe_location(state, tag["location"]),
         "memos": [
             {

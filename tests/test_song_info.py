@@ -66,7 +66,7 @@ def test_changes_that_would_break_the_song_are_refused(empty) -> None:  # noqa: 
     assert empty["store"].latest_revision() == revision  # nothing refused was recorded
 
 
-def test_a_repeat_with_its_own_meter_needs_its_own_name(empty) -> None:  # noqa: F811
+def test_an_occurrence_with_its_own_time_signature_needs_its_own_name(empty) -> None:  # noqa: F811
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "A", "bars": 2}]}))
     assert error(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "6/8"}]}))["code"] == "TIME_SIG_CONFLICT"
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}]}))

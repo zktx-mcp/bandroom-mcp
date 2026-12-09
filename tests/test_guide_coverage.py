@@ -5,13 +5,18 @@ An AI client only knows what the tool descriptions and the guide tell it.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
+from pathlib import Path
 
 import pytest
 from mcp import Client
 
+import bandroom
+
 from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, TUNING_SETTINGS
+from bandroom.core.state import EVENT_TYPES
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
 from bandroom.mcp_tools import guide, guide_topics
@@ -19,15 +24,33 @@ from bandroom.server import create_server
 
 from .test_server import song  # noqa: F401
 
-# Errors an AI meets while composing. Each must be named in the guide with what to do about it.
-COMPOSING_ERRORS = (
-    "NOT_MAIN", "NOT_OWNER", "NO_STRUCTURE", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "STRUCTURE_CONFLICT",
-    "COMPILE_ERROR", "BAD_POSITION", "BAD_DURATION", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
-    "BEND_TOO_WIDE", "BAD_TUNING", "BAD_MODE_MESSAGE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
-    "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
-    "NESTED_NOTES", "BAD_SECTION", "EXPORT_FAILED", "UNKNOWN_ARGUMENT", "INTERNAL_ERROR",
-    "TAG_MISSING", "TAG_EXISTS", "TAG_DELETED", "BAD_TAG", "MEMO_MISSING", "MEMO_DELETED", "BAD_MEMO", "NOT_AUTHOR", "BAD_LOCATION",
-)  # fmt: skip
+# Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
+# itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
+NOT_MET_BY_TOOLS = {
+    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_AVAILABLE", "NOT_FOUND", "PORT_IN_USE", "TOO_LARGE",
+    "TOO_MANY_SOUNDS", "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
+    "BAD_MCP_JSON", "NON_ASCII_PATH", "NOT_A_PROJECT", "NO_PYTHON", "OUTSIDE_PROJECT", "PROJECT_EXISTS",
+    "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "BAD_MIDI",
+    "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "LIBRARY_MISSING", "NO_HISTORY", "NO_PROJECT", "UNKNOWN_EVENT",
+}  # fmt: skip
+
+CODE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{4,}")
+
+
+def raised_codes() -> set[str]:
+    """Every error code written in Bandroom's source where an error is made: BandroomError(code, ...),
+    _require(cond, code, ...) and code=... arguments."""
+    codes = set()
+    for path in Path(bandroom.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            places = node.args[:1] if name == "BandroomError" else node.args[1:2] if name == "_require" else []
+            places += [k.value for k in node.keywords if k.arg == "code"]
+            for place in places:
+                codes |= {n.value for n in ast.walk(place) if isinstance(n, ast.Constant) and isinstance(n.value, str) and CODE.fullmatch(n.value)}
+    return codes
 
 
 def whole_guide() -> str:
@@ -80,13 +103,22 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("an instrument by its numbers", ["program", "bank", "bank_lsb", "drums"]),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
-        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you"]),
+        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "lyrics", "automation", "export_warning", "changes_by_others"]),
-        ("errors met while composing", list(COMPOSING_ERRORS)),
+        ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
+        ("change types", list(EVENT_TYPES)),
     ],
 )
 def test_the_guide_names(what: str, terms: list[str]) -> None:
     text = guide_code()
     missing = [term for term in terms if not named(term, text)]
     assert not missing, f"the guide never mentions these {what}: {missing}"
+
+
+def test_every_error_code_is_either_in_the_guide_or_not_met_by_tools() -> None:
+    """A new error code must be explained in the guide or listed as one no tool returns; neither list may name a code Bandroom no longer raises."""
+    raised = raised_codes()
+    assert NOT_MET_BY_TOOLS <= raised, f"not raised any more: {sorted(NOT_MET_BY_TOOLS - raised)}"
+    in_guide = {code for code in re.findall(r"`([A-Z][A-Z0-9_]+)`", whole_guide()) if "_" in code or len(code) >= 4}
+    assert in_guide <= raised, f"the guide names codes Bandroom does not raise: {sorted(in_guide - raised)}"

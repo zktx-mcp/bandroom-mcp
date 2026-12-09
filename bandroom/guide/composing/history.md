@@ -5,7 +5,7 @@ Every change to the song is recorded in order and numbered: its `revision`. Ever
 ## The two tools
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
-- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: structure, tracks, notes, mix, effects and tempo.
+- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, structure, tracks, notes, mix, effects and tempo; tags and memos stay as they are.
 - `get_history(limit=20)` lists the changes, newest first. `limit=0` lists all of them.
 
 A revert applies to the whole song, not to one track. To change one clip back, read it (or remember it) and write it again.
@@ -42,6 +42,8 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `track_deleted` | A track and its clips removed. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
 | `library_added` | An instrument added to the song's library, just before the track change that needed it. | the instrument |
+| `tag_created`, `tag_updated`, `tag_deleted`, `tag_restored` | A tag made, renamed or moved, deleted, restored (see `tags`). A revert leaves tags and memos as they are, so these have no `in_effect`. | the tag (its name before a rename) |
+| `memo_written`, `memo_deleted`, `memo_restored` | A memo written or changed, deleted, restored. | the tag |
 | `reverted` | A revert: an undo, a redo, or a return to an earlier revision. | `revision N` |
 
 ## What others changed

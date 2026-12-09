@@ -1,6 +1,6 @@
 # Tags and memos
 
-A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text, as long as needed. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
+A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text, up to 10,000 characters each. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
 
 Tags and memos are about the song, not in it. They are not in the MIDI file, and a `revert` does not touch them.
 
@@ -18,7 +18,9 @@ When the person says "remember this" or gives a direction meant to last, write i
 
 A tag is kept by track and section: which section, which occurrence of it (`occurrence`), and which bars inside it. So it stays on the same music when sections are added, moved or renamed (a new section with `copy_of` that replaces its source is that section renamed), and when its tracks are renamed. A new track or section that only takes an old name does not take its tags.
 
-`get_tags` and `get_state` say where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12`. When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it.
+`get_tags` says where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12` (`location` is null for a tag on the whole song; `get_state` gives only the labels). When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it.
+
+Every tag and memo tool returns `revision`, the change it recorded, and the tag as `get_tags` shows it, with `created_at_revision`: the change that made the tag, which stays when the tag is renamed.
 
 ## Memos
 

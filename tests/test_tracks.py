@@ -116,9 +116,12 @@ def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None: 
     assert error(tool(song, "set_track", {"track": "Piano", "owner": "ai.main"}))["code"] == "UNKNOWN_ARGUMENT"  # the AI cannot unlock
     with pytest.raises(BandroomError) as err:
         set_track(store, "ai.main", "Piano", owner="ai.main")
-    assert err.value.code in ("NOT_OWNER", "FORBIDDEN")
+    assert err.value.code == "NOT_OWNER"  # the lock comes first
     set_track(store, "human", "Piano", owner="ai.main")
     assert payload(tool(song, "set_track", {"track": "Piano", "style": "soft"}))["style"] == "soft"
+    with pytest.raises(BandroomError) as err:
+        set_track(store, "ai.main", "Piano", owner="human")
+    assert err.value.code == "FORBIDDEN"  # only the person locks, even a track the AI owns
 
 
 def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:  # noqa: F811

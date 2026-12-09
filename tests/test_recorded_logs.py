@@ -1,9 +1,10 @@
 """Recorded event logs replay to the same song and the same MIDI bytes.
 
 Each `golden/<name>_events.json` holds event rows exactly as a project
-database stores them: `full_song` uses every event type except `song_info_set`,
-`time_sig_key` uses `song_info_set` (title, key, time signature and their changes
-mid-song, and a time signature that moves written notes), and `note_tails` holds notes that ring past their section, same-pitch
+database stores them; together they use every event type. `full_song` builds a song with
+structure, tracks, clips, tempo, effects and reverts; `time_sig_key` changes the title, key, time
+signature and their changes mid-song, with a time signature that moves written notes; `song_meta` sets
+the song's other information; `note_tails` holds notes that ring past their section, same-pitch
 notes that overlap, and a tempo change between beats; `track_changes` renames,
 locks, unlocks and deletes tracks; `tags` writes tags and memos around a
 renamed section, a renamed track and an undo; `sounds` chooses a variation by
@@ -98,15 +99,11 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert any("compiled" in row["payload"] for row in LOGS["time_sig_key"] if row["type"] == "song_info_set")
 
 
-def test_the_full_song_log_replays_to_the_same_state_and_midi(tmp_path: Path) -> None:
+def test_the_full_song_log_replays_to_the_same_state(tmp_path: Path) -> None:
+    """The whole state, readable, for the one log every other test of this file reads; its MIDI and steps are checked with the others."""
     store = stored(tmp_path)
     try:
-        state = store.state
-        expect("full_song_state.json", (json.dumps(state, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8"))
-        expect("full_song.mid", export_bytes(state).data)
-        # Every step on the way too: later events overwrite earlier ones, so the end alone would not show a change in how one is applied.
-        steps = [[revision, state_hash(store.state_at(revision))] for revision in range(1, len(ROWS) + 1)]
-        expect("full_song_steps.json", (json.dumps(steps) + "\n").encode("utf-8"))
+        expect("full_song_state.json", (json.dumps(store.state, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8"))
     finally:
         store.close()
 

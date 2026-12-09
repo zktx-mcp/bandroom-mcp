@@ -7,8 +7,8 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `NOT_MAIN` | Your role is not `main`; only the main agent changes the song. | Read, and tell the person what you would change. |
 | `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Do not change it; tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
-| `TRACK_MISSING` | No track with that id. | The hint lists the tracks. Ids are exact, including capitals. |
-| `TRACK_EXISTS` | A track with that id is already there. | `set_track` to change it, or another id for a second one. |
+| `TRACK_MISSING` | No track with that name. | The hint lists the tracks. Names are exact, including capitals. |
+| `TRACK_EXISTS` | A track with that name is already there. | `set_track` to change it, or another name for a second one. |
 | `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
 | `BAD_SECTION` | A section name, length or `copy_of` is wrong. | Names: letters, digits, underscore. A repeated name must keep its length. `copy_of` needs an existing section and a new name; leave it out for a section that already exists. |
 | `BAD_CHORDS` | A section's chords cover more bars than the section, or beats that do not fill a bar. | One group of chords per bar between `|`; beats for every chord of a bar or for none (see `tools`). |
@@ -21,6 +21,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or the exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
+| `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry is not a list item with a place and an instrument, is out of time order, shares a place with another, or sits at the very start or past the song's end. | One change per place, in time order, after the start; what plays from the start is the track's own `instrument`. |
 | `BAD_MIX` | A mix setting is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`. |
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
 | `BAD_TUNING` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole. | See `channel` for the ranges. |
@@ -43,9 +44,10 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `SOUNDFONT_MISSING` | No soundfont at that path in `soundfonts/`. | `get_sounds()` lists them by path, such as `piano/Grand.sf2`. |
 | `BAD_META` | Copyright, a name, a marker, cue point or text, a sequence number or an SMPTE offset is not valid, or markers, cue points or texts are out of time order or off the song's bars. | `where` names the field; see `song_info`. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
+| `UNKNOWN_TOOL` | No tool has that name. | The hint lists the tools. |
 | `BAD_ARGUMENT` | An argument is missing or its value has the wrong type (`where` names it: text where an object is expected, a `detail` that does not exist), or a `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Give what the tool's description asks for. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
-| `CONFIG_MISSING`, `BAD_CONFIG` | The project's settings for this computer are missing or cannot be read. | Ask the person to run `bandroom connect` in the project folder and restart the MCP client there. |
+| `CONFIG_MISSING`, `BAD_CONFIG`, `NO_TOKEN`, `BAD_TOKEN` | The project's settings for this computer are missing or cannot be read, or Bandroom was started without this project's token. | Ask the person to run `bandroom connect` in the project folder and restart the MCP client there. |
 | `INTERNAL_ERROR` | Bandroom failed in a way it did not expect. | Read the song with `get_state` to see whether a change was recorded, and tell the person; `bandroom doctor` checks the project. |
 
-`TOO_MANY_TRACKS`: more than 15 tracks besides the first drum track play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Empty a track the song does not need (no notes, no automation) or combine parts; tracks that play nothing do not count.
+`TOO_MANY_TRACKS`: more than 15 tracks besides the first drum track play. After a change it comes as `export_warning` in the result: the change was recorded, but the MIDI file was not rewritten. From `export_midi` it is an error. An `export_warning` with `EXPORT_FAILED` means the project folder could not be written to; the change is recorded all the same. Delete a track the song does not need (`delete_track`), empty it (no notes, no automation) or combine parts; tracks that play nothing do not count.

@@ -408,7 +408,7 @@ function drawArrange() {
   for (const tag of song.tags || []) {
     const at = tag.location;
     if (tag.deleted || !at || at.missing) continue;
-    const lit = studio.focusTag === tag.revision || studio.hoverTag === tag.revision;
+    const lit = studio.focusTag === tag.created_at_revision || studio.hoverTag === tag.created_at_revision;
     const lanes = at.tracks.length ? at.tracks.map((n) => song.tracks.findIndex((t) => t.track === n)).filter((i) => i >= 0) : [-1];
     for (const [first, last] of at.ranges) {
       const x0 = x(barStart(first));
@@ -423,7 +423,7 @@ function drawArrange() {
           ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
           ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
         }
-        tagMarks.push({ tag: tag.revision, x0, x1, y0: y, y1: y + TAG_HIT });
+        tagMarks.push({ tag: tag.created_at_revision, x0, x1, y0: y, y1: y + TAG_HIT });
       }
     }
   }

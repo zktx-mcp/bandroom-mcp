@@ -8,7 +8,7 @@ Read `words` first if a term here is new to you.
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
 | `get_state` | Read the song: the whole song in brief, one section, or one track's clip in a section (see "Reading the song"). |
-| `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here". |
+| `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here"; see `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
 | `set_song_info` | Change the title, key, time signature and their changes, copyright, markers, cue points and texts. See `song_info`. |
@@ -34,7 +34,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | `form` and `sections` (name, bars, the bar each starts at), `chords` per section, starting `bpm`, `tempo_map`, length in `seconds`, `effects`, and each track's instrument, `style`, `mix`, `bend_range` and the sections it plays. |
+| `detail="summary"` (default) | The song info (see `song_info`), `revision`, `form` and `sections` (name, bars, the bar each starts at), `chords` per section, starting `bpm`, `tempo_map`, `seconds`, `effects`; each track's instrument, `owner` (`human` when the person locked it), `style`, `mix`, `bend_range` and the sections it plays; `library`, `agents` and `tags`. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking. At most 400; `truncated` says if there were more. On a drum track the pitch is the drum number. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
@@ -71,7 +71,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 - **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
 - The song's title, key and time signature, and changes of time signature or key at a bar, are set with `set_song_info` (see `song_info`).
 
-**Changing one repeat only.** Give that occurrence a new name that starts as a copy:
+**Changing one occurrence only.** Give that occurrence a new name that starts as a copy:
 
 ```json
 {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 8}, {"name": "A2", "bars": 8, "copy_of": "A"}]}
@@ -79,7 +79,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 `copy_of` names a section the song has now. The new section starts with every track's clip and the chords of the old one; then rewrite only what should differ. Without `copy_of` a new section is empty on every track. To rename a section, add the new name with `copy_of` and leave the old name out. `copy_of` is for the call that creates the section: when you send the list again later, leave it out.
 
-**Removing a section.** A section whose clips still hold notes or automation cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no automation on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end. There is no tool to delete or rename a track; leave an unwanted track's clips empty.
+**Removing a section.** A section whose clips still hold notes or automation cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no automation on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end.
 
 ## Writing notes
 
@@ -111,19 +111,15 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 - **No note before a section starts.** The earliest position is `1:1:0`.
 - **A note may run past its section's end** into what follows, written in the clip where it starts. It must end by the end of the song wherever that section plays. Controllers reset at every section start (see `automation`), under a ringing note too.
 - **Same-pitch notes may overlap** on one track when they end in the order they start (otherwise `NESTED_NOTES`); the file keeps them all.
-- **Repeats are identical.** A section that plays twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
+- **Every occurrence of a section is the same.** A section that plays twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
-- **15 tracks besides the first drum track** at most can play in the MIDI file. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until one is emptied or tracks are combined.
+- **15 tracks besides the first drum track** at most can play in the MIDI file. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until a track is deleted (`delete_track`) or emptied, or tracks are combined.
 
 ## What the export adds by itself
 
 A starting mix per instrument, an automatic sustain pedal on pianos, program changes and channels. See `mix`.
-
-## The person's selection
-
-The person can drag over tracks and bars in the studio and then say "make this part …". `get_selection` returns what they selected; `directions` explains its fields and how to carry out what they ask.
 
 ## Checking your work
 

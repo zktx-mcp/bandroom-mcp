@@ -96,7 +96,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         if detail == "section":
             return views.section_view(state, section)
         if not track:
-            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a track", where="track", hint="Give the track's id, as in the summary's 'tracks'.")
+            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a track", where="track", hint="Give the track's name, as in the summary's 'tracks'.")
         if detail == "clip":
             return views.clip_view(state, section, track)
         return views.notes_view(state, section, track)
@@ -268,11 +268,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
             "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
-            "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
+            "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a setting returns it to the instrument's default. "
             "bend_range: how far pitch bends reach, in semitones (1-24). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
             "the channel's tuning. new_name: a new name for the track (letters, digits, underscore). "
             "instrument_changes: the whole list of places where the track switches instrument during the song, "
-            "e.g. [{'bar': 17, 'instrument': 'Strings'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
+            "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
             "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
             "a change may also name its own 'soundfont'. "
             "mode_messages: the whole list of channel mode messages, e.g. [{'bar': 1, 'message': 'mono_on'}, {'bar': 33, 'message': 'all_notes_off'}] "
@@ -343,7 +343,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Put a tag on part of the song, or on the whole song, with a memo under it. tracks and from_bar/to_bar (bars over the whole song, "
             "as get_selection gives them) say where; leave all three out for the whole song. tag: a name such as bass_hook (made from the track "
-            "and section when left out). text: the first memo, free text, as long as needed; write #name to point at another tag and @agent_id to call an agent. "
+            "and section when left out). text: the first memo, free text up to 10,000 characters; write #name to point at another tag and @agent_id to call an agent. "
             "status: 'open' or 'done' when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
             "and a revert does not touch them. Read get_guide('tags')."
         )
@@ -563,7 +563,7 @@ def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class BandroomServer(MCPServer):
-    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: argument names are checked
+    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: the tool's name and argument names are checked
     against what the tool takes, argument values against their types, and anything that breaks unexpectedly is
     INTERNAL_ERROR (details go to the server's error output)."""
 
@@ -573,21 +573,20 @@ class BandroomServer(MCPServer):
         if self._accepted is None:
             self._accepted = {tool.name: set((tool.input_schema or {}).get("properties", {})) for tool in await self.list_tools()}
         try:
-            if name in self._accepted:
-                check_argument_names(name, (arguments or {}).keys(), self._accepted[name])
+            if name not in self._accepted:
+                raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
+            check_argument_names(name, (arguments or {}).keys(), self._accepted[name])
             try:
                 return await super().call_tool(name, arguments, context)
             except ToolError as exc:
                 if isinstance(exc.__cause__, ValidationError):
                     raise _argument_error(exc.__cause__) from exc
-                if name in self._accepted:
-                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
-                    raise BandroomError(
-                        "INTERNAL_ERROR",
-                        f"{name} failed unexpectedly",
-                        hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
-                    ) from exc
-                raise
+                logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
+                raise BandroomError(
+                    "INTERNAL_ERROR",
+                    f"{name} failed unexpectedly",
+                    hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
+                ) from exc
         except BandroomError as exc:
             return _error_result(exc)
 

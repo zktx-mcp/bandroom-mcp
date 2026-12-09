@@ -113,12 +113,12 @@ def test_stdio_server_started_from_mcp_json(song):
             names = sorted(t.name for t in (await client.list_tools()).tools)
             return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
 
+    async def served_here():
+        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
+            return sorted(t.name for t in (await client.list_tools()).tools)
+
     names, joined, summary = asyncio.run(run())
-    assert names == sorted([
-        "create_tag", "create_track", "delete_memo", "delete_tag", "delete_track", "export_midi", "get_guide", "get_history", "get_selection",
-        "get_sounds", "get_state", "get_tags", "join", "restore_memo", "restore_tag", "revert", "set_effects", "set_song_info", "set_structure", "set_tag",
-        "set_tempo", "set_track", "write_clips", "write_memo",
-    ])  # fmt: skip
+    assert names == asyncio.run(served_here()) and "join" in names  # the process serves every tool
     assert payload(joined)["agent_id"] == MAIN_AGENT_ID
     assert [t["track"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 

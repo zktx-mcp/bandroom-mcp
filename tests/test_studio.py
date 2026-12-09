@@ -17,7 +17,7 @@ from tests.conftest import build_song
 def studio(project: InitResult, store: EventStore) -> Iterator[StudioServer]:
     build_song(store)
     server = StudioServer(project.workspace, store, port=0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)  # shutdown waits one poll
     thread.start()
     yield server
     server.shutdown()

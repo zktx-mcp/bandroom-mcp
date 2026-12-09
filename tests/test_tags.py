@@ -223,3 +223,20 @@ def test_a_revert_across_a_section_rename_finds_the_tag_under_each_name(song: Ev
     assert location["sections"][0]["section"] == "A" and location["bars"] == "4-5"
     history.redo(song, "human")
     assert tags.view(song.state, "second_a")["location"]["sections"][0]["section"] == "Verse"
+
+
+def test_every_tag_tool_returns_the_change_it_recorded(song: EventStore) -> None:
+    """`revision` in a tag tool's result is the change just recorded; the tag's own creation is `created_at_revision`."""
+    made = tagging.create_tag(song, "ai.main", tag="hook", text="one", tracks=["Piano"], from_bar=1)
+    created = made["revision"]
+    for call in (
+        lambda: tagging.write_memo(song, "ai.main", "hook", "two"),
+        lambda: tagging.set_tag(song, "ai.main", "hook", new_name="riff"),
+        lambda: tagging.delete_memo(song, "ai.main", "riff", 2),
+        lambda: tagging.restore_memo(song, "ai.main", "riff", 2),
+        lambda: tagging.delete_tag(song, "ai.main", "riff"),
+        lambda: tagging.restore_tag(song, "ai.main", "riff"),
+    ):
+        result = call()
+        assert result["revision"] == song.latest_revision() > created
+        assert result["created_at_revision"] == created

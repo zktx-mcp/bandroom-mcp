@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+
+import mido
 import pytest
 
 from bandroom.errors import BandroomError
@@ -103,7 +106,9 @@ def test_a_file_that_cannot_be_read_as_it_is_is_refused(data: bytes) -> None:
 
 
 def test_bandroom_files_read_back_whole() -> None:
+    """Every message of every track becomes one event: nothing in a file Bandroom wrote is dropped."""
     for name in sorted(path.name for path in GOLDEN.glob("*.mid")):
-        midi = read_midi((GOLDEN / name).read_bytes())
-        assert compare(midi, midi) == []
+        data = (GOLDEN / name).read_bytes()
+        midi = read_midi(data)
+        assert len(midi.events) == sum(len(track) for track in mido.MidiFile(file=io.BytesIO(data)).tracks), name
         assert midi.format == 1 and midi.ticks_per_beat == 480 and midi.events[-1].kind == "end_of_track"

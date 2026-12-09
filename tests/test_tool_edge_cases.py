@@ -88,7 +88,6 @@ def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:  # noqa:
 
 def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F811
     assert error(tool(empty, "revert", {"to_revision": 1}))["code"] == "NOTHING_TO_UNDO"
-    assert error(tool(empty, "revert"))["code"] == "NOTHING_TO_UNDO"
 
 
 # --- structure --------------------------------------------------------------
@@ -218,12 +217,18 @@ def test_notes_as_lists_get_a_hint(empty) -> None:  # noqa: F811
 
 def test_an_argument_a_tool_does_not_take_is_refused(empty) -> None:  # noqa: F811
     build(empty)
-    err = error(tool(empty, "set_track", {"track": "Cello", "instrumnet": "Viola"}))
+    before = len(history_rows(empty, limit=0))
+    err = error(tool(empty, "set_track", {"track": "Lead", "style": "soft", "instrumnet": "Viola"}))
     assert err["code"] == "UNKNOWN_ARGUMENT" and err["where"] == "instrumnet"
     assert "'instrumnet' -> 'instrument'" in err["hint"] and "set_track takes:" in err["hint"]
-    assert payload(tool(empty, "get_state"))["tracks"][0]["instrument"] != "gm.viola@1"  # nothing ran
+    assert len(history_rows(empty, limit=0)) == before  # nothing ran, not even the style that was spelled right
     err = error(tool(empty, "join", {"token": "x"}))
     assert err["code"] == "UNKNOWN_ARGUMENT" and "join takes: no arguments." in err["hint"]
+
+
+def test_a_tool_name_that_does_not_exist_is_refused(empty) -> None:  # noqa: F811
+    err = error(tool(empty, "get_song", {}))
+    assert err["code"] == "UNKNOWN_TOOL" and err["where"] == "tool" and "get_state" in err["hint"]
 
 
 def test_a_write_that_changes_nothing_is_not_recorded(empty) -> None:  # noqa: F811

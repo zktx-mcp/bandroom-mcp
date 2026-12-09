@@ -28,8 +28,8 @@ async function act(path, body, after) {
 // person or the AI keeps it; the name is read from the song when the draft is sent.
 let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
 let renaming = null; // a tag's name: {created}
-const tagNamed = (created) => studio.song?.tags?.find((t) => t.revision === created && !t.deleted)?.tag ?? null;
-const draftOn = (draft, tag) => draft?.created === tag.revision;
+const tagNamed = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created && !t.deleted)?.tag ?? null;
+const draftOn = (draft, tag) => draft?.created === tag.created_at_revision;
 
 function openDraft(draft) {
   draft.fresh = true;
@@ -93,7 +93,7 @@ function memoText(text, mentions) {
     link.className = "mention" + (m.deleted ? " gone" : "");
     link.textContent = `#${m.tag}`;
     link.title = m.deleted ? "This tag was deleted" : "Show this tag";
-    const mentioned = studio.song.tags.find((t) => t.tag === m.tag)?.revision ?? null;
+    const mentioned = studio.song.tags.find((t) => t.tag === m.tag)?.created_at_revision ?? null;
     link.addEventListener("mouseenter", () => hover(mentioned));
     link.addEventListener("mouseleave", () => hover(null));
     link.addEventListener("click", (e) => {
@@ -176,7 +176,7 @@ function memoView(tag, memo) {
       head.append(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.tag, memo: memo.memo })));
     } else {
       head.append(
-        button("Edit", "Change this memo", () => openDraft(memoDraft(tag.revision, memo))),
+        button("Edit", "Change this memo", () => openDraft(memoDraft(tag.created_at_revision, memo))),
         button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.tag, memo: memo.memo })),
       );
     }
@@ -185,7 +185,7 @@ function memoView(tag, memo) {
   if (isEditing(tag, memo)) {
     row.append(editor(editing, ""));
   } else {
-    row.append(expanded.has(tag.revision) ? memoText(memo.text, memo.mentions) : firstLine(memo));
+    row.append(expanded.has(tag.created_at_revision) ? memoText(memo.text, memo.mentions) : firstLine(memo));
   }
   return row;
 }
@@ -218,8 +218,8 @@ function tagName(tag) {
 
 function tagCard(tag) {
   const card = document.createElement("div");
-  card.className = "tag-card" + (tag.deleted ? " gone" : "") + (studio.focusTag === tag.revision ? " lit" : "");
-  card.dataset.created = tag.revision;
+  card.className = "tag-card" + (tag.deleted ? " gone" : "") + (studio.focusTag === tag.created_at_revision ? " lit" : "");
+  card.dataset.created = tag.created_at_revision;
   const at = tag.location;
   const where = !at ? "whole song" : at.missing ? "no longer in the song" : at.labels.join(" ");
   const head = document.createElement("div");
@@ -232,14 +232,14 @@ function tagCard(tag) {
     head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.tag })));
   } else {
     head.append(
-      button("Rename", "Rename this tag", () => openDraft(renameDraft(tag.revision, tag.tag))),
+      button("Rename", "Rename this tag", () => openDraft(renameDraft(tag.created_at_revision, tag.tag))),
       button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.tag })),
     );
   }
   card.append(head);
   const shown = tag.memos.filter((m) => showDeleted() || !m.deleted);
   const writing = draftOn(editing, tag);
-  const open = expanded.has(tag.revision) || writing; // a card with an editor in it stays open
+  const open = expanded.has(tag.created_at_revision) || writing; // a card with an editor in it stays open
   for (const memo of open ? shown : shown.slice(0, 1)) card.append(memoView(tag, memo));
   if (!open && shown.length > 1) {
     const more = document.createElement("div");
@@ -252,17 +252,17 @@ function tagCard(tag) {
       const placeholder = `Write a memo or a reply. #name points at a tag, @${studio.song.main_agent} calls the AI.`;
       card.append(editor(editing, placeholder));
     } else {
-      card.append(button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => openDraft(memoDraft(tag.revision, null))));
+      card.append(button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => openDraft(memoDraft(tag.created_at_revision, null))));
     }
   }
   card.addEventListener("click", () => {
-    if (expanded.has(tag.revision) && studio.focusTag === tag.revision) expanded.delete(tag.revision);
-    else expanded.add(tag.revision);
-    studio.focusTag = expanded.has(tag.revision) ? tag.revision : null;
+    if (expanded.has(tag.created_at_revision) && studio.focusTag === tag.created_at_revision) expanded.delete(tag.created_at_revision);
+    else expanded.add(tag.created_at_revision);
+    studio.focusTag = expanded.has(tag.created_at_revision) ? tag.created_at_revision : null;
     render();
     studio.redraw();
   });
-  card.addEventListener("mouseenter", () => hover(tag.revision));
+  card.addEventListener("mouseenter", () => hover(tag.created_at_revision));
   card.addEventListener("mouseleave", () => hover(null));
   return card;
 }
@@ -284,7 +284,7 @@ function render() {
   const tags = (song.tags || []).filter((t) => (showDeleted() || !t.deleted) && by(t));
   const live = (song.tags || []).filter((t) => !t.deleted).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
-  const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.revision));
+  const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.created_at_revision));
   $("memos-collapse").textContent = all ? "Collapse all" : "Expand all";
   const groups = new Map(song.tracks.map((t) => [t.track, []]));
   const rest = [];
@@ -329,9 +329,9 @@ $("selection-tag").addEventListener("click", () => {
   const chosen = studio.selection();
   if (!chosen) return;
   act("/api/tags/create", { tracks: chosen.tracks, from_bar: chosen.from_bar, to_bar: chosen.to_bar }, (made) => {
-    expanded.add(made.revision);
-    studio.focusTag = made.revision;
-    editing = { ...memoDraft(made.revision, null), fresh: true }; // write the first memo right away
+    expanded.add(made.created_at_revision);
+    studio.focusTag = made.created_at_revision;
+    editing = { ...memoDraft(made.created_at_revision, null), fresh: true }; // write the first memo right away
     setListShown(true);
   });
 });
@@ -339,16 +339,16 @@ $("selection-tag").addEventListener("click", () => {
 $("memos-hide").addEventListener("click", () => setListShown($("memo-list").hidden));
 $("memos-collapse").addEventListener("click", () => {
   const tags = studio.song?.tags || [];
-  const all = tags.length && tags.every((t) => expanded.has(t.revision));
+  const all = tags.length && tags.every((t) => expanded.has(t.created_at_revision));
   expanded.clear();
-  if (!all) for (const t of tags) expanded.add(t.revision);
+  if (!all) for (const t of tags) expanded.add(t.created_at_revision);
   render();
 });
 $("memos-author").addEventListener("change", render);
 $("memos-deleted").addEventListener("change", render);
 document.addEventListener("tag-picked", (e) => pick(e.detail));
 document.addEventListener("song", () => {
-  if (studio.focusTag != null && !(studio.song.tags || []).some((t) => t.revision === studio.focusTag)) studio.focusTag = null;
+  if (studio.focusTag != null && !(studio.song.tags || []).some((t) => t.created_at_revision === studio.focusTag)) studio.focusTag = null;
   if (editing && !tagNamed(editing.created)) editing = null; // its tag was deleted
   if (renaming && !tagNamed(renaming.created)) renaming = null;
   render();

@@ -105,7 +105,7 @@ def test_connect_writes_a_missing_or_broken_config_again(project, capsys):
         if broken is None:
             ws.config_path.unlink()
         else:
-            ws.config_path.write_text(broken)
+            ws.config_path.write_text(broken, encoding="utf-8")
         main(["doctor", str(ws.root)])
         out = capsys.readouterr().out
         assert "[fail] config" in out and "bandroom connect" in out
@@ -128,7 +128,7 @@ def test_an_init_that_cannot_write_a_file_leaves_no_project(tmp_path, capsys, in
     root = tmp_path / "song"
     root.mkdir()
     if in_the_way == ".mcp.json":
-        (root / ".mcp.json").write_text("[1,2")  # not JSON: init will not overwrite it
+        (root / ".mcp.json").write_text("[1,2", encoding="utf-8")  # not JSON: init will not overwrite it
     else:
         (root / "common.mid").mkdir()  # a folder where the MIDI file goes
     assert main(["init", str(root)]) == 1

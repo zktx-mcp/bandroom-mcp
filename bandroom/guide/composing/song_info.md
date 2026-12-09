@@ -9,7 +9,7 @@
 
 | Field | Meaning |
 |---|---|
-| `title` | The song's name. |
+| `title` | The song's name, 1–200 characters. |
 | `key` | The key at bar 1: `C`, `G`, `F#`, `Bb`, ... or minor `Am`, `F#m`, `Bbm`, ... |
 | `time_sig` | The time signature at bar 1: `4/4`, `3/4`, `6/8`, `12/8`, `5/4`, ... |
 | `time_sig_changes` | The whole list of time signature changes: `bar` (counted over the whole song, from 2) and `time_sig`. Each holds until the next one. An empty list removes them. |
