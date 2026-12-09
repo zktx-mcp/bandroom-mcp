@@ -109,3 +109,7 @@ python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0); their licenses are in `bandroom/studio/static/vendor/`. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.
