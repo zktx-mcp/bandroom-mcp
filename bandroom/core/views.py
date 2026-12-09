@@ -12,7 +12,7 @@ from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
 from bandroom.core.inputs import track_of
-from bandroom.core.state import SONG_PLACED, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
+from bandroom.core.state import SONG_PLACED, SONG_RESETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, Curve, curve_name, parameter_description
@@ -32,50 +32,81 @@ def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
     return [f"{where}[{i}] at bar {item['bar']}" for where, items in placed for i, item in enumerate(items) if layout.played_tick(item) is None]
 
 
-def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    """The song in a few words (laid out as ``layout``)."""
+def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
+    """What every view of the song starts with: its title, key, starting tempo and time signature, length in bars
+    and revision (laid out as ``layout``)."""
     song = state["song"] or {}
     return {
         "title": song.get("title"),
         "key": song.get("key"),
         "bpm": tempo_points(state, layout)[0][1] if state["song"] else None,
         "time_sig": song.get("time_sig"),
-        "form": " ".join(f"{occurrence.name}{occurrence.bars}" for occurrence in layout.occurrences) or None,
         "bar_count": layout.total_bars,
-        "track_count": len(state["tracks"]),
         "revision": state["revision"],
     }
 
 
+def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
+    """The song in a few words: its heading, the form in one line and how many tracks."""
+    form = " ".join(f"{occurrence.name}{occurrence.bars}" for occurrence in layout.occurrences) or None
+    return {**song_heading(state, layout), "form": form, "track_count": len(state["tracks"])}
+
+
+# How to read what the summary leaves out, one level down.
+READ_MORE = "More: get_state with detail='song', 'track' or 'section'; memos with get_tags."
+
+
 def summary(state: dict[str, Any]) -> dict[str, Any]:
-    library: dict[str, list[str]] = {}
-    for item_id, item in sorted(state["library"].items()):
-        if item["kind"] == "agent":
-            continue
-        library.setdefault(item["kind"], []).append(f"{item_id}@{latest_version(state, item_id)}")
+    """The song at a glance: the parts that say where things are (sections, chords, tempo, time signature and key
+    changes), each track's instrument, owner and the sections it plays, agents and tags. What it leaves out is read one
+    level down (``READ_MORE``); names are never shortened."""
+    song = state["song"] or {}
     structure = state.get("structure") or {}
     layout = song_layout(state)
     return {
-        **song_brief(state, layout),
+        **song_heading(state, layout),
         "sections": [{"name": occurrence.name, "bars": occurrence.bars, "start_bar": occurrence.start_bar} for occurrence in layout.occurrences],
         "chords": structure.get("chords") or {},
         "tempo_map": structure.get("tempo_map") or [],
-        "time_sig_changes": (state["song"] or {}).get("time_sig_changes") or [],
-        "key_changes": (state["song"] or {}).get("key_changes") or [],
-        **{field: (state["song"] or {})[field] for field in ("copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts") if (state["song"] or {}).get(field)},
+        "time_sig_changes": song.get("time_sig_changes") or [],
+        "key_changes": song.get("key_changes") or [],
         "seconds": song_seconds(state, layout),
-        "effects": effects_view(state),
         "tracks": [
-            {
-                **{field: value for field, value in describe_track(state, track_name).items() if field in _SUMMARY_TRACK_FIELDS},
-                "sections": sorted(state["clips"].get(track_name, {})),
-            }
-            for track_name, _ in ordered_tracks(state)
+            {"track": track_name, "instrument": track["instrument"], "owner": track["owner"], "sections": sorted(state["clips"].get(track_name, {}))}
+            for track_name, track in ordered_tracks(state)
         ],
-        "library": library,
         "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
         "tags": tag_brief(state, layout),
+        "read_more": READ_MORE,
     }
+
+
+def song_view(state: dict[str, Any]) -> dict[str, Any]:
+    """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library."""
+    song = state["song"] or {}
+    structure = state.get("structure") or {}
+    layout = song_layout(state)
+    library: dict[str, list[str]] = {}
+    for item_id, item in sorted(state["library"].items()):
+        if item["kind"] != "agent":
+            library.setdefault(item["kind"], []).append(f"{item_id}@{latest_version(state, item_id)}")
+    return {
+        **song_heading(state, layout),
+        "time_sig_changes": [],  # the two the bars are read by are always shown; the other fields when set
+        "key_changes": [],
+        **{field: song[field] for field in (*SONG_PLACED, *SONG_RESETTABLE) if field in song},
+        "tempo_map": structure.get("tempo_map") or [],
+        "chords": structure.get("chords") or {},
+        "seconds": song_seconds(state, layout),
+        "effects": effects_view(state),
+        "library": library,
+    }
+
+
+def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
+    """One track whole: its instrument, the mix it plays with, its settings and the sections it plays."""
+    track_of(state, track)
+    return {**describe_track(state, track), "sections": sorted(state["clips"].get(track, {}))}
 
 
 def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
@@ -112,10 +143,6 @@ def describe_track(state: dict[str, Any], track_name: str) -> dict[str, Any]:
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
         **{field: current[field] for field in TRACK_EXTRAS if field in current},
     }
-
-
-# What the song summary tells of each track, beside the sections it has clips in.
-_SUMMARY_TRACK_FIELDS = ("track", "instrument", "owner", "style", "mix", "bend_range", *TRACK_EXTRAS)
 
 
 def timeline(state: dict[str, Any]) -> dict[str, Any]:

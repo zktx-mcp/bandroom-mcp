@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import shutil
 import subprocess
 import sys
@@ -16,7 +15,7 @@ from bandroom.errors import BandroomError
 from bandroom.server import resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
-from .conftest import call, error, payload, registered_tools, tool
+from .conftest import call, error, payload, reference_song, registered_tools, tool
 
 
 def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
@@ -38,8 +37,8 @@ def test_join(song):
 def test_get_state_views(song):
     summary = payload(tool(song, "get_state"))
     assert [t["track"] for t in summary["tracks"]] == ["Piano", "Drums"]
-    assert summary["library"]["instrument"] == sorted(t["instrument"] for t in song["store"].state["tracks"].values())
-    assert len(json.dumps(summary)) < 2048
+    whole = payload(tool(song, "get_state", {"detail": "song"}))
+    assert whole["library"]["instrument"] == sorted(t["instrument"] for t in song["store"].state["tracks"].values())
 
     section = payload(tool(song, "get_state", {"detail": "section", "section": "A"}))
     assert section["start_bars"] == [1, 4] and "Piano" in section["clips"]
@@ -123,7 +122,7 @@ def test_the_working_directory_wins_over_the_project_path(project, tmp_path, mon
 @pytest.mark.parametrize(
     ("tool_name", "args", "where", "takes"),
     [
-        ("get_state", {"detail": "bogus"}, "detail", "one of: summary, section, notes, clip"),
+        ("get_state", {"detail": "bogus"}, "detail", "one of: summary, song, track, section, notes, clip"),
         ("get_state", {"detail": "section", "section": 5}, "section", "text, or leave it out"),
         ("create_track", {"track": "Lead"}, "instrument", "is required and takes a whole number or text or an object"),
         ("set_track", {"track": "Piano", "mix": "loud"}, "mix", "an object, or leave it out"),
@@ -144,12 +143,12 @@ def test_an_argument_of_the_wrong_type_is_an_error_like_any_other(song, tool_nam
 
 
 def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
-    from bandroom.core import views
+    from bandroom import mcp_tools
 
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(views, "summary", broken)
+    monkeypatch.setitem(mcp_tools._GET_STATE, "summary", (broken, ()))
     refused = error(tool(song, "get_state"))
     assert refused["code"] == "INTERNAL_ERROR" and "doctor" in refused["hint"] and "boom" not in refused["message"]
 
@@ -170,3 +169,53 @@ def test_an_sdk_that_reads_arguments_some_other_way_stops_the_server_at_start(em
     monkeypatch.delattr(how, "pre_parse_json")
     with pytest.raises(AttributeError, match="pre_parse_json"):
         create_server(empty["store"], empty["ws"], empty["token"])
+
+
+def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
+    """Sizes are of the text an agent reads, the only form an answer takes. The summary leaves out what is one level
+    down and says where; the history gives one page and says how to read the rest."""
+    reference_song(empty)
+    summary = tool(empty, "get_state")
+    assert [c.type for c in summary.content] == ["text"] and summary.structured_content is None  # given once, as text
+    assert len(summary.content[0].text.encode()) <= 2048
+    assert all(f"'{level}'" in payload(summary)["read_more"] for level in ("song", "track", "section"))
+    assert all("output_schema" not in t.model_dump(exclude_none=True) for t in registered_tools(empty))
+    history = tool(empty, "get_history")
+    assert len(history.content[0].text.encode()) <= 2048
+    assert payload(history)["older"] > 0 and "limit=0" in payload(history)["read_more"]
+    assert len(payload(tool(empty, "get_history", {"limit": 0}))["changes"]) == empty["store"].latest_revision()
+
+
+def test_what_the_summary_leaves_out_is_read_one_level_down(empty):
+    reference_song(empty)
+    payload(tool(empty, "set_song_info", {"markers": [{"bar": 5, "text": "first verse"}]}))
+    payload(tool(empty, "set_effects", {"reverb": {"type": "plate"}}))
+    summary = payload(tool(empty, "get_state"))
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert (song["copyright"], song["markers"], song["effects"]["reverb"]["type"]) == ("(c) 2026 The Band", [{"bar": 5, "text": "first verse"}], "plate")
+    assert song["library"]["instrument"] == sorted(t["instrument"] for t in summary["tracks"])
+    for row in summary["tracks"]:
+        whole = payload(tool(empty, "get_state", {"detail": "track", "track": row["track"]}))
+        assert {**whole, **row} == whole  # everything the summary says of a track, and more
+    lead = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
+    assert lead["style"].startswith("singing melody") and lead["mix"]["pan"] == 20 and lead["bend_range"] == 2
+    needs = error(tool(empty, "get_state", {"detail": "track"}))
+    assert (needs["code"], needs["where"], needs["message"]) == ("BAD_ARGUMENT", "track", "detail='track' needs track")
+    takes_no = error(tool(empty, "get_state", {"detail": "track", "track": "Lead", "section": "Verse"}))
+    assert (takes_no["where"], takes_no["message"]) == ("section", "detail='track' takes no section")
+    assert takes_no["hint"].endswith("detail='section', detail='notes', detail='clip'.")
+    assert error(tool(empty, "get_state", {"detail": "track", "track": "Tuba"}))["code"] == "TRACK_MISSING"
+
+
+def test_names_and_texts_of_any_length_are_kept_and_shown_whole(empty):
+    long_title = "A Title Brought In From Another Program " * 40
+    long_name = "Solo_" + "Cello" * 60
+    payload(tool(empty, "set_song_info", {"title": long_title, "copyright": "(c) " + "x" * 5000}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Introduction_" + "A" * 300, "bars": 2}]}))
+    payload(tool(empty, "create_track", {"track": long_name, "instrument": "Cello", "style": "slow " * 2000}))
+    summary = payload(tool(empty, "get_state"))
+    assert summary["title"] == long_title.strip() and summary["tracks"][0]["track"] == long_name
+    assert summary["sections"][0]["name"] == "Introduction_" + "A" * 300
+    assert len(payload(tool(empty, "get_state", {"detail": "song"}))["copyright"]) == 5004
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": long_name}))["style"] == "slow " * 2000
+

@@ -91,7 +91,7 @@ def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
         (3840, "bank", 8), (3840, "bank_lsb", 0), (3840, "program", 0),
         (5760 + 960, "bank", 0), (5760 + 960, "bank_lsb", 0), (5760 + 960, "program", 48),
     ]
-    assert payload(tool(on_test_font, "get_state"))["tracks"][0]["instrument_changes"][0]["bar"] == 3
+    assert payload(tool(on_test_font, "get_state", {"detail": "track", "track": "Keys"}))["instrument_changes"][0]["bar"] == 3
     # after the clip, one undo takes back the change with the instruments it added to the library
     payload(tool(on_test_font, "revert"))
     undone = payload(tool(on_test_font, "revert"))["undone"]

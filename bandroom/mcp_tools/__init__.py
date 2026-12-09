@@ -27,6 +27,7 @@ from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
+from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import agents
 from bandroom.errors import BandroomError
 from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
@@ -49,7 +50,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
         def register(fn: Callable[..., dict[str, Any]]) -> Any:
             @functools.wraps(fn)
-            def run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            def run(*args: Any, **kwargs: Any) -> CallToolResult:
                 agent = identify(token, ws)
                 entered = calling.set(agent)
                 try:
@@ -62,9 +63,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
                     if others:
                         result["changes_by_others"] = others
                 save_seen_revision(ws, agent, store.latest_revision())
-                return result
+                return _answer(result)
 
-            return mcp.tool(description=description)(run)
+            return mcp.tool(description=description, structured_output=False)(run)
 
         return register
 
@@ -76,35 +77,34 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"agent_id": agent_id, "role": body.get("role"), "app": body.get("app"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
-        "Read the song. detail='summary' (default): structure, tracks, library items, agents. "
-        "detail='section': clips in one section (needs section). "
+        "Read the song. detail='summary' (default): the song at a glance (sections, chords, tempo, each track's instrument, owner and sections, agents, tags). "
+        "detail='song': all song info, effects and the library. "
+        "detail='track': one track whole, with its style, mix and settings (needs track). "
+        "detail='section': chords and clips in one section (needs section). "
         "detail='notes': the notes as played, of one track in one section (needs section and track). "
         "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
     )
     def get_state(
-        detail: Literal["summary", "section", "notes", "clip"] = "summary",
+        detail: Literal[tuple(_GET_STATE)] = "summary",  # type: ignore[valid-type]
         section: str | None = None,
         track: str | None = None,
     ) -> dict[str, Any]:
-        state = store.state
-        if detail == "summary":
-            if section or track:
+        given = {"section": section, "track": track}
+        view, takes = _GET_STATE[detail]
+        for name, value in given.items():
+            if value is None and name in takes:
+                raise BandroomError(
+                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=f"Give its name as in the summary's '{name}s'."
+                )
+            if value is not None and name not in takes:
+                others = ", ".join(f"detail='{d}'" for d, (_, its) in _GET_STATE.items() if name in its)
                 raise BandroomError(
                     "BAD_ARGUMENT",
-                    "The summary takes no section or track",
-                    where="detail",
-                    hint="Add detail='section' (with section), or detail='clip' or 'notes' (with section and track).",
+                    f"detail='{detail}' takes no {name}",
+                    where=name,
+                    hint=f"Leave {name} out, or use a detail that takes it: {others}.",
                 )
-            return views.summary(state)
-        if not section:
-            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a section", where="section", hint="Give the section's name, as in the summary's 'sections'.")
-        if detail == "section":
-            return views.section_view(state, section)
-        if not track:
-            raise BandroomError("BAD_ARGUMENT", f"detail='{detail}' needs a track", where="track", hint="Give the track's name, as in the summary's 'tracks'.")
-        if detail == "clip":
-            return views.clip_view(state, section, track)
-        return views.notes_view(state, section, track)
+        return view(store.state, *(given[name] for name in takes))
 
     sounds = functools.partial(soundfont_sounds, ws)
 
@@ -165,9 +165,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         }
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
         state = store.state
-        song = views.summary(state)
-        meta = ("copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts")
-        shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bar_count", "seconds", *meta) if k in song}
+        song = views.song_view(state)
+        shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "bar_count", "seconds") if k in song}
         return {"revision": appended.revision, **shown, **_not_played(state, song_layout(state))}
 
     @tool(
@@ -181,8 +180,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     )
     def set_tempo(tempo_map: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "tempo_set", {"tempo_map": tempo_map})
-        summary = views.summary(store.state)
-        return {"revision": appended.revision, "bpm": summary["bpm"], "tempo_map": summary["tempo_map"], "seconds": summary["seconds"]}
+        song = views.song_view(store.state)
+        return {"revision": appended.revision, "bpm": song["bpm"], "tempo_map": song["tempo_map"], "seconds": song["seconds"]}
 
     @tool(
         "Choose the reverb and chorus the whole song uses; tracks send into them with their mix settings. Give only what should change. "
@@ -387,9 +386,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @tool(
         "List the latest changes to the song, newest first: revision, author (your agent id, 'human' for the person, 'system' for the main agent's registration when the project was created), type and target. "
-        "in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default 20; 0 lists all)."
+        f"in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default {song_history.HISTORY_PAGE}; 0 lists all)."
     )
-    def get_history(limit: int = 20) -> dict[str, Any]:
+    def get_history(limit: int = song_history.HISTORY_PAGE) -> dict[str, Any]:
         return song_history.history(store, limit)
 
     @tool(
@@ -456,13 +455,22 @@ def identify(token: str | None, ws: Workspace) -> str:
     return agent_id
 
 
-def _error_result(exc: BandroomError) -> CallToolResult:
-    error = exc.to_dict()
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(error, ensure_ascii=False))],
-        structured_content=error,
-        is_error=True,
-    )
+# Each level of get_state: its view, and what it is read with beside detail (passed to the view in this order).
+_GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...]]] = {
+    "summary": (views.summary, ()),
+    "song": (views.song_view, ()),
+    "track": (views.track_view, ("track",)),
+    "section": (views.section_view, ("section",)),
+    "notes": (views.notes_view, ("section", "track")),
+    "clip": (views.clip_view, ("section", "track")),
+}
+
+
+def _answer(body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
+    """Every answer of a tool, failure or not: the body as compact JSON text, and only that, so every client gives
+    the agent the same thing once (the size of an answer is the size of this text)."""
+    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
 
 
 def _not_played(state: dict[str, Any], layout: Any) -> dict[str, Any]:
@@ -516,7 +524,7 @@ class BandroomServer(MCPServer):
                     hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
                 ) from exc
         except BandroomError as exc:
-            return _error_result(exc)
+            return _answer(exc.to_dict(), is_error=True)
 
 
 _KINDS = {"integer": "a whole number", "number": "a number", "string": "text", "boolean": "true or false", "object": "an object", "array": "a list"}

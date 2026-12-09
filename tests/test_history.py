@@ -32,12 +32,12 @@ def notes(song) -> list:
 def test_undo_steps_back_one_change_at_a_time(empty) -> None:
     build(empty)
     first = export_bytes(empty["store"].state).data
-    pan = payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"]  # the instrument's own
+    pan = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"]  # the instrument's own
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "pitch": "G4"}]}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     undone = payload(tool(empty, "revert"))
     assert [c["type"] for c in undone["undone"]] == ["track_updated"] and undone["can_redo"] is True
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == pan and notes(empty)[0][1] == "G4"
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == pan and notes(empty)[0][1] == "G4"
     undone = payload(tool(empty, "revert"))
     assert [c["type"] for c in undone["undone"]] == ["clips_written"] and notes(empty)[0][1] == "E4"
     assert export_bytes(empty["store"].state).data == first  # exactly the song as it was
@@ -49,17 +49,17 @@ def test_undo_steps_back_one_change_at_a_time(empty) -> None:
 
 def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:
     build(empty)
-    own = payload(tool(empty, "get_state"))["tracks"][0]["mix"]  # the instrument's own mix
+    own = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]  # the instrument's own mix
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"volume": 50}}))
     with_both = state_hash({**empty["store"].state, "revision": 0})
     store = empty["store"]
     history.undo(store, "human")
     history.undo(store, "human")
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == own
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"] == own
     back = history.redo(store, "human")
     assert [c["type"] for c in back["redone"]] == ["track_updated"] and back["can_redo"] is True
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 20
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
     history.redo(store, "human")
     assert state_hash({**store.state, "revision": 0}) == with_both and history.status(store)["can_redo"] is False
     # A new change after an undo ends the chance to redo.

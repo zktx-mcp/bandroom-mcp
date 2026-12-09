@@ -87,6 +87,13 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")
 
 
+def test_the_person_locks_a_track_of_any_name_length(studio: StudioServer) -> None:
+    long_name = "Imported_" + "Strings" * 1000  # names have no length limit, so the studio takes them whole
+    set_track(studio.store, "human", "Piano", new_name=long_name)
+    status, body = post(studio, "/api/track", {"track": long_name, "owner": "human"})
+    assert status == 200 and (body["track"], body["owner"]) == (long_name, "human")
+
+
 def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:
     renamed = payload(tool(song, "set_track", {"track": "Piano", "new_name": "Keys"}))
     assert renamed["track"] == "Keys"

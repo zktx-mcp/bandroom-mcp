@@ -34,7 +34,10 @@ body { display: flex; flex-direction: column; }
 }
 .brand { font-weight: 700; color: var(--accent); }
 .title { font-weight: 600; font-size: 14px; }
+/* A name or label in a row: names are kept whole in the song and shortened only on screen (the whole text is its title). */
+.fits { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta, .revision, .hint, .sound { color: var(--dim); }
+.bar > .meta, .bar > .live, .bar > .revision { white-space: nowrap; flex: none; } /* the title gives way first */
 .spacer { flex: 1; }
 .live { color: #4cd07d; font-size: 12px; }
 .live.stale { color: var(--dim); }
@@ -93,7 +96,7 @@ button:disabled { opacity: .45; cursor: default; }
 .head:hover { background: #22262d; }
 .head.selected { background: #262b33; }
 .head .name { font-weight: 600; }
-.head .detail { color: var(--dim); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.head .detail { color: var(--dim); font-size: 11.5px; }
 .arrange-body { flex: 1; min-width: 0; }
 .arrange-body canvas { display: block; width: 100%; cursor: pointer; touch-action: none; }
 
@@ -108,7 +111,7 @@ button:disabled { opacity: .45; cursor: default; }
   border-bottom: 1px solid var(--line);
   font-weight: 600;
 }
-.editor-title .hint { font-weight: 400; font-size: 12px; }
+.editor-title .hint { font-weight: 400; font-size: 12px; flex: none; }
 /* One scroller for both directions: the keys stay at its left edge while the notes scroll under them. */
 #roll-scroll { flex: 1 1 120px; display: flex; align-items: flex-start; min-height: 120px; overflow: auto; }
 #keys { flex: 0 0 var(--head-w); width: var(--head-w); display: block; position: sticky; left: 0; z-index: 1; }
@@ -173,16 +176,14 @@ button:disabled { opacity: .45; cursor: default; }
   overflow: hidden;
 }
 .selection-label { color: var(--accent); font-weight: 600; }
-#selection-text { overflow: hidden; text-overflow: ellipsis; }
+#selection-text { flex: 1; }
 .selection button { padding: 2px 8px; }
+.bar button, .bar .button { white-space: nowrap; flex: none; } /* a long selection gives way, not the buttons */
 
 /* The track's sound on a track head; it opens the sound picker. */
 .head .instrument {
   max-width: 150px;
   padding: 0 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   text-align: left;
   font: inherit;
   font-size: 11.5px;
@@ -200,7 +201,7 @@ button:disabled { opacity: .45; cursor: default; }
 .sounds[open] { display: flex; flex-direction: column; }
 .sounds::backdrop { background: rgba(0, 0, 0, .5); }
 .sounds-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.sounds-bar input { flex: 1; background: #121418; color: inherit; border: 1px solid #3a404b; border-radius: 4px; padding: 5px 8px; font: inherit; }
+.sounds-bar input { flex: 1; min-width: 12em; background: #121418; color: inherit; border: 1px solid #3a404b; border-radius: 4px; padding: 5px 8px; font: inherit; }
 .sounds-body { flex: 1; display: flex; min-height: 0; }
 .sounds-fonts { width: 280px; overflow-y: auto; border-right: 1px solid var(--line); padding: 6px; }
 .sounds-list { flex: 1; overflow-y: auto; padding: 6px; }
@@ -236,7 +237,7 @@ button:disabled { opacity: .45; cursor: default; }
 .tag-card.lit { border-color: var(--tag-lit); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tag-lit) 33%, transparent); }
 .tag-card.gone, .memo.gone { opacity: .5; }
 .tag-head { display: flex; align-items: center; gap: 8px; }
-.tag-head button, .memo-head button { margin-left: 4px; padding: 0 6px; font-size: 11px; }
+.tag-head button, .memo-head button { margin-left: 4px; padding: 0 6px; font-size: 11px; flex: none; }
 .tag-head .hint { flex: 1; }
 .tag-name { color: var(--tag); font-weight: 600; }
 .memo { margin-top: 4px; }

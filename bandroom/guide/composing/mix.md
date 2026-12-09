@@ -17,7 +17,7 @@ Each track has four mix settings: volume, pan, and the reverb and chorus sends. 
 | `reverb` | 0–127 | How much of the track goes to the reverb: more for strings, pads and choirs, little for bass and kick. A drier track sounds closer. |
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 
-- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` shows each track's `mix` as it actually plays; a track's own result also lists `own_mix`, the mix settings the track sets itself.
+- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows a track's `mix` as it actually plays; a track's own result also lists `own_mix`, the mix settings the track sets itself.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb` or `chorus` curve in the clip; at the next section the track returns to its mix.
 - `bend_range` (semitones, default 2, up to 24) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
@@ -52,7 +52,7 @@ Chorus:
 - A type brings its own value for every setting you have not set. **Settings you set stay when you change the type**: after `time: 90`, switching to `plate` still plays with `time: 90`. Give `null` for a setting to return it to the type's own value.
 - Give only what should change. `reset: ["reverb"]` (or `"chorus"`) returns the whole effect, type and settings, to the default; settings given for it in the same call are applied after the reset. Passing `reverb: null` does nothing; use `reset`.
 - A call that would change nothing is refused with `NO_CHANGE`.
-- `get_state` shows the type in use and the settings you made; a setting you have not made is at the type's own value above.
+- `get_state` with `detail="song"` shows the type in use and the settings you made; a setting you have not made is at the type's own value above.
 - A track hears no chorus until its own `chorus` send is above 0.
 - The settings travel in the MIDI file as Roland GS messages. The studio plays them; another synthesizer may use its own reverb and chorus instead.
 

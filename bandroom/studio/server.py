@@ -49,7 +49,7 @@ from bandroom.soundfont import (
 )
 from bandroom.workspace import Workspace
 
-MAX_BODY = 4096
+MAX_BODY = 1 << 20  # only a guard against runaway requests: names and texts have no length limit, a memo up to 10,000 characters
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 PORT_TRIES = 20

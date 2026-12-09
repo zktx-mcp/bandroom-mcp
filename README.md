@@ -86,7 +86,7 @@ Then:
 | Tool | What it does |
 |---|---|
 | `join` | Which agent is calling, its role, and a summary of the song |
-| `get_state` | Read the song: a summary, one section, or one track's clip or notes in a section |
+| `get_state` | Read the song: a summary, the song or one track whole, one section, or one track's clip or notes in a section |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played by people |
 | `get_selection` | The tracks and bars selected in the studio |
 | `set_structure` | The sections and their chords |

@@ -68,6 +68,6 @@ A track may switch instrument at positions in the song: `set_track(track, instru
 
 - `bar` counts over the whole song, as in `tempo_map`; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
 - An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
-- An empty list removes the changes. `get_state` shows them under the track.
+- An empty list removes the changes. `get_state` with `detail="track"` shows them.
 - In the MIDI file each change is a program change (with its bank select for a variation) at that position, on the track's channel.
 - Changes stay on their bars when sections are added, removed or resized, as tempo changes do; one past the end of a shortened song is kept but not played (listed in `not_played`). Move them with `set_track`.

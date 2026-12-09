@@ -19,6 +19,7 @@ from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
     ANNOTATION_KEYS,
     SONG_PLACED,
+    SONG_RESETTABLE,
     EVENT_TYPES,
     REVERTED,
     apply_event,
@@ -174,15 +175,13 @@ SONG_INFO_FIELDS = (
     "title", "key", "time_sig", "time_sig_changes", "key_changes",
     "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "reset",
 )
-# Song info and track fields with no default value: `reset` takes them away. Lists are emptied with [].
-SONG_RESETTABLE = ("copyright", "sequence_number", "smpte_offset")
+# Track fields with no default value: `reset` takes them away (the song's: state.SONG_RESETTABLE). Lists are emptied with [].
 TRACK_RESETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range")
 # A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): (lowest, highest, whole numbers only).
 TUNING_SETTINGS = {"fine_tuning": (-100, 100, False), "coarse_tuning": (-64, 63, True), "modulation_depth_range": (0, 127, False)}
 # Channel mode messages a track may send (CC120-127 but local control, which sets up a device rather than playing music).
 MODE_MESSAGES = tuple(MODE_CONTROLLERS)
 SMPTE_RATES = (24, 25, 29.97, 30)  # frames per second an SMPTE offset may count in
-_META_TEXT_LIMIT = 1000
 
 
 def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
@@ -233,9 +232,9 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 def _meta_text(value: Any, where: str) -> str:
     """Text carried by a MIDI meta event: copyright, marker, cue point, text, program or device name."""
     require(
-        isinstance(value, str) and value.strip() != "" and len(value) <= _META_TEXT_LIMIT,
+        isinstance(value, str) and value.strip() != "",
         "BAD_META",
-        f"'{where}' must be text of 1-{_META_TEXT_LIMIT} characters",
+        f"'{where}' must be text that is not empty",
         where=where,
         hint="Use reset to take a name or copyright away, or an empty list to remove markers, cue points or texts.",
     )
@@ -347,7 +346,7 @@ def _reset(value: Any, allowed: tuple[str, ...], *, given: dict[str, Any]) -> li
 
 def _title(p: dict[str, Any]) -> str:
     title = _string(p, "title", where="title").strip()
-    require(0 < len(title) <= 200, "BAD_PAYLOAD", "Title must be 1-200 characters", where="title")
+    require(title != "", "BAD_PAYLOAD", "Title must not be empty", where="title")
     return title
 
 

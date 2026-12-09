@@ -216,8 +216,8 @@ function tagCard(tag) {
   const head = document.createElement("div");
   head.className = "tag-head";
   const locationLabel = document.createElement("span");
-  locationLabel.className = "hint";
-  locationLabel.textContent = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
+  locationLabel.className = "hint fits";
+  locationLabel.textContent = locationLabel.title = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
   head.append(tagName(tag), locationLabel);
   if (tag.deleted) {
     head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.tag })));
@@ -308,8 +308,8 @@ function group(title, color, tags) {
   box.className = "memo-group";
   box.style.borderLeftColor = color;
   const head = document.createElement("div");
-  head.className = "memo-group-title";
-  head.textContent = title;
+  head.className = "memo-group-title fits";
+  head.textContent = head.title = title;
   box.append(head, ...tags.map(tagCard));
   return box;
 }

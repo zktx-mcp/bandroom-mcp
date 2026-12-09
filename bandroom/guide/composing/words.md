@@ -10,7 +10,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | song info | The song's title, key and time signature, and the bars where the time signature or key changes. |
 | section | A named stretch of the song with a length in bars (`Intro`, `A`, `Chorus`). A section can come back later; each time it plays is an occurrence. |
 | structure | The order of the sections, their lengths and the chords of each. `form` is a one-line summary of it, such as `Intro4 A8 B8 A8`. |
-| track | One instrument. Its name is short, such as `Piano`; the tools take it as `track`. |
+| track | One instrument, named such as `Piano`; the tools take the name as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
@@ -37,3 +37,5 @@ Each idea has one name, used the same way in the tools, their results, the error
 | marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
 | reset | In `set_song_info`, `set_track` and `set_effects`: names of settings to take away or return to their default. |
+
+Track and section names, like the title and texts, have no length limit, and the tools never shorten them. Keep names short labels (`Piano`, `Chorus`): you and the person point at the music with them, and the studio shortens long ones on screen.

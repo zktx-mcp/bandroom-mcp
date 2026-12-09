@@ -15,7 +15,7 @@ const fileOf = (soundfont) => `${soundfont}@${picker.soundfonts.find((f) => f.so
 
 studio.openSoundPicker = async (t) => {
   picker = { track: t, soundfonts: [], shown: null, picked: null, sending: false };
-  $("sounds-title").textContent = `Sound for ${t.track}`;
+  $("sounds-title").textContent = $("sounds-title").title = `Sound for ${t.track}`;
   $("sounds-search").value = "";
   $("sounds-fonts").replaceChildren();
   $("sounds-list").textContent = "reading…";

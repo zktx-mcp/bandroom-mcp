@@ -137,8 +137,12 @@ def _brief(event: Any) -> dict[str, Any]:
     return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
 
 
-def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
-    """The latest changes, newest first, and whether each is part of the song as it is now."""
+HISTORY_PAGE = 10  # changes in one answer unless more are asked for
+
+
+def history(store: EventStore, limit: int = HISTORY_PAGE) -> dict[str, Any]:
+    """The latest changes, newest first, and whether each is part of the song as it is now; how many are older and
+    how to read them when there are more."""
     events, point, stack = _trace(store.outline())
     effective = in_effect(events)
     rows = []
@@ -158,6 +162,7 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
         out["redo_to"] = stack[-1]
     if len(events) > len(rows):
         out["older"] = len(events) - len(rows)
+        out["read_more"] = "More: get_history with a larger limit, or limit=0 for all."
     return out
 
 

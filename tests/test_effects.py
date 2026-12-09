@@ -24,7 +24,7 @@ def test_gs_message_bytes() -> None:
 def test_a_song_without_effects_writes_no_sysex_and_reads_the_defaults(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     assert sysex(empty) == []
-    assert payload(tool(empty, "get_state"))["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
 
 
 def test_effects_reach_the_midi_type_first(empty) -> None:

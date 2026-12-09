@@ -36,7 +36,7 @@ def test_several_undos_can_be_redone_one_by_one(empty) -> None:
         redo_to = payload(tool(empty, "get_history"))["redo_to"]
         back = payload(tool(empty, "revert", {"to_revision": redo_to}))
         assert len(back["redone"]) == 1
-        pans.append(payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"])
+        pans.append(payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"])
     assert pans == [10, 20, 30]
     after = payload(tool(empty, "get_history"))
     assert after["can_redo"] is False and "redo_to" not in after
@@ -53,8 +53,7 @@ def test_any_revert_can_be_undone_with_was_at(empty) -> None:
     assert payload(tool(empty, "get_state"))["tempo_map"] == []
     back = payload(tool(empty, "revert", {"to_revision": gone["was_at"]}))
     assert [c["type"] for c in back["redone"]] == ["tempo_set", "track_updated"]
-    state = payload(tool(empty, "get_state"))
-    assert state["tempo_map"] == [{"bar": 3, "bpm": 80}] and state["tracks"][0]["mix"]["pan"] == 20
+    assert payload(tool(empty, "get_state"))["tempo_map"] == [{"bar": 3, "bpm": 80}] and payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
     # An undone change can be named directly as well.
     payload(tool(empty, "revert"))
     undone_revision = next(c["revision"] for c in history_rows(empty) if c.get("in_effect") is False)
@@ -77,8 +76,8 @@ def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:
     assert [c["type"] for c in history_rows(empty, 2)] == ["track_updated", "clips_written"]
     undone = payload(tool(empty, "revert"))
     assert [c["type"] for c in undone["undone"]] == ["track_updated"]
-    state = payload(tool(empty, "get_state"))
-    assert state["tracks"][0]["instrument"] == "gm.flute@1" and "gm.oboe@1" not in state["library"]["instrument"]
+    assert payload(tool(empty, "get_state"))["tracks"][0]["instrument"] == "gm.flute@1"
+    assert "gm.oboe@1" not in payload(tool(empty, "get_state", {"detail": "song"}))["library"]["instrument"]
     # The next undo is the write before it, not a leftover.
     assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
     # A new track with a new instrument is one step too.

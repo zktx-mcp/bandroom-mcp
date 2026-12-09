@@ -32,7 +32,7 @@ def test_the_song_carries_copyright_sequence_number_smpte_start_markers_cue_poin
         "texts": [{"bar": 2, "beat": 2, "tick": 120, "text": "breathe"}],
     }))
     assert done["copyright"] == "(c) 2026 Someone" and done["smpte_offset"]["frames"] == 29 and done["markers"] == [{"bar": 3, "text": "drop"}]
-    state = payload(tool(empty, "get_state"))
+    state = payload(tool(empty, "get_state", {"detail": "song"}))
     assert state["sequence_number"] == 7 and state["cue_points"] == [{"bar": 1, "beat": 3, "text": "door"}]
     conductor = track(written(empty["ws"].common_mid), 0)
     head = [m.type for t, m in conductor if t == 0][:4]
@@ -48,9 +48,12 @@ def test_the_song_carries_copyright_sequence_number_smpte_start_markers_cue_poin
 def test_reset_and_empty_lists_take_them_away(empty) -> None:
     build(empty)
     payload(tool(empty, "set_song_info", {"copyright": "c", "markers": [{"bar": 2, "text": "x"}]}))
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert (song["copyright"], song["markers"]) == ("c", [{"bar": 2, "text": "x"}])
     payload(tool(empty, "set_song_info", {"reset": ["copyright"], "markers": []}))
-    state = payload(tool(empty, "get_state"))
-    assert "copyright" not in state and "markers" not in state
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert not {"copyright", "markers", "cue_points", "texts", "sequence_number", "smpte_offset"} & song.keys()  # shown only when set
+    assert (song["time_sig_changes"], song["key_changes"]) == ([], [])  # the bars are read by these, so they are always shown
     assert error(tool(empty, "set_song_info", {"reset": ["copyright"]}))["code"] == "NO_CHANGE"  # nothing left to take away
     assert error(tool(empty, "set_song_info", {"copyright": "c", "reset": ["copyright"]}))["code"] == "BAD_PAYLOAD"
     assert error(tool(empty, "set_song_info", {"reset": ["title"]}))["code"] == "BAD_PAYLOAD"
@@ -63,7 +66,8 @@ def test_song_meta_is_checked(empty) -> None:
     assert bad(smpte_offset={"frame_rate": 60})["where"] == "smpte_offset.frame_rate"
     assert bad(smpte_offset={"frame_rate": 24, "frames": 24})["where"] == "smpte_offset.frames"
     assert bad(sequence_number=70000)["code"] == "BAD_META"
-    assert bad(copyright="")["code"] == "BAD_META"
+    assert bad(copyright="")["code"] == bad(copyright="   ")["code"] == bad(texts=[{"bar": 1, "text": " "}])["code"] == "BAD_META"
+    assert error(tool(empty, "set_song_info", {"title": "  "}))["where"] == "title"
     assert bad(markers=[{"bar": 3, "text": "b"}, {"bar": 2, "text": "a"}])["where"] == "markers[1]"  # time order
     assert bad(markers=[{"bar": 9, "text": "late"}])["where"] == "markers[0].bar"
     assert bad(cue_points=[{"bar": 1, "beat": 5, "text": "x"}])["where"] == "cue_points[0].beat"
@@ -87,7 +91,7 @@ def test_a_place_no_longer_in_the_song_is_kept_but_not_played(empty) -> None:
     payload(tool(empty, "set_track", {"track": "Lead", "texts": [{"bar": 4, "text": "solo"}]}))
     cut = payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}]}))  # bar 4 has no fourth beat now
     assert cut["not_played"] == ["markers[0] at bar 4"]
-    assert payload(tool(empty, "get_state"))["markers"] == [{"bar": 4, "beat": 4, "text": "end"}]
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["markers"] == [{"bar": 4, "beat": 4, "text": "end"}]
     assert "end" not in [text for _, _, text in metas(empty, 0)]
     shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))  # bar 4 is gone
     assert shorter["not_played"] == ["markers[0] at bar 4", "Lead.texts[0] at bar 4"]

@@ -33,7 +33,7 @@ def test_a_track_plays_with_its_own_mix(empty) -> None:
     changed = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"reverb": 90, "chorus": 24}}))
     assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24}
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 90, CHORUS: 24}
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == changed["mix"]
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Strings"}))["mix"] == changed["mix"]
     # null gives a setting back to the instrument's default; the others stay.
     back = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"pan": None, "chorus": None}}))
     assert back["mix"] == {"volume": 78, "pan": strings.pan, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]

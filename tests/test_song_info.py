@@ -37,7 +37,9 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:
     assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840 + 2880, "E")]  # the song was created in A minor
     assert [t for t, m in lead if m.type == "note_on"] == [3840 + 1440 + 960, 3840 + 2880]
     summary = payload(tool(empty, "get_state"))
-    assert [s["start_bar"] for s in summary["sections"]] == [1, 3, 5] and summary["key_changes"] == [{"bar": 5, "key": "E"}]
+    assert summary["key_changes"] == [{"bar": 5, "key": "E"}]
+    assert [(s["name"], s["start_bar"]) for s in summary["sections"]] == [("A", 1), ("W", 3), ("B", 5)]
+    assert [payload(tool(empty, "get_state", {"detail": "section", "section": name}))["start_bars"] for name in ("A", "W", "B")] == [[1], [3], [5]]
     # The note reads back at its position in the 3/4 bars.
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "W", "track": "Lead"}))
     assert notes["notes"][0][0] == "2:3:0"

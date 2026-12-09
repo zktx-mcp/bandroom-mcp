@@ -243,6 +243,20 @@ function canvas2d(canvas, w, h) {
   return ctx;
 }
 
+// Text drawn on a canvas, shortened with an ellipsis to fit `width`: names are kept whole in the song and only
+// shortened on screen, as the HTML text is with `text-overflow: ellipsis`.
+function fitText(ctx, text, width) {
+  if (ctx.measureText(text).width <= width) return text;
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (ctx.measureText(text.slice(0, mid) + "…").width <= width) low = mid;
+    else high = mid - 1;
+  }
+  return low ? text.slice(0, low) + "…" : "";
+}
+
 function formatPosition(tick) {
   if (!barCount()) return "1 : 1";
   const i = barIndexAt(tick);
@@ -255,7 +269,7 @@ function formatPosition(tick) {
 
 function render() {
   const p = song.info;
-  $("title").textContent = p.title;
+  $("title").textContent = $("title").title = p.title; // shortened on screen, whole on hover
   $("revision").textContent = `revision ${song.revision}`;
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
@@ -273,7 +287,7 @@ function renderHeads() {
       el.style.borderLeftColor = trackColor(i);
       const muted = studio.muted.has(t.track);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name"></div><div class="detail"></div>`;
+      el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
       const button = el.querySelector(".mute");
       button.textContent = "M";
       button.title = muted ? `Unmute ${t.track}` : `Mute ${t.track} while listening (the song is not changed)`;
@@ -293,7 +307,7 @@ function renderHeads() {
       };
       el.querySelector(".name").textContent = t.track;
       el.querySelector(".detail").replaceChildren(instrumentPicker(t));
-      el.title = `${t.instrument_name}${channelNote(t)}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
+      el.title = `${t.track}\n${t.instrument_name}${channelNote(t)}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
       el.onclick = () => select(t.track);
       return el;
     }),
@@ -323,7 +337,7 @@ async function setOwner(track, owner, button) {
 function instrumentPicker(t) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "instrument";
+  button.className = "instrument fits";
   button.textContent = t.instrument_name;
   if (t.soundfont) {
     const font = document.createElement("span");
@@ -371,7 +385,7 @@ function drawArrange() {
     ctx.fillStyle = sectionColor(s.name);
     ctx.fillRect(x0, 0, x1 - x0 - 1, 18);
     ctx.fillStyle = "#e8eaee";
-    ctx.fillText(`${s.name} · ${s.bars}`, x0 + 6, 9);
+    ctx.fillText(fitText(ctx, `${s.name} · ${s.bars}`, x1 - x0 - 12), x0 + 6, 9);
   }
   const narrowest = Math.min(...song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
   const step = narrowest >= 22 ? 1 : narrowest >= 8 ? 4 : 8;
@@ -434,7 +448,7 @@ function drawArrange() {
           ctx.strokeStyle = TAG_LIT;
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
-          ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
+          ctx.fillText(fitText(ctx, `#${tag.tag}`, x1 - x0 - 8), x0 + 4, y + 13);
         }
         tagMarks.push({ tag: tag.created_at_revision, x0, x1, y0: y, y1: y + TAG_HIT });
       }
@@ -494,7 +508,7 @@ function rollRows(track) {
 function drawRoll() {
   const track = song.tracks.find((t) => t.track === selected);
   const index = song.tracks.indexOf(track);
-  $("editor-title").textContent = track ? `${track.track} — ${track.instrument_name}` : "Piano roll";
+  $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${track.instrument_name}` : "Piano roll";
   const rows = rollRows(track);
   const kh = track?.drums ? DRUM_KEY_H : KEY_H;
   const rowOf = new Map(rows.map((p, i) => [p, i]));
@@ -809,7 +823,7 @@ function showSelection(described) {
   bar.hidden = !described;
   if (described) {
     const where = described.sections.map((s) => `${s.section}${s.whole_section ? "" : " " + s.bars_in_section}`).join(", ");
-    $("selection-text").textContent = `${described.tracks.join(", ")} · bars ${described.bars} (${where})`;
+    $("selection-text").textContent = $("selection-text").title = `bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
     $("selection-copy").dataset.text = described.labels.join(" ");
   }
   drawArrange();

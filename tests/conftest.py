@@ -232,3 +232,52 @@ def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] |
     for name, presets in (fonts or {"Test.sf2": PRESETS}).items():
         (ws.soundfonts_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (ws.soundfonts_dir / name).write_bytes(soundfont_file(presets))
+
+
+# The song the size limits are set for: 32 bars, 8 tracks, eighth notes in every bar, with the names, styles,
+# chords and tags a real song has.
+REFERENCE_FORM = [("Intro", 4), ("Verse", 8), ("Chorus", 8), ("Verse", 8), ("Outro", 4)]
+REFERENCE_TRACKS = [
+    ("Drums", "drums", "steady backbeat, ghost notes on the snare, open hi-hat into each chorus"),
+    ("Bass", "Electric Bass (finger)", "root and fifth, walks into section changes, locks with the kick"),
+    ("Piano", "Acoustic Grand Piano", "broken chords in the verse, full block chords in the chorus"),
+    ("Guitar", "Electric Guitar (clean)", "muted sixteenths, clean chord stabs on 2 and 4"),
+    ("Strings", "String Ensemble 1", "long held pad under the chorus, swells into each section"),
+    ("Lead", "Flute", "singing melody, breathy, a little vibrato late in long notes"),
+    ("Pad", "Pad 2 (warm)", "warm wash, very quiet, common tones held across chords"),
+    ("Organ", "Drawbar Organ", "drawbar organ fills only in the outro"),
+]
+REFERENCE_CHORDS = {
+    "Intro": "Am7 | Fmaj7 | C | G",
+    "Verse": "Am7 | Fmaj7 | C | G | Am7 | Fmaj7 | Dm7 | E7",
+    "Chorus": "F | G | Em7 | Am | F | G | C | C",
+    "Outro": "Am7 | Fmaj7 | C | C",
+}
+
+
+def reference_clips(drums: bool) -> list[dict]:
+    clips = []
+    for section, bars in dict(REFERENCE_FORM).items():
+        notes = [
+            {"position": f"{bar}:{beat}:{half * 240}", "pitch": 36 + beat % 2 * 2 if drums else 48 + (bar * 3 + beat) % 24, "duration": "8n", "velocity": 70 + (beat * 7 + half * 5) % 40}
+            for bar in range(1, bars + 1) for beat in range(1, 5) for half in (0, 1)
+        ]
+        clip = {"section": section, "kind": "notes", "notes": notes}
+        if not drums:
+            clip["controllers"] = [{"controller": "expression", "points": [[f"{bar}:1:0", 60 + bar * 3] for bar in range(1, bars + 1)]}]
+        clips.append(clip)
+    return clips
+
+
+def reference_song(session: Session) -> None:
+    """Make the reference song through the tools, as an agent would."""
+    payload(tool(session, "set_song_info", {"title": "Late Train Home", "copyright": "(c) 2026 The Band"}))
+    payload(tool(session, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in REFERENCE_FORM], "chords": REFERENCE_CHORDS}))
+    for track, instrument, style in REFERENCE_TRACKS:
+        payload(tool(session, "create_track", {"track": track, "instrument": instrument, "style": style}))
+        payload(tool(session, "write_clips", {"track": track, "clips": reference_clips(instrument == "drums")}))
+    payload(tool(session, "set_track", {"track": "Lead", "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
+    payload(tool(session, "create_tag", {"text": "keep the bass simple everywhere"}))
+    payload(tool(session, "create_tag", {"text": "the turn into the chorus: let the strings swell here", "tracks": ["Strings"], "from_bar": 11, "to_bar": 12}))
+    payload(tool(session, "create_tag", {"text": "lead too busy here, thin it out", "tracks": ["Lead"], "from_bar": 13, "to_bar": 20}))
+

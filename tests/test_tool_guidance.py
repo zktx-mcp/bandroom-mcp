@@ -68,7 +68,7 @@ def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) 
     build(empty)
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
-    assert summary["form"] == "Intro2 Verse2 Verse2" and summary["chords"] == {"Verse": "C | G"}
+    assert [s["name"] for s in summary["sections"]] == ["Intro", "Verse", "Verse"] and summary["chords"] == {"Verse": "C | G"}
     assert all(track["sections"] == ["Verse"] for track in summary["tracks"])
 
 

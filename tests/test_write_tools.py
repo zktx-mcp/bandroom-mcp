@@ -6,7 +6,7 @@ import time
 
 from bandroom.workspace import MAIN_AGENT_ID
 
-from .conftest import error, payload, tool
+from .conftest import error, payload, reference_clips, reference_song, tool
 from .midi_view import named, written
 
 
@@ -89,33 +89,8 @@ def test_only_the_main_ai_builds(empty) -> None:
     assert refused["code"] == "NOT_OWNER" and "ai.main" in refused["hint"]  # who owns the track
 
 
-# A song of the size the speed limits are set for: 32 bars, 8 tracks, eighth notes in every bar.
-REFERENCE_FORM = [("Intro", 4), ("Verse", 8), ("Chorus", 8), ("Verse", 8), ("Outro", 4)]
-REFERENCE_TRACKS = [
-    ("Drums", "drums"), ("Bass", "Electric Bass (finger)"), ("Piano", "Acoustic Grand Piano"), ("Guitar", "Electric Guitar (clean)"),
-    ("Strings", "String Ensemble 1"), ("Lead", "Flute"), ("Pad", "Pad 2 (warm)"), ("Organ", "Drawbar Organ"),
-]
-
-
-def reference_clips(drums: bool) -> list[dict]:
-    clips = []
-    for section, bars in dict(REFERENCE_FORM).items():
-        notes = [
-            {"position": f"{bar}:{beat}:{half * 240}", "pitch": 36 + beat % 2 * 2 if drums else 48 + (bar * 3 + beat) % 24, "duration": "8n", "velocity": 70 + (beat * 7 + half * 5) % 40}
-            for bar in range(1, bars + 1) for beat in range(1, 5) for half in (0, 1)
-        ]
-        clip = {"section": section, "kind": "notes", "notes": notes}
-        if not drums:
-            clip["controllers"] = [{"controller": "expression", "points": [[f"{bar}:1:0", 60 + bar * 3] for bar in range(1, bars + 1)]}]
-        clips.append(clip)
-    return clips
-
-
 def test_writing_a_tracks_clips_on_a_full_song_takes_under_300_ms(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in REFERENCE_FORM]}))
-    for track, instrument in REFERENCE_TRACKS:
-        payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
-        payload(tool(empty, "write_clips", {"track": track, "clips": reference_clips(instrument == "drums")}))
+    reference_song(empty)
     assert empty["store"].state["structure"] and len(empty["store"].state["tracks"]) == 8
     clips = reference_clips(drums=False)
     took = []

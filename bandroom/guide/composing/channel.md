@@ -15,7 +15,7 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 | `modulation_depth_range` | 0 to 127 semitones, decimals allowed | How far the pitch wavers when `modulation` (vibrato) is at 127. 0.5 is a quarter tone up and down. |
 
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `reset: ["fine_tuning"]` (or the others) takes a setting away again.
-- `get_state` shows them under the track.
+- `get_state` with `detail="track"` shows them.
 - In the MIDI file they are registered parameters at the start of the track: fine tuning (RPN 1), coarse tuning (RPN 2) and modulation depth range (RPN 5), next to the bend range (RPN 0). Fine tuning is a 14-bit number, so 100 cents comes out a hair under (99.99).
 - They hold for the whole song.
 - Drum channels commonly ignore channel tuning, the studio's synthesizer among them. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
@@ -40,4 +40,4 @@ Channel mode messages change how the channel plays from a position in the song o
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
 - Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (listed in `not_played`).
 - Every section already starts with the controllers the track uses back at their defaults (see `automation`); `reset_all_controllers` is for anything else, such as a file meant for a device.
-- `get_state` shows `mode_messages` under the track; the studio marks them under the piano roll.
+- `get_state` with `detail="track"` shows `mode_messages`; the studio marks them under the piano roll.

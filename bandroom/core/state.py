@@ -23,6 +23,7 @@ SPECIAL_AUTHORS = ("human", "system")
 # Lists of things placed on the song's bars: the song's own and each track's. They stay on their bars when the song
 # changes, so a shortened song may keep some on bars or beats it no longer has; those are kept but not played.
 SONG_PLACED = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
+SONG_RESETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `reset` takes it away
 TRACK_PLACED = ("instrument_changes", "mode_messages", "texts")
 TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "instrument_changes", "mode_messages", "program_name", "device_name", "texts")
 
@@ -98,10 +99,10 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("title", "key", "time_sig"):
         if key in p:
             song[key] = p[key]
-    for key in ("copyright", "sequence_number", "smpte_offset"):
+    for key in SONG_RESETTABLE:
         if key in p:
             song[key] = p[key]
-    for key in ("time_sig_changes", "key_changes", "markers", "cue_points", "texts"):  # held only while there are some
+    for key in SONG_PLACED:  # held only while there are some
         if key in p:
             if p[key]:
                 song[key] = p[key]

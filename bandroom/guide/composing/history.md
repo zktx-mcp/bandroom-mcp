@@ -6,7 +6,7 @@ Every change to the song is recorded in order and numbered: its `revision`. Ever
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
 - `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, structure, tracks, notes, mix, effects and tempo; tags and memos stay as they are.
-- `get_history(limit=20)` lists the changes, newest first. `limit=0` lists all of them.
+- `get_history()` lists the latest 10 changes, newest first; `limit` lists more, and `limit=0` lists all of them.
 
 A revert applies to the whole song, not to one track. To change one clip back, read it (or remember it) and write it again.
 
@@ -27,7 +27,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 
 - on an ordinary change, `in_effect`: `false` means it was undone and is not part of the song now;
 - on a revert, `reverted_to` and `step` (`undo`, `redo`, or none when a `to_revision` was named);
-- for the whole list: `revision` (the latest), `can_undo`, `can_redo`, `redo_to` (only right after an undo), `created_at_revision` (the earliest revision `to_revision` accepts) and `older` (how many changes are not listed; raise `limit`).
+- for the whole list: `revision` (the latest), `can_undo`, `can_redo`, `redo_to` (only right after an undo), `created_at_revision` (the earliest revision `to_revision` accepts) and, when some are not listed, `older` (how many) and `read_more`.
 
 `author` is who made the change: your agent id, `human` for the person, or `system` for the main agent's registration when the project was created.
 

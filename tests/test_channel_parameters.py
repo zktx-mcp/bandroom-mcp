@@ -28,11 +28,11 @@ def test_tuning_is_read_back_and_reset_takes_it_away(empty) -> None:
     lead_song(empty)
     made = payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": 7, "coarse_tuning": -12, "modulation_depth_range": 0.5}))
     assert (made["fine_tuning"], made["coarse_tuning"], made["modulation_depth_range"]) == (7, -12, 0.5)
-    state = payload(tool(empty, "get_state"))
-    assert {k: state["tracks"][0][k] for k in ("fine_tuning", "coarse_tuning", "modulation_depth_range")} == {"fine_tuning": 7, "coarse_tuning": -12, "modulation_depth_range": 0.5}
+    state = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
+    assert {k: state[k] for k in ("fine_tuning", "coarse_tuning", "modulation_depth_range")} == {"fine_tuning": 7, "coarse_tuning": -12, "modulation_depth_range": 0.5}
     assert error(tool(empty, "set_track", {"track": "Lead", "coarse_tuning": -12}))["code"] == "NO_CHANGE"
     payload(tool(empty, "set_track", {"track": "Lead", "reset": ["fine_tuning", "coarse_tuning", "modulation_depth_range"]}))
-    assert "fine_tuning" not in payload(tool(empty, "get_state"))["tracks"][0]
+    assert "fine_tuning" not in payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
     assert not [m for _, m in lead(empty) if m.type == "control_change" and m.control in (100, 101)]  # nothing set, nothing sent
 
 
@@ -57,7 +57,7 @@ def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
     assert [(t, m.control, m.value) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126, 0), (2 * BAR + 480, 127, 0)]
     # A message whose bar leaves the song is kept but not sent.
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mode_messages"][1]["bar"] == 3
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mode_messages"][1]["bar"] == 3
     assert [(t, m.control) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126)]
     assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []})).get("mode_messages") is None
 

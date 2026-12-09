@@ -45,7 +45,7 @@ Every error is `{code, message, where, hint}`. `where` points at the value: `Cel
 | `BAD_META` | Copyright, a name, a marker, cue point or text, a sequence number or an SMPTE offset is not valid, or markers, cue points or texts are out of time order or off the song's bars. | `where` names the field; see `song_info`. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
 | `UNKNOWN_TOOL` | No tool has that name. | The hint lists the tools. |
-| `BAD_ARGUMENT` | An argument is missing or its value has the wrong type (`where` names it: text where an object is expected, a `detail` that does not exist), or a `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Give what the tool's description asks for. |
+| `BAD_ARGUMENT` | An argument is missing or its value has the wrong type (`where` names it: text where an object is expected, a `detail` that does not exist), or a `get_state` `detail` was given a `section` or `track` it does not take, or not one it needs. | Give what the tool's description asks for. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
 | `CONFIG_MISSING`, `BAD_CONFIG`, `NO_TOKEN`, `BAD_TOKEN` | The project's settings for this computer are missing or cannot be read, or Bandroom was started without this project's token. | Ask the person to run `bandroom connect` in the project folder and restart the MCP client there. |
 | `INTERNAL_ERROR` | Bandroom failed in a way it did not expect. | Read the song with `get_state` to see whether a change was recorded, and tell the person; `bandroom doctor` checks the project. |

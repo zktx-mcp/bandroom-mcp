@@ -7,7 +7,7 @@ Read `words` first if a term here is new to you.
 | Tool | Use |
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
-| `get_state` | Read the song: the whole song in brief, one section, or one track's clip in a section (see "Reading the song"). |
+| `get_state` | Read the song: in brief, a level down (the song, a track, a section), or one clip (see "Reading the song"). |
 | `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here"; see `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
@@ -34,14 +34,16 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song info (see `song_info`), `revision`, `form` and `sections` (name, bars, the bar each starts at), `chords` per section, starting `bpm`, `tempo_map`, `seconds`, `effects`; each track's instrument, `owner` (`human` when the person locked it), `style`, `mix`, `bend_range` and the sections it plays; `library`, `agents` and `tags`. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `chords`, `tempo_map`, `seconds`; each track's `instrument`, `owner` and the sections it plays; `agents`, `tags`. Names are never shortened; `read_more` says where the rest is. |
+| `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects` and the `library`. |
+| `detail="track"`, `track` | One track whole: instrument, `owner`, `style`, `mix`, `bend_range`, tuning, mode messages, instrument changes, texts, the sections it plays. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking. At most 400; `truncated` says if there were more. On a drum track the pitch is the drum number. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.
-- To send the structure again, take `sections` and `chords` from the summary as they are (`start_bar` is ignored), not from `form`.
-- `section` and `track` go with a `detail`; with the summary they are refused. `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
+- To send the structure again, take `sections` and `chords` from the summary as they are (`start_bar` is ignored).
+- Each `detail` takes only the arguments in its row; others are refused (`BAD_ARGUMENT`). `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
 
 ## Building a song
@@ -52,10 +54,6 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
 
 `common.mid` in the project folder is rewritten after every change. If the song cannot be exported (more than 15 tracks that play besides the first drum track), the change is still recorded and the result carries an `export_warning`.
-
-## History
-
-`revert()` undoes the last change; `revert(to_revision=N)` goes back to revision N. Read `history` first.
 
 ## Structure: sections and chords
 
@@ -69,7 +67,6 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 - **Chords** are one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` (whole or decimal, as `G7:1.5`) is read as beats, so write `G7`, not `G:7`; a chord starts on the tick nearest its beat. Chords may cover fewer bars than the section has, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see `mix`).
 - **`sections` is always the whole list.** `chords`, when you pass it, replaces all chords: a section missing from it loses its chords. Leave `chords` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
 - **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
-- The song's title, key and time signature, and changes of time signature or key at a bar, are set with `set_song_info` (see `song_info`).
 
 **Changing one occurrence only.** Give that occurrence a new name that starts as a copy:
 

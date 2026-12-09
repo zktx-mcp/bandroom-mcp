@@ -9,7 +9,7 @@
 
 | Field | Meaning |
 |---|---|
-| `title` | The song's name, 1–200 characters. |
+| `title` | The song's name. |
 | `key` | The key at bar 1: `C`, `G`, `F#`, `Bb`, ... or minor `Am`, `F#m`, `Bbm`, ... |
 | `time_sig` | The time signature at bar 1: `4/4`, `3/4`, `6/8`, `12/8`, `5/4`, ... |
 | `time_sig_changes` | The whole list of time signature changes: `bar` (counted over the whole song, from 2) and `time_sig`. Each holds until the next one. An empty list removes them. |
@@ -22,7 +22,7 @@
 | `texts` | The whole list of text events on the song, the same shape as `markers`. |
 | `reset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away. |
 
-The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count`, the length in `seconds`, and the other fields that are set. `get_state` shows the same.
+The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count`, the length in `seconds`, and the other fields that are set. `get_state` with `detail="song"` shows the same.
 
 A track carries its own `program_name`, `device_name` and `texts`: see `set_track` in `tools`.
 
@@ -43,7 +43,7 @@ A section that plays more than once shares one clip, so it must have the same ti
 - `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
 - `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
 - `BAD_TIME_SIG`, `BAD_KEY`: a change is not `{bar, time_sig}` or `{bar, key}`; its bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
-- `BAD_META`: copyright, names or texts that are empty or longer than 1000 characters; a sequence number outside 0-65535; an SMPTE value out of range; markers, cue points or texts out of time order or at a bar or beat the song does not have.
+- `BAD_META`: copyright, names or texts that are empty; a sequence number outside 0-65535; an SMPTE value out of range; markers, cue points or texts out of time order or at a bar or beat the song does not have.
 - `NO_CHANGE`: everything given is already so.
 
 ## In the MIDI file
