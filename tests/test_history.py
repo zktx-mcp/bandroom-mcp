@@ -5,7 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 
-from bandroom.core import history
+from bandroom.core import history, replay
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.export.smf import export_bytes
@@ -144,16 +144,16 @@ def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:
         return real(*args, **kwargs)
 
     monkeypatch.setattr(fold, "apply_event", counting)
-    rebuilt = replay.replay(store.conn, use_checkpoints=False)
+    rebuilt = replay.replay(store.conn)
     assert applied == store.latest_revision()  # each event once
     assert state_hash(rebuilt) == store.state_hash()
     assert notes(empty)[0][1] == "E4"
 
 
-def test_revert_across_checkpoints_and_from_another_process(project) -> None:
+def test_a_revert_reaches_another_process(project) -> None:
     ws = project.workspace
-    store = EventStore.open(ws.db_path, checkpoint_every=3)
-    other = EventStore.open(ws.db_path, checkpoint_every=3)
+    store = EventStore.open(ws.db_path)
+    other = EventStore.open(ws.db_path)
     try:
         build_song(store)
         assert other.state["revision"] == store.latest_revision()  # the other process has caught up to here
@@ -162,20 +162,11 @@ def test_revert_across_checkpoints_and_from_another_process(project) -> None:
         history.redo(store, "human")
         history.revert_to(store, "human", 4)
         history.undo(store, "human")
-        full = replay_full(store)
-        # A reader that was already open, one that starts at a checkpoint, and a full replay all agree.
-        assert state_hash(other.state) == state_hash(full) == store.state_hash()
-        for upto in range(1, store.latest_revision() + 1):
-            assert state_hash(store.state_at(upto)) == state_hash(replay_full(store, upto)), upto
+        # A reader that was already open and a replay from the start agree with the writer.
+        assert state_hash(other.state) == state_hash(replay.replay(store.conn)) == store.state_hash()
     finally:
         store.close()
         other.close()
-
-
-def replay_full(store: EventStore, upto: int | None = None) -> dict:
-    from bandroom.core import replay
-
-    return replay.replay(store.conn, upto=upto, use_checkpoints=False)
 
 
 def test_the_studio_reads_the_log_only_when_it_grew(studio: StudioServer, monkeypatch) -> None:  # noqa: F811

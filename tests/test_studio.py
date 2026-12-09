@@ -156,7 +156,7 @@ def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
 
 def _fonts(studio: StudioServer) -> object:
     """Default.sf2 at the top, two more in a folder; returns what reads them."""
-    from bandroom.soundfont import project_sounds
+    from bandroom.soundfont import soundfont_sounds
     from tests.test_sounds import OTHER, soundfont
 
     folder = studio.ws.soundfonts_dir
@@ -166,7 +166,7 @@ def _fonts(studio: StudioServer) -> object:
     (folder / "piano").mkdir()
     (folder / "piano" / "Concert.sf2").write_bytes(soundfont(OTHER))
     (folder / "piano" / "Other.sf2").write_bytes(soundfont(OTHER))
-    return lambda font=None: project_sounds(studio.ws, font)
+    return lambda font=None: soundfont_sounds(studio.ws, font)
 
 
 def _picks(data: bytes) -> dict[str, list[tuple[str, int]]]:

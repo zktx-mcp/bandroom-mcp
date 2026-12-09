@@ -17,12 +17,9 @@ from typing import Any
 
 from bandroom.core import replay
 from bandroom.core.rules import prepare
-from bandroom.core.state import PAYLOAD_VERSION, apply_event, clone, state_hash
+from bandroom.core.state import apply_event, clone, state_hash
 from bandroom.db import connect
 from bandroom.jsonutil import canonical_json
-
-DEFAULT_CHECKPOINT_EVERY = 200
-
 
 @dataclass(frozen=True)
 class Appended:
@@ -42,15 +39,14 @@ class EventRow:
 
 
 class EventStore:
-    def __init__(self, conn: sqlite3.Connection, *, checkpoint_every: int = DEFAULT_CHECKPOINT_EVERY):
+    def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
-        self.checkpoint_every = checkpoint_every
         self._lock = threading.RLock()
         self._state = replay.replay(conn)
 
     @classmethod
-    def open(cls, db_path: Path, **kwargs: Any) -> EventStore:
-        return cls(connect(db_path), **kwargs)
+    def open(cls, db_path: Path) -> EventStore:
+        return cls(connect(db_path))
 
     def close(self) -> None:
         self.conn.close()
@@ -106,13 +102,11 @@ class EventStore:
                 target, normalized = prepare(self._state, author, type_, payload)
                 revision = self.latest_revision() + 1
                 self.conn.execute(
-                    "INSERT INTO events (revision, ts, author, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (revision, ts or _now(), author, type_, target, canonical_json(normalized), PAYLOAD_VERSION),
+                    "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
+                    (revision, ts or _now(), author, type_, target, canonical_json(normalized)),
                 )
                 new_state = clone(self._state)
                 apply_event(new_state, revision, author, type_, normalized, state_at=lambda at: replay.replay(self.conn, upto=at))
-                if self.checkpoint_every and revision % self.checkpoint_every == 0:
-                    replay.save_checkpoint(self.conn, new_state)
                 self.conn.execute("COMMIT")
             except BaseException:
                 self.conn.execute("ROLLBACK")

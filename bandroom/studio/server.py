@@ -40,7 +40,7 @@ from bandroom.core.sounds import Sound
 from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
 from bandroom.export.smf import export_bytes
 from bandroom.soundfont import (
-    missing_hint, project_sounds, song_soundfont, soundfont_bytes, soundfont_list, soundfont_path, studio_bank_lsb,
+    missing_hint, soundfont_sounds, default_soundfont, soundfont_bytes, soundfont_list, soundfont_path, studio_bank_lsb,
 )
 from bandroom.workspace import Workspace
 
@@ -126,7 +126,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 listed = soundfont_list(self.server.ws)
                 self._json({"soundfonts": [{**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0)} for row in listed]})
             elif path == "/api/sounds":
-                name, sounds = project_sounds(self.server.ws, query.get("soundfont"))
+                name, sounds = soundfont_sounds(self.server.ws, query.get("soundfont"))
                 self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
             elif path == "/api/soundfont":
                 self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
@@ -154,7 +154,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
                 result = set_track(
                     self.server.store, "human", track, instrument=body.get("instrument"), soundfont=body.get("soundfont"),
-                    style=body.get("style"), owner=body.get("owner"), sounds=lambda font=None: project_sounds(self.server.ws, font),
+                    style=body.get("style"), owner=body.get("owner"), sounds=lambda font=None: soundfont_sounds(self.server.ws, font),
                 )
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             elif path in TAG_ACTIONS:
@@ -215,7 +215,7 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _soundfont(self, name: str | None, bank_lsb: str) -> None:
         """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
         ws = self.server.ws
-        font = soundfont_path(ws, name) if name else song_soundfont(ws)
+        font = soundfont_path(ws, name) if name else default_soundfont(ws)
         if font is None:
             self._error(404, BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws)))
             return
@@ -233,7 +233,7 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _rmidi(self) -> dict[str, Any]:
         """What the studio needs to build the RMIDI file: the sounds to copy and from which soundfont, and a file name."""
         ws, state = self.server.ws, self.server.store.state
-        default = song_soundfont(ws)
+        default = default_soundfont(ws)
         sounds = rmidi_sounds(state)
         for sound in sounds:
             if sound["soundfont"] is None:

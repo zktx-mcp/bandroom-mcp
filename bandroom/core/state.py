@@ -1,9 +1,8 @@
 """Project state: the result of replaying the event log from the start.
 
-State is a plain JSON-compatible dict so it can be hashed and stored as a
-checkpoint. Nothing may depend on dict ordering: a checkpoint is stored with
-sorted keys, so anything that needs an order carries it explicitly (tracks have
-an ``order`` field) or is sorted when read.
+State is a plain JSON-compatible dict so it can be hashed and compared. Nothing
+may depend on dict ordering: anything that needs an order carries it explicitly
+(tracks have an ``order`` field) or is sorted when read.
 
 ``apply_event`` trusts its input. Events are validated and normalized once,
 before they are recorded (see ``rules.py``); replay only re-applies them.
@@ -20,17 +19,11 @@ from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
-STATE_FORMAT = 1
-# The version of the event payloads this Bandroom writes and reads. Each event records the one it was written
-# with (column `v`); a log holding a later version was written by a newer Bandroom and is not opened, because
-# this one would read it wrongly. Raise it whenever an event type or field is added.
-PAYLOAD_VERSION = 5
 SPECIAL_AUTHORS = ("human", "system")
 
 
 def empty_state() -> dict[str, Any]:
     return {
-        "format": STATE_FORMAT,
         "revision": 0,
         "song": None,
         "library": {},

@@ -44,7 +44,7 @@ def project(tmp_path: Path) -> InitResult:
 
 @pytest.fixture
 def store(project: InitResult):
-    s = EventStore.open(project.workspace.db_path, checkpoint_every=4)
+    s = EventStore.open(project.workspace.db_path)
     yield s
     s.close()
 

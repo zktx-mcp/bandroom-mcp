@@ -17,7 +17,7 @@ from .midi_view import track
 
 
 def golden_state(tmp_path):
-    store = EventStore.open(tmp_path / "golden.db", checkpoint_every=5)
+    store = EventStore.open(tmp_path / "golden.db")
     try:
         apply_events(store, load_events("basic_events.json"))
         return store.state

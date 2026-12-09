@@ -8,7 +8,7 @@ from pathlib import Path
 
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.soundfont import missing_hint, song_soundfonts
+from bandroom.soundfont import all_soundfonts, default_soundfont, missing_hint
 from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
@@ -93,7 +93,7 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
 
 
 def _soundfonts(ws: Workspace) -> Check:
-    fonts = song_soundfonts(ws)
-    if fonts:
-        return Check("soundfont", OK, f"plays with {fonts[0].name}" + (f" ({len(fonts)} in soundfonts/)" if len(fonts) > 1 else ""))
+    default, count = default_soundfont(ws), len(all_soundfonts(ws))
+    if default:
+        return Check("soundfont", OK, f"plays with {default.name}" + (f" ({count} in soundfonts/)" if count > 1 else ""))
     return Check("soundfont", WARN, f"none in {ws.soundfonts_dir}; the studio needs one to play the song. {missing_hint(ws)}")

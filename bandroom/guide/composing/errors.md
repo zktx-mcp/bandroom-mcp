@@ -33,7 +33,6 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `NO_CHANGE` | The call would leave the song as it is: the same structure, tempo changes, clips, song info, effects or track settings, or a `revert` to where the song already is. Nothing was recorded. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
-| `NEWER_PROJECT` | The project was last changed by a newer Bandroom than the one running. Nothing is opened. | Tell the person to update Bandroom and restart the AI app and the studio. |
 | `TAG_MISSING`, `TAG_EXISTS`, `TAG_DELETED`, `BAD_TAG` | No such tag; the name is taken (deleted tags keep theirs); the tag was deleted (`restore_tag`); the name is not up to 40 letters, digits, `_` or `-`. | See `tags`. |
 | `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty or too long text, or a status other than `open` or `done`. | See `tags`. |
 | `NOT_AUTHOR` | An agent tried to change or delete a tag or memo someone else wrote. | Reply with `write_memo`, or ask the person. |

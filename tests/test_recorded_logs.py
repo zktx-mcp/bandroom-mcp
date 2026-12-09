@@ -34,20 +34,20 @@ ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 
 
-def stored(tmp_path: Path, checkpoint_every: int = 0, rows: list | None = None) -> EventStore:
+def stored(tmp_path: Path, rows: list | None = None) -> EventStore:
     """A project database holding the rows exactly as recorded, inserted directly so no write rule touches them."""
     path = tmp_path / "recorded.db"
     EventStore.open(path).close()  # creates the schema
-    store = EventStore.open(path, checkpoint_every=checkpoint_every)
+    store = EventStore.open(path)
     store.conn.execute("BEGIN IMMEDIATE")
     for row in ROWS if rows is None else rows:
         store.conn.execute(
-            "INSERT INTO events (revision, ts, author, type, target, payload, v) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (row["revision"], row["ts"], row["author"], row["type"], row["target"], json.dumps(row["payload"], ensure_ascii=False), row["v"]),
+            "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
+            (row["revision"], row["ts"], row["author"], row["type"], row["target"], json.dumps(row["payload"], ensure_ascii=False)),
         )
     store.conn.execute("COMMIT")
     store.close()
-    return EventStore.open(path, checkpoint_every=checkpoint_every)
+    return EventStore.open(path)
 
 
 def expect(name: str, data: bytes) -> None:
@@ -60,7 +60,6 @@ def expect(name: str, data: bytes) -> None:
 def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> None:
     assert {row["type"] for row in ROWS} == FULL_SONG_TYPES
     assert {row["type"] for rows in LOGS.values() for row in rows} == set(EVENT_TYPES)
-    assert {row["v"] for row in ROWS} == {1}
     assert {row["author"] for row in ROWS} == {"system", "human", "ai.main"}
     assert {row["payload"].get("step") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
 
@@ -100,21 +99,6 @@ def test_the_full_song_log_replays_to_the_same_state_and_midi(tmp_path: Path) ->
         # Every step on the way too: later events overwrite earlier ones, so the end alone would not show a change in how one is applied.
         steps = [[revision, state_hash(store.state_at(revision))] for revision in range(1, len(ROWS) + 1)]
         expect("full_song_steps.json", (json.dumps(steps) + "\n").encode("utf-8"))
-    finally:
-        store.close()
-
-
-@pytest.mark.parametrize("every", [1, 3, 7])
-def test_every_point_replays_the_same_with_and_without_checkpoints(tmp_path: Path, every: int) -> None:
-    store = stored(tmp_path, checkpoint_every=0)
-    try:
-        for revision in range(1, len(ROWS) + 1):  # write checkpoints as a long-lived project would have them
-            if revision % every == 0:
-                replay.save_checkpoint(store.conn, replay.replay(store.conn, upto=revision, use_checkpoints=False))
-        for revision in range(1, len(ROWS) + 1):
-            with_cp = replay.replay(store.conn, upto=revision)
-            without = replay.replay(store.conn, upto=revision, use_checkpoints=False)
-            assert state_hash(with_cp) == state_hash(without), revision
     finally:
         store.close()
 

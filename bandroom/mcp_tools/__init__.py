@@ -18,7 +18,7 @@ from bandroom.core.exports import export_project, refresh_common_mid
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names
-from bandroom.soundfont import project_sounds, soundfont_list
+from bandroom.soundfont import soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
@@ -99,7 +99,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return views.notes_view(state, section, track)
 
     def sounds(soundfont: str | None = None) -> tuple[str | None, list[Any]]:
-        return project_sounds(ws, soundfont)
+        return soundfont_sounds(ws, soundfont)
 
     def refresh_midi() -> dict[str, Any]:
         """Keep common.mid in step with the song after a write; a failed export is reported, not raised."""
@@ -340,7 +340,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @news
     def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None) -> dict[str, Any]:
         caller()
-        name, listed = project_sounds(ws, soundfont)
+        name, listed = soundfont_sounds(ws, soundfont)
         if name is None:
             raise BandroomError("NO_SOUNDFONT", "The project has no soundfont", hint="Ask the person to run `bandroom connect` in the project folder.")
         return {"soundfonts": soundfont_list(ws), "soundfont": name, **sound_list(listed, program=program, search=search)}
