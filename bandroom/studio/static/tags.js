@@ -6,7 +6,6 @@ import { showError, studio } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const expanded = new Set(); // tags whose memos are shown whole
-let collapsed = false; // "Collapse all": only first lines
 let editing = null; // {tag, memo} of the memo being edited, or {tag, reply: true}
 let renaming = null; // the tag whose name is being edited
 
@@ -134,7 +133,7 @@ function memoView(tag, memo) {
       }),
     );
   } else {
-    const open = expanded.has(tag.tag) && !collapsed;
+    const open = expanded.has(tag.tag);
     row.append(memoText(open ? memo.text : memo.text.split("\n")[0], memo.mentions));
   }
   return row;
@@ -191,7 +190,7 @@ function tagCard(tag) {
   }
   card.append(head);
   const shown = tag.memos.filter((m) => showDeleted() || !m.deleted);
-  const open = expanded.has(tag.tag) && !collapsed;
+  const open = expanded.has(tag.tag);
   for (const memo of open ? shown : shown.slice(0, 1)) card.append(memoView(tag, memo));
   if (!open && shown.length > 1) {
     const more = document.createElement("div");
@@ -219,7 +218,6 @@ function tagCard(tag) {
   card.addEventListener("click", () => {
     if (expanded.has(tag.tag) && studio.focusTag === tag.tag) expanded.delete(tag.tag);
     else expanded.add(tag.tag);
-    collapsed = false;
     studio.focusTag = expanded.has(tag.tag) ? tag.tag : null;
     render();
     studio.redraw?.();
@@ -236,7 +234,12 @@ function render() {
   const song = studio.song;
   const list = $("memo-list");
   if (!song) return;
-  const tags = (song.tags || []).filter((t) => showDeleted() || !t.deleted);
+  const authors = [...new Set((song.tags || []).flatMap((t) => [t.author, ...t.memos.map((m) => m.author)]))].sort();
+  const pickAuthor = $("memos-author");
+  const chosen = pickAuthor.value;
+  pickAuthor.replaceChildren(new Option("everyone", ""), ...authors.map((a) => new Option(a === "human" ? "you" : a, a, false, a === chosen)));
+  const by = (t) => !chosen || t.author === chosen || t.memos.some((m) => m.author === chosen);
+  const tags = (song.tags || []).filter((t) => (showDeleted() || !t.deleted) && by(t));
   const live = (song.tags || []).filter((t) => !t.deleted).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
   const groups = new Map(song.tracks.map((t) => [t.track, []]));
@@ -285,12 +288,15 @@ $("memos-hide").addEventListener("click", (e) => {
   e.currentTarget.blur();
 });
 $("memos-collapse").addEventListener("click", (e) => {
-  collapsed = !collapsed;
-  if (collapsed) expanded.clear();
-  e.currentTarget.textContent = collapsed ? "Expand picked" : "Collapse all";
+  const tags = studio.song?.tags || [];
+  const all = tags.length && tags.every((t) => expanded.has(t.tag));
+  expanded.clear();
+  if (!all) for (const t of tags) expanded.add(t.tag);
+  e.currentTarget.textContent = all ? "Expand all" : "Collapse all";
   e.currentTarget.blur();
   render();
 });
+$("memos-author").addEventListener("change", render);
 $("memos-deleted").addEventListener("change", render);
 document.addEventListener("tag-picked", (e) => pick(e.detail));
 document.addEventListener("song", () => {
