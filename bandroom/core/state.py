@@ -170,6 +170,11 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("instrument", "style", "bend_range", "owner"):
         if key in p:
             track[key] = p[key]
+    if "instrument_changes" in p:
+        if p["instrument_changes"]:
+            track["instrument_changes"] = p["instrument_changes"]
+        else:
+            track.pop("instrument_changes", None)
     if "mix" in p:
         mix = {**track.get("mix", {}), **p["mix"]}
         mix = {k: v for k, v in mix.items() if v is not None}  # null takes a level back to the instrument's default

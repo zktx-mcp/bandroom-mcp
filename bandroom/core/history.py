@@ -83,12 +83,13 @@ def undo(store: EventStore, author: str) -> dict[str, Any]:
     floor = created_at_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
-    # An instrument added to the library for a track change, in the same call, belongs to that change: undo it too.
+    # Instruments added to the library for a track change, in the same call, belong to that change: undo them too.
     by_revision = {event.revision: event for event in events}
-    changed, before = by_revision[here], by_revision.get(here - 1)
+    changed = by_revision[here]
     target = here - 1
-    if before is not None and before.type == "library_added" and before.author == changed.author and changed.type in ("track_created", "track_updated"):
-        target = max(here - 2, floor)
+    if changed.type in ("track_created", "track_updated"):
+        while target > floor and by_revision[target].type == "library_added" and by_revision[target].author == changed.author:
+            target -= 1
     return _go(store, author, target, "undo", events)
 
 

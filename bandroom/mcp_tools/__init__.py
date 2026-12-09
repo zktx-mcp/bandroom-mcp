@@ -279,6 +279,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). style: free text on how the track should be played. "
             "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
             "bend_range: how far pitch bends reach, in semitones (1-24). new_name: a new name for the track (letters, digits, underscore). "
+            "instrument_changes: the whole list of places where the track switches instrument during the song, "
+            "e.g. [{'bar': 17, 'instrument': 'Strings'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
+            "the track's instrument plays from the start, an empty list removes them. "
             "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
         )
     )
@@ -291,8 +294,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         mix: dict[str, Any] | None = None,
         bend_range: int | None = None,
         new_name: str | None = None,
+        instrument_changes: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        result = change_track(store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name, sounds=lambda: project_sounds(ws)[1])
+        result = change_track(
+            store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name,
+            instrument_changes=instrument_changes, sounds=lambda: project_sounds(ws)[1],
+        )
         return {**result, **refresh_midi()}
 
     @mcp.tool(

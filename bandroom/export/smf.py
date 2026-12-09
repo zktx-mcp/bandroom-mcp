@@ -93,6 +93,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
     midi.tracks.append(_conductor(state, layout, song_end))
 
     channels = track_channels(state)
+    bars = bar_table(state)
     note_count = 0
     for track_name, track in ordered_tracks(state):
         instrument = library_body(state, track["instrument"])
@@ -114,6 +115,11 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
         events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
+        for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
+            if change["bar"] <= len(bars):
+                at = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
+                body = library_body(state, change["instrument"])
+                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         if bend_range != DEFAULT_BEND_RANGE:
             # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.

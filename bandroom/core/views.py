@@ -61,6 +61,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
                 "style": track["style"],
                 "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
+                **({"instrument_changes": track["instrument_changes"]} if track.get("instrument_changes") else {}),
                 "sections": sorted(state["clips"].get(track_name, {})),
             }
             for track_name, track in ordered_tracks(state)

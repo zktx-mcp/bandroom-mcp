@@ -74,3 +74,34 @@ def test_a_variation_and_a_drum_kit_reach_the_midi(song) -> None:
 def test_a_general_midi_name_comes_before_a_soundfont_name(song) -> None:
     assert payload(tool(song, "create_track", {"track": "EP", "instrument": "Electric Piano 1"}))["instrument"] == "gm.electric_piano_1@1"
     assert error(tool(song, "create_track", {"track": "X", "instrument": "Nothing Like This"}))["code"] == "BAD_INSTRUMENT"
+
+
+def test_a_track_changes_instrument_during_the_song(song) -> None:
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    payload(tool(song, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
+    changes = [{"bar": 3, "instrument": "Mellow Grand Piano"}, {"bar": 4, "beat": 3, "instrument": "String Ensemble 1"}]
+    changed = payload(tool(song, "set_track", {"track": "Keys", "instrument_changes": changes}))
+    assert changed["instrument_changes"] == [{"bar": 3, "instrument": "sound.mellow_grand_piano@1"}, {"bar": 4, "beat": 3, "instrument": "gm.string_ensemble_1@1"}]
+    payload(tool(song, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
+    midi = read_midi(song["ws"].common_mid.read_bytes())
+    picks = [(e.tick, e.kind, e.get("control"), e.get("value"), e.get("program")) for e in midi.track(1) if e.kind in ("control_change", "program_change") and e.get("control") in (None, 0, 32)]
+    assert picks == [(0, "program_change", None, None, 4), (3840, "control_change", 0, 8, None), (3840, "control_change", 32, 0, None), (3840, "program_change", None, None, 0), (5760 + 960, "program_change", None, None, 48)]
+    assert payload(tool(song, "get_state"))["tracks"][0]["instrument_changes"][0]["bar"] == 3
+    # after the clip, one undo takes back the change with the instruments it added to the library
+    payload(tool(song, "revert"))
+    undone = payload(tool(song, "revert"))["undone"]
+    assert [c["type"] for c in undone] == ["library_added", "library_added", "track_updated"]
+    assert "sound.mellow_grand_piano" not in song["store"].state["library"] and "instrument_changes" not in song["store"].state["tracks"]["Keys"]
+
+
+def test_instrument_changes_are_checked(song) -> None:
+    payload(tool(song, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
+    payload(tool(song, "create_track", {"track": "Drums", "instrument": "drums"}))
+    def bad(track, changes):
+        return error(tool(song, "set_track", {"track": track, "instrument_changes": changes}))
+    assert bad("Keys", [{"bar": 2, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT_CHANGE"  # the song has one bar
+    assert bad("Keys", [{"bar": 1, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT_CHANGE"  # the track's own instrument starts it
+    assert bad("Keys", [{"bar": 1, "beat": 5, "instrument": "Flute"}])["where"] == "instrument_changes[0].beat"
+    assert bad("Drums", [{"bar": 1, "beat": 3, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT"
+    assert bad("Keys", [{"bar": 1, "beat": 3, "instrument": "Nothing"}])["where"] == "instrument_changes[0].instrument"
+    assert payload(tool(song, "set_track", {"track": "Drums", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"

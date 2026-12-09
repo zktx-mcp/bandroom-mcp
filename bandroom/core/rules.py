@@ -796,6 +796,10 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
                 )
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
+    if p.get("instrument_changes") is not None:
+        changes = _instrument_changes(state, track, p["instrument_changes"])
+        if changes != track.get("instrument_changes", []):
+            out["instrument_changes"] = changes
     if p.get("new_name") is not None:
         new_name = _string(p, "new_name", where="new_name")
         _require(
@@ -820,7 +824,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         )
         if owner != track["owner"]:
             out["owner"] = owner
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range or new_name.")
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range, instrument_changes or new_name.")
     return track_name, out
 
 
@@ -828,6 +832,50 @@ def _owner_hint(track_name: str, owner: str) -> str:
     if owner == "human":
         return f"The person locked {track_name}. Tell them what you would change, or ask them to unlock it in the studio."
     return f"{track_name} belongs to {owner}. Tell the person what you would change."
+
+
+def _instrument_changes(state: dict[str, Any], track: dict[str, Any], changes: Any) -> list[dict[str, Any]]:
+    """Check where a track changes instrument during the song: song bars, beats and ticks, in time order."""
+    _require(isinstance(changes, list), "BAD_PAYLOAD", "'instrument_changes' must be a list", where="instrument_changes", hint="An empty list removes them.")
+    structure = state.get("structure")
+    _require(structure is not None or not changes, "NO_STRUCTURE", "Instrument changes need the song's structure", hint="Call set_structure first.")
+    time_sigs = bar_time_sigs(state["song"], sum(s["bars"] for s in structure["sections"])) if structure else []
+    drums = bool(library_body(state, track["instrument"]).get("drums", False))
+    out, last = [], (1, 1, 0)
+    for i, change in enumerate(changes):
+        where = f"instrument_changes[{i}]"
+        _require(isinstance(change, dict), "BAD_PAYLOAD", "Each instrument change must be an object", where=where)
+        unknown = set(change) - {"bar", "beat", "tick", "instrument"}
+        _require(not unknown, "BAD_PAYLOAD", f"Unknown instrument change fields: {sorted(unknown)}", where=where, hint="An instrument change takes bar, beat, tick and instrument.")
+        bar, beat, tick = _song_position(time_sigs, change, where=where, code="BAD_INSTRUMENT_CHANGE")
+        _require((bar, beat, tick) > last, "BAD_INSTRUMENT_CHANGE", "Instrument changes must come after the start of the song and in time order", where=where, hint="The track's own instrument plays from the start; give each change a later place than the one before.")
+        last = (bar, beat, tick)
+        instrument = resolve_ref(state, _string(change, "instrument", where=f"{where}.instrument"), "instrument", where=f"{where}.instrument")
+        _require(
+            bool(library_body(state, instrument).get("drums", False)) == drums,
+            "BAD_INSTRUMENT",
+            "A drum track changes only to another drum kit, and a pitched track only to a pitched instrument",
+            where=f"{where}.instrument",
+        )
+        entry: dict[str, Any] = {"bar": bar, "instrument": instrument}
+        if beat != 1:
+            entry["beat"] = beat
+        if tick:
+            entry["tick"] = tick
+        out.append(entry)
+    return out
+
+
+def _song_position(time_sigs: list[TimeSig], change: dict[str, Any], *, where: str, code: str) -> tuple[int, int, int]:
+    """A bar, beat and tick inside the song, as written in a change that sits on the song's bars."""
+    total = len(time_sigs)
+    bar, beat, tick = change.get("bar"), change.get("beat", 1), change.get("tick", 0)
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+    _require(whole(bar) and 1 <= bar <= total, code, f"The bar must be within 1-{total}", where=f"{where}.bar", hint=f"Bars are counted over the whole song, which has {total}.")
+    time_sig = time_sigs[bar - 1]
+    _require(whole(beat) and 1 <= beat <= time_sig.numerator, code, f"The beat must be within 1-{time_sig.numerator}", where=f"{where}.beat", hint="Leave beat out for the first beat.")
+    _require(whole(tick) and 0 <= tick < time_sig.ticks_per_beat, code, f"The tick must be within 0-{time_sig.ticks_per_beat - 1}", where=f"{where}.tick", hint="Leave tick out to change on the beat.")
+    return bar, beat, tick
 
 
 # --- track_deleted --------------------------------------------------------

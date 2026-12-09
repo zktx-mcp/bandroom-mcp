@@ -80,15 +80,16 @@ def _soundfont_sound(instrument: int | str, sounds: Callable[[], list[Sound]] | 
     return find_sound(listed, instrument, drums=False) or find_sound(listed, instrument, drums=True)
 
 
-def _record(store: EventStore, author: str, library: dict[str, Any] | None, type_: str, payload: dict[str, Any]) -> int:
-    """Check the library entry and the change together on a copy, then record both. Nothing is left behind if either is refused."""
+def _record(store: EventStore, author: str, library: dict[str, Any] | list[dict[str, Any]] | None, type_: str, payload: dict[str, Any]) -> int:
+    """Check the library entries and the change together on a copy, then record them all. Nothing is left behind if any is refused."""
+    entries = [] if library is None else [library] if isinstance(library, dict) else library
     trial = clone(store.state)
-    if library is not None:
-        _, normalized = prepare(trial, author, "library_added", library)
+    for entry in entries:
+        _, normalized = prepare(trial, author, "library_added", entry)
         apply_event(trial, trial["revision"] + 1, author, "library_added", normalized)
     prepare(trial, author, type_, payload)
-    if library is not None:
-        store.append(author, "library_added", library)
+    for entry in entries:
+        store.append(author, "library_added", entry)
     return store.append(author, type_, payload).revision
 
 
@@ -107,6 +108,7 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
         "mix": {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0},
         "own_mix": sorted(current.get("mix", {})),
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
+        **({"instrument_changes": current["instrument_changes"]} if current.get("instrument_changes") else {}),
     }
 
 
@@ -143,17 +145,33 @@ def set_track(
     bend_range: int | None = None,
     new_name: str | None = None,
     owner: str | None = None,
+    instrument_changes: list[dict[str, Any]] | None = None,
     sounds: Callable[[], list[Sound]] | None = None,
 ) -> dict[str, Any]:
-    """Change a track's instrument (a General MIDI program), style, mix settings, bend range or name, or its owner (the person only).
+    """Change a track's instrument (a General MIDI program or a soundfont sound), where it changes instrument during the
+    song, its style, mix settings, bend range or name, or its owner (the person only).
 
-    A program the song's library does not have yet is added first, as the studio
+    An instrument the song's library does not have yet is added first, as the studio
     does when the person picks an instrument.
     """
     payload: dict[str, Any] = {"track": track}
-    library: dict[str, Any] | None = None
+    library: list[dict[str, Any]] = []
     if instrument is not None:
-        payload["instrument"], library = _instrument_item(store.state, instrument, sounds)
+        payload["instrument"], entry = _instrument_item(store.state, instrument, sounds)
+        library += [entry] if entry else []
+    if instrument_changes is not None:
+        resolved = []
+        for i, change in enumerate(instrument_changes):
+            if isinstance(change, dict) and isinstance(change.get("instrument"), (str, int)):
+                try:
+                    item_id, entry = _instrument_item(store.state, change["instrument"], sounds)
+                except BandroomError as exc:
+                    raise BandroomError(exc.code, exc.message, where=f"instrument_changes[{i}].instrument", hint=exc.hint) from exc
+                if entry and all(e["item_id"] != entry["item_id"] for e in library):
+                    library.append(entry)
+                change = {**change, "instrument": item_id}
+            resolved.append(change)
+        payload["instrument_changes"] = resolved
     if style is not None:
         payload["style"] = style
     if mix is not None:

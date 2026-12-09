@@ -34,3 +34,17 @@ The project's soundfont has more than the 128 General MIDI sounds. `get_sounds` 
 - **Drum kits**: `Standard`, `Room`, `Power`, `Brush`, `Jazz`, `Orchestra` and more, each at its own program number. `get_sounds()` lists them all.
 
 Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program). In the MIDI file a variation is a bank select (CC0, CC32) before its program change; a drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program.
+
+## Changing instrument during the song
+
+A track may switch instrument at places in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in time order.
+
+```json
+[{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
+```
+
+- `bar` counts over the whole song, as in `tempo_map`; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
+- An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name. A drum track changes only to drum kits.
+- An empty list removes the changes. `get_state` shows them under the track.
+- In the MIDI file each change is a program change (with its bank select for a variation) at that place, on the track's channel.
+- Changes stay on their bars when sections are added, removed or resized, as tempo changes do; one past the end of a shortened song is kept but not played. Move them with `set_track`.
