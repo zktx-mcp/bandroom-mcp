@@ -144,10 +144,10 @@ def test_every_declared_library_kind_is_accepted(store):
 
 
 def test_an_instrument_may_carry_its_range_and_soundfont(store):
-    body = {"program": 40, "range": ["G3", "A7"], "soundfont": "MuseScore_General"}
+    body = {"program": 40, "range": ["G3", "A7"], "soundfont": "strings/Solo Violin.sf2"}
     store.append("human", "library_added", {"item_id": "strings.violin", "kind": "instrument", "body": body})
     assert store.state["library"]["strings.violin"]["versions"]["1"]["body"] == body
-    for bad in ({"program": 40, "range": ["A7", "G3"]}, {"program": 40, "range": ["G3"]}, {"program": 40, "tuning": 440}):
+    for bad in ({"program": 40, "range": ["A7", "G3"]}, {"program": 40, "range": ["G3"]}, {"program": 40, "tuning": 440}, {"program": 40, "soundfont": "../x.sf2"}, {"program": 40, "soundfont": "x.wav"}, {"program": 40, "soundfont": "/x.sf2"}):
         assert rejected(store, "human", "library_added", {"item_id": "strings.viola", "kind": "instrument", "body": bad}).code in ("BAD_PAYLOAD", "BAD_PITCH")
 
 

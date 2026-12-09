@@ -32,6 +32,7 @@
       <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
     </span>
     <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
+    <button id="download-rmidi" type="button" title="Download the song as an RMIDI file (.rmi): the MIDI with the sounds it uses inside, so it sounds the same in other players that read RMIDI. Check the soundfonts' licenses before you share it.">Download RMIDI</button>
   </div>
 
   <div id="error" class="error" hidden></div>
@@ -74,6 +75,23 @@
     </div>
   </section>
 
+  <dialog id="sounds-dialog" class="sounds">
+    <div class="sounds-bar">
+      <strong id="sounds-title">Sound</strong>
+      <input id="sounds-search" type="search" placeholder="Search this soundfont" autocomplete="off">
+    </div>
+    <div class="sounds-body">
+      <div id="sounds-fonts" class="sounds-fonts" title="The soundfonts in this project's soundfonts/ folder"></div>
+      <div id="sounds-list" class="sounds-list"></div>
+    </div>
+    <div class="sounds-foot">
+      <span class="hint">Click a sound to hear it. Add soundfonts by putting .sf2 or .sf3 files in soundfonts/, in folders if you like.</span>
+      <span class="spacer"></span>
+      <button id="sounds-cancel" type="button">Cancel</button>
+      <button id="sounds-use" type="button" disabled>Use this sound</button>
+    </div>
+  </dialog>
+
   <script type="importmap">
   {
     "imports": {
@@ -88,5 +106,7 @@
   <script type="module" src="/static/playback.js"></script>
   <script type="module" src="/static/lyrics.js"></script>
   <script type="module" src="/static/tags.js"></script>
+  <script type="module" src="/static/sounds.js"></script>
+  <script type="module" src="/static/rmidi.js"></script>
 </body>
 </html>

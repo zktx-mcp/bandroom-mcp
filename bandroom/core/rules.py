@@ -306,6 +306,16 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
             "Instrument 'bank' must be 0-127, and a drum kit is chosen by its program, not a bank",
             where="body.bank",
         )
+    if "soundfont" in body:
+        font = body["soundfont"]
+        parts = font.split("/") if isinstance(font, str) else []
+        _require(
+            bool(parts) and all(part and part not in (".", "..") for part in parts) and "\\" not in font
+            and font.lower().endswith((".sf2", ".sf3")),
+            "BAD_PAYLOAD",
+            "Instrument 'soundfont' must be a soundfont's path inside soundfonts/, such as 'piano/Grand.sf2'",
+            where="body.soundfont",
+        )
     if "range" in body:
         rng = body["range"]
         _require(isinstance(rng, list) and len(rng) == 2, "BAD_PAYLOAD", "'range' must be [low, high]", where="body.range")

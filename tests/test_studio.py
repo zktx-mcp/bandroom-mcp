@@ -152,3 +152,77 @@ def test_a_bad_content_length_is_a_clear_error(studio: StudioServer, length: str
 def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
     (studio.ws.soundfonts_dir / "._Default.sf3").write_bytes(b"\0\5\26\7 macOS metadata")
     assert get(studio, "/api/soundfont")[2]["X-Soundfont-Name"] == "Default.sf3"
+
+
+def _fonts(studio: StudioServer) -> object:
+    """Default.sf2 at the top, two more in a folder; returns what reads them."""
+    from bandroom.soundfont import project_sounds
+    from tests.test_sounds import OTHER, soundfont
+
+    folder = studio.ws.soundfonts_dir
+    for font in folder.iterdir():
+        font.unlink()
+    (folder / "Default.sf2").write_bytes(soundfont())
+    (folder / "piano").mkdir()
+    (folder / "piano" / "Concert.sf2").write_bytes(soundfont(OTHER))
+    (folder / "piano" / "Other.sf2").write_bytes(soundfont(OTHER))
+    return lambda font=None: project_sounds(studio.ws, font)
+
+
+def _picks(data: bytes) -> dict[str, list[tuple[str, int]]]:
+    """Each track's bank selects and program changes, by the track's instrument name."""
+    from bandroom.midi.read import read_midi
+
+    midi = read_midi(data)
+    out = {}
+    for i in range(1, midi.track_count):
+        events = midi.track(i)
+        name = next((e.get("name") for e in events if e.kind == "instrument_name"), None)
+        if name:
+            out[name] = [
+                ("program", e.get("program")) if e.kind == "program_change" else ("msb" if e.get("control") == 0 else "lsb", e.get("value"))
+                for e in events
+                if e.kind == "program_change" or e.kind == "control_change" and e.get("control") in (0, 32)
+            ]
+    return out
+
+
+def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer) -> None:
+    from bandroom.core.tracks import create_track
+
+    sounds = _fonts(studio)
+    create_track(studio.store, "ai.main", "Keys", "Mellow Grand Piano", sounds=sounds)
+    create_track(studio.store, "ai.main", "Grand", "Bright Grand", soundfont="piano/Other.sf2", sounds=sounds)
+    listed = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
+    assert [(f["soundfont"], f["bank_lsb"]) for f in listed] == [("Default.sf2", 0), ("piano/Concert.sf2", 1), ("piano/Other.sf2", 2)]
+    assert json.loads(get(studio, "/api/sounds?soundfont=piano/Other.sf2")[1])["sounds"][2] == {"name": "Studio Kit", "program": 0, "bank": 0, "drums": True}
+    status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2&bank_lsb=2")
+    assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2" and body.startswith(b"RIFF")
+    assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 400
+    playback = _picks(get(studio, "/api/playback.mid")[1])
+    assert playback["Mellow Grand Piano"] == [("msb", 8), ("lsb", 0), ("program", 0)]
+    assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 2), ("program", 0)]
+    assert _picks(get(studio, "/api/song.mid")[1])["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
+
+
+def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> None:
+    from bandroom.core.tracks import create_track, set_track
+
+    sounds = _fonts(studio)
+    create_track(studio.store, "ai.main", "Keys", "Grand Piano", sounds=sounds)  # program 0, bank 0 of the default
+    create_track(studio.store, "ai.main", "Grand", "Concert Grand", soundfont="piano/Concert.sf2", sounds=sounds)  # also program 0, bank 0
+    create_track(studio.store, "ai.main", "Kit", "drums", soundfont="piano/Concert.sf2", sounds=sounds)
+    set_track(studio.store, "ai.main", "Keys", instrument_changes=[{"bar": 2, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}], sounds=sounds)
+    plan = json.loads(get(studio, "/api/rmidi")[1])
+    placed = [(s["soundfont"], s["name"], s["to_program"], s["to_bank"]) for s in plan["sounds"]]
+    assert placed == [
+        ("Default.sf2", "Acoustic Grand Piano", 0, 0),  # the song's Piano; Keys uses the same sound
+        ("Default.sf2", "Drum Kit", 0, 0),
+        ("piano/Concert.sf2", "Concert Grand", 0, 1),  # program 0, bank 0 is taken: the next free bank at the same program
+        ("piano/Concert.sf2", "Studio Kit", 1, 0),  # drum kit program 0 is taken: a free program, since kits are chosen by program
+    ]
+    assert plan["title"]
+    rmidi = _picks(get(studio, "/api/rmidi.mid")[1])
+    assert rmidi["Concert Grand (piano/Concert.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
+    assert rmidi["Studio Kit (piano/Concert.sf2)"][-1] == ("program", 1)
+    assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]

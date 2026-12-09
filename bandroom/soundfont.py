@@ -159,11 +159,25 @@ def read_info(path: Path) -> dict[str, str]:
     return _read_lists(path)[0]
 
 
+def soundfont_bytes(path: Path, bank_lsb: int = 0) -> bytes:
+    """The soundfont file, with every preset moved to bank LSB ``bank_lsb`` (the high byte of its bank number, as
+    the studio's synthesizer reads it) so several soundfonts can play side by side. 0 leaves the file as it is."""
+    data = path.read_bytes()
+    if not bank_lsb:
+        return data
+    _, phdr, at = _read_lists(path)
+    out = bytearray(data)
+    for i in range(at, at + len(phdr) - 38, 38):  # each 38-byte record but the end marker; the bank is at byte 22
+        out[i + 23] = bank_lsb
+    return bytes(out)
+
+
 _INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright", b"ICMT": "comment", b"IENG": "author", b"ICRD": "date", b"IPRD": "product"}
 
 
-def _read_lists(path: Path) -> tuple[dict[str, str], bytes]:
-    """Walk the soundfont's RIFF chunks: its INFO list and its preset list, skipping the samples."""
+def _read_lists(path: Path) -> tuple[dict[str, str], bytes, int]:
+    """Walk the soundfont's RIFF chunks: its INFO list, its preset list and where that list starts in the file,
+    skipping the samples."""
     info: dict[str, str] = {}
     with path.open("rb") as f:
         head = f.read(12)
@@ -185,7 +199,8 @@ def _read_lists(path: Path) -> tuple[dict[str, str], bytes]:
                 sub = f.read(8)
                 sub_size = int.from_bytes(sub[4:8], "little")
                 if kind == b"pdta" and sub[:4] == b"phdr":
-                    return info, f.read(sub_size)
+                    at = f.tell()
+                    return info, f.read(sub_size), at
                 if kind == b"INFO" and sub[:4] in _INFO_KEYS:
                     info[_INFO_KEYS[sub[:4]]] = f.read(sub_size).split(b"\0", 1)[0].decode("latin-1").strip()
                     f.seek(sub_size & 1, os.SEEK_CUR)
@@ -204,6 +219,13 @@ def project_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str | N
     return path.relative_to(ws.soundfonts_dir).as_posix(), parse_presets(read_presets(path))
 
 
+def studio_bank_lsb(ws: Workspace) -> dict[str, int]:
+    """The bank LSB the studio gives each soundfont but the default one (which keeps 0): 1, 2, ... in list order."""
+    default = song_soundfont(ws)
+    others = [p.relative_to(ws.soundfonts_dir).as_posix() for p in all_soundfonts(ws) if p != default]
+    return {name: n for n, name in enumerate(others[:127], start=1)}
+
+
 def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
     """Every soundfont under ``soundfonts/`` as the tools and the studio show it: path, folder, its own name,
     size, how many sounds and drum kits, and which one is the default. One that cannot be read says so."""
@@ -215,7 +237,7 @@ def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
         if path == default:
             row["default"] = True
         try:
-            info, phdr = _read_lists(path)
+            info, phdr, _ = _read_lists(path)
             sounds = parse_presets(phdr)
             row.update({"name": info.get("name") or path.stem, "sounds": sum(1 for s in sounds if not s.drums), "drum_kits": sum(1 for s in sounds if s.drums)})
             if info.get("copyright"):

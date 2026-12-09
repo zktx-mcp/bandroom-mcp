@@ -24,7 +24,7 @@ STATE_FORMAT = 1
 # The version of the event payloads this Bandroom writes and reads. Each event records the one it was written
 # with (column `v`); a log holding a later version was written by a newer Bandroom and is not opened, because
 # this one would read it wrongly. Raise it whenever an event type or field is added.
-PAYLOAD_VERSION = 4
+PAYLOAD_VERSION = 5
 SPECIAL_AUTHORS = ("human", "system")
 
 

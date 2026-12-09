@@ -8,7 +8,7 @@ import mido
 
 from bandroom.core.tags import brief as tag_brief
 from bandroom.core.tags import listing as tag_listing
-from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
+from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, main_agent, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
@@ -130,6 +130,13 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "instrument": track["instrument"],
                 "instrument_name": instrument_name(body),
                 "program": body["program"],
+                "bank": body.get("bank", 0),
+                "soundfont": body.get("soundfont"),
+                # every soundfont the track plays from, its instrument changes included; null is the default one
+                "soundfonts": sorted(
+                    {library_body(state, i).get("soundfont") for i in [track["instrument"], *(c["instrument"] for c in track.get("instrument_changes", []))]},
+                    key=lambda f: f or "",
+                ),
                 "drums": bool(body.get("drums", False)),
                 "channel": channels.get(track_name),
                 "mix": _mix_settings(state, track),
@@ -163,7 +170,6 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
         "tags": tag_listing(state, with_deleted=True),
-        "programs": list(PROGRAMS),
     }
 
 

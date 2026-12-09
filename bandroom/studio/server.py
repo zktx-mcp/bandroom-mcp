@@ -2,8 +2,14 @@
 
 It binds to 127.0.0.1 only and refuses requests whose Host or Origin is not
 this server, so other web pages cannot read or change the song. It serves the
-studio's files, the song as JSON and MIDI, and the soundfont, so the browser
+studio's files, the song as JSON and MIDI, and the soundfonts, so the browser
 never talks to anything else.
+
+A track may play from any soundfont under ``soundfonts/``. The studio's
+synthesizer holds them side by side: each soundfont but the default one is
+sent with its presets moved to a bank LSB of its own, and the MIDI the studio
+plays (``/api/playback.mid``) selects that bank LSB on the track. The MIDI
+file the person downloads (``/api/song.mid``) is the standard one.
 
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
@@ -15,12 +21,11 @@ change to the song, ``common.mid`` is rewritten.
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from bandroom.core.events import EventStore
 from bandroom.core import history
@@ -31,9 +36,12 @@ from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
-from bandroom.soundfont import project_sounds
+from bandroom.core.sounds import Sound
+from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
 from bandroom.export.smf import export_bytes
-from bandroom.soundfont import missing_hint, song_soundfont
+from bandroom.soundfont import (
+    missing_hint, project_sounds, song_soundfont, soundfont_bytes, soundfont_list, soundfont_path, studio_bank_lsb,
+)
 from bandroom.workspace import Workspace
 
 MAX_BODY = 4096
@@ -91,7 +99,8 @@ class StudioHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 (http.server naming)
         if not self._local_request():
             return
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path, query = url.path, {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
             if path in ("/", "/index.html"):
                 self._file(STATIC / "index.html")
@@ -103,8 +112,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._json(timeline(self.server.store.state))
             elif path == "/api/song.mid":
                 self._bytes(export_bytes(self.server.store.state).data, "audio/midi")
+            elif path == "/api/playback.mid":
+                lsb = studio_bank_lsb(self.server.ws)
+                patch = lambda body: (body["program"], body.get("bank", 0), lsb.get(body.get("soundfont") or "", 0))  # noqa: E731
+                self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
+            elif path == "/api/rmidi.mid":
+                patch = rmidi_patch(rmidi_sounds(self.server.store.state))
+                self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
+            elif path == "/api/rmidi":
+                self._json(self._rmidi())
+            elif path == "/api/soundfonts":
+                lsb = studio_bank_lsb(self.server.ws)
+                listed = soundfont_list(self.server.ws)
+                self._json({"soundfonts": [{**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0)} for row in listed]})
+            elif path == "/api/sounds":
+                name, sounds = project_sounds(self.server.ws, query.get("soundfont"))
+                self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
             elif path == "/api/soundfont":
-                self._soundfont()
+                self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
             elif path == "/api/selection":
                 self._json({"selection": load_selection(self.server.ws, self.server.store.state)})
             else:
@@ -123,13 +148,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
             elif path == "/api/track":
                 body = self._body()
-                check_argument_names("/api/track", body, ("track", "instrument", "style", "owner"))
+                check_argument_names("/api/track", body, ("track", "instrument", "soundfont", "style", "owner"))
                 track = body.get("track")
                 if not isinstance(track, str):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
                 result = set_track(
-                    self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"), owner=body.get("owner"),
-                    sounds=lambda: project_sounds(self.server.ws)[1],
+                    self.server.store, "human", track, instrument=body.get("instrument"), soundfont=body.get("soundfont"),
+                    style=body.get("style"), owner=body.get("owner"), sounds=lambda font=None: project_sounds(self.server.ws, font),
                 )
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             elif path in TAG_ACTIONS:
@@ -187,20 +212,38 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _file(self, path: Path) -> None:
         self._bytes(path.read_bytes(), TYPES.get(path.suffix, "application/octet-stream"))
 
-    def _soundfont(self) -> None:
+    def _soundfont(self, name: str | None, bank_lsb: str) -> None:
+        """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
         ws = self.server.ws
-        font = song_soundfont(ws)
+        font = soundfont_path(ws, name) if name else song_soundfont(ws)
         if font is None:
             self._error(404, BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws)))
             return
+        if not bank_lsb.isdigit() or int(bank_lsb) > 127:
+            raise BandroomError("BAD_ARGUMENT", "bank_lsb must be 0-127", where="bank_lsb")
+        data = soundfont_bytes(font, int(bank_lsb))
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(font.stat().st_size))
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")  # the song's sound stays in the project folder, not in the browser
-        self.send_header("X-Soundfont-Name", font.name)
+        self.send_header("X-Soundfont-Name", font.relative_to(ws.soundfonts_dir).as_posix())
         self.end_headers()
-        with font.open("rb") as f:
-            shutil.copyfileobj(f, self.wfile)
+        self.wfile.write(data)
+
+    def _rmidi(self) -> dict[str, Any]:
+        """What the studio needs to build the RMIDI file: the sounds to copy and from which soundfont, and a file name."""
+        ws, state = self.server.ws, self.server.store.state
+        default = song_soundfont(ws)
+        sounds = rmidi_sounds(state)
+        for sound in sounds:
+            if sound["soundfont"] is None:
+                if default is None:
+                    raise BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.soundfonts_dir}", hint=missing_hint(ws))
+                sound["soundfont"] = default.relative_to(ws.soundfonts_dir).as_posix()
+            else:
+                soundfont_path(ws, sound["soundfont"])  # refused if it is gone
+        title = (state.get("song") or {}).get("title") or ws.root.name
+        return {"sounds": sounds, "title": title}
 
     def _json(self, data: Any, status: int = 200) -> None:
         self._bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
@@ -255,3 +298,7 @@ def _listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
         f"Cannot listen on {HOST}:{candidates[0]}" + ("" if port is not None else f"-{candidates[-1]}") + f" ({last.strerror if last else ''})",
         hint="Another studio may already be running; open it, or pass --port with a free port.",
     )
+
+
+def _sound_row(s: Sound) -> dict[str, Any]:
+    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums}

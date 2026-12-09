@@ -18,7 +18,7 @@ from bandroom.core.exports import export_project, refresh_common_mid
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names
-from bandroom.soundfont import project_sounds
+from bandroom.soundfont import project_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
@@ -97,6 +97,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         if detail == "clip":
             return views.clip_view(state, section, track)
         return views.notes_view(state, section, track)
+
+    def sounds(soundfont: str | None = None) -> tuple[str | None, list[Any]]:
+        return project_sounds(ws, soundfont)
 
     def refresh_midi() -> dict[str, Any]:
         """Keep common.mid in step with the song after a write; a failed export is reported, not raised."""
@@ -227,15 +230,23 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "get_guide('instruments') lists them), or 'drums' for the drum kit. "
             "style: free text on how the track should be played, kept with the track (it does not change the sound). "
             "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
-            "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). Main agent only."
+            "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). "
+            "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
+            "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only."
         )
     )
     @_errors
     @news
     def create_track(
-        track: str, instrument: int | str, style: str = "", mix: dict[str, Any] | None = None, bend_range: int | None = None
+        track: str,
+        instrument: int | str,
+        style: str = "",
+        mix: dict[str, Any] | None = None,
+        bend_range: int | None = None,
+        soundfont: str | None = None,
     ) -> dict[str, Any]:
-        return {**add_track(store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, sounds=lambda: project_sounds(ws)[1]), **refresh_midi()}
+        made = add_track(store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, soundfont=soundfont, sounds=sounds)
+        return {**made, **refresh_midi()}
 
     @mcp.tool(
         description=(
@@ -281,7 +292,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "bend_range: how far pitch bends reach, in semitones (1-24). new_name: a new name for the track (letters, digits, underscore). "
             "instrument_changes: the whole list of places where the track switches instrument during the song, "
             "e.g. [{'bar': 17, 'instrument': 'Strings'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
-            "the track's instrument plays from the start, an empty list removes them. "
+            "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
+            "a change may also name its own 'soundfont'. "
             "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
         )
     )
@@ -295,10 +307,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         bend_range: int | None = None,
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
+        soundfont: str | None = None,
     ) -> dict[str, Any]:
         result = change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name,
-            instrument_changes=instrument_changes, sounds=lambda: project_sounds(ws)[1],
+            instrument_changes=instrument_changes, soundfont=soundfont, sounds=sounds,
         )
         return {**result, **refresh_midi()}
 
@@ -315,20 +328,22 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "List the sounds the project's soundfont offers beyond the 128 General MIDI ones: variations of a program "
-            "(another sound at the same program number, chosen with a bank) and drum kits. Without arguments: how many there are, "
-            "which programs have variations, and the drum kits. program: every sound at that program number. search: sounds whose "
-            "name contains the text. Give a sound's exact name as the instrument in create_track or set_track; a drum kit only on a drum track."
+            "List the soundfonts in the project's soundfonts/ folder (subfolders too; the first is the default one tracks play from) "
+            "and the sounds one of them offers beyond the 128 General MIDI ones: variations of a program "
+            "(another sound at the same program number, chosen with a bank) and drum kits. soundfont: which one (its path; default: the default one). "
+            "Without program or search: how many sounds there are, which programs have variations, and the drum kits. program: every sound at that "
+            "program number. search: sounds whose name contains the text. Give a sound's exact name as the instrument in create_track or set_track, "
+            "with soundfont when it is not the default one; a drum kit only on a drum track."
         )
     )
     @_errors
     @news
-    def get_sounds(program: int | None = None, search: str | None = None) -> dict[str, Any]:
+    def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None) -> dict[str, Any]:
         caller()
-        name, sounds = project_sounds(ws)
+        name, listed = project_sounds(ws, soundfont)
         if name is None:
             raise BandroomError("NO_SOUNDFONT", "The project has no soundfont", hint="Ask the person to run `bandroom connect` in the project folder.")
-        return {"soundfont": name, **sound_list(sounds, program=program, search=search)}
+        return {"soundfonts": soundfont_list(ws), "soundfont": name, **sound_list(listed, program=program, search=search)}
 
     @mcp.tool(
         description=(

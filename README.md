@@ -2,7 +2,7 @@
 
 Bandroom lets an AI assistant write music with you. You ask for music in plain words; the AI writes it as MIDI through Bandroom's tools; you listen to it in your browser, point at parts to change, and take the finished MIDI file into your music software.
 
-- **What comes out:** a standard MIDI file (`.mid`), with one track per instrument. Bandroom makes no audio file; you give the MIDI its final sound in a digital audio workstation (DAW).
+- **What comes out:** a standard MIDI file (`.mid`), with one track per instrument. Bandroom makes no audio file; you give the MIDI its final sound in a digital audio workstation (DAW). The studio can also download the song as an RMIDI file (`.rmi`): the MIDI with the sounds it uses inside.
 - **How the AI connects** — Your AI app starts a local MCP (Model Context Protocol) server for the project and calls its tools.
 - **Where it runs:** on your computer only. Each song lives in its own folder, and every change is saved there, so any change can be undone.
 
@@ -64,7 +64,7 @@ Then:
 |---|---|
 | `.bandroom/project.db` | Every change to the song, in order. This is the song itself; the other files are made from it. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
-| `soundfonts/` | The soundfont the song plays with: MuseScore_General (MIT) and its license, downloaded by `bandroom init` and checked against a fixed size and hash. You can replace it or add your own `.sf2` or `.sf3` file |
+| `soundfonts/` | The soundfonts the song plays with. The default one is MuseScore_General (MIT) with its license, downloaded by `bandroom init` and checked against a fixed size and hash. Add your own `.sf2` or `.sf3` files, also in folders; each track may play a sound from any of them |
 | `common.mid` | The song as MIDI, always the latest |
 | `exports/` | MIDI files of earlier revisions |
 | `AGENTS.md` | Project instructions for the assistant. Ask it to read this file if your app does not load it automatically. |
@@ -93,7 +93,8 @@ Then:
 | `set_song_info` | Title, key and time signature, and bars where the time signature or key changes |
 | `set_tempo` | Tempo changes, instant or gradual |
 | `set_effects` | The song's reverb and chorus |
-| `create_track`, `set_track` | Tracks: instrument, style, mix, pitch-bend range |
+| `create_track`, `set_track` | Tracks: instrument (and the soundfont it comes from), style, mix, pitch-bend range |
+| `get_sounds` | The soundfonts in `soundfonts/` and the sounds each offers |
 | `write_clips` | Notes and automation, one clip per section |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |

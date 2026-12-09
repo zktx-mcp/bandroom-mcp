@@ -265,52 +265,26 @@ async function setOwner(track, owner, button) {
   }
 }
 
-// General MIDI families, eight programs each, for grouping the instrument list.
-const FAMILIES = ["Piano", "Chromatic percussion", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
-  "Reed", "Pipe", "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects"];
-
-// The track's instrument. Pitched tracks get a list to change it; the change is
-// recorded in the song (as the person), like an edit made by the AI.
+// The track's sound: a button that opens the sound picker (sounds.js). A sound
+// from a soundfont other than the default one shows that soundfont's file.
 function instrumentPicker(t) {
-  if (t.drums || !song.programs) {
-    const span = document.createElement("span");
-    span.textContent = t.instrument_name;
-    return span;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "instrument";
+  button.textContent = t.instrument_name;
+  if (t.soundfont) {
+    const font = document.createElement("span");
+    font.className = "instrument-font";
+    font.textContent = t.soundfont.split("/").pop();
+    button.append(font);
   }
-  const picker = document.createElement("select");
-  picker.className = "instrument";
-  picker.title = `Change ${t.track}'s instrument. The notes stay; the change is saved in the song.`;
-  // A sound the soundfont adds (a variation of a program) is shown as itself, above the General MIDI list.
-  const variation = t.instrument_name !== song.programs[t.program];
-  if (variation) picker.append(new Option(t.instrument_name, "", false, true));
-  FAMILIES.forEach((family, f) => {
-    const group = document.createElement("optgroup");
-    group.label = family;
-    for (let p = f * 8; p < f * 8 + 8; p++) group.append(new Option(song.programs[p], String(p), false, !variation && p === t.program));
-    picker.append(group);
+  button.title = `${t.instrument_name}${t.soundfont ? ` from ${t.soundfont}` : ""}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
+  button.addEventListener("click", (e) => {
+    e.stopPropagation(); // do not select the track
+    studio.openSoundPicker?.(t);
+    button.blur();
   });
-  // Keep the click on the list: it must not select the track (which redraws the heads and closes the list).
-  for (const type of ["click", "pointerdown"]) picker.addEventListener(type, (e) => e.stopPropagation());
-  picker.addEventListener("change", async () => {
-    picker.disabled = true;
-    try {
-      const res = await fetch("/api/track", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track: t.track, instrument: Number(picker.value) }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw data.error;
-      showError(data.export_warning ?? null, "track"); // the change was made; the MIDI file may not have followed
-      await load(); // show and play the new instrument now, without waiting for the poll
-    } catch (err) {
-      showError(err, "track");
-      picker.value = variation ? "" : String(t.program);
-      picker.disabled = false;
-    }
-    picker.blur();
-  });
-  return picker;
+  return button;
 }
 
 function toggleMute(id) {

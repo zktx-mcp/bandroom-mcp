@@ -28,12 +28,22 @@ A track plays one General MIDI instrument. Give `create_track` and `set_track` t
 
 ## More sounds in the soundfont
 
-The project's soundfont has more than the 128 General MIDI sounds. `get_sounds` lists them:
+The project's default soundfont has more than the 128 General MIDI sounds. `get_sounds` lists them:
 
 - **Variations**: another sound at the same program number, such as `Mellow Grand Piano` at program 0. `get_sounds()` says which programs have them; `get_sounds(program=0)` or `get_sounds(search="piano")` lists them with their `bank`.
 - **Drum kits**: `Standard`, `Room`, `Power`, `Brush`, `Jazz`, `Orchestra` and more, each at its own program number. `get_sounds()` lists them all.
 
-Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program). In the MIDI file every instrument is a bank select (CC0, CC32; bank 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name; a drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program.
+Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program).
+
+## Sounds from other soundfonts
+
+The person may put more soundfonts in `soundfonts/`, also in folders of their own (`soundfonts/piano/Grand.sf2`). The default one is the first file, by name, directly in `soundfonts/`; a track plays from it unless it names another. `get_sounds()` lists every soundfont (`soundfonts`: its path, its own name, how many sounds and drum kits) and `get_sounds(soundfont="piano/Grand.sf2")` the sounds of one.
+
+Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. The song keeps it as `sound.<soundfont>.<name>` with the soundfont's path. Each track may use a different soundfont.
+
+## In the MIDI file
+
+Every instrument is a bank select (CC0, CC32; bank 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name, with the soundfont's path when it is not the default one. A drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program. To hand over the sounds too, the studio downloads the song as an RMIDI file (`.rmi`): the MIDI with the sounds it uses inside.
 
 ## Changing instrument during the song
 
@@ -44,7 +54,7 @@ A track may switch instrument at places in the song: `set_track(track, instrumen
 ```
 
 - `bar` counts over the whole song, as in `tempo_map`; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
-- An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name. A drum track changes only to drum kits.
+- An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes. `get_state` shows them under the track.
 - In the MIDI file each change is a program change (with its bank select for a variation) at that place, on the track's channel.
 - Changes stay on their bars when sections are added, removed or resized, as tempo changes do; one past the end of a shortened song is kept but not played. Move them with `set_track`.

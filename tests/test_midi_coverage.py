@@ -28,7 +28,7 @@ SUPPORTED = (
     "program.at_start", "program.mid_track", "bank.select", "bank.drum_kits", "channel.second_drum_part", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
     "rpn.bend_range", "gs.reverb", "gs.chorus",
     "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
-    "meta.end_of_track", "meta.text",
+    "meta.end_of_track", "meta.text", "meta.instrument_name",
 )  # fmt: skip
 
 
@@ -145,6 +145,8 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.end_of_track":
         ends = [track(midi, i)[-1] for i in range(midi.track_count)]
         assert all(m.type == "end_of_track" and t == 2 * 1920 + 1440 for t, m in ends)  # the last bar is 3/4
+    elif feature == "meta.instrument_name":
+        assert [m.name for m in msgs if m.type == "instrument_name"][:1] == ["Violin"]
     elif feature == "meta.text":
         assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"]
     else:  # pragma: no cover

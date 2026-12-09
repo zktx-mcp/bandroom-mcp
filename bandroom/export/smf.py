@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import Any
 
 import mido
@@ -52,12 +53,22 @@ class ExportResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def program_messages(channel: int, body: dict[str, Any]) -> list[mido.Message]:
+# An instrument's patch: where the synthesizer finds it, as program, bank MSB (CC0) and bank LSB (CC32).
+PatchOf = Callable[[dict[str, Any]], tuple[int, int, int]]
+
+
+def own_patch(body: dict[str, Any]) -> tuple[int, int, int]:
+    """The instrument's own program and bank, bank LSB 0: what a MIDI file sends."""
+    return body["program"], body.get("bank", 0), 0
+
+
+def program_messages(channel: int, body: dict[str, Any], patch: PatchOf = own_patch) -> list[mido.Message]:
     """Choose an instrument on a channel: bank select (CC0, CC32; bank 0 for a General MIDI sound), then the program."""
+    program, bank, bank_lsb = patch(body)
     return [
-        mido.Message("control_change", channel=channel, control=0, value=body.get("bank", 0)),
-        mido.Message("control_change", channel=channel, control=32, value=0),
-        mido.Message("program_change", channel=channel, program=body["program"]),
+        mido.Message("control_change", channel=channel, control=0, value=bank),
+        mido.Message("control_change", channel=channel, control=32, value=bank_lsb),
+        mido.Message("program_change", channel=channel, program=program),
     ]
 
 
@@ -94,7 +105,19 @@ def drum_part_message(channel: int) -> mido.Message:
     return mido.Message("sysex", data=[0x41, 0x10, 0x42, 0x12, *address_and_data, checksum])
 
 
-def export_bytes(state: dict[str, Any]) -> ExportResult:
+def midi_instrument_name(body: dict[str, Any]) -> str:
+    """The track's instrument name in the MIDI file: the sound's name, and its soundfont when that is not the default one."""
+    name = instrument_name(body)
+    return f"{name} ({body['soundfont']})" if body.get("soundfont") else name
+
+
+def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> ExportResult:
+    """The song as a standard MIDI file.
+
+    ``patch`` gives each instrument's patch: program, bank MSB and bank LSB. The MIDI file uses the instrument's own program and bank. The
+    studio, which plays several soundfonts at once, gives each soundfont its own bank LSB; an RMIDI file renumbers
+    the sounds it carries so two soundfonts' sounds at the same numbers do not collide.
+    """
     if state.get("song") is None:
         raise BandroomError("NO_PROJECT", "The project has not been created yet")
     midi = mido.MidiFile(type=1, ticks_per_beat=PPQ, charset="utf-8")
@@ -128,14 +151,14 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
             events.append((0, _PROGRAM, -1, drum_part_message(channel)))
-        events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=instrument_name(instrument))))
-        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
+        events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(instrument))))
+        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, patch))]
         for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
             if change["bar"] <= len(bars):
                 body = library_body(state, change["instrument"])
                 at = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
-                events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=instrument_name(body))))
-                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body))]
+                events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
+                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         if bend_range != DEFAULT_BEND_RANGE:
             # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.
