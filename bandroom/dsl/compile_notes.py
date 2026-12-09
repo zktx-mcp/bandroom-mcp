@@ -9,8 +9,8 @@ Clip shape::
 a word ends there, and with a newline when a line of the lyrics ends there.
 ``release_velocity`` is optional: the note-off (release) velocity, 0-127.
 
-A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``); see
-``automation.py``.
+A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``,
+``key_pressure``, ``parameters``); see ``automation.py``.
 
 A note starts inside its section but may run on into the sections after it;
 it must end by the end of the song wherever the section plays (``room``).
@@ -29,7 +29,7 @@ from bandroom.errors import BandroomError
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
 MAX_LYRIC_CHARS = 32
-CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure"})
+CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
 
 # A compiled note: (start_tick, duration_ticks, pitch, velocity), start relative to the section.
 Note = tuple[int, int, int, int]
@@ -45,7 +45,7 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
             "COMPILE_ERROR",
             f"Unknown clip fields: {sorted(unknown)}",
             where=where,
-            hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Automation goes in 'controllers' (a list of curves), 'bend' and 'pressure'.",
+            hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Automation goes in 'controllers', 'key_pressure' and 'parameters' (lists of curves), 'bend' and 'pressure'.",
         )
     notes = clip.get("notes")
     if not isinstance(notes, list):

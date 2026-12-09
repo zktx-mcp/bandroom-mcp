@@ -18,9 +18,13 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 |---|---|
 | `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
 | `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`). |
-| `pressure` | Channel pressure (aftertouch), whole numbers 0–127. |
-| `points` | `[position, value]` pairs in time order, positions as for notes. |
-| `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). |
+| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. |
+| `key_pressure` | Pressure on one key (polyphonic aftertouch): a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. A swell on one note of a held chord. |
+| `parameters` | NRPN values (non-registered parameters): a list of curves, one per `nrpn` (see below). |
+| `points` | `[position, value]` pairs in time order, positions as for notes. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
+| `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). The curve's `shape` applies to every point that does not give its own. |
+
+A curve that rises smoothly, holds, then drops at once: `{"controller": "expression", "points": [["1:1:0", 40, "smooth"], ["1:3:0", 100, "step"], ["2:1:0", 100], ["2:1:240", 60]]}`.
 
 Controller names:
 
@@ -37,21 +41,44 @@ Controller names:
 | `volume` (7), `pan` (10), `reverb` (91), `chorus` (93) | Volume, pan and effect sends, when they must change during a section. |
 | `breath` (2) | Breath controller, for instruments that respond to it. |
 
-Any other controller number may be used, except the reserved ones: bank select (0, 32), data entry and parameter numbers (6, 38, 96–101; the export sets the bend range with them) and channel-mode messages (120–127).
+Any other controller number may be used, except the reserved ones, which the export writes from proper settings: bank select (0, 32) comes with the instrument (see `instruments`); data entry and parameter numbers (6, 38, 96–101) carry the track's tuning and bend range (see `channel`) and the clip's `parameters`; channel mode messages (120–127) are the track's `mode_messages` (see `channel`).
 
 How curves behave:
 
 - The last value holds until the section ends.
 - **Values move between every two neighbouring points.** To hold a value and change it later, repeat it just before the change. A scoop at bar 7 after two quiet bars is `[["5:4:80", 0], ["7:2:470", 0], ["7:3:0", -0.4], ["7:3:100", 0]]`; without the second point the pitch would drift flat across both bars. The same goes for vibrato that should stay at 0 between long notes.
-- Bend, pressure and controllers act on the whole track. When legato notes overlap, the tail of the first is bent with the second.
-- **Every section starts clean.** At the start of every section, whether or not the track plays in it, every controller the track uses anywhere goes back to its default (the track's mix level for volume, pan, reverb and chorus; 127 for expression; 64 for controllers 71–78; 0 for the rest), bend returns to 0 and pressure to 0. A clip that wants another starting value puts a point on `1:1:0`. So a clip sounds the same wherever and however often its section plays, and you can reason about one clip at a time.
+- Bend, pressure and controllers act on the whole track. When legato notes overlap, the tail of the first is bent with the second. Key pressure acts on the notes of its pitch only.
+- **Every section starts clean.** At the start of every section, whether or not the track plays in it, every controller the track uses anywhere goes back to its default (the track's mix level for volume, pan, reverb and chorus; 127 for expression; 64 for controllers 71–78; 0 for the rest), bend returns to 0, pressure and every key pressure to 0. A clip that wants another starting value puts a point on `1:1:0`. So a clip sounds the same wherever and however often its section plays, and you can reason about one clip at a time.
 - Before a curve's first point, the controller stays at that default.
-- One curve per controller in a clip. Points must be inside the section, before its end.
-- The field names are exactly `controllers` (a list), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists what the clip carries.
+- One curve per controller, per pitch and per NRPN in a clip. Points must be inside the section, before its end.
+- The field names are exactly `controllers`, `key_pressure` and `parameters` (lists), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists what the clip carries.
 - How well a controller works depends on the instrument's sound; expression, modulation, sustain and pitch bend work on all of them.
+
+## NRPN parameters
+
+Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers, `[MSB, LSB]` (sent as CC99 and CC98), and a value (the data entry, CC6).
+
+```json
+"parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 100]]}, {"nrpn": [26, 38], "points": [["1:1:0", 90]]}]
+```
+
+- Values are 0–127, the data entry MSB. A fraction adds the data entry LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
+- Each value selects its NRPN again, so curves of several NRPNs may run at once. `[127, 127]` selects none and cannot be written.
+- **A parameter is not reset at section starts**: its resting value belongs to the synthesizer. It keeps its last value until a clip sets it again, so give a point at `1:1:0` in every clip where the value matters.
+- What an NRPN does depends on the synthesizer. Roland GS ones, which the studio plays, take 64 as "as the sound is":
+
+| `nrpn` | What it changes |
+|---|---|
+| `[1, 8]`, `[1, 9]`, `[1, 10]` | Vibrato rate, depth, delay |
+| `[1, 32]`, `[1, 33]` | Filter cutoff (brightness) and resonance |
+| `[1, 99]`, `[1, 100]`, `[1, 102]` | Envelope attack, decay, release |
+| `[24, n]`, `[25, n]` | Drum note `n`: pitch in semitones and in finer steps |
+| `[26, n]`, `[28, n]`, `[29, n]`, `[30, n]`, `[31, n]` | Drum note `n`: level, pan, reverb, chorus and delay send |
+
+The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 42]` is the closed hi-hat's level.
 
 ## Reading and changing automation
 
 `get_state` with `detail="clip"` returns the clip exactly as written, curves included. Change it and send the whole clip back with `write_clips`; a clip written without its curves loses them.
 
-The person sees a track's curves under its piano roll in the studio, with the automatic pedal among them, so you can point at them ("the expression line in bars 5-8").
+The person sees a track's curves under its piano roll in the studio, with the automatic pedal, key pressure by pitch and NRPNs (GS ones by name) among them, so you can point at them ("the expression line in bars 5-8").

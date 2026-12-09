@@ -20,7 +20,7 @@ Each track has four mix settings: volume, pan, and the reverb and chorus sends. 
 - A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` shows each track's `mix` as it actually plays; a track's own result also lists `own_mix`, the mix settings the track sets itself.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb` or `chorus` curve in the clip; at the next section the track returns to its mix.
-- `bend_range` (semitones, default 2, up to 24) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track.
+- `bend_range` (semitones, default 2, up to 24) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
 
 ## The song's reverb and chorus
 
@@ -71,6 +71,6 @@ You do not write these; the MIDI file and the studio's playback get them.
 
 - **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every mix setting the track does not set itself (above).
 - **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A clip with its own `sustain` curve gets no automatic pedal (see `automation`).
-- **Instrument, bank and channel**: each track's instrument name (a meta event a DAW shows), its bank select (CC0, CC32) and program change; the first drum track on channel 10, other tracks on their own channels.
+- **Instrument, bank and channel**: each track's instrument name (a meta event a DAW shows), its bank select (CC0, CC32) and program change, and its tuning and bend range as registered parameters; the first drum track on channel 10, other tracks on their own channels.
 
 These are ordinary MIDI data; the person can change or delete them in a DAW.

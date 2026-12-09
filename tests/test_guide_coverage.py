@@ -11,7 +11,7 @@ import re
 import pytest
 from mcp import Client
 
-from bandroom.core.rules import MIX_KEYS
+from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, TUNING_SETTINGS
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
 from bandroom.mcp_tools import guide, guide_topics
@@ -23,7 +23,7 @@ from .test_server import song  # noqa: F401
 COMPOSING_ERRORS = (
     "NOT_MAIN", "NOT_OWNER", "NO_STRUCTURE", "TRACK_MISSING", "TRACK_EXISTS", "SECTION_MISSING", "STRUCTURE_CONFLICT",
     "COMPILE_ERROR", "BAD_POSITION", "BAD_DURATION", "BAD_PITCH", "BAD_INSTRUMENT", "BAD_MIX", "BAD_BEND_RANGE",
-    "BEND_TOO_WIDE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
+    "BEND_TOO_WIDE", "BAD_TUNING", "BAD_MODE_MESSAGE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
     "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
     "NESTED_NOTES", "BAD_SECTION", "EXPORT_FAILED", "UNKNOWN_ARGUMENT",
     "TAG_MISSING", "TAG_EXISTS", "TAG_DELETED", "BAD_TAG", "MEMO_MISSING", "MEMO_DELETED", "BAD_MEMO", "NOT_AUTHOR", "BAD_LOCATION",
@@ -70,12 +70,14 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
 @pytest.mark.parametrize(
     ("what", "terms"),
     [
-        ("note and clip fields", ["position", "pitch", "duration", "velocity", "release_velocity", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "points", "shape", "controller"]),
+        ("note and clip fields", ["position", "pitch", "duration", "velocity", "release_velocity", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters", "nrpn", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
         ("controller names", list(CONTROLLER_NAMES)),
         ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
         ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
-        ("track settings", [*MIX_KEYS, "bend_range", "own_mix"]),
+        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "mode_messages", "channels", "bank_lsb"]),
+        ("mode messages", list(MODE_MESSAGES)),
+        ("an instrument by its numbers", ["program", "bank", "bank_lsb", "drums"]),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you"]),

@@ -9,7 +9,7 @@ from bandroom.core.events import EventStore
 from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import PROGRAMS, close_programs, find_program, gm_item_id, instrument_name
 from bandroom.core.rules import prepare
-from bandroom.core.state import apply_event, clone, latest_version, library_body, ordered_tracks
+from bandroom.core.state import TRACK_EXTRAS, apply_event, clone, latest_version, library_body, ordered_tracks
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.export.mix import track_mix
 from bandroom.errors import BandroomError
@@ -41,16 +41,22 @@ DRUM_KIT_ID = "gm.drum_kit"
 _DRUM_WORDS = {"drums", "drum", "drumkit", "drum kit", "drum_kit", "percussion"}
 
 
+Instrument = int | str | dict[str, Any]
+
+
 def _instrument_item(
-    state: dict[str, Any], instrument: int | str, sounds: Soundfonts | None = None, soundfont: str | None = None
+    state: dict[str, Any], instrument: Instrument, sounds: Soundfonts | None = None, soundfont: str | None = None
 ) -> tuple[str, dict[str, Any] | None]:
     """The library id for an instrument, and the library entry to add if the song lacks it.
 
     An instrument is a General MIDI program (number or name), the standard drum kit ("drums"), or a sound the
     default soundfont names: a variation of a program (kept with its bank) or another drum kit. With ``soundfont``
     (a path inside soundfonts/ other than the default one) it is that soundfont's sound of that name, or its sound
-    at that General MIDI program, and the instrument keeps the soundfont's path.
+    at that General MIDI program, and the instrument keeps the soundfont's path. It may also be given by its numbers
+    (``{"program", "bank", "bank_lsb", "drums"}``, see ``_numbered_item``).
     """
+    if isinstance(instrument, dict):
+        return _numbered_item(state, instrument, sounds, soundfont)
     if soundfont is not None and soundfont != _default_soundfont(sounds):
         if sounds is None:
             raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
@@ -74,6 +80,66 @@ def _instrument_item(
         program = found.program if found is not None else resolve_program(instrument)
         item_id, body = gm_item_id(program), {"program": program}
     return _with_entry(state, item_id, body)
+
+
+NUMBER_FIELDS = ("program", "bank", "bank_lsb", "drums")
+
+
+def _numbered_item(
+    state: dict[str, Any], numbers: dict[str, Any], sounds: Soundfonts | None, soundfont: str | None
+) -> tuple[str, dict[str, Any] | None]:
+    """An instrument given by its numbers: program, bank (bank select MSB, CC0), bank LSB (CC32) and whether it is a
+    drum kit. Numbers at which the soundfont has a sound, with bank LSB 0, are that sound (or the General MIDI one);
+    any other numbers are kept as they are, for a synthesizer that has a sound there."""
+    def bad(message: str, where: str = "instrument") -> BandroomError:
+        return BandroomError("BAD_INSTRUMENT", message, where=where, hint='For example {"program": 0, "bank": 121, "bank_lsb": 1}, or {"program": 25, "drums": true} for a drum kit.')
+
+    unknown = set(numbers) - set(NUMBER_FIELDS)
+    if unknown:
+        raise bad(f"Unknown instrument fields: {sorted(unknown)}; an instrument by numbers takes {', '.join(NUMBER_FIELDS)}")
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 127  # noqa: E731
+    program, bank, lsb, drums = numbers.get("program"), numbers.get("bank", 0), numbers.get("bank_lsb", 0), numbers.get("drums", False)
+    for field, value in (("program", program), ("bank", bank), ("bank_lsb", lsb)):
+        if not whole(value):
+            raise bad(f"'{field}' must be a whole number 0-127, got {value!r}", f"instrument.{field}")
+    if not isinstance(drums, bool):
+        raise bad("'drums' must be true or false", "instrument.drums")
+    if drums and bank:
+        raise bad("A drum kit is chosen by its program, not a bank", "instrument.bank")
+    other = soundfont is not None and soundfont != _default_soundfont(sounds)
+    path, listed = None, []
+    if other:
+        if sounds is None:
+            raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
+        path, listed = sounds(soundfont)
+        path = path or soundfont
+    elif sounds is not None:
+        try:
+            listed = sounds(None)[1]
+        except BandroomError:
+            listed = []
+    found = None if lsb else next((s for s in listed if s.drums == drums and s.program == program and (drums or s.bank == bank)), None)
+    if found is not None and other:  # that soundfont's sound
+        body = {"program": program, "name": found.name, "soundfont": path, **({"drums": True} if drums else {"bank": bank} if bank else {})}
+        return _with_entry(state, f"sound.{_slug((path or '').rsplit('.', 1)[0])}.{_slug(found.name)}", body)
+    if not lsb and not other and (drums and program == 0 or not drums and bank == 0):  # the General MIDI sound or drum kit
+        return _with_entry(state, DRUM_KIT_ID, {"program": 0, "drums": True}) if drums else _with_entry(state, gm_item_id(program), {"program": program})
+    if found is not None:  # the default soundfont's variation or drum kit
+        body = {"program": program, "drums": True, "name": found.name} if drums else {"program": program, "bank": bank, "name": found.name}
+        return _with_entry(state, "sound." + _slug(found.name), body)
+    body: dict[str, Any] = {"program": program}
+    parts = ["drums" if drums else "", f"program_{program}", f"bank_{bank}" if bank else "", f"bank_lsb_{lsb}" if lsb else ""]
+    if bank:
+        body["bank"] = bank
+    if lsb:
+        body["bank_lsb"] = lsb
+    if drums:
+        body["drums"] = True
+    prefix = "sound."
+    if other:
+        body["soundfont"] = path
+        prefix += _slug((path or "").rsplit(".", 1)[0]) + "."
+    return _with_entry(state, prefix + "_".join(part for part in parts if part), body)
 
 
 def _with_entry(state: dict[str, Any], item_id: str, body: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
@@ -170,9 +236,9 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
         "style": current["style"],
         "mix": {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0},
         "own_mix": sorted(current.get("mix", {})),
+        **{field: body[field] for field in ("bank", "bank_lsb") if body.get(field)},
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
-        **({"instrument_changes": current["instrument_changes"]} if current.get("instrument_changes") else {}),
-        **{field: current[field] for field in ("program_name", "device_name", "texts") if current.get(field)},
+        **{field: current[field] for field in TRACK_EXTRAS if field in current},
     }
 
 
@@ -180,21 +246,26 @@ def create_track(
     store: EventStore,
     author: str,
     track: str,
-    instrument: int | str,
+    instrument: Instrument,
     style: str = "",
     *,
     mix: dict[str, Any] | None = None,
     bend_range: int | None = None,
+    fine_tuning: float | None = None,
+    coarse_tuning: float | None = None,
+    modulation_depth_range: float | None = None,
     soundfont: str | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
-    """Add a track playing a General MIDI instrument (number or name), the drum kit ("drums") or a soundfont's sound."""
+    """Add a track playing a General MIDI instrument (number or name), the drum kit ("drums"), a soundfont's sound, or
+    an instrument given by its numbers."""
     item_id, library = _instrument_item(store.state, instrument, sounds, soundfont)
     payload: dict[str, Any] = {"track": track, "instrument": item_id, "style": style}
     if mix is not None:
         payload["mix"] = mix
-    if bend_range is not None:
-        payload["bend_range"] = bend_range
+    for field, value in (("bend_range", bend_range), ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range)):
+        if value is not None:
+            payload[field] = value
     revision = _record(store, author, library, "track_created", payload)
     return {"revision": revision, **describe_track(store.state, track)}
 
@@ -204,13 +275,17 @@ def set_track(
     author: str,
     track: str,
     *,
-    instrument: int | str | None = None,
+    instrument: Instrument | None = None,
     style: str | None = None,
     mix: dict[str, Any] | None = None,
     bend_range: int | None = None,
+    fine_tuning: float | None = None,
+    coarse_tuning: float | None = None,
+    modulation_depth_range: float | None = None,
     new_name: str | None = None,
     owner: str | None = None,
     instrument_changes: list[dict[str, Any]] | None = None,
+    mode_messages: list[dict[str, Any]] | None = None,
     program_name: str | None = None,
     device_name: str | None = None,
     texts: list[dict[str, Any]] | None = None,
@@ -218,8 +293,9 @@ def set_track(
     soundfont: str | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
-    """Change a track's instrument (a General MIDI program or a soundfont sound), where it changes instrument during the
-    song, its style, mix settings, bend range or name, or its owner (the person only).
+    """Change a track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes instrument
+    during the song, its style, mix settings, bend range, tuning, mode messages, meta events or name, or its owner
+    (the person only).
 
     An instrument the song's library does not have yet is added first, as the studio
     does when the person picks an instrument.
@@ -234,7 +310,7 @@ def set_track(
     if instrument_changes is not None:
         resolved = []
         for i, change in enumerate(instrument_changes):
-            if isinstance(change, dict) and isinstance(change.get("instrument"), (str, int)):
+            if isinstance(change, dict) and isinstance(change.get("instrument"), (str, int, dict)):
                 change = dict(change)
                 font = change.pop("soundfont", None)
                 try:
@@ -248,7 +324,10 @@ def set_track(
         payload["instrument_changes"] = resolved
     if style is not None:
         payload["style"] = style
-    for field, value in (("program_name", program_name), ("device_name", device_name), ("texts", texts), ("reset", reset)):
+    for field, value in (
+        ("program_name", program_name), ("device_name", device_name), ("texts", texts), ("reset", reset), ("mode_messages", mode_messages),
+        ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range),
+    ):  # fmt: skip
         if value is not None:
             payload[field] = value
     if mix is not None:

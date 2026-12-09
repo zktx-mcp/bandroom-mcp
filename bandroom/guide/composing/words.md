@@ -12,9 +12,12 @@ Each idea has one name, used the same way in the tools, their results, the error
 | structure | The order of the sections, their lengths and the chords of each. `form` is a one-line summary of it, such as `Intro4 A8 B8 A8`. |
 | track | One instrument. Its name is short, such as `Piano`; the tools take it as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
-| automation | Values that change over time while notes sound: controllers, pitch bend and pressure. Each one is a curve: points joined in time. |
+| automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
+| parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
+| mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
 | sound | What an instrument plays, from a soundfont in `soundfonts/` (the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
 | controller | A MIDI control change, such as volume, expression or the sustain pedal, by name or number. |
+| bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
 | mix | A track's four mix settings: volume, pan, and the reverb and chorus sends. |
 | effects | The reverb and chorus the whole song uses. |
 | tick | The unit of time: 480 ticks per quarter note. |

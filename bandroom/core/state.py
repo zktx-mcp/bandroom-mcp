@@ -20,6 +20,8 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 SPECIAL_AUTHORS = ("human", "system")
+# Track fields held only when the track has them, shown only then.
+TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "instrument_changes", "mode_messages", "program_name", "device_name", "texts")
 
 
 def empty_state() -> dict[str, Any]:
@@ -158,17 +160,17 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "owner": p["owner"],
         "order": revision,
     }
-    for key in ("mix", "bend_range"):  # held only when given
+    for key in ("mix", "bend_range", "fine_tuning", "coarse_tuning", "modulation_depth_range"):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name"):
+    for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range"):
         if key in p:
             track[key] = p[key]
-    for key in ("instrument_changes", "texts"):  # held only while there are some
+    for key in ("instrument_changes", "texts", "mode_messages"):  # held only while there are some
         if key in p:
             if p[key]:
                 track[key] = p[key]
@@ -379,7 +381,7 @@ def main_agent(state: dict[str, Any]) -> str | None:
 
 def clip_is_empty(clip: dict[str, Any]) -> bool:
     """A clip that plays nothing: no notes and no automation."""
-    return not clip.get("notes") and not clip.get("controllers") and not clip.get("bend") and not clip.get("pressure")
+    return not any(clip.get(field) for field in ("notes", "controllers", "bend", "pressure", "key_pressure", "parameters"))
 
 
 def track_is_empty(state: dict[str, Any], track_name: str) -> bool:

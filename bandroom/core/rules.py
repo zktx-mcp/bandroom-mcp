@@ -173,7 +173,11 @@ SONG_INFO_FIELDS = (
 )
 # Song info and track fields with no default value: `reset` takes them away. Lists are emptied with [].
 SONG_RESETTABLE = ("copyright", "sequence_number", "smpte_offset")
-TRACK_RESETTABLE = ("program_name", "device_name")
+TRACK_RESETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range")
+# A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): (lowest, highest, whole numbers only).
+TUNING_SETTINGS = {"fine_tuning": (-100, 100, False), "coarse_tuning": (-64, 63, True), "modulation_depth_range": (0, 127, False)}
+# Channel mode messages a track may send (CC120-127 but local control, which sets up a device rather than playing music).
+MODE_MESSAGES = ("all_sound_off", "reset_all_controllers", "all_notes_off", "omni_off", "omni_on", "mono_on", "poly_on")
 _SONG_LISTS = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
 SMPTE_RATES = (24, 25, 29.97, 30)  # frames per second an SMPTE offset may count in
 _META_TEXT_LIMIT = 1000
@@ -376,7 +380,7 @@ def _library_added(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 
 
 def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any]) -> None:
-    unknown = set(body) - {"program", "bank", "name", "drums", "range", "soundfont"}
+    unknown = set(body) - {"program", "bank", "bank_lsb", "name", "drums", "range", "soundfont"}
     _require(not unknown, "BAD_PAYLOAD", f"Unknown instrument fields: {sorted(unknown)}", where="body")
     program = body.get("program")
     _require(
@@ -395,6 +399,9 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
             "Instrument 'bank' must be 0-127, and a drum kit is chosen by its program, not a bank",
             where="body.bank",
         )
+    if "bank_lsb" in body:
+        lsb = body["bank_lsb"]
+        _require(_whole(lsb) and 0 <= lsb <= 127, "BAD_PAYLOAD", "Instrument 'bank_lsb' must be 0-127", where="body.bank_lsb")
     if "soundfont" in body:
         font = body["soundfont"]
         parts = font.split("/") if isinstance(font, str) else []
@@ -798,6 +805,9 @@ def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             out["mix"] = mix
     if p.get("bend_range") is not None:
         out["bend_range"] = _bend_range(p["bend_range"])
+    for setting in TUNING_SETTINGS:
+        if p.get(setting) is not None:
+            out[setting] = _tuning(setting, p[setting])
     return track_name, out
 
 
@@ -831,6 +841,58 @@ def _bend_range(value: Any) -> int:
         hint="2 is the usual range; 12 allows an octave.",
     )
     return value
+
+
+def _tuning(setting: str, value: Any) -> int | float:
+    """A track's fine tuning (cents), coarse tuning (semitones) or modulation depth range (semitones)."""
+    low, high, whole = TUNING_SETTINGS[setting]
+    number = isinstance(value, (int, float)) and not isinstance(value, bool) and (not whole or float(value).is_integer())
+    unit = "cents" if setting == "fine_tuning" else "semitones"
+    _require(
+        number and low <= value <= high,
+        "BAD_TUNING",
+        f"{setting} must be {'a whole number' if whole else 'a number'} of {unit} from {low} to {high}, got {value!r}",
+        where=setting,
+        hint={
+            "fine_tuning": "For example 7 for a little sharp, -12.5 for a little flat. reset: ['fine_tuning'] takes it away.",
+            "coarse_tuning": "For example -12 to play an octave lower. reset: ['coarse_tuning'] takes it away.",
+            "modulation_depth_range": "How far full modulation moves the pitch, for example 0.5 (a quarter tone) or 1. reset: ['modulation_depth_range'] takes it away.",
+        }[setting],
+    )
+    return int(value) if whole else value
+
+
+def _mode_messages(state: dict[str, Any], value: Any) -> list[dict[str, Any]]:
+    """Channel mode messages at places on the song's bars, in time order: [{bar, beat?, tick?, message, channels?}]."""
+    _require(isinstance(value, list), "BAD_MODE_MESSAGE", "'mode_messages' must be a list", where="mode_messages", hint='For example [{"bar": 1, "message": "mono_on"}]; an empty list removes them.')
+    structure = state.get("structure")
+    _require(structure is not None or not value, "NO_STRUCTURE", "Mode messages need the song's structure", hint="Call set_structure first.")
+    time_sigs = bar_time_sigs(state["song"], sum(s["bars"] for s in structure["sections"])) if structure else []
+    out: list[dict[str, Any]] = []
+    last = (1, 1, 0)
+    for i, item in enumerate(value):
+        where = f"mode_messages[{i}]"
+        _require(isinstance(item, dict) and not set(item) - {"bar", "beat", "tick", "message", "channels"}, "BAD_MODE_MESSAGE",
+                 "Each mode message takes bar, beat, tick, message and (for mono_on) channels", where=where)
+        message = item.get("message")
+        _require(message in MODE_MESSAGES, "BAD_MODE_MESSAGE", f"Unknown mode message {message!r}", where=f"{where}.message", hint=f"Use one of: {', '.join(MODE_MESSAGES)}.")
+        bar, beat, tick = _song_position(time_sigs, item, where=where, code="BAD_MODE_MESSAGE")
+        _require((bar, beat, tick) >= last, "BAD_MODE_MESSAGE", "Mode messages must be in time order", where=where)
+        last = (bar, beat, tick)
+        entry: dict[str, Any] = {"bar": bar}
+        if beat != 1:
+            entry["beat"] = beat
+        if tick:
+            entry["tick"] = tick
+        entry["message"] = message
+        if message == "mono_on":
+            channels = item.get("channels", 1)
+            _require(_whole(channels) and 0 <= channels <= 16, "BAD_MODE_MESSAGE", "'channels' must be 0-16 (0: as many as the synthesizer has voices)", where=f"{where}.channels")
+            entry["channels"] = channels
+        else:
+            _require("channels" not in item, "BAD_MODE_MESSAGE", "Only mono_on takes 'channels'", where=f"{where}.channels")
+        out.append(entry)
+    return out
 
 
 # --- track_updated --------------------------------------------------------
@@ -911,11 +973,20 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         if new_name != track_name:
             _require(new_name not in state["tracks"], "TRACK_EXISTS", f"Track {new_name!r} already exists", where="new_name", hint="Choose another name.")
             out["new_name"] = new_name
-    for field in TRACK_RESETTABLE:
+    for field in ("program_name", "device_name"):
         if p.get(field) is not None:
             text = _meta_text(p[field], field)
             if text != track.get(field):
                 out[field] = text
+    for setting in TUNING_SETTINGS:
+        if p.get(setting) is not None:
+            number = _tuning(setting, p[setting])
+            if number != track.get(setting):
+                out[setting] = number
+    if p.get("mode_messages") is not None:
+        messages = _mode_messages(state, p["mode_messages"])
+        if messages != track.get("mode_messages", []):
+            out["mode_messages"] = messages
     if p.get("texts") is not None:
         texts = _timed_texts(state, state["song"], p["texts"], "texts")
         if texts != track.get("texts", []):
@@ -935,7 +1006,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         )
         if owner != track["owner"]:
             out["owner"] = owner
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range, instrument_changes, program_name, device_name, texts or new_name, or reset one.")
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range, fine_tuning, coarse_tuning, modulation_depth_range, instrument_changes, mode_messages, program_name, device_name, texts or new_name, or reset one.")
     return track_name, out
 
 

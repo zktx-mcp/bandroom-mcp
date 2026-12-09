@@ -37,10 +37,10 @@ NOTE = {"position": "1:1:0", "pitch": "E5", "duration": 1440, "velocity": 70}
 
 
 def test_sampling_fills_between_points() -> None:
-    line = Curve("controller", 11, ((0, 60), (100, 110)), "linear")
+    line = Curve("controller", 11, ((0, 60), (100, 110)), ("linear", "linear"))
     assert sample(line, 20) == [(0, 60), (20, 70.0), (40, 80.0), (60, 90.0), (80, 100.0), (100, 110)]
-    assert sample(Curve("controller", 11, ((0, 60), (100, 110)), "step"), 20) == [(0, 60), (100, 110)]
-    smooth = sample(Curve("controller", 11, ((0, 0), (100, 100)), "smooth"), 20)
+    assert sample(Curve("controller", 11, ((0, 60), (100, 110)), ("step", "step")), 20) == [(0, 60), (100, 110)]
+    smooth = sample(Curve("controller", 11, ((0, 0), (100, 100)), ("smooth", "smooth")), 20)
     assert smooth[1][1] < 20 and smooth[-2][1] > 80 and smooth[3][1] > 50  # slow, fast, slow
 
 

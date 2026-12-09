@@ -1,4 +1,4 @@
-"""What a track sends besides its notes: controller values, pitch bend and channel pressure over the song.
+"""What a track sends besides its notes: controller values, pitch bend, channel and key pressure, and NRPN values over the song.
 
 One place works this out, so the MIDI file and the studio always agree.
 
@@ -8,7 +8,8 @@ automatic pedal, then the automation written in the clips.
 
 The reset comes at the start of every section, whether the track has a clip
 there or not, so a section sounds the same wherever it plays and whatever came
-before it.
+before it. NRPN values are the exception: a parameter's resting value depends
+on the synthesizer, so a parameter keeps its last value until a clip sets it.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ class Automation:
     controllers: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, controller) -> value
     bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
+    key_pressures: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, pitch) -> 0..127
+    parameters: dict[tuple[int, int], tuple[int, int | None]] = field(default_factory=dict)  # (tick, NRPN) -> data entry MSB, LSB or None
     bend_range: int = DEFAULT_BEND_RANGE
     written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
@@ -56,6 +59,7 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
     out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
     uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
+    pressed = sorted({c.number for found in automation.values() for c in found if c.kind == "key_pressure" and c.number is not None})
     chords = (state.get("structure") or {}).get("chords") or {}
 
     def reset(at: int) -> None:
@@ -66,6 +70,8 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
             out.bends[at] = 0
         if uses_pressure:
             out.pressures[at] = 0
+        for pitch in pressed:
+            out.key_pressures[(at, pitch)] = 0
 
     for occurrence in layout:
         at = occurrence.start_tick
@@ -85,6 +91,8 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
             for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
                 if curve.kind == "bend":
                     whole = max(-8192, min(8191, round(value / out.bend_range * 8192)))
+                elif curve.fine:  # the data entry MSB and LSB together, in 128ths of a step
+                    whole = min(16383, round(value * 128))
                 else:
                     whole = round(value)
                 if whole == last:
@@ -94,6 +102,10 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
                     out.controllers[(at + tick, curve.number)] = whole
                 elif curve.kind == "bend":
                     out.bends[at + tick] = whole
+                elif curve.kind == "key_pressure" and curve.number is not None:
+                    out.key_pressures[(at + tick, curve.number)] = whole
+                elif curve.kind == "parameter" and curve.number is not None:
+                    out.parameters[(at + tick, curve.number)] = (whole >> 7, whole & 127) if curve.fine else (whole, None)
                 else:
                     out.pressures[at + tick] = whole
     return out

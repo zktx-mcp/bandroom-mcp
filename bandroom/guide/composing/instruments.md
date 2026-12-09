@@ -41,9 +41,22 @@ The person may put more soundfonts in `soundfonts/`, also in folders of their ow
 
 Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. The song keeps it as `sound.<soundfont>.<name>` with the soundfont's path. Each track may use a different soundfont.
 
+## An instrument by its numbers
+
+To send exact numbers, for a synthesizer or device that has other sounds at them, give the instrument as an object: `program`, `bank` (bank select MSB, CC0), `bank_lsb` (bank select LSB, CC32) and `drums` (true for a drum kit), each but `program` optional.
+
+```json
+{"track": "Keys", "instrument": {"program": 0, "bank": 121, "bank_lsb": 1}}
+```
+
+- General MIDI 2 devices choose variations with bank 121 and the bank LSB; Yamaha XG devices with bank 0 and the bank LSB. A drum kit takes `program` and `bank_lsb`, not `bank`.
+- Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
+- The soundfonts know sounds by program and bank only. The studio plays such an instrument with the soundfont's sound at its program and bank (or the General MIDI one at its program), the way a synthesizer does with numbers it does not have; the MIDI file carries the numbers as given.
+- The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
+
 ## In the MIDI file
 
-Every instrument is a bank select (CC0, CC32; bank 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name, with the soundfont's path when it is not the default one. A drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program. To hand over the sounds too, the studio downloads the song as an RMIDI file (`.rmi`): the MIDI with the sounds it uses inside.
+Every instrument is a bank select (CC0, CC32; both 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name, with the soundfont's path when it is not the default one. A drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program. To hand over the sounds too, the studio downloads the song as an RMIDI file (`.rmi`): the MIDI with the sounds it uses inside.
 
 ## Changing instrument during the song
 

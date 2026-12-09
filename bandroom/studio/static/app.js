@@ -237,12 +237,22 @@ function renderHeads() {
       };
       el.querySelector(".name").textContent = t.track;
       el.querySelector(".detail").replaceChildren(instrumentPicker(t));
-      el.title = `${t.instrument_name}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
+      el.title = `${t.instrument_name}${channelNote(t)}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
       el.onclick = () => select(t.track);
       return el;
     }),
   );
   if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
+}
+
+// What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range.
+function channelNote(t) {
+  const parts = [];
+  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
+  if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
+  if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
+  if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
+  return parts.length ? `\n${parts.join("\n")}` : "";
 }
 
 // Lock or unlock a track: recorded in the song as the person, and undone like any change.
@@ -500,9 +510,10 @@ function drawRoll() {
 
 // --- automation ------------------------------------------------------------------
 // Under the piano roll: what the selected track sends besides its notes
-// (controllers, pitch bend, pressure), exactly as the MIDI carries it. Each
-// value holds until the next one. Every curve is drawn over the full height
-// between its own lowest and highest possible value.
+// (controllers, pitch bend, channel and key pressure, NRPN values), exactly as
+// the MIDI carries it. Each value holds until the next one. Every curve is
+// drawn over the full height between its own lowest and highest possible
+// value. The track's channel mode messages are a last row of marks.
 
 const hiddenCurves = new Set(); // "track:name" of automation switched off in the list
 
@@ -521,9 +532,10 @@ function curveValueAt(points, tick) {
 
 function drawCurves(track, w, scale, total) {
   const automation = track?.automation ?? [];
-  $("automation").hidden = !automation.length;
-  if (!automation.length) return;
-  const h = Math.max(CURVE_MIN_H, automation.length * CURVE_ROW_H + 8);
+  const modes = track?.mode_messages ?? [];
+  $("automation").hidden = !automation.length && !modes.length;
+  if (!automation.length && !modes.length) return;
+  const h = Math.max(CURVE_MIN_H, (automation.length + (modes.length ? 1 : 0)) * CURVE_ROW_H + 8);
   const pad = 6;
   const y = (c, v) => pad + (1 - (v - c.min) / (c.max - c.min)) * (h - 2 * pad);
 
@@ -546,6 +558,20 @@ function drawCurves(track, w, scale, total) {
     }
   });
   keys.globalAlpha = 1;
+  if (modes.length) {
+    const cy = 4 + automation.length * CURVE_ROW_H + CURVE_ROW_H / 2;
+    keys.fillStyle = "#e5e7eb";
+    keys.fillRect(11, cy - 5, 2, 10);
+    keys.fillStyle = "#aab0bb";
+    keys.textAlign = "left";
+    keys.fillText("mode messages", 22, cy);
+    const last = curveValueAt(modes, studio.playhead ?? 0);
+    if (last != null) {
+      keys.textAlign = "right";
+      keys.fillStyle = "#d7dbe2";
+      keys.fillText(last.replaceAll("_", " "), HEAD_W - 8, cy);
+    }
+  }
 
   // the lane
   const ctx = canvas2d($("curve-lane"), w, h);
@@ -576,6 +602,16 @@ function drawCurves(track, w, scale, total) {
     ctx.lineTo(total * scale, last);
     ctx.stroke();
   });
+  // mode messages: a mark across the lane and the message's name
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  for (const [tick, message] of modes) {
+    const x = Math.round(tick * scale);
+    ctx.fillStyle = "rgba(229, 231, 235, 0.55)";
+    ctx.fillRect(x, 0, 1, h);
+    ctx.fillStyle = "#e5e7eb";
+    ctx.fillText(message.replaceAll("_", " "), x + 3, 2 + automation.length * CURVE_ROW_H);
+  }
   if (studio.playhead != null) {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(Math.round(studio.playhead * scale), 0, 1, h);

@@ -9,11 +9,11 @@ import mido
 from bandroom.core.tags import brief as tag_brief
 from bandroom.core.tags import listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, instrument_name
-from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, main_agent, section_grid, section_layout, section_room, time_sig
+from bandroom.core.state import TRACK_EXTRAS, bar_table, ordered_tracks, library_body, agents, main_agent, played_tick, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.dsl.automation import CONTROLLER_NAMES, DEFAULT_BEND_RANGE
+from bandroom.dsl.automation import CONTROLLER_NAMES, DEFAULT_BEND_RANGE, parameter_name
 from bandroom.export.effects import DEFAULT_TYPES
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
@@ -62,7 +62,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
                 "style": track["style"],
                 "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
-                **({"instrument_changes": track["instrument_changes"]} if track.get("instrument_changes") else {}),
+                **{field: track[field] for field in TRACK_EXTRAS if field in track},
                 "sections": sorted(state["clips"].get(track_name, {})),
             }
             for track_name, track in ordered_tracks(state)
@@ -108,6 +108,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
     ts = time_sig(state) if state["song"] else None
     compiled_cache: dict[tuple[str, str], list[tuple[int, int, int, int]]] = {}
     channels = track_channels(state) if state["song"] else {}
+    bars = bar_table(state)
     tracks = []
     for track_name, track in ordered_tracks(state):
         body = library_body(state, track["instrument"])
@@ -132,6 +133,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "instrument_name": instrument_name(body),
                 "program": body["program"],
                 "bank": body.get("bank", 0),
+                "bank_lsb": body.get("bank_lsb", 0),
                 "soundfont": body.get("soundfont"),
                 # every soundfont the track plays from, its instrument changes included; null is the default one
                 "soundfonts": sorted(
@@ -142,6 +144,9 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                 "channel": channels.get(track_name),
                 "mix": _mix_settings(state, track),
                 "bend_range": track.get("bend_range", DEFAULT_BEND_RANGE),
+                **{field: track[field] for field in ("fine_tuning", "coarse_tuning", "modulation_depth_range") if field in track},
+                # channel mode messages where they are sent, as [tick, message]
+                "mode_messages": [[at, m["message"]] for m in track.get("mode_messages", []) if (at := played_tick(bars, m)) is not None],
                 "owner": track["owner"],
                 "style": track["style"],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
@@ -178,7 +183,8 @@ def _track_curves(state: dict[str, Any], track_name: str, track: dict[str, Any],
     """What changes over time on a track, as the MIDI carries it: each value holds until the next point.
 
     Listed are the controllers the clips write, pitch bend (in semitones),
-    channel pressure, and the sustain pedal when it was added automatically.
+    channel pressure, key pressure by pitch, NRPN values, and the sustain pedal
+    when it was added automatically.
     """
     sent = track_automation(state, track_name, track, body, layout)
     names = {number: name for name, number in CONTROLLER_NAMES.items()}
@@ -195,6 +201,13 @@ def _track_curves(state: dict[str, Any], track_name: str, track: dict[str, Any],
         out.append({"name": "bend", "kind": "bend", "min": -sent.bend_range, "max": sent.bend_range, "unit": "semitones", "points": points})
     if sent.pressures:
         out.append({"name": "pressure", "kind": "pressure", "min": 0, "max": 127, "points": sorted([tick, value] for tick, value in sent.pressures.items())})
+    for pitch in sorted({pitch for _, pitch in sent.key_pressures}):
+        points = sorted([tick, value] for (tick, p), value in sent.key_pressures.items() if p == pitch)
+        out.append({"name": f"pressure {pitch if body.get('drums') else pitch_name(pitch)}", "kind": "key_pressure", "pitch": pitch, "min": 0, "max": 127, "points": points})
+    for number in sorted({number for _, number in sent.parameters}):
+        # the value as data entry MSB, with the LSB as a fraction
+        points = sorted([tick, msb + (lsb or 0) / 128] for (tick, n), (msb, lsb) in sent.parameters.items() if n == number)
+        out.append({"name": parameter_name(number), "kind": "parameter", "nrpn": [number >> 7, number & 127], "min": 0, "max": 127, "points": points})
     return out
 
 
@@ -235,9 +248,11 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
 
 
 def curve_names(clip: dict[str, Any]) -> list[str]:
-    """Which automation a clip carries, by name: its controllers, then bend and pressure."""
+    """Which automation a clip carries, by name: its controllers, then bend and pressure, key pressure by pitch and NRPNs."""
     names = [str(c.get("controller")) for c in clip.get("controllers") or [] if isinstance(c, dict)]
-    return names + [kind for kind in ("bend", "pressure") if clip.get(kind)]
+    names += [kind for kind in ("bend", "pressure") if clip.get(kind)]
+    names += [f"key_pressure {c.get('pitch')}" for c in clip.get("key_pressure") or [] if isinstance(c, dict)]
+    return names + [f"nrpn {c.get('nrpn')}" for c in clip.get("parameters") or [] if isinstance(c, dict)]
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:

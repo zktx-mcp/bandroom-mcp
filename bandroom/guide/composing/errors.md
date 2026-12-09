@@ -20,9 +20,11 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_POSITION` | A `position` is not a valid position in this time signature. | `bar:beat:tick`; beats from 1 to the beats in a bar; ticks from 0 to one short of a beat, 0–479 in quarter-note beats (or negative, down to −479). |
 | `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
-| `BAD_INSTRUMENT` | Not a General MIDI instrument, or a change between drums and a pitched instrument. | Use the program number or the exact name (see `instruments`); the hint suggests close names. |
+| `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or the exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `BAD_MIX` | A mix setting is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`. |
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
+| `BAD_TUNING` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole. | See `channel` for the ranges. |
+| `BAD_MODE_MESSAGE` | A mode message is unknown, out of time order, past the song, or gives `channels` where it does not belong. | See `channel`. |
 | `BEND_TOO_WIDE` | The new `bend_range` is narrower than a bend already written. | Keep the range, or rewrite that clip first. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
 | `NESTED_NOTES` | A note would start and end inside a longer note of the same pitch on its track (also across sections, when a note rings on). | End the longer note before the shorter one starts, or let the shorter one end at or after the longer one. |

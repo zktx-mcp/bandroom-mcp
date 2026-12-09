@@ -15,7 +15,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 | Structure | The order of the sections and the chords in each. |
 | Track | One instrument, such as Piano or Drums. |
 | Clip | What one track plays in one section. When a section comes back, its clips play again. |
-| Automation | Values that change over time while notes sound: MIDI controllers (volume, expression, sustain pedal, ...), pitch bend and pressure. |
+| Automation | Values that change over time while notes sound: MIDI controllers (volume, expression, sustain pedal, ...), pitch bend, channel and per-key pressure, and NRPN parameters. |
 | Revision | The number of a change. Every change gets the next number. |
 | Agent | An AI app connected to the project. The main agent is the one you talk to; it may change the song. |
 | Style | A note kept with a track on how it should be played. It does not change the sound. |
@@ -93,7 +93,7 @@ Then:
 | `set_song_info` | Title, key and time signature, and bars where the time signature or key changes |
 | `set_tempo` | Tempo changes, instant or gradual |
 | `set_effects` | The song's reverb and chorus |
-| `create_track`, `set_track` | Tracks: instrument (and the soundfont it comes from), style, mix, pitch-bend range |
+| `create_track`, `set_track` | Tracks: instrument (by name or by program and bank numbers, and the soundfont it comes from), style, mix, pitch-bend range, tuning, channel mode messages |
 | `get_sounds` | The soundfonts in `soundfonts/` and the sounds each offers |
 | `write_clips` | Notes and automation, one clip per section |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |

@@ -10,11 +10,14 @@ tracks get sustain pedal changes that follow the chords (see ``mix.py``).
 The song's reverb and chorus settings, when set, are system exclusive
 messages at the start of the conductor track (see ``effects.py``).
 
-Curves written in clips (controllers, pitch bend, channel pressure; see
-``dsl/automation.py``) are filled in between their points. At the start of every
-section a track plays, each controller the track uses anywhere returns to its
-default unless the clip sets it there, so a clip sounds the same wherever and
-however often its section plays.
+A track's tuning, modulation depth range and bend range are registered
+parameters at its start; its channel mode messages sit on the song's bars.
+
+Curves written in clips (controllers, pitch bend, channel and key pressure, NRPN
+values; see ``dsl/automation.py``) are filled in between their points. At the
+start of every section a track plays, each controller the track uses anywhere
+returns to its default unless the clip sets it there, so a clip sounds the same
+wherever and however often its section plays.
 
 The same state always produces the same bytes.
 """
@@ -58,8 +61,19 @@ PatchOf = Callable[[dict[str, Any]], tuple[int, int, int]]
 
 
 def own_patch(body: dict[str, Any]) -> tuple[int, int, int]:
-    """The instrument's own program and bank, bank LSB 0: what a MIDI file sends."""
-    return body["program"], body.get("bank", 0), 0
+    """The instrument's own program, bank and bank LSB: what a MIDI file sends."""
+    return body["program"], body.get("bank", 0), body.get("bank_lsb", 0)
+
+
+def soundfont_patch(bank_lsb_of: dict[str, int]) -> PatchOf:
+    """Each instrument's patch for a synthesizer that holds several soundfonts side by side, each moved to its own bank
+    LSB (``bank_lsb_of``, by soundfont path; the default soundfont keeps 0).
+
+    A soundfont lists its sounds by program and bank only (an SF2 preset has one bank number), so the bank LSB
+    position is free to tell the soundfonts apart. An instrument's own bank LSB selects nothing in a soundfont; there
+    it plays the sound at its program and bank, as a synthesizer does with a bank LSB it does not have.
+    """
+    return lambda body: (body["program"], body.get("bank", 0), bank_lsb_of.get(body.get("soundfont") or "", 0))
 
 
 def program_messages(channel: int, body: dict[str, Any], patch: PatchOf = own_patch) -> list[mido.Message]:
@@ -95,6 +109,58 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
         else:
             out[track_name] = next(free_channels, None)
     return out
+
+
+# Registered parameters a track sets at its start: (RPN, track setting).
+RPN_BEND_RANGE, RPN_FINE_TUNING, RPN_COARSE_TUNING, RPN_MODULATION_DEPTH_RANGE = 0, 1, 2, 5
+
+
+def rpn_values(track: dict[str, Any]) -> list[tuple[int, int, int]]:
+    """The registered parameters a track sets, as (parameter, data entry MSB, LSB): bend range (semitones and cents),
+    fine tuning (cents as 14 bits, 8192 in tune), coarse tuning (semitones, 64 in tune) and modulation depth range
+    (semitones and 128ths of one)."""
+    out: list[tuple[int, int, int]] = []
+    bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
+    if bend_range != DEFAULT_BEND_RANGE:
+        out.append((RPN_BEND_RANGE, bend_range, 0))
+    if "fine_tuning" in track:
+        value = max(0, min(16383, round(8192 + track["fine_tuning"] * 8192 / 100)))
+        out.append((RPN_FINE_TUNING, value >> 7, value & 127))
+    if "coarse_tuning" in track:
+        out.append((RPN_COARSE_TUNING, 64 + track["coarse_tuning"], 0))
+    if "modulation_depth_range" in track:
+        value = min(16383, round(track["modulation_depth_range"] * 128))
+        out.append((RPN_MODULATION_DEPTH_RANGE, value >> 7, value & 127))
+    return out
+
+
+def rpn_messages(channel: int, values: list[tuple[int, int, int]]) -> list[mido.Message]:
+    """Set registered parameters: select each (CC101, CC100), its data entry (CC6, CC38), then select none."""
+    out: list[mido.Message] = []
+    for number, msb, lsb in values:
+        for control, value in ((101, number >> 7), (100, number & 127), (6, msb), (38, lsb)):
+            out.append(mido.Message("control_change", channel=channel, control=control, value=value))
+    if out:
+        out += [mido.Message("control_change", channel=channel, control=control, value=127) for control in (101, 100)]
+    return out
+
+
+def nrpn_messages(channel: int, number: int, msb: int, lsb: int | None) -> list[mido.Message]:
+    """Set a non-registered parameter: select it (CC99, CC98), then its data entry MSB (CC6) and, when given, LSB (CC38)."""
+    pairs = [(99, number >> 7), (98, number & 127), (6, msb)] + ([(38, lsb)] if lsb is not None else [])
+    return [mido.Message("control_change", channel=channel, control=control, value=value) for control, value in pairs]
+
+
+# Channel mode messages by name: their controller number and value.
+MODE_CONTROLLERS = {
+    "all_sound_off": 120, "reset_all_controllers": 121, "all_notes_off": 123,
+    "omni_off": 124, "omni_on": 125, "mono_on": 126, "poly_on": 127,
+}  # fmt: skip
+
+
+def mode_message(channel: int, entry: dict[str, Any]) -> mido.Message:
+    """A channel mode message; mono_on carries how many channels."""
+    return mido.Message("control_change", channel=channel, control=MODE_CONTROLLERS[entry["message"]], value=entry.get("channels", 0))
 
 
 def drum_part_message(channel: int) -> mido.Message:
@@ -164,11 +230,18 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
                 body = library_body(state, change["instrument"])
                 events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
                 events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
-        bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
-        if bend_range != DEFAULT_BEND_RANGE:
-            # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.
-            for n, (number, value) in enumerate(((101, 0), (100, 0), (6, bend_range), (38, 0), (101, 127), (100, 127))):
-                events.append((0, _SETUP, n, mido.Message("control_change", channel=channel, control=number, value=value)))
+        rpns = rpn_messages(channel, rpn_values(track))
+        events += [(0, _SETUP, n, message) for n, message in enumerate(rpns)]
+        for n, entry in enumerate(track.get("mode_messages", [])):  # one whose place is no longer in the song is kept but not sent
+            at = played_tick(bars, entry)
+            if at is None:
+                continue
+            # Before the track's setup on the same tick. After a reset of all controllers the registered parameters
+            # go out again: synthesizers differ in whether the reset returns them to their defaults.
+            first = -10000 + n * 100
+            events.append((at, _SETUP, first, mode_message(channel, entry)))
+            if entry["message"] == "reset_all_controllers" and at > 0:
+                events += [(at, _SETUP, first + 1 + k, message) for k, message in enumerate(rpns)]
 
         compiled: dict[str, list[tuple[int, int, int, int]]] = {}
         lyrics: dict[str, list[tuple[int, int, str]]] = {}
@@ -209,6 +282,11 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             events.append((tick, _AUTOMATION, 200, mido.Message("pitchwheel", channel=channel, pitch=value)))
         for tick, value in sent.pressures.items():
             events.append((tick, _AUTOMATION, 201, mido.Message("aftertouch", channel=channel, value=value)))
+        for (tick, pitch), value in sent.key_pressures.items():
+            events.append((tick, _AUTOMATION, 300 + pitch, mido.Message("polytouch", channel=channel, note=pitch, value=value)))
+        for (tick, number), (msb, lsb) in sent.parameters.items():
+            # Each value selects its parameter again, so the four messages stay together whatever else is sent there.
+            events += [(tick, _AUTOMATION, 1000 + number * 4 + n, message) for n, message in enumerate(nrpn_messages(channel, number, msb, lsb))]
         midi.tracks.append(_to_track(events, song_end))
 
     buf = io.BytesIO()

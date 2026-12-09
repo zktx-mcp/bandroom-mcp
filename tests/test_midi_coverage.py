@@ -30,6 +30,8 @@ SUPPORTED = (
     "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
     "meta.end_of_track", "meta.text", "meta.instrument_name", "meta.sequence_number", "meta.copyright", "meta.cue_point",
     "meta.program_name", "meta.device_name", "meta.smpte_offset",
+    "rpn.fine_tuning", "rpn.coarse_tuning", "rpn.modulation_depth", "nrpn", "note.poly_pressure", "bank.lsb",
+    "mode.all_sound_off", "mode.reset_controllers", "mode.all_notes_off", "mode.omni_mono_poly",
 )  # fmt: skip
 
 
@@ -46,11 +48,16 @@ def song(empty):  # noqa: F811
         "markers": [{"bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"bar": 3, "text": "door"}], "texts": [{"bar": 1, "beat": 2, "text": "count in"}],
     }))
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
-    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12, "fine_tuning": -12.5, "coarse_tuning": -12, "modulation_depth_range": 0.75}))
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "Brush"}))
     payload(tool(empty, "create_track", {"track": "Perc", "instrument": "drums"}))
     payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Mellow Grand Piano"}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Bright Lead", "device_name": "Synth A", "texts": [{"bar": 2, "text": "softer"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": [
+        {"bar": 1, "message": "mono_on"}, {"bar": 2, "message": "poly_on"}, {"bar": 2, "beat": 2, "message": "omni_off"}, {"bar": 2, "beat": 2, "message": "omni_on"},
+        {"bar": 3, "message": "all_notes_off"}, {"bar": 3, "message": "reset_all_controllers"}, {"bar": 3, "beat": 3, "message": "all_sound_off"},
+    ]}))  # fmt: skip
+    payload(tool(empty, "create_track", {"track": "Organ", "instrument": {"program": 16, "bank_lsb": 3}}))
     shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
     automation = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROLLER_NAMES]
     automation += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
@@ -61,18 +68,21 @@ def song(empty):  # noqa: F811
         "controllers": automation,
         "bend": {"points": [["1:1:0", 0], ["1:2:0", -7.5]]},
         "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
+        "key_pressure": [{"pitch": "E5", "points": [["1:1:0", 0], ["1:2:0", 80]]}, {"pitch": 79, "points": [["2:1:0", 30], ["2:2:0", 0]], "shape": "step"}],
+        "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["1:2:0", 64, "step"], ["2:1:0", 90]]}, {"nrpn": [20, 5], "points": [["1:1:0", 10.5]]}],
     }  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead]}))
+    payload(tool(empty, "write_clips", {"track": "Organ", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
     for drums in ("Drums", "Perc"):
         payload(tool(empty, "write_clips", {"track": drums, "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n", "velocity": 100}]}]}))
     return read_midi(export_bytes(empty["store"].state).data)
 
 
 def check(feature: str, midi: MidiFile) -> None:
-    conductor, lead, drums, perc = (track(midi, i) for i in range(midi.track_count))
+    conductor, lead, drums, perc, organ = (track(midi, i) for i in range(midi.track_count))
     msgs = [m for _, m in lead]
     if feature == "smf.type1":
-        assert midi.format == 1 and midi.track_count == 4
+        assert midi.format == 1 and midi.track_count == 5
     elif feature == "smf.ppq480":
         assert midi.ticks_per_beat == 480
     elif feature == "channel.drums_on_10":
@@ -121,15 +131,43 @@ def check(feature: str, midi: MidiFile) -> None:
         def at(number, tick):  # the value in effect at a tick
             return [v for t, v in [(0, 100), *curve(number)] if t <= tick][-1]
         assert at(71, 480) == 80 and at(11, 480) == 88  # a quarter of the way: linear has moved a quarter, smooth about a sixth
+        cutoff = [t for t, value in nrpn_values(lead, 1, 32) if 0 < t < B_START]
+        assert cutoff[0] > 480 and cutoff[-1] == 1920  # one curve: a held first segment (its own step), then a line
     elif feature == "pressure.channel":
         values = [m.value for m in msgs if m.type == "aftertouch"]
         assert values[0] == 0 and max(values) == 90
     elif feature == "pitch_bend":
         values = [m.pitch for t, m in lead if m.type == "pitchwheel" and t < B_START]
         assert values[0] == 0 and values[-1] == round(-7.5 / 12 * 8192)
-    elif feature == "rpn.bend_range":
-        setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change" and m.control not in (0, 32)][:6]  # after the bank select
-        assert setup == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
+    elif feature.startswith("rpn."):
+        setup = [(m.control, m.value) for t, m in lead if t == 0 and m.type == "control_change" and m.control in (101, 100, 6, 38)]  # the bank select comes first
+        setup = setup[: setup.index((101, 127)) + 2]  # the registered parameters, up to selecting none
+        number, msb, lsb = {
+            "rpn.bend_range": (0, 12, 0), "rpn.fine_tuning": (1, 56, 0), "rpn.coarse_tuning": (2, 52, 0), "rpn.modulation_depth": (5, 0, 96),
+        }[feature]  # -12.5 cents: 8192 - 1024 = 56 * 128; -12 semitones: 64 - 12; 0.75 semitones: 96/128  # fmt: skip
+        at = setup.index((100, number))
+        assert setup[at - 1 : at + 3] == [(101, 0), (100, number), (6, msb), (38, lsb)] and setup[-2:] == [(101, 127), (100, 127)]
+    elif feature == "nrpn":
+        assert nrpn_values(lead, 1, 32)[0] == (0, (64, None)) and nrpn_values(lead, 1, 32)[-1] == (1920, (90, None))  # data entry MSB only
+        assert nrpn_values(lead, 20, 5) == [(0, (10, 64))]  # 10.5: the fraction is the data entry LSB in 128ths
+    elif feature == "note.poly_pressure":
+        e5 = [(t, m.value) for t, m in lead if m.type == "polytouch" and m.note == 76 and t < B_START]
+        g5 = [(t, m.value) for t, m in lead if m.type == "polytouch" and m.note == 79]
+        assert e5[0] == (0, 0) and e5[-1] == (480, 80) and len(e5) > 2  # a line
+        assert (1920, 30) in g5 and (2400, 0) in g5 and (B_START, 0) in g5  # a step, then back to rest where B starts
+    elif feature == "bank.lsb":
+        assert [(m.control, m.value) for _, m in organ if m.type == "control_change" and m.control in (0, 32)] == [(0, 0), (32, 3)]
+        assert [m.program for _, m in organ if m.type == "program_change"] == [16]
+    elif feature.startswith("mode."):
+        modes = [(t, m.control, m.value) for t, m in lead if m.type == "control_change" and m.control >= 120]
+        wanted = {
+            "mode.all_sound_off": [(3840 + 960, 120, 0)], "mode.reset_controllers": [(3840, 121, 0)], "mode.all_notes_off": [(3840, 123, 0)],
+            "mode.omni_mono_poly": [(0, 126, 1), (1920, 127, 0), (2400, 124, 0), (2400, 125, 0)],
+        }[feature]  # fmt: skip
+        assert all(item in modes for item in wanted)
+        if feature == "mode.reset_controllers":  # the track's registered parameters go out again after it
+            after = [(m.control, m.value) for t, m in lead if t == 3840 and m.type == "control_change"]
+            assert after[after.index((121, 0)) + 1 : after.index((121, 0)) + 5] == [(101, 0), (100, 0), (6, 12), (38, 0)]
     elif feature == "gs.reverb":
         assert tuple(gs_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
         assert tuple(gs_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
@@ -171,6 +209,17 @@ def check(feature: str, midi: MidiFile) -> None:
         assert (480, "count in") in [(t, m.text) for t, m in conductor if m.type == "text"]
     else:  # pragma: no cover
         raise AssertionError(f"no check for {feature}")
+
+
+def nrpn_values(events, msb: int, lsb: int) -> list[tuple[int, tuple[int, int | None]]]:
+    """Where an NRPN is set, as (tick, (data entry MSB, LSB or None)): CC99, CC98, CC6, then CC38 when it follows."""
+    controls = [(t, m.control, m.value) for t, m in events if m.type == "control_change"]
+    out = []
+    for i, (t, control, value) in enumerate(controls):
+        if control == 99 and value == msb and controls[i + 1][1:] == (98, lsb) and controls[i + 2][1] == 6:
+            fine = controls[i + 3][2] if i + 3 < len(controls) and controls[i + 3][:2] == (t, 38) else None
+            out.append((t, (controls[i + 2][2], fine)))
+    return out
 
 
 @pytest.mark.parametrize("feature", SUPPORTED)

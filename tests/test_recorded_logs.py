@@ -7,7 +7,9 @@ mid-song), and `note_tails` holds notes that ring past their section, same-pitch
 notes that overlap, and a tempo change between beats; `track_changes` renames,
 locks, unlocks and deletes tracks; `tags` writes tags and memos around a
 copied section, a renamed track and an undo; `sounds` chooses a variation by
-bank, drum kits, a second drum track and instruments that change mid-song. If a change to the code
+bank, drum kits, a second drum track and instruments that change mid-song; `channel` tunes tracks, sends
+mode messages, gives an instrument by its numbers and writes key pressure, NRPN values and a shape per
+point. If a change to the code
 makes these rows replay differently, this test shows what changed. Refresh the expected outputs after an
 intended change, with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py``,
 and inspect the diff.

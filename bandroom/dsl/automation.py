@@ -1,13 +1,18 @@
-"""Automation in a notes clip: controller changes, pitch bend and channel pressure over time, one curve each.
+"""Automation in a notes clip: what changes over time while notes sound, one curve each.
 
 A clip gives a few points; the export fills in between them::
 
-    "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 110]], "shape": "linear"}],
+    "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 110, "smooth"], ["3:1:0", 90]], "shape": "linear"}],
     "bend": {"points": [["1:1:0", -1.0], ["1:1:120", 0]]},
-    "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]}
+    "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]},
+    "key_pressure": [{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 70]]}],
+    "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 90]]}]
 
 Positions are ``bar:beat:tick`` from the start of the section, like notes.
-Controller and pressure values are 0-127; bend values are semitones.
+Controller and pressure values are 0-127; bend values are semitones; a
+parameter's value is its data entry MSB 0-127, and a fraction adds the data
+entry LSB in 128ths. A point may name the shape of the move to the next point;
+otherwise the curve's ``shape`` applies.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, parse_position
+from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_position
 from bandroom.errors import BandroomError
 
 # Names a clip may use instead of controller numbers.
@@ -42,11 +47,30 @@ CONTROLLER_NAMES = {
     "reverb": 91,
     "chorus": 93,
 }
-# Controllers a clip may not write: bank select, data entry and parameter numbers (the export sets the bend range with them), channel-mode messages.
+# Controllers a clip may not write: bank select, data entry and parameter numbers, channel mode messages. The export writes
+# them from the instrument, the track's tuning and bend range, the clip's parameters and the track's mode messages.
 RESERVED = {0, 32, 6, 38, 96, 97, 98, 99, 100, 101, *range(120, 128)}
+NULL_PARAMETER = (127, 127)  # the parameter number that selects none
 SHAPES = ("linear", "step", "smooth")
 MAX_BEND_SEMITONES = 24
 DEFAULT_BEND_RANGE = 2
+
+# NRPNs of Roland GS parts that synthesizers (the studio's among them) understand: 64 leaves the sound as it is.
+GS_PART_PARAMETERS = {8: "vibrato rate", 9: "vibrato depth", 10: "vibrato delay", 32: "cutoff", 33: "resonance", 99: "attack", 100: "decay", 102: "release"}
+# GS drum NRPNs: the MSB names what changes, the LSB is the drum note it changes.
+GS_DRUM_PARAMETERS = {24: "pitch", 25: "fine pitch", 26: "level", 28: "pan", 29: "reverb", 30: "chorus", 31: "delay"}
+
+
+def parameter_name(number: int) -> str:
+    """How the studio names an NRPN: its two numbers, and what it does when it is a GS parameter."""
+    msb, lsb = number >> 7, number & 127
+    label = f"nrpn {msb}:{lsb}"
+    if msb == 1 and lsb in GS_PART_PARAMETERS:
+        return f"{label} {GS_PART_PARAMETERS[lsb]}"
+    if msb in GS_DRUM_PARAMETERS:
+        return f"{label} drum {lsb} {GS_DRUM_PARAMETERS[msb]}"
+    return label
+
 
 # What a controller returns to at the start of each section (see the export). Others return to 0.
 CONTROLLER_DEFAULTS = {11: 127, 71: 64, 72: 64, 73: 64, 74: 64, 75: 64, 76: 64, 77: 64, 78: 64}
@@ -58,10 +82,15 @@ BEND_STEP = 10
 
 @dataclass(frozen=True)
 class Curve:
-    kind: str  # "controller", "bend" or "pressure"
-    number: int | None  # the controller number for kind "controller"
+    kind: str  # "controller", "bend", "pressure", "key_pressure" or "parameter"
+    number: int | None  # the controller number, the pitch for key pressure, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
-    shape: str
+    shapes: tuple[str, ...]  # the shape of the move from each point to the next
+
+    @property
+    def fine(self) -> bool:
+        """A parameter curve with a fraction somewhere: it sends the data entry LSB as well."""
+        return self.kind == "parameter" and any(value != int(value) for _, value in self.points)
 
 
 def controller_number(value: Any, *, where: str) -> int:
@@ -71,9 +100,10 @@ def controller_number(value: Any, *, where: str) -> int:
         if value in RESERVED:
             raise BandroomError(
                 "COMPILE_ERROR",
-                f"Controller {value} cannot be written in a clip (bank select, parameter numbers and channel-mode messages are reserved)",
+                f"Controller {value} cannot be written in a clip (bank select, data entry, parameter numbers and channel mode messages are reserved)",
                 where=where,
-                hint="Use the track settings for the instrument and bend range instead.",
+                hint="Bank select comes with the instrument; tuning and bend range are track settings; NRPN values go in the clip's "
+                "'parameters'; channel mode messages are the track's 'mode_messages' (get_guide('automation')).",
             )
         return value
     raise BandroomError(
@@ -87,20 +117,27 @@ def controller_number(value: Any, *, where: str) -> int:
 def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Validate and return the clip's automation. Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
-    controllers = clip.get("controllers", [])
-    if not isinstance(controllers, list):
-        raise BandroomError("COMPILE_ERROR", "'controllers' must be a list of curves", where=f"{where}.controllers")
-    seen: set[int] = set()
-    for i, item in enumerate(controllers):
-        at = f"{where}.controllers[{i}]"
-        if not isinstance(item, dict):
-            raise BandroomError("COMPILE_ERROR", "Each controller curve must be an object", where=at, hint='For example {"controller": "expression", "points": [["1:1:0", 60]]}.')
-        _no_unknown(item, {"controller", "points", "shape"}, where=at)
-        number = controller_number(item.get("controller"), where=f"{at}.controller")
-        if number in seen:
-            raise BandroomError("COMPILE_ERROR", f"Controller {number} has two curves in this clip", where=at, hint="Put all its points in one curve.")
-        seen.add(number)
-        out.append(Curve("controller", number, _points(item, grid, section_ticks, 0, 127, True, where=at), _shape(item, where=at)))
+    for field, key, number_of, low, high, whole, example in (
+        ("controllers", "controller", controller_number, 0, 127, True, '{"controller": "expression", "points": [["1:1:0", 60]]}'),
+        ("key_pressure", "pitch", parse_pitch, 0, 127, True, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
+        ("parameters", "nrpn", _nrpn_number, 0, 127, False, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
+    ):
+        curves = clip.get(field, [])
+        if not isinstance(curves, list):
+            raise BandroomError("COMPILE_ERROR", f"'{field}' must be a list of curves", where=f"{where}.{field}", hint=f"For example [{example}].")
+        seen: set[int] = set()
+        kind = {"controllers": "controller", "key_pressure": "key_pressure", "parameters": "parameter"}[field]
+        for i, item in enumerate(curves):
+            at = f"{where}.{field}[{i}]"
+            if not isinstance(item, dict):
+                raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {example}.")
+            _no_unknown(item, {key, "points", "shape"}, where=at)
+            number = number_of(item.get(key), where=f"{at}.{key}")
+            if number in seen:
+                raise BandroomError("COMPILE_ERROR", f"{key} {item.get(key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
+            seen.add(number)
+            points, shapes = _points(item, grid, section_ticks, low, high, whole, where=at)
+            out.append(Curve(kind, number, points, shapes))
     for kind, low, high, whole in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, False), ("pressure", 0, 127, True)):
         item = clip.get(kind)
         if item is None:
@@ -109,8 +146,22 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
         if not isinstance(item, dict):
             raise BandroomError("COMPILE_ERROR", f"'{kind}' must be an object with 'points'", where=at)
         _no_unknown(item, {"points", "shape"}, where=at)
-        out.append(Curve(kind, None, _points(item, grid, section_ticks, low, high, whole, where=at), _shape(item, where=at)))
+        points, shapes = _points(item, grid, section_ticks, low, high, whole, where=at)
+        out.append(Curve(kind, None, points, shapes))
     return out
+
+
+def _nrpn_number(value: Any, *, where: str) -> int:
+    """An NRPN as [MSB, LSB] (CC99, CC98), each 0-127: MSB * 128 + LSB."""
+    ok = isinstance(value, list) and len(value) == 2 and all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 127 for v in value)
+    if not ok or tuple(value) == NULL_PARAMETER:
+        raise BandroomError(
+            "COMPILE_ERROR",
+            f"An NRPN is [MSB, LSB], each 0-127, and not [127, 127] (which selects none), got {value!r}",
+            where=where,
+            hint="For example [1, 32] for the GS filter cutoff, or [26, 38] for the level of drum note 38.",
+        )
+    return value[0] * 128 + value[1]
 
 
 def _no_unknown(item: dict[str, Any], allowed: set[str], *, where: str) -> None:
@@ -119,22 +170,27 @@ def _no_unknown(item: dict[str, Any], allowed: set[str], *, where: str) -> None:
         raise BandroomError("COMPILE_ERROR", f"Unknown fields: {sorted(unknown)}", where=where, hint=f"A curve takes: {', '.join(sorted(allowed))}.")
 
 
-def _shape(item: dict[str, Any], *, where: str) -> str:
-    shape = item.get("shape", "linear")
+def _shape(shape: Any, *, where: str) -> str:
     if shape not in SHAPES:
-        raise BandroomError("COMPILE_ERROR", f"Unknown shape {shape!r}", where=f"{where}.shape", hint=f"Use one of: {', '.join(SHAPES)}.")
+        raise BandroomError("COMPILE_ERROR", f"Unknown shape {shape!r}", where=where, hint=f"Use one of: {', '.join(SHAPES)}.")
     return shape
 
 
-def _points(item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low: float, high: float, whole: bool, *, where: str) -> tuple[tuple[int, float], ...]:
+def _points(
+    item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low: float, high: float, whole: bool, *, where: str
+) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
+    """The curve's points and the shape of the move from each one to the next."""
+    default = _shape(item.get("shape", "linear"), where=f"{where}.shape")
     points = item.get("points")
     if not isinstance(points, list) or not points:
         raise BandroomError("COMPILE_ERROR", "A curve needs a non-empty 'points' list", where=f"{where}.points", hint='Give [position, value] pairs, like [["1:1:0", 60], ["2:1:0", 110]].')
     out: list[tuple[int, float]] = []
+    shapes: list[str] = []
     for i, point in enumerate(points):
         at = f"{where}.points[{i}]"
-        if not isinstance(point, (list, tuple)) or len(point) != 2:
-            raise BandroomError("COMPILE_ERROR", "Each point must be [position, value]", where=at, hint='For example ["2:1:0", 90].')
+        if not isinstance(point, (list, tuple)) or len(point) not in (2, 3):
+            raise BandroomError("COMPILE_ERROR", "Each point must be [position, value] or [position, value, shape]", where=at, hint='For example ["2:1:0", 90] or ["2:1:0", 90, "smooth"].')
+        shapes.append(_shape(point[2], where=f"{at}[2]") if len(point) == 3 else default)
         tick = parse_position(point[0], grid, where=at)
         value = point[1]
         ok = isinstance(value, int) if whole else isinstance(value, (int, float))
@@ -147,7 +203,7 @@ def _points(item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low:
         if out and tick <= out[-1][0]:
             raise BandroomError("COMPILE_ERROR", f"The point at {point[0]} is not after the one before it", where=at, hint="List points in time order, one per position.")
         out.append((tick, value))
-    return tuple(out)
+    return tuple(out), tuple(shapes)
 
 
 def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
@@ -157,11 +213,11 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
     drops repeats.
     """
     out: list[tuple[int, float]] = [curve.points[0]]
-    for (t0, v0), (t1, v1) in zip(curve.points, curve.points[1:]):
-        if curve.shape != "step" and v0 != v1:
+    for ((t0, v0), (t1, v1)), shape in zip(zip(curve.points, curve.points[1:]), curve.shapes):
+        if shape != "step" and v0 != v1:
             for tick in range(t0 + step, t1, step):
                 x = (tick - t0) / (t1 - t0)
-                if curve.shape == "smooth":
+                if shape == "smooth":
                     x = x * x * (3 - 2 * x)
                 out.append((tick, v0 + (v1 - v0) * x))
         out.append((t1, v1))

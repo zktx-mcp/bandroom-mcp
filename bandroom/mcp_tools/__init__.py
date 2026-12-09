@@ -243,10 +243,13 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Add a track. track: a short name such as Piano or Drums (letters, digits, underscore, starting with a letter). "
             "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
-            "get_guide('instruments') lists them), or 'drums' for the drum kit. "
+            "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
+            "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
             "style: free text on how the track should be played, kept with the track (it does not change the sound). "
             "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
             "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). "
+            "fine_tuning (cents, -100 to 100), coarse_tuning (semitones, -64 to 63) and modulation_depth_range (semitones, how far full "
+            "modulation moves the pitch) tune the track's channel. "
             "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
             "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only."
         )
@@ -255,13 +258,19 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @news
     def create_track(
         track: str,
-        instrument: int | str,
+        instrument: int | str | dict[str, Any],
         style: str = "",
         mix: dict[str, Any] | None = None,
         bend_range: int | None = None,
+        fine_tuning: float | None = None,
+        coarse_tuning: float | None = None,
+        modulation_depth_range: float | None = None,
         soundfont: str | None = None,
     ) -> dict[str, Any]:
-        made = add_track(store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, soundfont=soundfont, sounds=sounds)
+        made = add_track(
+            store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
+            modulation_depth_range=modulation_depth_range, soundfont=soundfont, sounds=sounds,
+        )
         return {**made, **refresh_midi()}
 
     @mcp.tool(
@@ -269,8 +278,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section. "
             "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
             "position is bar:beat:tick from the section start (480 ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
-            "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend and pressure "
-            "(get_guide('automation')). Nothing is written if any clip is wrong; the error says where. "
+            "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
+            "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')). Nothing is written if any clip is wrong; the error says where. "
             "Only the track's owner may write (every track is owned by the main agent). Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
         )
     )
@@ -302,17 +311,20 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @mcp.tool(
         description=(
-            "Change a track: give only what should change. instrument: a General MIDI program number (0-127) or its name, "
-            "for example 'Clarinet' or 'Electric Piano 1' (drum tracks stay drum kits). style: free text on how the track should be played. "
+            "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
+            "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
             "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a level returns it to the instrument's default. "
-            "bend_range: how far pitch bends reach, in semitones (1-24). new_name: a new name for the track (letters, digits, underscore). "
+            "bend_range: how far pitch bends reach, in semitones (1-24). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
+            "the channel's tuning. new_name: a new name for the track (letters, digits, underscore). "
             "instrument_changes: the whole list of places where the track switches instrument during the song, "
             "e.g. [{'bar': 17, 'instrument': 'Strings'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
             "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
             "a change may also name its own 'soundfont'. "
+            "mode_messages: the whole list of channel mode messages, e.g. [{'bar': 1, 'message': 'mono_on'}, {'bar': 33, 'message': 'all_notes_off'}] "
+            "(all_sound_off, reset_all_controllers, all_notes_off, omni_off, omni_on, mono_on with optional channels, poly_on). "
             "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
             "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
-            "reset: names of program_name or device_name to take away. "
+            "reset: names of program_name, device_name, fine_tuning, coarse_tuning or modulation_depth_range to take away. "
             "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
         )
     )
@@ -320,12 +332,16 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @news
     def set_track(
         track: str,
-        instrument: int | str | None = None,
+        instrument: int | str | dict[str, Any] | None = None,
         style: str | None = None,
         mix: dict[str, Any] | None = None,
         bend_range: int | None = None,
+        fine_tuning: float | None = None,
+        coarse_tuning: float | None = None,
+        modulation_depth_range: float | None = None,
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
+        mode_messages: list[dict[str, Any]] | None = None,
         soundfont: str | None = None,
         program_name: str | None = None,
         device_name: str | None = None,
@@ -333,9 +349,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         reset: list[str] | None = None,
     ) -> dict[str, Any]:
         result = change_track(
-            store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name,
-            instrument_changes=instrument_changes, soundfont=soundfont, program_name=program_name, device_name=device_name,
-            texts=texts, reset=reset, sounds=sounds,
+            store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
+            coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, new_name=new_name,
+            instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
+            device_name=device_name, texts=texts, reset=reset, sounds=sounds,
         )
         return {**result, **refresh_midi()}
 

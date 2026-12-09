@@ -16,7 +16,7 @@ Read `words` first if a term here is new to you.
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `get_sounds` | The soundfonts, and the sounds of one beyond General MIDI: variations and drum kits. See `instruments`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
-| `set_track` | Change a track's instrument, style, mix, pitch-bend range, name (`new_name`), `program_name`, `device_name` or `texts`. The notes stay. |
+| `set_track` | Change a track's instrument, style, mix, bend range, tuning and mode messages (`channel`), name (`new_name`), `program_name`, `device_name` or `texts`. The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
@@ -55,7 +55,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 ## History
 
-`revert()` undoes the last change in effect, yours or the person's; `revert(to_revision=N)` puts the whole song as it was after revision N. A revert can itself be undone. Read `history` first.
+`revert()` undoes the last change; `revert(to_revision=N)` goes back to revision N. Read `history` first.
 
 ## Structure: sections and chords
 
@@ -89,7 +89,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 ]}
 ```
 
-A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the automation `controllers`, `bend` and `pressure` (see `automation`). Any other field is refused. A clip replaces the track's earlier clip for that section.
+A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the automation `controllers`, `bend`, `pressure`, `key_pressure` and `parameters` (see `automation`). Any other field is refused. A clip replaces the track's earlier clip for that section.
 
 | Field | Values |
 |---|---|
@@ -102,7 +102,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the auto
 
 **Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick, down to one tick short of a beat back (−479), places a note just before a beat without arithmetic: `2:1:-6` is six ticks before bar 2. See `performance`.
 
-**Whole numbers.** Ticks, velocities, controller values and mix settings are whole numbers; round them. Only `bend` values and `bpm` take decimals.
+**Whole numbers.** Ticks, velocities, controller values and mix settings are whole numbers; round them. Only `bend` and `parameters` values, `bpm` and tuning take decimals.
 
 Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick is about 1 ms.
 

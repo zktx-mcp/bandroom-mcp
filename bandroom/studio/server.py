@@ -38,7 +38,7 @@ from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
 from bandroom.core.sounds import Sound
 from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
-from bandroom.export.smf import export_bytes
+from bandroom.export.smf import export_bytes, soundfont_patch
 from bandroom.soundfont import (
     missing_hint, soundfont_sounds, default_soundfont, soundfont_bytes, soundfont_list, soundfont_path, studio_bank_lsb,
 )
@@ -113,8 +113,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             elif path == "/api/song.mid":
                 self._bytes(export_bytes(self.server.store.state).data, "audio/midi")
             elif path == "/api/playback.mid":
-                lsb = studio_bank_lsb(self.server.ws)
-                patch = lambda body: (body["program"], body.get("bank", 0), lsb.get(body.get("soundfont") or "", 0))  # noqa: E731
+                patch = soundfont_patch(studio_bank_lsb(self.server.ws))
                 self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
             elif path == "/api/rmidi.mid":
                 patch = rmidi_patch(rmidi_sounds(self.server.store.state))
