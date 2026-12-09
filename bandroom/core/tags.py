@@ -302,12 +302,13 @@ def view(state: dict[str, Any], name: str, *, with_deleted: bool = False) -> dic
 
 
 def _mentions(text: str, known: set[str], live: set[str]) -> list[dict[str, Any]]:
-    """The tags a memo names with #name; a deleted one is marked so it can be shown dimmed."""
-    out = []
-    for name in dict.fromkeys(MENTION_RE.findall(text)):
-        if name in known:
-            out.append({"tag": name, **({} if name in live else {"deleted": True})})
-    return out
+    """The tags a memo names with #name, each with where its #name starts in the text (in characters); a deleted one
+    is marked so it can be shown dimmed."""
+    found: dict[str, list[int]] = {}
+    for match in MENTION_RE.finditer(text):
+        if match[1] in known:
+            found.setdefault(match[1], []).append(match.start())
+    return [{"tag": name, "at": at, **({} if name in live else {"deleted": True})} for name, at in found.items()]
 
 
 def listing(state: dict[str, Any], *, track: str | None = None, author: str | None = None, with_deleted: bool = False) -> list[dict[str, Any]]:

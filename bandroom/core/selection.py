@@ -89,6 +89,8 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     out: dict[str, Any] = {
         "tracks": tracks,
         "bars": bars,
+        "from_bar": first,
+        "to_bar": last,
         "labels": [f"{t}@{bars}" for t in tracks],
         "sections": sections,
         "selected_at_revision": selection.get("revision"),

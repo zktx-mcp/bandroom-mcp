@@ -4,14 +4,14 @@
 // each goes (bandroom/export/rmidi.py); this builds the soundfont and the file.
 
 import { BasicMIDI, BasicSoundBank, SoundBankCloner, SoundBankLoader } from "spessasynth_core";
-import { showError } from "./app.js";
+import { api, apiError, showError } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
-async function get(path, kind = "json") {
+async function bytes(path) {
   const res = await fetch(path, { cache: "no-store" });
-  if (!res.ok) throw (await res.json()).error;
-  return kind === "json" ? res.json() : res.arrayBuffer();
+  if (!res.ok) throw await apiError(res);
+  return res.arrayBuffer();
 }
 
 // The preset a sound names in its soundfont, or the one the synthesizer would play for it.
@@ -23,15 +23,15 @@ function findPreset(source, s) {
 }
 
 export async function buildRmidi(progress) {
-  const plan = await get("/api/rmidi");
-  const midiData = await get("/api/rmidi.mid", "bytes");
+  const plan = await api("/api/rmidi");
+  const midiData = await bytes("/api/rmidi.mid");
   await BasicSoundBank.ready; // the decoder for compressed (.sf3) samples
   const bank = new BasicSoundBank();
   bank.soundBankInfo.name = plan.title;
   const byFont = Map.groupBy(plan.sounds, (s) => s.soundfont);
   for (const [soundfont, sounds] of byFont) {
     progress(`reading ${soundfont}`);
-    const source = SoundBankLoader.fromArrayBuffer(await get(`/api/soundfont?soundfont=${encodeURIComponent(soundfont)}`, "bytes"));
+    const source = SoundBankLoader.fromArrayBuffer(await bytes(`/api/soundfont?soundfont=${encodeURIComponent(soundfont)}`));
     // One copy session per soundfont: two soundfonts' elements with the same name stay apart.
     const cloner = new SoundBankCloner(bank, { reuseByName: false, reuseChildren: "none", addToBank: true });
     for (const s of sounds) {

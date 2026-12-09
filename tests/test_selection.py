@@ -20,7 +20,7 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
     build_song(store)  # A2 B1 A2
     sel = save_selection(project.workspace, store.state, {"tracks": ["Drums", "Piano"], "from_bar": 2, "to_bar": 3})
     assert sel["tracks"] == ["Piano", "Drums"]  # song order
-    assert sel["bars"] == "2-3" and sel["labels"] == ["Piano@2-3", "Drums@2-3"]
+    assert sel["bars"] == "2-3" and (sel["from_bar"], sel["to_bar"]) == (2, 3) and sel["labels"] == ["Piano@2-3", "Drums@2-3"]
     assert sel["sections"] == [
         {"section": "A", "occurrence": 1, "bars_in_section": "2", "whole_section": False},
         {"section": "B", "occurrence": 1, "bars_in_section": "1", "whole_section": True},
@@ -44,7 +44,7 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
     # As if saved when the song still had a track called Organ and was longer.
     path.write_text(json.dumps({"tracks": ["Piano", "Organ"], "from_bar": 4, "to_bar": 9, "revision": 3}), encoding="utf-8")
     sel = load_selection(project.workspace, store.state)
-    assert sel["tracks"] == ["Piano"] and sel["bars"] == "4-5" and sel["song_changed_since"] is True
+    assert sel["tracks"] == ["Piano"] and sel["bars"] == "4-5" and sel["to_bar"] == 5 and sel["song_changed_since"] is True
     path.write_text(json.dumps({"tracks": ["Organ"], "from_bar": 1, "to_bar": 1, "revision": 3}), encoding="utf-8")
     assert load_selection(project.workspace, store.state) is None  # nothing of it is left
     path.write_text("not json", encoding="utf-8")

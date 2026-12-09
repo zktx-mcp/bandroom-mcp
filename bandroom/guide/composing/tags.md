@@ -24,7 +24,7 @@ A tag is kept by track and section: which section, which occurrence of it (`occu
 
 `write_memo(tag, text)` adds a memo under a tag: a reply when there are memos already. Anyone may reply.
 
-- `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with `deleted: true` for a tag that was deleted.
+- `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters) and `deleted: true` for a tag that was deleted.
 - `@agent_id` (such as `@ai.main`) calls an agent. That agent sees the memo with `mentions_you: true`.
 - `status` is `open` for a memo that asks for something, `done` when it is answered.
 - `write_memo(tag, text, memo=N)` changes memo N. You change or delete only what you wrote (`NOT_AUTHOR`); reply instead. The person may change anything.

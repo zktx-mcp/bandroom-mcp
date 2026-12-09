@@ -20,7 +20,10 @@ const CURVE_MIN_H = 88;
 const TAG_COLOR = "#e0b354";
 const TAG_LIT = "#ffd98a";
 const TAG_HIT = 7; // how far down from a lane's top a press picks its tag
-let tagMarks = []; // where each tag is drawn, for picking it with the pointer
+let tagMarks = []; // where each tag is drawn (by its revision), for picking it with the pointer
+
+// The layout sizes the canvases are drawn at, given to the stylesheet so the track heads line up with the lanes.
+for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
 let song = null;
 let selected = null;
@@ -28,7 +31,10 @@ let selected = null;
 // changes; the song and its MIDI export are untouched.
 export const studio = {
   song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null,
-  focusTag: null, hoverTag: null, // the tag picked in the memo pad or on the lanes, and the one under the pointer
+  // The tag picked in the memo pad or on the lanes, and the one under the pointer. A tag is known by its revision
+  // (the change that made it), which a rename keeps.
+  focusTag: null, hoverTag: null,
+  selectedTrack: () => selected, // the track shown in the piano roll
 };
 
 // --- time ------------------------------------------------------------------
@@ -69,57 +75,88 @@ studio.bpmAt = (tick) => 60 / (tempoRow(tick, "tick").perTick * (song?.ppq || 48
 
 // --- data ------------------------------------------------------------------
 
-async function getJSON(path) {
-  const res = await fetch(path, { cache: "no-store" });
-  const body = await res.json();
-  if (!res.ok) throw body.error || { code: "HTTP_" + res.status, message: res.statusText };
-  return body;
+// The error the server answered with, or one that says what failed when it gave none.
+export async function apiError(res) {
+  const body = await res.json().catch(() => null);
+  return body?.error ?? { code: `HTTP_${res.status}`, message: res.statusText || "The studio server refused the request" };
 }
 
-// Errors stay until the part that raised them clears its own (source).
-export function showError(err, source = "app") {
-  const el = $("error");
-  if (!err) {
-    if (el.dataset.source === source) el.hidden = true;
-    return;
-  }
-  el.hidden = false;
-  el.dataset.source = source;
-  el.textContent = `${err.code ?? "ERROR"}: ${err.message ?? err}${err.hint ? " — " + err.hint : ""}`;
+// One request to the studio server: a GET without a body, a POST with one. Its JSON answer, or its error thrown.
+export async function api(path, body) {
+  const init = body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = await fetch(path, init);
+  if (!res.ok) throw await apiError(res);
+  return res.json();
+}
+
+// What went wrong, one line per source (the server, a soundfont, an action the person took). A line stays until its
+// source reports that it is fine again, or the person dismisses it.
+const errors = new Map();
+export function showError(err, source) {
+  if (err) errors.set(source, err);
+  else if (!errors.delete(source)) return;
+  const box = $("error");
+  box.hidden = !errors.size;
+  box.replaceChildren(
+    ...[...errors].map(([from, e]) => {
+      const row = document.createElement("div");
+      row.className = "error-row";
+      const text = document.createElement("span");
+      text.textContent = `${e.code ?? "ERROR"}: ${e.message ?? e}${e.hint ? " — " + e.hint : ""}`;
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "✕";
+      close.title = "Dismiss";
+      close.addEventListener("click", () => showError(null, from));
+      row.append(text, close);
+      return row;
+    }),
+  );
 }
 
 async function load() {
-  song = await getJSON("/api/song");
+  song = await api("/api/song");
   studio.song = song;
   buildTempoTable(song.tempo_points || [], song.ppq || 480);
+  const shownBefore = selected;
   if (!song.tracks.some((t) => t.track === selected)) selected = song.tracks[0]?.track ?? null;
   for (const id of studio.muted) if (!song.tracks.some((t) => t.track === id)) studio.muted.delete(id);
   render();
-  syncTransport();
+  if (selected !== shownBefore) centerRollVertically();
   loadSelection();
-  studio.selection = () => selection;
-  studio.reload = load;
-  studio.redraw = drawArrange;
   document.dispatchEvent(new CustomEvent("song", { detail: song }));
 }
+studio.reload = load;
+studio.selection = () => selection;
+studio.redraw = () => song && drawArrange();
 
 async function poll() {
   try {
-    const { revision, can_undo, can_redo } = await getJSON("/api/status");
+    const { revision, can_undo, can_redo } = await api("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
-    $("live").classList.remove("stale");
     if (!song || revision !== song.revision) await load();
-    showError(null, "poll");
+    setLive(true);
+    showError(null, "server");
   } catch (err) {
-    $("live").classList.add("stale");
-    showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom studio` still running?" }, "poll");
+    setLive(false);
+    showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom studio` still running?" }, "server");
   }
+}
+
+function setLive(live) {
+  $("live").classList.toggle("stale", !live);
+  $("live").textContent = live ? "● synced" : "● not synced";
 }
 
 // --- helpers ---------------------------------------------------------------
 
 const trackColor = (i) => TRACK_COLORS[i % TRACK_COLORS.length];
+// A track's color by its name; grey for a name the song does not have.
+export const trackColorOf = (name) => {
+  const i = (song?.tracks ?? []).findIndex((t) => t.track === name);
+  return i < 0 ? "#8a909c" : trackColor(i);
+};
 const sectionColor = (name) => {
   const names = [...new Set(song.sections.map((s) => s.name))];
   return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
@@ -186,7 +223,7 @@ function canvas2d(canvas, w, h) {
   return ctx;
 }
 
-export function formatPosition(tick) {
+function formatPosition(tick) {
   if (!barCount()) return "1 : 1";
   const i = barIndexAt(tick);
   const bar = song.bars[i];
@@ -199,12 +236,12 @@ export function formatPosition(tick) {
 function render() {
   const p = song.info;
   $("title").textContent = p.title;
-  $("meta").textContent = `${p.key} · ${p.bpm} BPM · ${p.time_sig}`;
   $("revision").textContent = `revision ${song.revision}`;
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
   drawArrange();
   drawRoll();
+  syncTransport();
 }
 
 function renderHeads() {
@@ -224,7 +261,6 @@ function renderHeads() {
       button.onclick = (e) => {
         e.stopPropagation(); // do not select the track
         toggleMute(t.track);
-        button.blur(); // give Space back to play/stop
       };
       const locked = t.owner === "human";
       const lock = el.querySelector(".lock");
@@ -259,13 +295,7 @@ function channelNote(t) {
 async function setOwner(track, owner, button) {
   button.disabled = true;
   try {
-    const res = await fetch("/api/track", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ track, owner }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw data.error;
+    const data = await api("/api/track", { track, owner });
     showError(data.export_warning ?? null, "track");
     await load();
   } catch (err) {
@@ -292,7 +322,6 @@ function instrumentPicker(t) {
   button.addEventListener("click", (e) => {
     e.stopPropagation(); // do not select the track
     studio.openSoundPicker?.(t);
-    button.blur();
   });
   return button;
 }
@@ -379,7 +408,7 @@ function drawArrange() {
   for (const tag of song.tags || []) {
     const at = tag.location;
     if (tag.deleted || !at || at.missing) continue;
-    const lit = studio.focusTag === tag.tag || studio.hoverTag === tag.tag;
+    const lit = studio.focusTag === tag.revision || studio.hoverTag === tag.revision;
     const lanes = at.tracks.length ? at.tracks.map((n) => song.tracks.findIndex((t) => t.track === n)).filter((i) => i >= 0) : [-1];
     for (const [first, last] of at.ranges) {
       const x0 = x(barStart(first));
@@ -394,7 +423,7 @@ function drawArrange() {
           ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
           ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
         }
-        tagMarks.push({ tag: tag.tag, x0, x1, y0: y, y1: y + TAG_HIT });
+        tagMarks.push({ tag: tag.revision, x0, x1, y0: y, y1: y + TAG_HIT });
       }
     }
   }
@@ -459,7 +488,7 @@ function drawRoll() {
   const h = Math.max(rows.length * kh, 1);
   const total = totalTicks();
   const scale = rollScale();
-  const w = Math.max(Math.ceil(total * scale), $("roll-scroll").clientWidth);
+  const w = Math.max(Math.ceil(total * scale), $("roll-scroll").clientWidth - HEAD_W); // the keys take the left of the scroller
 
   // keys
   const keys = canvas2d($("keys"), HEAD_W, h);
@@ -562,7 +591,8 @@ function drawCurves(track, w, scale, total) {
     if (value != null) {
       keys.textAlign = "right";
       keys.fillStyle = "#d7dbe2";
-      keys.fillText(c.kind === "bend" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}` : String(value), HEAD_W - 8, cy);
+      const shown = c.kind === "bend" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}` : String(Math.round(value * 100) / 100);
+      keys.fillText(shown, HEAD_W - 8, cy);
     }
   });
   keys.globalAlpha = 1;
@@ -640,17 +670,14 @@ $("curve-keys").addEventListener("click", (e) => {
   drawRoll();
 });
 
-$("curve-lane").addEventListener("click", (e) => {
-  if (!barCount()) return;
-  seekTo(snapBeat((e.clientX - $("curve-lane").getBoundingClientRect().left) / rollScale()));
-});
-
 // --- interaction -------------------------------------------------------------
 
 function select(id) {
+  if (id === selected) return;
   selected = id;
   render();
   centerRollVertically();
+  document.dispatchEvent(new CustomEvent("track-selected", { detail: id }));
 }
 
 function centerRollVertically() {
@@ -659,18 +686,17 @@ function centerRollVertically() {
   const rows = rollRows(track);
   const mid = track.notes.reduce((a, n) => a + n[2], 0) / track.notes.length;
   const row = rows.findIndex((p) => p <= mid);
-  const roll = document.querySelector(".roll");
+  const roll = $("roll-scroll");
   roll.scrollTop = Math.max(row * KEY_H - roll.clientHeight / 2, 0);
 }
 
 // --- moving through the song -------------------------------------------------
-// Ways to move: dragging the playhead line in the track lanes or the piano
-// roll; dragging along the bar ruler; clicking a track row (jumps to the start
-// of that bar) or the piano roll.
+// Ways to move: dragging the playhead line (in the track lanes, the piano roll
+// or the automation lane); dragging along the bar ruler; clicking a track row
+// (jumps to the start of that bar), the piano roll or the automation lane
+// (jumps to the nearest beat).
 
 const HEAD_GRAB_PX = 8; // how close to the line a press grabs it
-let dragging = null; // the canvas whose playhead is being dragged
-let dragged = false; // a drag just ended; the click that follows must not jump
 
 const snapTo = (tick, step) => Math.max(0, Math.min(totalTicks(), Math.round(tick / step) * step));
 // The nearest beat line, counting beats in the bar the tick is in.
@@ -682,11 +708,17 @@ function snapBeat(tick) {
 }
 const snapLine = (tick) => snapTo(tick, (song.ppq || 480) / 4); // sixteenths: smooth enough to aim
 
-function seekTo(tick) {
-  if (studio.onSeek) studio.onSeek(tick);
+// Page the piano roll so a tick is in view. The keys stay over the left of the scroller, so the notes in view are
+// those from scrollLeft to scrollLeft + clientWidth - HEAD_W.
+function keepInView(tick) {
   const scroll = $("roll-scroll");
   const px = tick * rollScale();
-  if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - 20) scroll.scrollLeft = Math.max(px - 40, 0);
+  if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - HEAD_W - 20) scroll.scrollLeft = Math.max(px - 40, 0);
+}
+
+function seekTo(tick) {
+  if (studio.onSeek) studio.onSeek(tick);
+  keepInView(tick);
 }
 
 function clock(tick) {
@@ -694,34 +726,14 @@ function clock(tick) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// The transport and the header's key, tempo and time signature, where the playhead is.
 function syncTransport() {
   const tick = studio.playhead ?? 0;
   $("position").textContent = formatPosition(tick);
   $("clock").textContent = `${clock(tick)} / ${clock(totalTicks())}`;
   const bpm = Math.round(studio.bpmAt(tick) * 10) / 10;
-  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${timeSigAt(tick)}`; // key, tempo and time signature where the playhead is
+  $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${timeSigAt(tick)}`;
 }
-
-
-// Each canvas maps a pointer to a tick its own way.
-const views = {
-  arrange: {
-    tick: (e) => ((e.clientX - $("arrange").getBoundingClientRect().left) / $("arrange").getBoundingClientRect().width) * totalTicks(),
-    px: (tick) => (tick / totalTicks()) * $("arrange").getBoundingClientRect().width,
-    ruler: (e) => e.clientY - $("arrange").getBoundingClientRect().top < RULER_H,
-  },
-  roll: {
-    tick: (e) => (e.clientX - $("roll").getBoundingClientRect().left) / rollScale(),
-    px: (tick) => tick * rollScale(),
-    ruler: () => false,
-  },
-};
-
-const nearHead = (view, e) => {
-  if (studio.playhead == null) return false;
-  const rect = $(view === views.arrange ? "arrange" : "roll").getBoundingClientRect();
-  return Math.abs(e.clientX - rect.left - view.px(studio.playhead)) <= HEAD_GRAB_PX;
-};
 
 // --- undo and redo -----------------------------------------------------------
 // Each press steps over one change to the song, whoever made it (the person or
@@ -732,9 +744,7 @@ async function step(which) {
   if (button.disabled) return;
   button.disabled = true;
   try {
-    const res = await fetch(`/api/${which}`, { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) throw data.error;
+    const data = await api(`/api/${which}`, {});
     showError(data.export_warning ?? null, "history"); // the step was made; the MIDI file may not have followed
     $("undo").disabled = !data.can_undo;
     $("redo").disabled = !data.can_redo;
@@ -742,24 +752,16 @@ async function step(which) {
   } catch (err) {
     showError(err, "history");
   }
-  button.blur(); // give Space back to play/stop
 }
 
 $("undo").addEventListener("click", () => step("undo"));
 $("redo").addEventListener("click", () => step("redo"));
-document.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "z" || !(e.metaKey || e.ctrlKey) || e.altKey) return;
-  if (e.target.closest?.("input, select, textarea")) return;
-  e.preventDefault();
-  step(e.shiftKey ? "redo" : "undo");
-});
 
 // --- selecting a part to talk about ------------------------------------------
 // Drag over the track lanes to select tracks and whole bars. The selection is
 // saved for the AI (`get_selection`), so the person can say "make this part …".
 
 let selection = null; // {tracks: [...], from_bar, to_bar} as the server has it
-let selecting = null; // {row, bar} where the press started on a lane, until release
 let pending = null; // the box being dragged
 
 const laneAt = (e) => {
@@ -786,14 +788,7 @@ async function saveSelection(box) {
     ? { tracks: song.tracks.slice(box.fromRow, box.toRow + 1).map((t) => t.track), from_bar: box.fromBar, to_bar: box.toBar }
     : null;
   try {
-    const res = await fetch("/api/selection", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ selection: body }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw data.error;
-    showSelection(data.selection);
+    showSelection((await api("/api/selection", { selection: body })).selection);
     showError(null, "selection");
   } catch (err) {
     showError(err, "selection");
@@ -801,7 +796,7 @@ async function saveSelection(box) {
 }
 
 function showSelection(described) {
-  selection = described ? { tracks: described.tracks, from_bar: Number(described.bars.split("-")[0]), to_bar: Number(described.bars.split("-").pop()) } : null;
+  selection = described ? { tracks: described.tracks, from_bar: described.from_bar, to_bar: described.to_bar } : null;
   const bar = $("selection");
   bar.hidden = !described;
   if (described) {
@@ -814,26 +809,18 @@ function showSelection(described) {
 
 async function loadSelection() {
   try {
-    const res = await fetch("/api/selection", { cache: "no-store" });
-    if (res.ok) showSelection((await res.json()).selection);
+    showSelection((await api("/api/selection")).selection);
   } catch {
     /* the poll reports a lost server */
   }
 }
 
-$("selection-clear").addEventListener("click", (e) => {
-  saveSelection(null);
-  e.currentTarget.blur();
-});
+$("selection-clear").addEventListener("click", () => saveSelection(null));
 $("selection-copy").addEventListener("click", async (e) => {
   const button = e.currentTarget;
   await navigator.clipboard?.writeText(button.dataset.text || "");
   button.textContent = "Copied";
   setTimeout(() => (button.textContent = "Copy"), 1200);
-  button.blur();
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && selection) saveSelection(null);
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
@@ -853,89 +840,100 @@ document.addEventListener("click", (e) => {
   saveSelection(null);
 });
 
-for (const [id, view] of Object.entries(views)) {
+// --- pointer gestures on the timelines ---------------------------------------
+// Each canvas maps a pointer to a tick its own way. A press starts one gesture,
+// decided by where it lands; moves carry it on and the release ends it.
+//   head:  on the playhead line: drag it
+//   tag:   on a tag's strip: pick that tag
+//   ruler: on the bar ruler: jump there, then drag
+//   lane:  on a track lane: drag to select tracks and bars, or click to choose the track and jump to its bar
+//   beat:  on the piano roll or the automation lane: jump to the nearest beat
+
+function timelineView(id, pxPerTick) {
   const canvas = $(id);
-  canvas.addEventListener("pointerdown", (e) => {
-    if (!song?.sections.length || e.button !== 0) return;
-    const onLine = nearHead(view, e);
-    if (view === views.arrange && !onLine) {
-      const rect = canvas.getBoundingClientRect();
-      const px = e.clientX - rect.left, py = e.clientY - rect.top;
-      const mark = tagMarks.find((m) => px >= m.x0 && px <= m.x1 && py >= m.y0 && py <= m.y1);
-      if (mark) {
-        document.dispatchEvent(new CustomEvent("tag-picked", { detail: mark.tag }));
-        dragged = true; // not a click that moves the playhead
-        e.preventDefault();
-        return;
-      }
-    }
-    if (!onLine && !view.ruler(e)) {
-      if (view === views.arrange && song.tracks.length) {
-        selecting = laneAt(e);
-        dragged = false;
-        canvas.setPointerCapture(e.pointerId);
-        e.preventDefault();
-      }
-      return; // a press without a drag is a click: handled by "click"
-    }
-    dragging = canvas;
-    dragged = false;
-    canvas.setPointerCapture(e.pointerId);
-    // Grabbing the line keeps it where it is; pressing the ruler jumps there first.
-    if (!onLine) seekTo(snapLine(view.tick(e)));
-    e.preventDefault();
-  });
-  canvas.addEventListener("pointermove", (e) => {
-    if (!song) return;
-    if (selecting && view === views.arrange) {
-      const here = laneAt(e);
-      if (pending || here.bar !== selecting.bar || here.row !== selecting.row) {
-        dragged = true;
-        pending = boxFrom(selecting, here);
-        drawArrange();
-      }
-      return;
-    }
-    if (dragging === canvas) {
-      dragged = true;
-      seekTo(snapLine(view.tick(e)));
-      return;
-    }
-    canvas.style.cursor = nearHead(view, e) || view.ruler(e) ? "ew-resize" : "pointer";
-  });
-  const end = () => {
-    if (dragging === canvas) dragging = null;
-    if (selecting && view === views.arrange) {
-      const start = selecting;
-      selecting = null;
-      if (pending) {
-        const box = pending;
-        pending = null;
-        saveSelection(box);
-      } else {
-        clearUnlessInside(start); // a plain click on a lane
-      }
-    }
-  };
-  canvas.addEventListener("pointerup", end);
-  canvas.addEventListener("pointercancel", end);
+  const rect = () => canvas.getBoundingClientRect();
+  return { canvas, rect, tick: (e) => (e.clientX - rect().left) / pxPerTick(rect()), px: (tick) => tick * pxPerTick(rect()) };
+}
+const views = {
+  arrange: timelineView("arrange", (rect) => rect.width / totalTicks()),
+  roll: timelineView("roll", rollScale),
+  curves: timelineView("curve-lane", rollScale),
+};
+
+const nearHead = (view, e) => studio.playhead != null && Math.abs(e.clientX - view.rect().left - view.px(studio.playhead)) <= HEAD_GRAB_PX;
+const onRuler = (view, e) => view === views.arrange && e.clientY - view.rect().top < RULER_H;
+function tagAt(view, e) {
+  if (view !== views.arrange) return null;
+  const px = e.clientX - view.rect().left, py = e.clientY - view.rect().top;
+  return tagMarks.find((m) => px >= m.x0 && px <= m.x1 && py >= m.y0 && py <= m.y1)?.tag ?? null;
 }
 
-$("arrange").addEventListener("click", (e) => {
-  if (!song?.sections.length || views.arrange.ruler(e)) return;
-  if (dragged) return void (dragged = false);
-  const rect = e.currentTarget.getBoundingClientRect();
-  const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
-  if (row >= 0 && song.tracks[row]) select(song.tracks[row].track);
-  seekTo(barStart(barIndexAt(Math.max(0, views.arrange.tick(e))) + 1));
-});
+function gestureAt(view, e) {
+  if (nearHead(view, e)) return { kind: "head" };
+  const tag = tagAt(view, e);
+  if (tag) return { kind: "tag", tag };
+  if (onRuler(view, e)) return { kind: "ruler" };
+  if (view === views.arrange) return song.tracks.length ? { kind: "lane", from: laneAt(e) } : null;
+  return { kind: "beat" };
+}
 
-$("roll").addEventListener("click", (e) => {
-  if (!barCount()) return;
-  if (dragged) return void (dragged = false);
-  clearUnlessInside(null);
-  seekTo(snapBeat(views.roll.tick(e)));
-});
+let gesture = null; // {kind, view, ...} from press to release
+
+for (const view of Object.values(views)) {
+  const canvas = view.canvas;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!song?.sections.length || !barCount() || e.button !== 0) return;
+    const started = gestureAt(view, e);
+    if (!started) return;
+    gesture = { ...started, view };
+    canvas.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    if (gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!song?.sections.length) return;
+    if (gesture?.view !== view) {
+      const hovered = gestureAt(view, e)?.kind;
+      canvas.style.cursor = hovered === "head" || hovered === "ruler" ? "ew-resize" : "pointer";
+      return;
+    }
+    if (gesture.kind === "head" || gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
+    if (gesture.kind === "lane") {
+      const here = laneAt(e);
+      if (pending || here.bar !== gesture.from.bar || here.row !== gesture.from.row) {
+        pending = boxFrom(gesture.from, here);
+        drawArrange();
+      }
+    }
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (gesture?.view !== view) return;
+    const done = gesture;
+    gesture = null;
+    if (done.kind === "tag") document.dispatchEvent(new CustomEvent("tag-picked", { detail: done.tag }));
+    if (done.kind === "beat") {
+      clearUnlessInside(null);
+      seekTo(snapBeat(view.tick(e)));
+    }
+    if (done.kind === "lane" && pending) {
+      const box = pending;
+      pending = null;
+      saveSelection(box);
+    } else if (done.kind === "lane") {
+      clearUnlessInside(done.from);
+      select(song.tracks[done.from.row].track);
+      seekTo(barStart(done.from.bar));
+    }
+  });
+  canvas.addEventListener("pointercancel", () => {
+    if (gesture?.view !== view) return;
+    gesture = null;
+    if (pending) {
+      pending = null;
+      drawArrange();
+    }
+  });
+}
 
 export function redrawPlayhead({ follow = false } = {}) {
   if (!song) return;
@@ -943,16 +941,34 @@ export function redrawPlayhead({ follow = false } = {}) {
   drawRoll();
   syncTransport();
   if (studio.onPlayhead) studio.onPlayhead(studio.playhead ?? 0);
-  if (follow && studio.playhead != null) {
-    // Keep the playhead in view: page the piano roll when it runs off the right edge.
-    const scroll = $("roll-scroll");
-    const px = studio.playhead * rollScale();
-    if (px < scroll.scrollLeft || px > scroll.scrollLeft + scroll.clientWidth - 20) scroll.scrollLeft = Math.max(px - 40, 0);
-  }
+  if (follow && studio.playhead != null) keepInView(studio.playhead);
 }
+
+// --- keys --------------------------------------------------------------------
+// Space plays and stops, Cmd/Ctrl+Z undoes (with Shift, redoes), Esc clears the
+// selection. They act on the song unless a dialog is open or the person is
+// typing in a field; a focused button or box does not also act on Space.
+
+const typing = (e) => e.target.matches?.("textarea, select, input:not([type=checkbox], [type=radio], [type=button])");
+const forSong = (e) => !document.querySelector("dialog[open]") && !typing(e);
+
+document.addEventListener("keydown", (e) => {
+  if (!forSong(e)) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!e.repeat) studio.togglePlay?.();
+  } else if (e.key === "Escape") {
+    if (selection) saveSelection(null);
+  } else if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    e.preventDefault();
+    step(e.shiftKey ? "redo" : "undo");
+  }
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code === "Space" && forSong(e)) e.preventDefault();
+});
 
 window.addEventListener("resize", () => song && render());
 
-await load().catch((err) => showError(err));
-centerRollVertically();
+await poll(); // the first song, before the other parts of the studio start
 setInterval(poll, 1000);

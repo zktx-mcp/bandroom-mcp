@@ -73,10 +73,11 @@ def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(song: EventSto
 def test_deleting_keeps_the_name_and_restoring_brings_memos_back(song: EventStore) -> None:
     tagging.create_tag(song, "ai.main", tag="hook", text="one", tracks=["Piano"], from_bar=1)
     tagging.write_memo(song, "human", "hook", "two")
-    tagging.create_tag(song, "human", tag="other", text="see #hook")
+    tagging.create_tag(song, "human", tag="other", text="🎵 see #hook, not #hooked, then #hook")
     tagging.delete_tag(song, "ai.main", "hook")
     assert tags.listing(song.state) == [tags.view(song.state, "other")]
-    assert tags.view(song.state, "other")["memos"][0]["mentions"] == [{"tag": "hook", "deleted": True}]  # shown dimmed
+    # where each #hook starts, counted in characters (the studio links them there); shown dimmed
+    assert tags.view(song.state, "other")["memos"][0]["mentions"] == [{"tag": "hook", "at": [6, 31], "deleted": True}]
     assert code(tagging.write_memo, song, "human", "hook", "three") == "TAG_DELETED"
     assert code(tagging.create_tag, song, "human", tag="hook") == "TAG_EXISTS"
     tagging.restore_tag(song, "human", "hook")

@@ -195,7 +195,7 @@ def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer
     create_track(studio.store, "ai.main", "Grand", "Bright Grand", soundfont="piano/Other.sf2", sounds=sounds)
     listed = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
     assert [(f["soundfont"], f["bank_lsb"]) for f in listed] == [("Default.sf2", 0), ("piano/Concert.sf2", 1), ("piano/Other.sf2", 2)]
-    assert json.loads(get(studio, "/api/sounds?soundfont=piano/Other.sf2")[1])["sounds"][2] == {"name": "Studio Kit", "program": 0, "bank": 0, "drums": True}
+    assert json.loads(get(studio, "/api/sounds?soundfont=piano/Other.sf2")[1])["sounds"][2] == {"name": "Studio Kit", "program": 0, "bank": 0, "drums": True, "group": "Drum kits"}
     status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2&bank_lsb=2")
     assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2" and body.startswith(b"RIFF")
     assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 404  # not one of the soundfonts
@@ -259,3 +259,25 @@ def test_an_unexpected_failure_still_answers(studio: StudioServer, monkeypatch: 
     monkeypatch.setattr(server_module, "timeline", broken)
     status, body, _ = get(studio, "/api/song")
     assert status == 500 and json.loads(body)["error"]["code"] == "INTERNAL_ERROR"
+
+
+def test_a_track_takes_a_sound_by_its_numbers_in_the_soundfont_named(studio: StudioServer) -> None:
+    """/api/track with an instrument by numbers and a soundfont, the default one named too, gives that soundfont's sound."""
+    from bandroom.core.tracks import create_track
+
+    sounds = _fonts(studio)
+    create_track(studio.store, "ai.main", "Keys", "Grand Piano", sounds=sounds)
+    create_track(studio.store, "ai.main", "Kit", "drums", sounds=sounds)
+
+    def pick(track: str, instrument: dict, soundfont: str) -> dict:
+        status, data = post(studio, "/api/track", {"track": track, "instrument": instrument, "soundfont": soundfont})
+        assert status == 200, data
+        return next(t for t in json.loads(get(studio, "/api/song")[1])["tracks"] if t["track"] == track)
+
+    assert pick("Keys", {"program": 4, "bank": 0}, "Default.sf2")["instrument_name"] == "Electric Piano 1"  # General MIDI
+    keys = pick("Keys", {"program": 0, "bank": 8}, "Default.sf2")
+    assert (keys["instrument_name"], keys["bank"], keys.get("soundfont")) == ("Mellow Grand Piano", 8, None)
+    keys = pick("Keys", {"program": 0, "bank": 1}, "piano/Other.sf2")
+    assert (keys["instrument_name"], keys["soundfont"]) == ("Bright Grand", "piano/Other.sf2")
+    assert pick("Kit", {"program": 40, "drums": True}, "Default.sf2")["instrument_name"] == "Brush"
+    assert pick("Kit", {"program": 0, "drums": True}, "piano/Concert.sf2")["instrument_name"] == "Studio Kit"

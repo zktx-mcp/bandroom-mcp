@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 from bandroom.core.events import EventStore
+from bandroom.core.gm import FAMILIES
 from bandroom.core import history
 from bandroom.core.exports import refresh_common_mid
 from bandroom.core.selection import load_selection, save_selection
@@ -312,4 +313,5 @@ def _listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
 
 
 def _sound_row(s: Sound) -> dict[str, Any]:
-    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums}
+    """A sound as the sound picker lists it, grouped by its General MIDI family (drum kits by themselves)."""
+    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[s.program // 8]}

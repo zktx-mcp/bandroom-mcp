@@ -2,23 +2,14 @@
 // under each tag, and see which strip on the lanes a memo belongs to. Every edit
 // goes to the server as the person; the rules live in Python.
 
-import { showError, studio } from "./app.js";
+import { api, showError, studio, trackColorOf } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
-const expanded = new Set(); // tags whose memos are shown whole
-let editing = null; // {tag, memo} of the memo being edited, or {tag, reply: true}
-let renaming = null; // the tag whose name is being edited
-
-async function post(path, body) {
-  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const data = await res.json();
-  if (!res.ok) throw data.error;
-  return data;
-}
+const expanded = new Set(); // tags whose memos are shown whole, by revision (as studio.focusTag and studio.hoverTag)
 
 async function act(path, body, after) {
   try {
-    const data = await post(path, body);
+    const data = await api(path, body);
     showError(null, "tags");
     if (after) after(data);
     await studio.reload();
@@ -27,51 +18,115 @@ async function act(path, body, after) {
   }
 }
 
-const trackColorOf = (name) => {
-  const colors = ["#5aa9ff", "#f2a65a", "#7bd88f", "#c792ea", "#ff7a90", "#4fd1c5", "#e6c86e", "#9aa5ff"];
-  const i = (studio.song?.tracks || []).findIndex((t) => t.track === name);
-  return i < 0 ? "#8a909c" : colors[i % colors.length];
-};
+// --- drafts --------------------------------------------------------------------
+// What the person is writing: a memo (editing) or a tag's new name (renaming). A draft is kept here, not in the
+// page, and owns its field, made once: a redraw puts that same field back with its text and cursor, and keeps the
+// focus on it. A draft stays until the server accepts it, so a refused one can be corrected and sent again. Each has
+// kind ("memo" or "name"), text, request(text) (what to send, or null when there is nothing to send), fresh (just
+// opened: gets the focus) and sending (while it is sent).
+// A draft follows its tag by the tag's revision (the change that made the tag), not by its name, so a rename by the
+// person or the AI keeps it; the name is read from the song when the draft is sent.
+let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
+let renaming = null; // a tag's name: {created}
+const tagNamed = (created) => studio.song?.tags?.find((t) => t.revision === created && !t.deleted)?.tag ?? null;
+const draftOn = (draft, tag) => draft?.created === tag.revision;
 
-// Memo text with #name turned into links to that tag; a deleted tag is dimmed.
+function openDraft(draft) {
+  draft.fresh = true;
+  if (draft.kind === "name") renaming = draft;
+  else editing = draft;
+  render();
+}
+
+function closeDraft(draft) {
+  if (editing === draft) editing = null;
+  if (renaming === draft) renaming = null;
+  render();
+}
+
+async function submit(draft) {
+  if (draft.sending) return;
+  const request = draft.request(draft.text);
+  if (!request) return closeDraft(draft);
+  draft.sending = true;
+  render();
+  await act(request.path, request.body, () => {
+    if (editing === draft) editing = null;
+    if (renaming === draft) renaming = null;
+  });
+  draft.sending = false;
+  render();
+}
+
+// The draft's field, made the first time it is shown. Esc closes the draft; Enter sends a name, Cmd/Ctrl+Enter a memo.
+function draftField(draft, make) {
+  if (!draft.field) {
+    const field = make();
+    field.value = draft.text;
+    field.addEventListener("click", (e) => e.stopPropagation());
+    field.addEventListener("input", () => (draft.text = field.value));
+    field.addEventListener("keydown", (e) => {
+      if (e.isComposing) return; // the key finishes a character being composed (by an input method)
+      if (e.key === "Escape") closeDraft(draft);
+      if (e.key === "Enter" && (field.tagName === "INPUT" || e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        submit(draft);
+      }
+    });
+    draft.field = field;
+  }
+  draft.field.readOnly = !!draft.sending;
+  return draft.field;
+}
+
+// Memo text with each #name the server found turned into a link to that tag; a deleted tag is dimmed.
+// `at` counts characters (code points), so the text is cut by characters too.
 function memoText(text, mentions) {
-  const known = new Map((mentions || []).map((m) => [m.tag, m]));
+  const chars = Array.from(text);
+  const marks = (mentions || []).flatMap((m) => m.at.map((at) => ({ at, m }))).filter(({ at }) => at < chars.length).sort((a, b) => a.at - b.at);
   const out = document.createElement("div");
   out.className = "memo-text";
-  for (const part of text.split(/(#[\p{L}\p{N}_-]{1,40})/u)) {
-    const m = part.startsWith("#") && known.get(part.slice(1));
-    if (!m) {
-      out.append(part);
-      continue;
-    }
+  let pos = 0;
+  for (const { at, m } of marks) {
+    out.append(chars.slice(pos, at).join(""));
     const link = document.createElement("span");
     link.className = "mention" + (m.deleted ? " gone" : "");
-    link.textContent = part;
+    link.textContent = `#${m.tag}`;
     link.title = m.deleted ? "This tag was deleted" : "Show this tag";
-    link.addEventListener("mouseenter", () => hover(m.tag));
+    const mentioned = studio.song.tags.find((t) => t.tag === m.tag)?.revision ?? null;
+    link.addEventListener("mouseenter", () => hover(mentioned));
     link.addEventListener("mouseleave", () => hover(null));
     link.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!m.deleted) pick(m.tag);
+      if (!m.deleted && mentioned != null) pick(mentioned);
     });
     out.append(link);
+    pos = at + 1 + Array.from(m.tag).length;
   }
+  out.append(chars.slice(pos).join(""));
   return out;
 }
 
-function hover(name) {
-  if (studio.hoverTag === name) return;
-  studio.hoverTag = name;
-  for (const card of document.querySelectorAll(".tag-card")) card.classList.toggle("lit", card.dataset.tag === name || card.dataset.tag === studio.focusTag);
-  studio.redraw?.();
+// The first line of a memo, with the mentions that fall in it.
+function firstLine(memo) {
+  const line = memo.text.split("\n")[0];
+  return memoText(line, memo.mentions?.map((m) => ({ ...m, at: m.at.filter((at) => at < Array.from(line).length) })));
 }
 
-function pick(name) {
-  studio.focusTag = studio.focusTag === name ? null : name;
-  if (studio.focusTag) expanded.add(name);
+// A card's data-created is its tag's revision, as a string.
+function hover(created) {
+  if (studio.hoverTag === created) return;
+  studio.hoverTag = created;
+  for (const card of document.querySelectorAll(".tag-card")) card.classList.toggle("lit", [created, studio.focusTag].includes(Number(card.dataset.created)));
+  studio.redraw();
+}
+
+function pick(created) {
+  studio.focusTag = studio.focusTag === created ? null : created;
+  if (studio.focusTag != null) expanded.add(created);
   render();
-  studio.redraw?.();
-  const card = document.querySelector(`.tag-card[data-tag="${CSS.escape(name)}"]`);
+  studio.redraw();
+  const card = document.querySelector(`.tag-card[data-created="${created}"]`);
   card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
@@ -87,23 +142,28 @@ function button(label, title, onClick) {
   return b;
 }
 
-function editor(initial, placeholder, onSave, onCancel) {
+function editor(draft, placeholder) {
   const box = document.createElement("div");
   box.className = "memo-editor";
-  const area = document.createElement("textarea");
-  area.value = initial;
-  area.placeholder = placeholder;
-  area.rows = Math.min(8, Math.max(2, initial.split("\n").length + 1));
-  area.addEventListener("click", (e) => e.stopPropagation());
-  area.addEventListener("keydown", (e) => {
-    e.stopPropagation(); // keep Space and Cmd+Z for the text
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) onSave(area.value);
-    if (e.key === "Escape") onCancel();
+  const area = draftField(draft, () => {
+    const made = document.createElement("textarea");
+    made.rows = Math.min(8, Math.max(2, draft.text.split("\n").length + 1));
+    return made;
   });
-  box.append(area, button("Save", "Save (Cmd/Ctrl+Enter)", () => onSave(area.value)), button("Cancel", "Cancel (Esc)", onCancel));
-  setTimeout(() => area.focus(), 0);
+  area.placeholder = placeholder;
+  const save = button(draft.sending ? "Saving…" : "Save", "Save (Cmd/Ctrl+Enter)", () => submit(draft));
+  save.disabled = !!draft.sending;
+  box.append(area, save, button("Cancel", "Cancel (Esc)", () => closeDraft(draft)));
   return box;
 }
+
+// A memo draft: a change to memo `memo`, or a new memo under the tag made at revision `created`.
+function memoDraft(created, memo) {
+  const request = (text) => ({ path: "/api/memos/write", body: { tag: tagNamed(created), ...(memo ? { memo: memo.memo } : {}), text } });
+  return memo ? { kind: "memo", created, memo: memo.memo, text: memo.text, request } : { kind: "memo", created, reply: true, text: "", request };
+}
+
+const isEditing = (tag, memo) => draftOn(editing, tag) && (memo ? editing.memo === memo.memo : editing.reply);
 
 function memoView(tag, memo) {
   const row = document.createElement("div");
@@ -116,81 +176,70 @@ function memoView(tag, memo) {
       head.append(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.tag, memo: memo.memo })));
     } else {
       head.append(
-        button("Edit", "Change this memo", () => {
-          editing = { tag: tag.tag, memo: memo.memo };
-          render();
-        }),
+        button("Edit", "Change this memo", () => openDraft(memoDraft(tag.revision, memo))),
         button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.tag, memo: memo.memo })),
       );
     }
   }
   row.append(head);
-  if (editing && editing.tag === tag.tag && editing.memo === memo.memo) {
-    row.append(
-      editor(memo.text, "", (text) => act("/api/memos/write", { tag: tag.tag, memo: memo.memo, text }, () => (editing = null)), () => {
-        editing = null;
-        render();
-      }),
-    );
+  if (isEditing(tag, memo)) {
+    row.append(editor(editing, ""));
   } else {
-    const open = expanded.has(tag.tag);
-    row.append(memoText(open ? memo.text : memo.text.split("\n")[0], memo.mentions));
+    row.append(expanded.has(tag.revision) ? memoText(memo.text, memo.mentions) : firstLine(memo));
   }
   return row;
 }
 
+// A rename draft: the new name of the tag made at revision `created`. The same name, or none, sends nothing.
+function renameDraft(created, name) {
+  const request = (text) => {
+    const tag = tagNamed(created);
+    const next = text.trim();
+    if (!next || next === tag) return null;
+    return { path: "/api/tags/set", body: { tag, new_name: next } };
+  };
+  return { kind: "name", created, text: name, request };
+}
+
+function tagName(tag) {
+  if (draftOn(renaming, tag)) {
+    return draftField(renaming, () => {
+      const made = document.createElement("input");
+      made.className = "tag-rename";
+      made.title = "Enter to rename, Esc to keep the name";
+      return made;
+    });
+  }
+  const name = document.createElement("span");
+  name.className = "tag-name";
+  name.textContent = `#${tag.tag}`;
+  return name;
+}
+
 function tagCard(tag) {
   const card = document.createElement("div");
-  card.className = "tag-card" + (tag.deleted ? " gone" : "") + (studio.focusTag === tag.tag ? " lit" : "");
-  card.dataset.tag = tag.tag;
+  card.className = "tag-card" + (tag.deleted ? " gone" : "") + (studio.focusTag === tag.revision ? " lit" : "");
+  card.dataset.created = tag.revision;
   const at = tag.location;
   const where = !at ? "whole song" : at.missing ? "no longer in the song" : at.labels.join(" ");
   const head = document.createElement("div");
   head.className = "tag-head";
-  let name = document.createElement("span");
-  name.className = "tag-name";
-  name.textContent = `#${tag.tag}`;
-  if (renaming === tag.tag) {
-    name = document.createElement("input");
-    name.className = "tag-rename";
-    name.value = tag.tag;
-    name.title = "Enter to rename, Esc to keep the name";
-    name.addEventListener("click", (e) => e.stopPropagation());
-    name.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Escape") {
-        renaming = null;
-        render();
-      }
-      if (e.key !== "Enter") return;
-      const next = name.value.trim();
-      renaming = null;
-      if (!next || next === tag.tag) return void render();
-      act("/api/tags/set", { tag: tag.tag, new_name: next }, () => {
-        if (studio.focusTag === tag.tag) studio.focusTag = next;
-        if (expanded.delete(tag.tag)) expanded.add(next);
-      });
-    });
-    setTimeout(() => name.select(), 0);
-  }
   const place = document.createElement("span");
   place.className = "hint";
   place.textContent = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
-  head.append(name, place);
+  head.append(tagName(tag), place);
   if (tag.deleted) {
     head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.tag })));
   } else {
     head.append(
-      button("Rename", "Rename this tag", () => {
-        renaming = tag.tag;
-        render();
-      }),
+      button("Rename", "Rename this tag", () => openDraft(renameDraft(tag.revision, tag.tag))),
       button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.tag })),
     );
   }
   card.append(head);
   const shown = tag.memos.filter((m) => showDeleted() || !m.deleted);
-  const open = expanded.has(tag.tag);
+  const writing = draftOn(editing, tag);
+  const open = expanded.has(tag.revision) || writing; // a card with an editor in it stays open
   for (const memo of open ? shown : shown.slice(0, 1)) card.append(memoView(tag, memo));
   if (!open && shown.length > 1) {
     const more = document.createElement("div");
@@ -199,41 +248,34 @@ function tagCard(tag) {
     card.append(more);
   }
   if (!tag.deleted && open) {
-    if (editing && editing.tag === tag.tag && editing.reply) {
-      card.append(
-        editor("", "Write a memo or a reply. #name points at a tag, @ai.main calls the AI.", (text) => act("/api/memos/write", { tag: tag.tag, text }, () => (editing = null)), () => {
-          editing = null;
-          render();
-        }),
-      );
+    if (isEditing(tag, null)) {
+      const placeholder = `Write a memo or a reply. #name points at a tag, @${studio.song.main_agent} calls the AI.`;
+      card.append(editor(editing, placeholder));
     } else {
-      card.append(
-        button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => {
-          editing = { tag: tag.tag, reply: true };
-          render();
-        }),
-      );
+      card.append(button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => openDraft(memoDraft(tag.revision, null))));
     }
   }
   card.addEventListener("click", () => {
-    if (expanded.has(tag.tag) && studio.focusTag === tag.tag) expanded.delete(tag.tag);
-    else expanded.add(tag.tag);
-    studio.focusTag = expanded.has(tag.tag) ? tag.tag : null;
+    if (expanded.has(tag.revision) && studio.focusTag === tag.revision) expanded.delete(tag.revision);
+    else expanded.add(tag.revision);
+    studio.focusTag = expanded.has(tag.revision) ? tag.revision : null;
     render();
-    studio.redraw?.();
+    studio.redraw();
   });
-  card.addEventListener("mouseenter", () => hover(tag.tag));
+  card.addEventListener("mouseenter", () => hover(tag.revision));
   card.addEventListener("mouseleave", () => hover(null));
   return card;
 }
 
 const showDeleted = () => $("memos-deleted").checked;
 
-// Memos are grouped under the track the tag is on (its first track), in track order; tags on every track or on the whole song come last.
+// Memos are grouped under the track the tag is on (its first track), in track order; tags on every track or on the
+// whole song come last. A draft being typed keeps its cursor across the redraw.
 function render() {
   const song = studio.song;
   const list = $("memo-list");
   if (!song) return;
+  const typingIn = [editing, renaming].find((draft) => draft?.field && draft.field === document.activeElement);
   const authors = [...new Set((song.tags || []).flatMap((t) => [t.author, ...t.memos.map((m) => m.author)]))].sort();
   const pickAuthor = $("memos-author");
   const chosen = pickAuthor.value;
@@ -242,6 +284,8 @@ function render() {
   const tags = (song.tags || []).filter((t) => (showDeleted() || !t.deleted) && by(t));
   const live = (song.tags || []).filter((t) => !t.deleted).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
+  const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.revision));
+  $("memos-collapse").textContent = all ? "Collapse all" : "Expand all";
   const groups = new Map(song.tracks.map((t) => [t.track, []]));
   const rest = [];
   for (const tag of tags) {
@@ -253,8 +297,16 @@ function render() {
     if (!members.length) continue;
     blocks.push(group(track, trackColorOf(track), members));
   }
-  if (rest.length) blocks.push(group("Every track and the whole song", "#8a909c", rest));
+  if (rest.length) blocks.push(group("Every track and the whole song", trackColorOf(null), rest));
   list.replaceChildren(...blocks);
+  // The field being typed in keeps the focus (taking it out of the page took it away); one just opened gets it.
+  const fresh = [editing, renaming].find((draft) => draft?.fresh && draft.field?.isConnected);
+  if (typingIn?.field.isConnected) typingIn.field.focus();
+  else if (fresh) {
+    fresh.field.focus();
+    if (fresh.kind === "name") fresh.field.select();
+  }
+  if (fresh) fresh.fresh = false;
 }
 
 function group(title, color, tags) {
@@ -268,40 +320,37 @@ function group(title, color, tags) {
   return box;
 }
 
-$("selection-tag").addEventListener("click", (e) => {
-  e.currentTarget.blur();
-  const chosen = studio.selection?.();
+function setListShown(shown) {
+  $("memo-list").hidden = !shown;
+  $("memos-hide").textContent = shown ? "Hide" : "Show";
+}
+
+$("selection-tag").addEventListener("click", () => {
+  const chosen = studio.selection();
   if (!chosen) return;
   act("/api/tags/create", { tracks: chosen.tracks, from_bar: chosen.from_bar, to_bar: chosen.to_bar }, (made) => {
-    expanded.add(made.tag);
-    studio.focusTag = made.tag;
-    editing = { tag: made.tag, reply: true }; // write the first memo right away
-    $("memos").hidden = false;
-    $("memos-hide").textContent = "Hide";
+    expanded.add(made.revision);
+    studio.focusTag = made.revision;
+    editing = { ...memoDraft(made.revision, null), fresh: true }; // write the first memo right away
+    setListShown(true);
   });
 });
 
-$("memos-hide").addEventListener("click", (e) => {
-  const list = $("memo-list");
-  list.hidden = !list.hidden;
-  e.currentTarget.textContent = list.hidden ? "Show" : "Hide";
-  e.currentTarget.blur();
-});
-$("memos-collapse").addEventListener("click", (e) => {
+$("memos-hide").addEventListener("click", () => setListShown($("memo-list").hidden));
+$("memos-collapse").addEventListener("click", () => {
   const tags = studio.song?.tags || [];
-  const all = tags.length && tags.every((t) => expanded.has(t.tag));
+  const all = tags.length && tags.every((t) => expanded.has(t.revision));
   expanded.clear();
-  if (!all) for (const t of tags) expanded.add(t.tag);
-  e.currentTarget.textContent = all ? "Expand all" : "Collapse all";
-  e.currentTarget.blur();
+  if (!all) for (const t of tags) expanded.add(t.revision);
   render();
 });
 $("memos-author").addEventListener("change", render);
 $("memos-deleted").addEventListener("change", render);
 document.addEventListener("tag-picked", (e) => pick(e.detail));
 document.addEventListener("song", () => {
-  if (studio.focusTag && !(studio.song.tags || []).some((t) => t.tag === studio.focusTag)) studio.focusTag = null;
-  if ((editing || renaming) && ["TEXTAREA", "INPUT"].includes(document.activeElement?.tagName)) return; // do not throw away what is being typed
+  if (studio.focusTag != null && !(studio.song.tags || []).some((t) => t.revision === studio.focusTag)) studio.focusTag = null;
+  if (editing && !tagNamed(editing.created)) editing = null; // its tag was deleted
+  if (renaming && !tagNamed(renaming.created)) renaming = null;
   render();
 });
-if (studio.song) render(); // the first song may have loaded before this script
+if (studio.song) render(); // the first song loaded before this script

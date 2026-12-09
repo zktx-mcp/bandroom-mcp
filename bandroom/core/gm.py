@@ -1,4 +1,4 @@
-"""General MIDI program names (program numbers 0-127) and common drum notes."""
+"""General MIDI program names (program numbers 0-127), their families and common drum notes."""
 
 from __future__ import annotations
 
@@ -42,6 +42,12 @@ DRUM_NOTES = {
 }  # fmt: skip
 
 assert len(PROGRAMS) == 128
+
+# The General MIDI families, eight programs each (program // 8).
+FAMILIES = (
+    "Piano", "Chromatic percussion", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
+    "Reed", "Pipe", "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects",
+)
 
 
 def instrument_name(body: dict) -> str:

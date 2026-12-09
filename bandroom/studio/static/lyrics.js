@@ -1,6 +1,7 @@
 // Karaoke caption: shows the line being sung and colors each syllable as the
 // playhead passes it. Lyrics come with the song (`track.lyrics`); a syllable
-// ending in a space ends a word, one ending in a newline ends a line.
+// ending in a space ends a word, one ending in a newline ends a line. One
+// track's lyrics are shown: the selected track's, or the first track's that has any.
 
 import { studio } from "./app.js";
 
@@ -11,8 +12,12 @@ const nextEl = document.getElementById("lyrics-next");
 let lines = [];
 let shown = { now: -1, next: -1 };
 
-function build(song) {
-  const syllables = song.tracks.flatMap((t) => t.lyrics || []).sort((a, b) => a[0] - b[0]);
+function build() {
+  const song = studio.song;
+  if (!song) return;
+  const sung = song.tracks.filter((t) => t.lyrics?.length);
+  const track = sung.find((t) => t.track === studio.selectedTrack()) ?? sung[0];
+  const syllables = [...(track?.lyrics ?? [])].sort((a, b) => a[0] - b[0]);
   lines = [];
   let line = null;
   for (const [start, dur, text] of syllables) {
@@ -56,6 +61,7 @@ function update(tick) {
   });
 }
 
-document.addEventListener("song", (e) => build(e.detail));
+document.addEventListener("song", build);
+document.addEventListener("track-selected", build);
 studio.onPlayhead = update;
-if (studio.song) build(studio.song);
+build(); // the first song loaded before this script
