@@ -172,6 +172,7 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
         "own_mix": sorted(current.get("mix", {})),
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
         **({"instrument_changes": current["instrument_changes"]} if current.get("instrument_changes") else {}),
+        **{field: current[field] for field in ("program_name", "device_name", "texts") if current.get(field)},
     }
 
 
@@ -210,6 +211,10 @@ def set_track(
     new_name: str | None = None,
     owner: str | None = None,
     instrument_changes: list[dict[str, Any]] | None = None,
+    program_name: str | None = None,
+    device_name: str | None = None,
+    texts: list[dict[str, Any]] | None = None,
+    reset: list[str] | None = None,
     soundfont: str | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
@@ -243,6 +248,9 @@ def set_track(
         payload["instrument_changes"] = resolved
     if style is not None:
         payload["style"] = style
+    for field, value in (("program_name", program_name), ("device_name", device_name), ("texts", texts), ("reset", reset)):
+        if value is not None:
+            payload[field] = value
     if mix is not None:
         payload["mix"] = mix
     if bend_range is not None:

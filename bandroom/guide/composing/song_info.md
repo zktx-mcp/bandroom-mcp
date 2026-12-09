@@ -1,6 +1,6 @@
-# Title, key and time signature
+# Song info
 
-`set_song_info` changes the song's title, its key and time signature at bar 1, and where in the song the time signature or the key changes. Give only what should change.
+`set_song_info` changes the song's title, its key and time signature at bar 1, where in the song the time signature or the key changes, and the song's other information carried in the MIDI file: copyright, markers, cue points and the like. Give only what should change.
 
 ```json
 {"time_sig": "4/4", "time_sig_changes": [{"bar": 9, "time_sig": "3/4"}, {"bar": 13, "time_sig": "4/4"}],
@@ -14,8 +14,17 @@
 | `time_sig` | The time signature at bar 1: `4/4`, `3/4`, `6/8`, `12/8`, `5/4`, ... |
 | `time_sig_changes` | The whole list of time signature changes: `bar` (counted over the whole song, from 2) and `time_sig`. Each holds until the next one. An empty list removes them. |
 | `key_changes` | The whole list of key changes: `bar` and `key`. An empty list removes them. |
+| `copyright` | The copyright notice, as text. |
+| `sequence_number` | A number 0-65535 that identifies this song among others. |
+| `smpte_offset` | Where the song starts on an SMPTE clock (for video): `frame_rate` (24, 25, 29.97 or 30) and `hours`, `minutes`, `seconds`, `frames`, `fractional_frames` (hundredths of a frame), each 0 when left out. |
+| `markers` | The whole list of markers: `bar` (over the whole song), `beat` and `tick` (optional) and `text`, in time order. Each section's name is already a marker; these are added. An empty list removes them. |
+| `cue_points` | The whole list of cue points (where something happens: a sound effect, a scene), the same shape as `markers`. |
+| `texts` | The whole list of text events on the song, the same shape as `markers`. |
+| `reset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away. |
 
-The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count` and the length in `seconds`. `get_state` shows the same.
+The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count`, the length in `seconds`, and the other fields that are set. `get_state` shows the same.
+
+A track carries its own `program_name`, `device_name` and `texts`: see `set_track` in `tools`.
 
 ## How positions follow the time signature
 
@@ -33,8 +42,11 @@ A section that plays more than once shares one clip, so it must have the same ti
 - `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
 - `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
 - `BAD_TIME_SIG`, `BAD_KEY`: a change's bar is 1, past the end or out of order; an unknown key; a time signature that is not `n/d` with d one of 1, 2, 4, 8, 16, 32.
+- `BAD_META`: copyright, names or texts that are empty or longer than 1000 characters; a sequence number outside 0-65535; an SMPTE value out of range; markers, cue points or texts out of time order or at a bar or beat the song does not have.
 - `NO_CHANGE`: everything given is already so.
 
 ## In the MIDI file
 
 The conductor track carries a time signature event wherever the time signature changes and a key signature event at each key change. The key is information for people and notation programs; it does not change any note.
+
+At its start it carries the sequence number, the title, the copyright and the SMPTE offset, in that order; then the markers, cue points and texts at their places. A marker, cue point or text whose place is no longer in the song (the song got shorter, or its bar fewer beats) is kept and played again when the place comes back.

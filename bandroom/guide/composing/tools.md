@@ -11,12 +11,12 @@ Read `words` first if a term here is new to you.
 | `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here". |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
-| `set_song_info` | Change the title, key and time signature, and where the time signature or key changes. See `song_info`. |
+| `set_song_info` | Change the title, key, time signature and their changes, copyright, markers, cue points and texts. See `song_info`. |
 | `set_tempo` | Set the tempo changes: instant or gradual. See `tempo`. |
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
 | `get_sounds` | The soundfonts, and the sounds of one beyond General MIDI: variations and drum kits. See `instruments`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
-| `set_track` | Change a track's instrument, style, mix settings, pitch-bend range or name (`new_name`). The notes stay. |
+| `set_track` | Change a track's instrument, style, mix, pitch-bend range, name (`new_name`), `program_name`, `device_name` or `texts`. The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |

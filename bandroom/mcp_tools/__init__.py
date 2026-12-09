@@ -161,7 +161,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "time_sig_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
             "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar is counted over the whole song, from 2; an empty list removes them. "
             "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
-            "Refused if a written clip, chords or tempo change would no longer fit. Main agent only."
+            "Refused if a written clip, chords or tempo change would no longer fit. "
+            "Also written into the MIDI file: copyright (text), sequence_number (0-65535), smpte_offset (where the song starts on an SMPTE clock: "
+            "{'frame_rate': 24|25|29.97|30, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}), and the whole lists of "
+            "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
+            "an empty list removes them; section names are already markers). reset: names of copyright, sequence_number or smpte_offset to take away. Main agent only."
         )
     )
     @_errors
@@ -172,11 +176,23 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         time_sig: str | None = None,
         time_sig_changes: list[dict[str, Any]] | None = None,
         key_changes: list[dict[str, Any]] | None = None,
+        copyright: str | None = None,
+        sequence_number: int | None = None,
+        smpte_offset: dict[str, Any] | None = None,
+        markers: list[dict[str, Any]] | None = None,
+        cue_points: list[dict[str, Any]] | None = None,
+        texts: list[dict[str, Any]] | None = None,
+        reset: list[str] | None = None,
     ) -> dict[str, Any]:
-        given = {"title": title, "key": key, "time_sig": time_sig, "time_sig_changes": time_sig_changes, "key_changes": key_changes}
+        given = {
+            "title": title, "key": key, "time_sig": time_sig, "time_sig_changes": time_sig_changes, "key_changes": key_changes,
+            "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
+            "markers": markers, "cue_points": cue_points, "texts": texts, "reset": reset,
+        }
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
         song = views.summary(store.state)
-        shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bar_count", "seconds")}
+        meta = ("copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts")
+        shown = {k: song[k] for k in ("title", "key", "time_sig", "time_sig_changes", "key_changes", "bar_count", "seconds", *meta) if k in song}
         return {"revision": appended.revision, **shown, **refresh_midi()}
 
     @mcp.tool(
@@ -294,6 +310,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "e.g. [{'bar': 17, 'instrument': 'Strings'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
             "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
             "a change may also name its own 'soundfont'. "
+            "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
+            "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
+            "reset: names of program_name or device_name to take away. "
             "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
         )
     )
@@ -308,10 +327,15 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
         soundfont: str | None = None,
+        program_name: str | None = None,
+        device_name: str | None = None,
+        texts: list[dict[str, Any]] | None = None,
+        reset: list[str] | None = None,
     ) -> dict[str, Any]:
         result = change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name,
-            instrument_changes=instrument_changes, soundfont=soundfont, sounds=sounds,
+            instrument_changes=instrument_changes, soundfont=soundfont, program_name=program_name, device_name=device_name,
+            texts=texts, reset=reset, sounds=sounds,
         )
         return {**result, **refresh_midi()}
 

@@ -167,7 +167,16 @@ def _project_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> t
 
 # --- song_info_set -------------------------------------------------------------
 
-SONG_INFO_FIELDS = ("title", "key", "time_sig", "time_sig_changes", "key_changes")
+SONG_INFO_FIELDS = (
+    "title", "key", "time_sig", "time_sig_changes", "key_changes",
+    "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "reset",
+)
+# Song info and track fields with no default value: `reset` takes them away. Lists are emptied with [].
+SONG_RESETTABLE = ("copyright", "sequence_number", "smpte_offset")
+TRACK_RESETTABLE = ("program_name", "device_name")
+_SONG_LISTS = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
+SMPTE_RATES = (24, 25, 29.97, 30)  # frames per second an SMPTE offset may count in
+_META_TEXT_LIMIT = 1000
 
 
 def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
@@ -193,11 +202,91 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         out["time_sig_changes"] = _bar_changes(p["time_sig_changes"], "time_sig_changes", "time_sig", total_bars, lambda v, where: str(parse_time_sig(v, where=where)))
     if p.get("key_changes") is not None:
         out["key_changes"] = _bar_changes(p["key_changes"], "key_changes", "key", total_bars, _key_value)
-    out = {k: v for k, v in out.items() if song.get(k, [] if k.endswith("_changes") else None) != v}
-    _require(bool(out), "NO_CHANGE", "Nothing to change in the song", hint="Give a title, key, time signature or changes that differ from the current ones (get_state shows them).")
+    if p.get("copyright") is not None:
+        out["copyright"] = _meta_text(p["copyright"], "copyright")
+    if p.get("sequence_number") is not None:
+        number = p["sequence_number"]
+        _require(_whole(number) and 0 <= number <= 65535, "BAD_META", "'sequence_number' must be a whole number 0-65535", where="sequence_number")
+        out["sequence_number"] = number
+    if p.get("smpte_offset") is not None:
+        out["smpte_offset"] = _smpte_offset(p["smpte_offset"])
+    new_song = {**song, **out}  # markers, cue points and texts sit on the bars of the song as it will be
+    for field in ("markers", "cue_points", "texts"):
+        if p.get(field) is not None:
+            out[field] = _timed_texts(state, new_song, p[field], field)
+    out = {k: v for k, v in out.items() if song.get(k, [] if k in _SONG_LISTS else None) != v}
+    reset = _reset(p.get("reset"), SONG_RESETTABLE, given=p)
+    if [name for name in reset if name in song]:
+        out["reset"] = [name for name in reset if name in song]
+    _require(bool(out), "NO_CHANGE", "Nothing to change in the song", hint="Give song info that differs from the current one (get_state shows it).")
     if structure:
         _check_song_still_fits(state, {**song, **out})
     return "song_info", out
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _meta_text(value: Any, where: str) -> str:
+    """Text carried by a MIDI meta event: copyright, marker, cue point, text, program or device name."""
+    _require(
+        isinstance(value, str) and value.strip() != "" and len(value) <= _META_TEXT_LIMIT,
+        "BAD_META",
+        f"'{where}' must be text of 1-{_META_TEXT_LIMIT} characters",
+        where=where,
+        hint="Use reset to take a name or copyright away, or an empty list to remove markers, cue points or texts.",
+    )
+    return value
+
+
+def _smpte_offset(value: Any) -> dict[str, Any]:
+    """Where the song starts on an SMPTE clock: frame rate, then hours, minutes, seconds, frames and hundredths of a frame."""
+    keys = ("frame_rate", "hours", "minutes", "seconds", "frames", "fractional_frames")
+    _require(isinstance(value, dict) and not set(value) - set(keys), "BAD_META", f"'smpte_offset' takes {', '.join(keys)}", where="smpte_offset",
+             hint='For example {"frame_rate": 30, "hours": 1}; the others default to 0.')
+    rate = value.get("frame_rate")
+    _require(rate in SMPTE_RATES and not isinstance(rate, bool), "BAD_META", f"'frame_rate' must be one of {', '.join(map(str, SMPTE_RATES))}", where="smpte_offset.frame_rate")
+    out: dict[str, Any] = {"frame_rate": rate}
+    for key, top in (("hours", 23), ("minutes", 59), ("seconds", 59), ("frames", -int(-rate // 1) - 1), ("fractional_frames", 99)):
+        number = value.get(key, 0)
+        _require(_whole(number) and 0 <= number <= top, "BAD_META", f"'{key}' must be a whole number 0-{top}", where=f"smpte_offset.{key}")
+        out[key] = number
+    return out
+
+
+def _timed_texts(state: dict[str, Any], song: dict[str, Any], value: Any, field: str) -> list[dict[str, Any]]:
+    """Markers, cue points or texts at places on the song's bars, in time order: [{bar, beat?, tick?, text}]."""
+    _require(isinstance(value, list), "BAD_META", f"'{field}' must be a list", where=field, hint=f'For example [{{"bar": 9, "text": "..."}}]; an empty list removes them.')
+    structure = state.get("structure")
+    _require(structure is not None or not value, "NO_STRUCTURE", f"{field.replace('_', ' ').capitalize()} need the song's structure", hint="Call set_structure first.")
+    time_sigs = bar_time_sigs(song, sum(s["bars"] for s in structure["sections"])) if structure else []
+    out: list[dict[str, Any]] = []
+    last = (1, 1, 0)
+    for i, item in enumerate(value):
+        where = f"{field}[{i}]"
+        _require(isinstance(item, dict) and not set(item) - {"bar", "beat", "tick", "text"}, "BAD_META", f"Each entry of '{field}' takes bar, beat, tick and text", where=where)
+        bar, beat, tick = _song_position(time_sigs, item, where=where, code="BAD_META")
+        _require((bar, beat, tick) >= last, "BAD_META", f"'{field}' must be in time order", where=where)
+        last = (bar, beat, tick)
+        entry: dict[str, Any] = {"bar": bar}
+        if beat != 1:
+            entry["beat"] = beat
+        if tick:
+            entry["tick"] = tick
+        entry["text"] = _meta_text(item.get("text"), f"{where}.text")
+        out.append(entry)
+    return out
+
+
+def _reset(value: Any, allowed: tuple[str, ...], *, given: dict[str, Any]) -> list[str]:
+    """The fields to take away: names from ``allowed``, not also given a new value in the same call."""
+    if value is None:
+        return []
+    _require(isinstance(value, list) and all(name in allowed for name in value), "BAD_PAYLOAD", f"'reset' takes a list of: {', '.join(allowed)}", where="reset")
+    both = [name for name in value if given.get(name) is not None]
+    _require(not both, "BAD_PAYLOAD", f"{', '.join(both)} cannot be set and reset at once", where="reset")
+    return sorted(set(value))
 
 
 def _key_value(value: Any, where: str) -> str:
@@ -822,6 +911,18 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         if new_name != track_name:
             _require(new_name not in state["tracks"], "TRACK_EXISTS", f"Track {new_name!r} already exists", where="new_name", hint="Choose another name.")
             out["new_name"] = new_name
+    for field in TRACK_RESETTABLE:
+        if p.get(field) is not None:
+            text = _meta_text(p[field], field)
+            if text != track.get(field):
+                out[field] = text
+    if p.get("texts") is not None:
+        texts = _timed_texts(state, state["song"], p["texts"], "texts")
+        if texts != track.get("texts", []):
+            out["texts"] = texts
+    reset = [name for name in _reset(p.get("reset"), TRACK_RESETTABLE, given=p) if name in track]
+    if reset:
+        out["reset"] = reset
     if p.get("owner") is not None:
         _require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
         owner = _string(p, "owner", where="owner")
@@ -834,7 +935,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         )
         if owner != track["owner"]:
             out["owner"] = owner
-    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range, instrument_changes or new_name.")
+    _require(len(out) > 1, "NO_CHANGE", f"Nothing to change on {track_name}", where="track", hint="Give a different instrument, style, mix, bend_range, instrument_changes, program_name, device_name, texts or new_name, or reset one.")
     return track_name, out
 
 

@@ -51,6 +51,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "tempo_map": structure.get("tempo_map") or [],
         "time_sig_changes": (state["song"] or {}).get("time_sig_changes") or [],
         "key_changes": (state["song"] or {}).get("key_changes") or [],
+        **{field: (state["song"] or {})[field] for field in ("copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts") if (state["song"] or {}).get(field)},
         "seconds": song_seconds(state),
         "effects": effects_view(state),
         "tracks": [

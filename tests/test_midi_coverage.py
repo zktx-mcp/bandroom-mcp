@@ -28,7 +28,8 @@ SUPPORTED = (
     "program.at_start", "program.mid_track", "bank.select", "bank.drum_kits", "channel.second_drum_part", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
     "rpn.bend_range", "gs.reverb", "gs.chorus",
     "meta.track_name", "meta.lyric", "meta.marker", "meta.tempo", "meta.time_signature", "meta.key_signature",
-    "meta.end_of_track", "meta.text", "meta.instrument_name",
+    "meta.end_of_track", "meta.text", "meta.instrument_name", "meta.sequence_number", "meta.copyright", "meta.cue_point",
+    "meta.program_name", "meta.device_name", "meta.smpte_offset",
 )  # fmt: skip
 
 
@@ -40,11 +41,16 @@ def song(empty):  # noqa: F811
     (folder / "Test.sf2").write_bytes(soundfont())  # a variation of program 0 at bank 8, and the Brush kit
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
     payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
+    payload(tool(empty, "set_song_info", {
+        "copyright": "(c) 2026 Test", "sequence_number": 3, "smpte_offset": {"frame_rate": 25, "minutes": 2, "frames": 12},
+        "markers": [{"bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"bar": 3, "text": "door"}], "texts": [{"bar": 1, "beat": 2, "text": "count in"}],
+    }))
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12}))
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "Brush"}))
     payload(tool(empty, "create_track", {"track": "Perc", "instrument": "drums"}))
     payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Mellow Grand Piano"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Bright Lead", "device_name": "Synth A", "texts": [{"bar": 2, "text": "softer"}]}))
     shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
     automation = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROLLER_NAMES]
     automation += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
@@ -130,12 +136,25 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "gs.chorus":
         assert tuple(gs_data(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
         assert tuple(gs_data(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
+    elif feature == "meta.sequence_number":
+        assert conductor[0][1].type == "sequence_number" and conductor[0][1].number == 3
+    elif feature == "meta.copyright":
+        assert [m.text for _, m in conductor if m.type == "copyright"] == ["(c) 2026 Test"]
+    elif feature == "meta.smpte_offset":
+        offset = next(m for _, m in conductor if m.type == "smpte_offset")
+        assert (offset.frame_rate, offset.minutes, offset.frames) == (25, 2, 12)
+    elif feature == "meta.cue_point":
+        assert [(t, m.text) for t, m in conductor if m.type == "cue_marker"] == [(3840, "door")]
+    elif feature == "meta.program_name":
+        assert [m.name for m in msgs if m.type == "program_name"] == ["Bright Lead"]  # FF 08, named by Bandroom's reader
+    elif feature == "meta.device_name":
+        assert [m.name for m in msgs if m.type == "device_name"] == ["Synth A"]
     elif feature == "meta.track_name":
         assert [m.name for m in msgs if m.type == "track_name"] == ["Lead"]
     elif feature == "meta.lyric":
         assert [(t, m.text) for t, m in lead if m.type == "lyrics"] == [(7, "la ")]
     elif feature == "meta.marker":
-        assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (3840, "B")]
+        assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (1920 + 960, "turn"), (3840, "B")]  # sections and the song's own
     elif feature == "meta.tempo":
         assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats
     elif feature == "meta.time_signature":
@@ -148,7 +167,8 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.instrument_name":
         assert [m.name for m in msgs if m.type == "instrument_name"][:1] == ["Violin"]
     elif feature == "meta.text":
-        assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"]
+        assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"] and (1920, "softer") in [(t, m.text) for t, m in lead if m.type == "text"]
+        assert (480, "count in") in [(t, m.text) for t, m in conductor if m.type == "text"]
     else:  # pragma: no cover
         raise AssertionError(f"no check for {feature}")
 

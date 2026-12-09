@@ -29,7 +29,11 @@ from bandroom.export.smf import export_bytes
 
 from .conftest import GOLDEN
 
-LOGS = {name: json.loads((GOLDEN / f"{name}_events.json").read_text(encoding="utf-8")) for name in ("full_song", "note_tails", "sounds", "tags", "time_sig_key", "track_changes")}
+# Every recorded log in tests/golden (basic_events.json is the export test's input, not a log).
+LOGS = {
+    path.name.removesuffix("_events.json"): json.loads(path.read_text(encoding="utf-8"))
+    for path in sorted(GOLDEN.glob("*_events.json")) if path.name != "basic_events.json"
+}
 ROWS = LOGS["full_song"]
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 

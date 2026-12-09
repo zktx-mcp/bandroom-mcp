@@ -66,6 +66,9 @@ def read_midi(data: bytes) -> MidiFile:
     return MidiFile(parsed.type, parsed.ticks_per_beat, len(parsed.tracks), tuple(events))
 
 
+_NAMED_METAS = {0x08: "program_name"}
+
+
 def _event(message: Any, tick: int, track: int, order: int) -> Event:
     fields = dict(message.dict())
     fields.pop("time", None)
@@ -73,6 +76,9 @@ def _event(message: Any, tick: int, track: int, order: int) -> Event:
     channel = fields.pop("channel", None)
     if kind == "note_on" and fields.get("velocity") == 0:
         kind, fields["velocity"] = "note_off", 64
+    if kind == "unknown_meta" and fields.get("type_byte") in _NAMED_METAS:  # meta events mido has no name for
+        kind = _NAMED_METAS[fields["type_byte"]]
+        fields = {"name": bytes(fields["data"]).decode("latin-1")}
     for name, value in fields.items():
         if isinstance(value, list):  # system exclusive data and other byte lists
             fields[name] = tuple(value)

@@ -1,0 +1,92 @@
+"""Meta events the song and its tracks carry: copyright, sequence number, SMPTE start, markers, cue points, texts,
+program and device names."""
+
+from __future__ import annotations
+
+import io
+
+import mido
+
+from bandroom.midi.read import read_midi, text_of
+
+from .test_server import error, payload, tool
+from .test_write_tools import empty  # noqa: F401
+
+BAR = 1920
+
+
+def song(empty):  # noqa: F811
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "4n"}]}]}))
+    return empty
+
+
+def metas(empty, index):  # noqa: F811
+    midi = read_midi(empty["ws"].common_mid.read_bytes())
+    return [(e.tick, e.kind, text_of(e)) for e in midi.track(index) if e.kind in ("marker", "cue_marker", "text", "copyright", "program_name", "device_name")]
+
+
+def test_the_song_carries_copyright_sequence_number_smpte_start_markers_cue_points_and_texts(empty) -> None:  # noqa: F811
+    song(empty)
+    done = payload(tool(empty, "set_song_info", {
+        "copyright": "(c) 2026 Someone", "sequence_number": 7,
+        "smpte_offset": {"frame_rate": 29.97, "hours": 1, "frames": 29, "fractional_frames": 50},
+        "markers": [{"bar": 3, "text": "drop"}], "cue_points": [{"bar": 1, "beat": 3, "text": "door"}],
+        "texts": [{"bar": 2, "beat": 2, "tick": 120, "text": "breathe"}],
+    }))
+    assert done["copyright"] == "(c) 2026 Someone" and done["smpte_offset"]["frames"] == 29 and done["markers"] == [{"bar": 3, "text": "drop"}]
+    state = payload(tool(empty, "get_state"))
+    assert state["sequence_number"] == 7 and state["cue_points"] == [{"bar": 1, "beat": 3, "text": "door"}]
+    conductor = mido.MidiFile(file=io.BytesIO(empty["ws"].common_mid.read_bytes())).tracks[0]
+    head = [m.type for m in conductor if m.time == 0][:4]
+    assert head == ["sequence_number", "track_name", "copyright", "smpte_offset"]  # the order the SMF specification asks for
+    smpte = next(m for m in conductor if m.type == "smpte_offset")
+    assert (smpte.frame_rate, smpte.hours, smpte.frames, smpte.sub_frames) == (29.97, 1, 29, 50)
+    assert metas(empty, 0) == [
+        (0, "copyright", "(c) 2026 Someone"), (0, "marker", "A"), (2 * 480, "cue_marker", "door"), (BAR + 480 + 120, "text", "breathe"),
+        (2 * BAR, "marker", "B"), (2 * BAR, "marker", "drop"),  # the section's name, then the song's own marker
+    ]
+
+
+def test_reset_and_empty_lists_take_them_away(empty) -> None:  # noqa: F811
+    song(empty)
+    payload(tool(empty, "set_song_info", {"copyright": "c", "markers": [{"bar": 2, "text": "x"}]}))
+    payload(tool(empty, "set_song_info", {"reset": ["copyright"], "markers": []}))
+    state = payload(tool(empty, "get_state"))
+    assert "copyright" not in state and "markers" not in state
+    assert error(tool(empty, "set_song_info", {"reset": ["copyright"]}))["code"] == "NO_CHANGE"  # nothing left to take away
+    assert error(tool(empty, "set_song_info", {"copyright": "c", "reset": ["copyright"]}))["code"] == "BAD_PAYLOAD"
+    assert error(tool(empty, "set_song_info", {"reset": ["title"]}))["code"] == "BAD_PAYLOAD"
+
+
+def test_song_meta_is_checked(empty) -> None:  # noqa: F811
+    song(empty)
+    def bad(**given):
+        return error(tool(empty, "set_song_info", given))
+    assert bad(smpte_offset={"frame_rate": 60})["where"] == "smpte_offset.frame_rate"
+    assert bad(smpte_offset={"frame_rate": 24, "frames": 24})["where"] == "smpte_offset.frames"
+    assert bad(sequence_number=70000)["code"] == "BAD_META"
+    assert bad(copyright="")["code"] == "BAD_META"
+    assert bad(markers=[{"bar": 3, "text": "b"}, {"bar": 2, "text": "a"}])["where"] == "markers[1]"  # time order
+    assert bad(markers=[{"bar": 9, "text": "late"}])["where"] == "markers[0].bar"
+    assert bad(cue_points=[{"bar": 1, "beat": 5, "text": "x"}])["where"] == "cue_points[0].beat"
+    assert bad(texts=[{"bar": 1, "words": "x"}])["code"] == "BAD_META"
+
+
+def test_a_track_carries_program_and_device_names_and_texts(empty) -> None:  # noqa: F811
+    song(empty)
+    done = payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Soft Flute", "device_name": "Synth A", "texts": [{"bar": 3, "text": "brighter"}]}))
+    assert done["program_name"] == "Soft Flute" and done["texts"] == [{"bar": 3, "text": "brighter"}]
+    assert metas(empty, 1) == [(0, "device_name", "Synth A"), (0, "text", "bandroom:author=ai.main"), (0, "program_name", "Soft Flute"), (2 * BAR, "text", "brighter")]
+    payload(tool(empty, "set_track", {"track": "Lead", "reset": ["device_name"], "texts": []}))
+    assert [kind for _, kind, _ in metas(empty, 1)] == ["text", "program_name"]
+    assert error(tool(empty, "set_track", {"track": "Lead", "reset": ["style"]}))["code"] == "BAD_PAYLOAD"
+
+
+def test_a_place_no_longer_in_the_song_is_kept_but_not_played(empty) -> None:  # noqa: F811
+    song(empty)
+    payload(tool(empty, "set_song_info", {"markers": [{"bar": 4, "beat": 4, "text": "end"}]}))
+    payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}]}))  # bar 4 has no fourth beat now
+    assert payload(tool(empty, "get_state"))["markers"] == [{"bar": 4, "beat": 4, "text": "end"}]
+    assert "end" not in [text for _, _, text in metas(empty, 0)]

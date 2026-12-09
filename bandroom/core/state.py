@@ -97,12 +97,17 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("title", "key", "time_sig"):
         if key in p:
             song[key] = p[key]
-    for key in ("time_sig_changes", "key_changes"):  # held only while there are some
+    for key in ("copyright", "sequence_number", "smpte_offset"):
+        if key in p:
+            song[key] = p[key]
+    for key in ("time_sig_changes", "key_changes", "markers", "cue_points", "texts"):  # held only while there are some
         if key in p:
             if p[key]:
                 song[key] = p[key]
             else:
                 song.pop(key, None)
+    for key in p.get("reset", []):
+        song.pop(key, None)
 
 
 def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -160,14 +165,17 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner"):
+    for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name"):
         if key in p:
             track[key] = p[key]
-    if "instrument_changes" in p:
-        if p["instrument_changes"]:
-            track["instrument_changes"] = p["instrument_changes"]
-        else:
-            track.pop("instrument_changes", None)
+    for key in ("instrument_changes", "texts"):  # held only while there are some
+        if key in p:
+            if p[key]:
+                track[key] = p[key]
+            else:
+                track.pop(key, None)
+    for key in p.get("reset", []):
+        track.pop(key, None)
     if "mix" in p:
         mix = {**track.get("mix", {}), **p["mix"]}
         mix = {k: v for k, v in mix.items() if v is not None}  # null takes a level back to the instrument's default
@@ -502,6 +510,15 @@ def section_room(state: dict[str, Any], name: str) -> int:
     """How far notes in section ``name`` may run from its start (see ``section_rooms``). 0 for a section not in the song."""
     structure = state.get("structure") or {"sections": []}
     return section_rooms(state["song"], structure["sections"]).get(name, 0)
+
+
+def played_tick(bars: list[Bar], place: dict[str, Any]) -> int | None:
+    """The tick of something placed on the song's bars ({bar, beat?, tick?}), or None when that place is no longer in the
+    song (the song was shortened, or its bar got fewer beats): such things are kept but not played."""
+    bar, beat, tick = place["bar"], place.get("beat", 1), place.get("tick", 0)
+    if bar > len(bars) or beat > bars[bar - 1].numerator or tick >= bars[bar - 1].beat_ticks:
+        return None
+    return tick_at(bars, bar, beat, tick)
 
 
 def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:

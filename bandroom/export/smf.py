@@ -29,7 +29,7 @@ from typing import Any
 import mido
 
 from bandroom.core.gm import instrument_name
-from bandroom.core.state import bar_table, ordered_tracks, library_body, section_grid, section_layout, section_room, tick_at, track_is_empty
+from bandroom.core.state import bar_table, ordered_tracks, library_body, played_tick, section_grid, section_layout, section_room, tick_at, track_is_empty
 from bandroom.dsl.compile import clip_lyrics, clip_releases, compile_clip, notes_hash
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
@@ -149,14 +149,19 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
         authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
+        if "device_name" in track:
+            events.append((0, _META, 0, mido.MetaMessage("device_name", name=track["device_name"])))
+        if "program_name" in track:
+            events.append((0, _META, 3, program_name_message(track["program_name"])))
+        events += _timed_texts(bars, track.get("texts"), "text", 4)
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
             events.append((0, _PROGRAM, -1, drum_part_message(channel)))
         events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(instrument))))
         events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, patch))]
-        for change in track.get("instrument_changes", []):  # changes past the end of a shortened song are kept but not played
-            if change["bar"] <= len(bars):
+        for change in track.get("instrument_changes", []):  # a change whose place is no longer in the song is kept but not played
+            at = played_tick(bars, change)
+            if at is not None:
                 body = library_body(state, change["instrument"])
-                at = tick_at(bars, change["bar"], change.get("beat", 1), change.get("tick", 0))
                 events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
                 events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
@@ -214,27 +219,59 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
 def _conductor(state: dict[str, Any], layout: list[Any], song_end: int) -> mido.MidiTrack:
     song = state["song"]
     start = parse_time_sig(song["time_sig"])
+    # At tick 0, in the order the SMF specification asks: sequence number first, then the name, copyright and the
+    # SMPTE start, then time signature, key and tempo.
     events: list[tuple[int, int, int, mido.MetaMessage]] = [
-        (0, _META, 0, mido.MetaMessage("track_name", name=song["title"])),
-        (0, _META, 1, mido.MetaMessage("time_signature", numerator=start.numerator, denominator=start.denominator)),
-        (0, _META, 2, mido.MetaMessage("key_signature", key=song["key"])),
+        (0, _META, 1, mido.MetaMessage("track_name", name=song["title"])),
+        (0, _META, 4, mido.MetaMessage("time_signature", numerator=start.numerator, denominator=start.denominator)),
+        (0, _META, 5, mido.MetaMessage("key_signature", key=song["key"])),
     ]
+    if "sequence_number" in song:
+        events.append((0, _META, 0, mido.MetaMessage("sequence_number", number=song["sequence_number"])))
+    if "copyright" in song:
+        events.append((0, _META, 2, mido.MetaMessage("copyright", text=song["copyright"])))
+    if "smpte_offset" in song:
+        offset = song["smpte_offset"]
+        events.append((0, _META, 3, mido.MetaMessage(
+            "smpte_offset", frame_rate=offset["frame_rate"], hours=offset["hours"], minutes=offset["minutes"],
+            seconds=offset["seconds"], frames=offset["frames"], sub_frames=offset["fractional_frames"],
+        )))
     # Time signature and key changes, where the bar they belong to starts.
     bars = bar_table(state)
     for previous, bar in zip(bars, bars[1:]):
         if (bar.numerator, bar.denominator) != (previous.numerator, previous.denominator):
-            events.append((bar.start, _META, 1, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
+            events.append((bar.start, _META, 4, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
     for change in song.get("key_changes") or []:
         if change["bar"] <= len(bars):
-            events.append((tick_at(bars, change["bar"]), _META, 2, mido.MetaMessage("key_signature", key=change["key"])))
+            events.append((tick_at(bars, change["bar"]), _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state):
-        events.append((tick, _META, 3, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
-    for occurrence in layout:
-        events.append((occurrence.start_tick, _META, 4, mido.MetaMessage("marker", text=occurrence.name)))
+        events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
+    for occurrence in layout:  # each section's name, then the song's own markers
+        events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.name)))
+    for field, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):
+        events += _timed_texts(bars, song.get(field), kind, rank)
     # The song's reverb and chorus, in the order they must arrive.
     for n, data in enumerate(effect_messages(state.get("effects"))):
         events.append((0, _SETUP, n, mido.Message("sysex", data=data)))
     return _to_track(events, song_end)
+
+
+PROGRAM_NAME = 0x08  # the Program Name meta event, which mido has no name for
+
+
+def program_name_message(name: str) -> mido.UnknownMetaMessage:
+    """The Program Name meta event (FF 08): the name of the program the track plays, as UTF-8 text."""
+    return mido.UnknownMetaMessage(type_byte=PROGRAM_NAME, data=tuple(name.encode("utf-8")))
+
+
+def _timed_texts(bars: list[Any], items: list[dict[str, Any]] | None, kind: str, rank: int) -> list[tuple[int, int, int, mido.MetaMessage]]:
+    """Text meta events placed on the song's bars; one whose place is no longer in the song is kept but not played."""
+    out = []
+    for item in items or []:
+        at = played_tick(bars, item)
+        if at is not None:
+            out.append((at, _META, rank, mido.MetaMessage(kind, text=item["text"])))
+    return out
 
 
 def _to_track(events: list[tuple[int, int, int, Any]], song_end: int) -> mido.MidiTrack:
