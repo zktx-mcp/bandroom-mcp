@@ -18,6 +18,7 @@ Read `words` first if a term here is new to you.
 | `set_track` | Change a track's instrument, style, mix settings, pitch-bend range or name (`new_name`). The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
+| `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
 | `export_midi` | Write the song as it was after an earlier change (`at_revision`) to a file. The latest song is always in `common.mid` already. |

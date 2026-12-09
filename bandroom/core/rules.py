@@ -10,8 +10,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bandroom.core.tags import PREPARERS as TAG_PREPARERS
 from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
+    RECORD_KEYS,
     EVENT_TYPES,
     apply_event,
     clone,
@@ -93,7 +95,7 @@ def _song_content(state: dict[str, Any]) -> dict[str, Any]:
         track: {section: {k: v for k, v in entry.items() if k not in ("author", "revision")} for section, entry in sections.items()}
         for track, sections in state["clips"].items()
     }
-    return {**{k: v for k, v in state.items() if k not in ("revision", "clips")}, "clips": clips}
+    return {**{k: v for k, v in state.items() if k not in ("revision", "clips", *RECORD_KEYS)}, "clips": clips}
 
 
 def _check_no_nested_notes(state: dict[str, Any]) -> None:
@@ -913,3 +915,4 @@ _PREPARERS = {
     "clips_written": _clips_written,
     "reverted": _reverted,
 }
+_PREPARERS.update(TAG_PREPARERS)

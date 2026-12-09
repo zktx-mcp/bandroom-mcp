@@ -26,4 +26,6 @@ Each idea has one name, used the same way in the tools, their results, the error
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song and selects tracks and bars. |
+| tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
+| memo | Free text under a tag. The first says what the tag is about; the rest are replies. `#name` points at a tag, `@agent_id` calls an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. |

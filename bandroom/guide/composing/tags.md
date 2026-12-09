@@ -1,0 +1,48 @@
+# Tags and memos
+
+A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text, as long as needed. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
+
+Tags and memos are about the song, not in it. They are not in the MIDI file, and a `revert` does not touch them.
+
+## Making a tag
+
+`create_tag(memo, tracks, from_bar, to_bar, tag, status)`
+
+- `tracks` and `from_bar`/`to_bar` are as `get_selection` gives them: track names and bars counted over the whole song. Give only `from_bar` for one bar. Leave all three out for a tag on the whole song (a lasting direction, such as "keep the bass simple everywhere").
+- `tag` is the name: up to 40 letters, digits, `_` or `-`, no spaces. Left out, it is made from the first track and section (`Piano_B`), or `song`, numbered when taken.
+- `memo` is the first memo. It may have line breaks.
+
+When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.
+
+## Where a tag is
+
+A tag is kept by section: which section, which time it plays (`occurrence`), and which bars inside it. So it stays on the same music when sections are added or moved, and it moves with a track that is renamed or a play that becomes its own section with `copy_of`.
+
+`get_tags` and `get_state` say where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12`. When its section, that play of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`). The tag is kept; move it with `set_tag` or delete it.
+
+## Memos
+
+`write_memo(tag, text)` adds a memo under a tag: a reply when there are memos already. Anyone may reply.
+
+- `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with `deleted: true` for a tag that was deleted.
+- `@agent_id` (such as `@ai.main`) calls an agent. That agent sees the memo with `mentions_you: true`.
+- `status` is `open` for a memo that asks for something, `done` when it is answered.
+- `write_memo(tag, text, memo=N)` changes memo N. You change or delete only what you wrote (`NOT_AUTHOR`); reply instead. The person may change anything.
+
+## Reading them
+
+- `get_state` (summary) lists live tags: `tag`, `location` (`song`, `missing`, or its labels), how many `memos`, and the `first_line` of the first one.
+- `get_tags(tag)`, `get_tags(track)`, `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
+- New memos by others come in any tool's `changes_by_others`, with their `first_line` and `mentions_you`. Read the whole memo with `get_tags` before acting on it.
+
+## Changing and deleting
+
+- `set_tag(tag, new_name)` renames it; `set_tag(tag, tracks, from_bar, to_bar)` moves it; `set_tag(tag, whole_song=true)` takes it off the bars.
+- `delete_tag(tag)` and `delete_memo(tag, memo)` delete; `restore_tag` and `restore_memo` bring them back. A deleted tag keeps its name, so a new tag cannot take it.
+- A call that would change nothing is refused with `NO_CHANGE`.
+
+## Using them while composing
+
+- Before changing a part, look for tags on it (`get_tags(track=...)`) and do what their memos ask, or answer them.
+- A memo the person marked as something to avoid is a warning, not a rule against ever doing it; ask when unsure.
+- Keep memos short to read: the first line says what it is about; details below it.

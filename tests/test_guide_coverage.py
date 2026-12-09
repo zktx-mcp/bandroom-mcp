@@ -26,6 +26,7 @@ COMPOSING_ERRORS = (
     "BEND_TOO_WIDE", "BAD_EFFECT", "BAD_TEMPO", "NO_CHANGE", "TOO_MANY_TRACKS",
     "BAD_CHORDS", "TIME_SIG_CONFLICT", "BAD_TIME_SIG", "BAD_KEY", "BAD_TRACK", "BAD_PAYLOAD", "BAD_ARGUMENT", "BAD_REVISION", "NOTHING_TO_UNDO", "UNKNOWN_TOPIC", "UNSUPPORTED_CLIP_KIND",
     "NESTED_NOTES", "BAD_SECTION", "EXPORT_FAILED", "UNKNOWN_ARGUMENT",
+    "TAG_MISSING", "TAG_EXISTS", "TAG_DELETED", "BAD_TAG", "MEMO_MISSING", "MEMO_DELETED", "BAD_MEMO", "NOT_AUTHOR", "BAD_LOCATION",
 )  # fmt: skip
 
 
@@ -77,6 +78,7 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
         ("track settings", [*MIX_KEYS, "bend_range", "own_mix"]),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
+        ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "lyrics", "automation", "export_warning", "changes_by_others"]),
         ("errors met while composing", list(COMPOSING_ERRORS)),

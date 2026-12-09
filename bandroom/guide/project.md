@@ -10,6 +10,7 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 - `common.mid` in this folder is rewritten after every change; the person takes it to a DAW. `export_midi` writes an earlier state to a separate file.
 - Keep every file you make for this song inside this folder. Bandroom keeps nothing about the song anywhere else.
 - Never edit files in `.bandroom/` directly. Every change goes through the tools so it is recorded, and `revert` can undo it.
+- The person and other agents leave tags and memos on parts of the song. Before changing a part, read its tags (`get_tags`); when the person gives a direction meant to last, write it as a tag (see `get_guide('tags')`).
 - Errors say where the problem is and usually give a `hint` with the next step. Follow it before trying something else.
 
 ## Studio

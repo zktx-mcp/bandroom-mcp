@@ -114,7 +114,11 @@ def test_stdio_server_started_from_mcp_json(song):
             return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
 
     names, joined, summary = asyncio.run(run())
-    assert names == ["create_track", "delete_track", "export_midi", "get_guide", "get_history", "get_selection", "get_state", "join", "revert", "set_effects", "set_song_info", "set_structure", "set_tempo", "set_track", "write_clips"]
+    assert names == sorted([
+        "create_tag", "create_track", "delete_memo", "delete_tag", "delete_track", "export_midi", "get_guide", "get_history", "get_selection",
+        "get_state", "get_tags", "join", "restore_memo", "restore_tag", "revert", "set_effects", "set_song_info", "set_structure", "set_tag",
+        "set_tempo", "set_track", "write_clips", "write_memo",
+    ])  # fmt: skip
     assert payload(joined)["agent_id"] == MAIN_AGENT_ID
     assert [t["track"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 

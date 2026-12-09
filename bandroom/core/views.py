@@ -6,6 +6,7 @@ from typing import Any
 
 import mido
 
+from bandroom.core.tags import brief as tag_brief
 from bandroom.core.gm import DRUM_NOTES, PROGRAMS, instrument_name
 from bandroom.core.state import bar_table, ordered_tracks, library_body, agents, main_agent, section_grid, section_layout, section_room, time_sig
 from bandroom.dsl.compile import clip_lyrics, compile_clip
@@ -65,6 +66,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         ],
         "library": library,
         "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
+        "tags": tag_brief(state),
     }
 
 

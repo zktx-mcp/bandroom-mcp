@@ -23,8 +23,8 @@ from bandroom.jsonutil import sha256_hex
 STATE_FORMAT = 1
 # The version of the event payloads this Bandroom writes and reads. Each event records the one it was written
 # with (column `v`); a log holding a later version was written by a newer Bandroom and is not opened, because
-# this one would read it wrongly. 2: track_updated takes new_name and owner; track_deleted.
-PAYLOAD_VERSION = 2
+# this one would read it wrongly. 2: track_updated takes new_name and owner; track_deleted. 3: tags and memos.
+PAYLOAD_VERSION = 3
 SPECIAL_AUTHORS = ("human", "system")
 
 
@@ -52,6 +52,10 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 
 
 REVERTED = "reverted"
+# Parts of the state that are about the song rather than the song itself: a revert leaves them as they are.
+RECORD_KEYS = ("tags",)
+# The events that write that part. Undo and redo step over them: they change nothing a revert would take back.
+RECORD_EVENTS = ("tag_created", "tag_updated", "tag_deleted", "tag_restored", "memo_written", "memo_deleted", "memo_restored")
 
 
 def apply_event(
@@ -67,15 +71,22 @@ def apply_event(
 
     A ``reverted`` event puts the song back as it was after an earlier event.
     That earlier state comes from ``state_at``, which whoever replays the log
-    provides; the log itself stays append-only.
+    provides; the log itself stays append-only. What is kept about the song
+    rather than in it (``RECORD_KEYS``: tags and their memos) stays as it is.
     """
     if type_ == REVERTED:
         if state_at is None:
             raise BandroomError("NO_HISTORY", f"Event {revision} reverts to an earlier revision, which needs the event log", where=f"revision {revision}")
         earlier = state_at(payload["to_revision"])
+        record = {key: state[key] for key in RECORD_KEYS if key in state}
+        plays = [(occurrence.name, occurrence.index) for occurrence in section_layout(state)]
+        made_at = {name: track["order"] for name, track in state["tracks"].items()}
         state.clear()
-        state.update(earlier)
+        state.update({k: v for k, v in earlier.items() if k not in RECORD_KEYS})
+        state.update(copy.deepcopy(record))
         state["revision"] = revision
+        _move_tags_with_tracks(state, made_at)  # a track renamed back takes its tags with it
+        _move_tags_with_sections(state, plays)
         return
     handler = _HANDLERS.get(type_)
     if handler is None:
@@ -107,7 +118,9 @@ def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    before = [(occurrence.name, occurrence.index) for occurrence in section_layout(state)]
     state["structure"] = {"sections": p["sections"], "chords": p["chords"], "tempo_map": p["tempo_map"]}
+    _move_tags_with_sections(state, before)
     # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
     for target, source in (p.get("copy_of") or {}).items():
         for by_section in state["clips"].values():
@@ -168,6 +181,10 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
             state["clips"][p["new_name"]] = state["clips"].pop(p["track"])
+        for tag in state.get("tags", {}).values():  # tags follow the track
+            location = tag["location"]
+            if location and p["track"] in location["tracks"]:
+                location["tracks"] = [p["new_name"] if name == p["track"] else name for name in location["tracks"]]
 
 
 def _track_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -188,6 +205,91 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
         }
 
 
+# --- tags and memos: about the song, kept apart from what a revert changes ----
+
+
+def _move_tags_with_sections(state: dict[str, Any], before: list[tuple[str, int]]) -> None:
+    """When the song keeps its number of section plays, a play that was renamed (a copy) keeps its tags.
+
+    A tag names a section and which occurrence of it. If the structure only renamed plays in place, the
+    tag moves to the new name at the same place; otherwise it keeps its section name and occurrence.
+    """
+    after = [occurrence.name for occurrence in section_layout(state)]
+    if not state.get("tags") or len(after) != len(before):
+        return
+    def numbered(names: list[str], index: int) -> int:
+        return sum(1 for name in names[:index] if name == names[index]) + 1
+    old_names = [name for name, _ in before]
+    where = {(name, numbered(old_names, i)): i for i, name in enumerate(old_names)}
+    for tag in state["tags"].values():
+        for entry in (tag["location"] or {}).get("sections", []):
+            i = where.get((entry["section"], entry["occurrence"]))
+            if i is not None:
+                entry["section"], entry["occurrence"] = after[i], numbered(after, i)
+
+
+def _move_tags_with_tracks(state: dict[str, Any], made_at: dict[str, int]) -> None:
+    """After a revert, tags name each track by the name it has now. A track is the same track across names: the
+    revision that created it."""
+    if not state.get("tags"):
+        return
+    name_now = {track["order"]: name for name, track in state["tracks"].items()}
+    for tag in state["tags"].values():
+        location = tag["location"]
+        if location:
+            location["tracks"] = [name_now.get(made_at.get(name, -1), name) for name in location["tracks"]]
+
+
+def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    memos = []
+    if p.get("memo"):
+        memos.append({"memo": 1, "text": p["memo"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
+    state.setdefault("tags", {})[p["tag"]] = {
+        "location": copy.deepcopy(p["location"]),
+        "author": author,
+        "revision": revision,
+        "deleted": False,
+        "memos": memos,
+    }
+
+
+def _tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    tags = state["tags"]
+    tag = tags[p["tag"]]
+    if "location" in p:
+        tag["location"] = copy.deepcopy(p["location"])
+    if "new_name" in p:
+        tags[p["new_name"]] = tags.pop(p["tag"])
+
+
+def _tag_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    state["tags"][p["tag"]]["deleted"] = True
+
+
+def _tag_restored(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    state["tags"][p["tag"]]["deleted"] = False
+
+
+def _memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    memos = state["tags"][p["tag"]]["memos"]
+    if "memo" in p:
+        memo = next(m for m in memos if m["memo"] == p["memo"])
+        memo.update({"text": p["text"], "revision": revision})
+        if "status" in p:
+            memo["status"] = p["status"]
+    else:
+        number = max((m["memo"] for m in memos), default=0) + 1
+        memos.append({"memo": number, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
+
+
+def _memo_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    next(m for m in state["tags"][p["tag"]]["memos"] if m["memo"] == p["memo"])["deleted"] = True
+
+
+def _memo_restored(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    next(m for m in state["tags"][p["tag"]]["memos"] if m["memo"] == p["memo"])["deleted"] = False
+
+
 _HANDLERS = {
     "project_created": _project_created,
     "song_info_set": _song_info_set,
@@ -198,6 +300,13 @@ _HANDLERS = {
     "track_created": _track_created,
     "track_updated": _track_updated,
     "track_deleted": _track_deleted,
+    "tag_created": _tag_created,
+    "tag_updated": _tag_updated,
+    "tag_deleted": _tag_deleted,
+    "tag_restored": _tag_restored,
+    "memo_written": _memo_written,
+    "memo_deleted": _memo_deleted,
+    "memo_restored": _memo_restored,
     "clips_written": _clips_written,
 }
 

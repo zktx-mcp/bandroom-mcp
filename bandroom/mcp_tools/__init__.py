@@ -11,7 +11,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 
-from bandroom.core import views
+from bandroom.core import tagging, tags, views
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import export_project, refresh_common_mid
@@ -303,6 +303,98 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @news
     def delete_track(track: str) -> dict[str, Any]:
         return {**remove_track(store, caller(), track), **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "Put a tag on part of the song, or on the whole song, with a memo under it. tracks and from_bar/to_bar (bars over the whole song, "
+            "as get_selection gives them) say where; leave all three out for the whole song. tag: a name such as bass_hook (made from the track "
+            "and section when left out). memo: free text, as long as needed; write #name to point at another tag and @agent_id to call an agent. "
+            "status: 'open' or 'done' when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
+            "and a revert does not touch them. Read get_guide('tags')."
+        )
+    )
+    @_errors
+    @news
+    def create_tag(
+        memo: str | None = None,
+        tag: str | None = None,
+        tracks: list[str] | None = None,
+        from_bar: int | None = None,
+        to_bar: int | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        return tagging.create_tag(store, caller(), memo=memo, tag=tag, tracks=tracks, from_bar=from_bar, to_bar=to_bar, status=status)
+
+    @mcp.tool(
+        description=(
+            "Change a tag you made: new_name, or where it is (tracks, from_bar, to_bar; whole_song=true to take it off the bars). "
+            "The person may change any tag; an agent only its own (NOT_AUTHOR)."
+        )
+    )
+    @_errors
+    @news
+    def set_tag(
+        tag: str,
+        new_name: str | None = None,
+        tracks: list[str] | None = None,
+        from_bar: int | None = None,
+        to_bar: int | None = None,
+        whole_song: bool = False,
+    ) -> dict[str, Any]:
+        return tagging.set_tag(store, caller(), tag, new_name=new_name, tracks=tracks, from_bar=from_bar, to_bar=to_bar, whole_song=whole_song)
+
+    @mcp.tool(description="Delete a tag you made, with its memos. It keeps its name and restore_tag brings it back. The person may delete any tag.")
+    @_errors
+    @news
+    def delete_tag(tag: str) -> dict[str, Any]:
+        return tagging.delete_tag(store, caller(), tag)
+
+    @mcp.tool(description="Bring back a deleted tag with its memos.")
+    @_errors
+    @news
+    def restore_tag(tag: str) -> dict[str, Any]:
+        return tagging.restore_tag(store, caller(), tag)
+
+    @mcp.tool(
+        description=(
+            "Write a memo (text) under a tag. Without memo: a new memo (a reply to the ones above it); anyone may reply. "
+            "With memo (its number): change a memo you wrote. status: 'open' or 'done'. Write #name to point at a tag and @agent_id to call an agent."
+        )
+    )
+    @_errors
+    @news
+    def write_memo(tag: str, text: str, memo: int | None = None, status: str | None = None) -> dict[str, Any]:
+        return tagging.write_memo(store, caller(), tag, text, memo=memo, status=status)
+
+    @mcp.tool(description="Delete a memo you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
+    @_errors
+    @news
+    def delete_memo(tag: str, memo: int) -> dict[str, Any]:
+        return tagging.delete_memo(store, caller(), tag, memo)
+
+    @mcp.tool(description="Bring back a deleted memo: tag and memo (its number).")
+    @_errors
+    @news
+    def restore_memo(tag: str, memo: int) -> dict[str, Any]:
+        return tagging.restore_memo(store, caller(), tag, memo)
+
+    @mcp.tool(
+        description=(
+            "Read tags and their memos. tag: one tag; track: tags on that track; author: tags with something by that author; "
+            "deleted=true includes deleted tags and memos. Each tag gives where it is in the song now (bars and labels), or missing=true "
+            "when its music is gone. get_state's summary lists the tags in brief."
+        )
+    )
+    @_errors
+    @news
+    def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False) -> dict[str, Any]:
+        caller()
+        state = store.state
+        if tag is not None:
+            if tag not in state.get("tags", {}):
+                raise BandroomError("TAG_MISSING", f"No tag {tag!r}", where="tag", hint="get_tags without tag lists them.")
+            return {"tags": [tags.view(state, tag, with_deleted=deleted)]}
+        return {"tags": tags.listing(state, track=track, author=author, with_deleted=deleted)}
 
     @mcp.tool(
         description=(

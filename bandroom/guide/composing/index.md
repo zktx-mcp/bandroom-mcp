@@ -13,6 +13,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
+| `tags` | You want to mark a part of the song with a name and a memo, read what the person or another agent wrote there, or answer them. |
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |
 | `errors` | A call was refused: what each error code means and what to do. |
 

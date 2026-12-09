@@ -34,6 +34,10 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
 | `NEWER_PROJECT` | The project was last changed by a newer Bandroom than the one running. Nothing is opened. | Tell the person to update Bandroom and restart the AI app and the studio. |
+| `TAG_MISSING`, `TAG_EXISTS`, `TAG_DELETED`, `BAD_TAG` | No such tag; the name is taken (deleted tags keep theirs); the tag was deleted (`restore_tag`); the name is not up to 40 letters, digits, `_` or `-`. | See `tags`. |
+| `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty or too long text, or a status other than `open` or `done`. | See `tags`. |
+| `NOT_AUTHOR` | An agent tried to change or delete a tag or memo someone else wrote. | Reply with `write_memo`, or ask the person. |
+| `BAD_LOCATION` | `from_bar`/`to_bar` are not bars of the song. | Bars count over the whole song, from 1. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
 | `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |

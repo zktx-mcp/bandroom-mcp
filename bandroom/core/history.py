@@ -14,7 +14,8 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import created_at_revision
+from bandroom.core.state import RECORD_EVENTS, created_at_revision
+from bandroom.core.tags import mentions_agent
 from bandroom.errors import BandroomError
 
 
@@ -23,12 +24,19 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
 
     The "point" of a revision is the latest ordinary change its state includes: after
     an ordinary change it is that change, after a revert it is the revision of
-    where it went.
+    where it went. A tag or memo changes no song, so it keeps the point before it
+    and leaves a pending redo possible.
     """
     events = store.outline()
     point: dict[int, int] = {0: 0}
     redo: list[int] = []
+    last = 0
     for event in events:
+        if event.type in RECORD_EVENTS:
+            point[event.revision] = point[last]
+            last = event.revision
+            continue
+        last = event.revision
         if event.type != "reverted":
             point[event.revision] = event.revision
             redo = []
@@ -54,6 +62,8 @@ def in_effect(events: list[Any]) -> set[int]:
         event = by_revision[revision]
         if event.type == "reverted":
             revision = event.payload["to_revision"]
+        elif event.type in RECORD_EVENTS:  # not part of the song: a revert leaves it as it is
+            revision -= 1
         else:
             out.add(revision)
             revision -= 1
@@ -73,11 +83,12 @@ def undo(store: EventStore, author: str) -> dict[str, Any]:
     floor = created_at_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
-    # An instrument registered for a track change belongs to that change: step over it too.
+    # An instrument added to the library for a track change, in the same call, belongs to that change: undo it too.
     by_revision = {event.revision: event for event in events}
+    changed, before = by_revision[here], by_revision.get(here - 1)
     target = here - 1
-    while point[target] > floor and by_revision[point[target]].type == "library_added":
-        target = point[target] - 1
+    if before is not None and before.type == "library_added" and before.author == changed.author and changed.type in ("track_created", "track_updated"):
+        target = max(here - 2, floor)
     return _go(store, author, target, "undo", events)
 
 
@@ -114,6 +125,17 @@ def _go(store: EventStore, author: str, to_revision: int, kind: str | None, even
     }
 
 
+def _news(event: Any, reader: str) -> dict[str, Any]:
+    """A change as told to someone who did not make it: a memo comes with its first line, and says if it calls the reader."""
+    out = _brief(event)
+    text = event.payload.get("text") if event.type == "memo_written" else event.payload.get("memo") if event.type == "tag_created" else None
+    if text:
+        out["first_line"] = text.splitlines()[0][:120]
+        if mentions_agent(text, reader):
+            out["mentions_you"] = True
+    return out
+
+
 def _brief(event: Any) -> dict[str, Any]:
     return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
 
@@ -129,7 +151,7 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
             row["reverted_to"] = event.payload["to_revision"]
             if event.payload.get("step"):
                 row["step"] = event.payload["step"]
-        else:
+        elif event.type not in RECORD_EVENTS:  # tags and memos stay whatever a revert does
             row["in_effect"] = event.revision in effective
         rows.append(row)
     latest = events[-1].revision if events else 0
@@ -144,10 +166,10 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
 
 def changes_by_others(store: EventStore, author: str, since: int, limit: int = 20) -> dict[str, Any] | None:
     """The changes made after revision ``since`` by anyone but ``author``, oldest first, or None if there are none."""
-    others = [event for event in store.outline() if event.revision > since and event.author != author]
+    others = [event for event in store.events(after=since) if event.author != author]
     if not others:
         return None
-    out: dict[str, Any] = {"changes": [_brief(event) for event in others[-limit:]]}
+    out: dict[str, Any] = {"changes": [_news(event, author) for event in others[-limit:]]}
     if len(others) > limit:
         out["older"] = len(others) - limit
     return out

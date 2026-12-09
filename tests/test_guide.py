@@ -17,7 +17,7 @@ from .test_server import error, payload, song, tool  # noqa: F401
 def test_overview_lists_every_topic(song):  # noqa: F811
     overview = payload(tool(song, "get_guide"))
     assert overview["topic"] == "index"
-    assert overview["topics"] == guide_topics() == ["automation", "directions", "errors", "history", "instruments", "mix", "performance", "song_info", "tempo", "tools", "words"]
+    assert overview["topics"] == guide_topics() == ["automation", "directions", "errors", "history", "instruments", "mix", "performance", "song_info", "tags", "tempo", "tools", "words"]
     for topic in overview["topics"]:
         assert f"`{topic}`" in overview["text"]
 
@@ -54,7 +54,8 @@ def test_the_guide_names_what_the_export_adds():
 
 def test_tools_page_lists_exactly_the_registered_tools(song):  # noqa: F811
     table = guide("tools")["text"].split("## The tools", 1)[1].split("\n## ", 1)[0]
-    listed = set(re.findall(r"^\| `(\w+)` \|", table, flags=re.MULTILINE))
+    first_cells = re.findall(r"^\| ([^|]+) \|", table, flags=re.MULTILINE)
+    listed = {name for cell in first_cells for name in re.findall(r"`(\w+)`", cell)}
 
     async def names():
         async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
