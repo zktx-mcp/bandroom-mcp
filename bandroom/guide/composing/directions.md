@@ -14,6 +14,10 @@ The person can drag over tracks and bars in the studio and then say "make this p
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A).
 
+## The person's own words
+
+The tables below give the usual musical terms and a few plain ways of saying them. The person may say it their own way, in any language. When what they mean by an expression is settled (they explain it, or you ask and they answer), write it as a tag on the whole song (see `tags`), for example "'lift it' means a crescendo with a fuller texture". From then on, read that expression as the tag says, in this conversation and in later ones: `get_tags` with no arguments lists the whole-song tags with the rest, each with all its memos. When the person changes what it means, change that memo (`write_memo` with `memo`); if you did not write it, reply under it with the new meaning, which then holds over the old. `get_state` shows only the first line of a tag's first memo, so read the tag whole with `get_tags`.
+
 ## Before changing anything
 
 1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
@@ -45,7 +49,7 @@ Tips:
 | Staccato | Short, detached | Lengths to 40–60% of the time until the next note; vary a little. |
 | Legato | Smooth, connected | Each note reaches the next note's start, or overlaps it by a few milliseconds. |
 | Tenuto | Held, full value | Lengths to about 95–100% of the gap to the next note. |
-| Vibrato | More / less vibrato | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
+| Vibrato | More / less vibrato, wobble | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
 | Scoop, fall, slide | Bend into / out of the note | A `bend` curve: start 0.3–1 semitone below and reach 0 within 60–120 ticks (scoop), or drop at the very end (fall). Within the track's bend range (±2 unless `bend_range` is set; see `mix`). |
 | Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`; it replaces the automatic piano pedal in that clip. |
 | Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |

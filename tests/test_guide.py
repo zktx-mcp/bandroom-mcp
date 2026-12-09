@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+import unicodedata
 from pathlib import Path
 
 import bandroom
@@ -100,3 +101,17 @@ def test_tools_page_lists_exactly_the_registered_tools(song):
 def test_guide_pages_stay_readable_in_one_call():
     for topic in ["index", *guide_topics()]:
         assert len(guide(topic)["text"].encode("utf-8")) < 12_000
+
+
+def test_the_guide_is_written_in_english():
+    """The guide is in English, the common language. This checks its letters only, so it cannot tell English from another
+    language in the same letters. What a person means by their own words, in any language, is settled in tags, not in
+    the guide."""
+    folder = Path(bandroom.__file__).parent / "guide"
+    other_letters = {
+        (page.name, ch)
+        for page in folder.rglob("*.md")
+        for ch in page.read_text(encoding="utf-8")
+        if ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN")
+    }
+    assert other_letters == set()
