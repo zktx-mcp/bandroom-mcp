@@ -180,3 +180,41 @@ def test_a_project_keeps_its_template_name(tmp_path):
     s.append("human", "project_created", {"title": "x", "key": "C", "bpm": 100, "time_sig": "4/4", "template": "ballad"})
     assert s.state["song"]["template"] == "ballad"
     s.close()
+
+
+def test_a_copy_takes_its_sources_chords_as_far_as_its_bars_reach(store):
+    build_song(store)
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | F"}})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1, "copy_of": "A"}]})
+    assert store.state["structure"]["chords"] == {"A": "C | F", "C": "C"}
+    store.append("ai.main", "song_info_set", {"title": "Still fits"})  # every chord the song keeps fits its bars
+
+
+def test_a_structure_without_chords_or_tempo_changes_keeps_them(store):
+    build_song(store)
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | F", "B": "G"}, "tempo_map": [{"bar": 3, "bpm": 90}]})
+    kept_past_the_end = rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]})
+    assert kept_past_the_end.code == "BAD_TEMPO" and kept_past_the_end.where == "tempo_map" and "kept" in kept_past_the_end.message
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "tempo_map": [{"bar": 2, "bpm": 90}]})
+    assert store.state["structure"]["chords"] == {"A": "C", "B": "G"}  # as far as the new lengths reach
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
+    assert store.state["structure"]["tempo_map"] == [{"bar": 2, "bpm": 90}]
+
+
+def test_clips_are_compiled_again_when_their_bars_change_time_signature(store):
+    from bandroom.export.smf import export_bytes
+
+    build_song(store)
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "2:1:0", "pitch": "C4", "duration": "4n"}]}]})
+    store.append("ai.main", "song_info_set", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}]})
+    assert export_bytes(store.state).warnings == []
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "B2", "bars": 2, "copy_of": "B"}]})
+    store.append("ai.main", "song_info_set", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 5, "time_sig": "4/4"}]})
+    assert export_bytes(store.state).warnings == []
+
+
+def test_a_clip_for_a_section_that_is_not_a_name_is_refused_with_where_it_is(store):
+    build_song(store)
+    refused = rejected(store, "ai.main", "clips_written", {"track": "Piano", "clips": [{"section": ["A"], "kind": "notes", "notes": []}]})
+    assert refused.code == "SECTION_MISSING" and refused.where == "clips[0].section" and "A" in refused.hint

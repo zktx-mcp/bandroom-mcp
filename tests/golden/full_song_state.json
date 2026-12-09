@@ -568,6 +568,12 @@
    "B": "Gb | F7",
    "Intro": "Bbm | Gb"
   },
+  "section_ids": {
+   "A": "7.1",
+   "A2": "24.3",
+   "B": "7.3",
+   "Intro": "7.0"
+  },
   "sections": [
    {
     "bars": 2,
@@ -613,29 +619,29 @@
  },
  "tracks": {
   "Drums": {
+   "id": 12,
    "instrument": "gm.drum_kit@1",
    "mix": {
     "reverb": 20
    },
-   "order": 12,
    "owner": "ai.main",
    "style": "brushes"
   },
   "Keys": {
+   "id": 10,
    "instrument": "gm.vibraphone@1",
-   "order": 10,
    "owner": "ai.main",
    "style": "soft mallets"
   },
   "Lead": {
    "bend_range": 8,
+   "id": 8,
    "instrument": "strings.violin@1",
    "mix": {
     "chorus": 30,
     "reverb": 70,
     "volume": 92
    },
-   "order": 8,
    "owner": "ai.main",
    "style": "singing, late vibrato"
   }

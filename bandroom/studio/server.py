@@ -61,7 +61,7 @@ TYPES = {
 
 # The person's tag and memo edits: each path calls the same core function as the MCP tool of that name.
 TAG_ACTIONS = {
-    "/api/tags/create": (tagging.create_tag, ("memo", "tag", "tracks", "from_bar", "to_bar", "status")),
+    "/api/tags/create": (tagging.create_tag, ("text", "tag", "tracks", "from_bar", "to_bar", "status")),
     "/api/tags/set": (tagging.set_tag, ("tag", "new_name", "tracks", "from_bar", "to_bar", "whole_song")),
     "/api/tags/delete": (tagging.delete_tag, ("tag",)),
     "/api/tags/restore": (tagging.restore_tag, ("tag",)),

@@ -90,7 +90,7 @@ def test_bend_and_pressure_and_release_velocity(empty) -> None:  # noqa: F811
     assert pressure[0] == (0, 0) and pressure[-1][1] == 90 and 1400 <= pressure[-1][0] <= 1440
     assert [m.velocity for t, m in events if m.type == "note_off" and t < 3840] == [40]
     too_wide = error(write(empty, {"notes": [NOTE], "bend": {"points": [["1:1:0", 5]]}}))
-    assert too_wide["code"] == "COMPILE_ERROR" and too_wide["where"] == "Lead@A.bend" and "2" in too_wide["hint"]
+    assert too_wide["code"] == "BEND_TOO_WIDE" and too_wide["where"] == "Lead@A.bend" and "2" in too_wide["hint"]
 
 
 def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:  # noqa: F811

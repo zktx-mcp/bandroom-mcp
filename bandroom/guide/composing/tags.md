@@ -6,19 +6,19 @@ Tags and memos are about the song, not in it. They are not in the MIDI file, and
 
 ## Making a tag
 
-`create_tag(memo, tracks, from_bar, to_bar, tag, status)`
+`create_tag(text, tracks, from_bar, to_bar, tag, status)`
 
 - `tracks` and `from_bar`/`to_bar` are as `get_selection` gives them: track names and bars counted over the whole song. Give only `from_bar` for one bar. Leave all three out for a tag on the whole song (a lasting direction, such as "keep the bass simple everywhere").
 - `tag` is the name: up to 40 letters, digits, `_` or `-`, no spaces. Left out, it is made from the first track and section (`Piano_B`), or `song`, numbered when taken.
-- `memo` is the first memo. It may have line breaks.
+- `text` is the first memo. It may have line breaks. `status` belongs to it.
 
 When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.
 
 ## Where a tag is
 
-A tag is kept by section: which section, which time it plays (`occurrence`), and which bars inside it. So it stays on the same music when sections are added or moved, and it moves with a track that is renamed or a play that becomes its own section with `copy_of`.
+A tag is kept by track and section: which section, which occurrence of it (`occurrence`), and which bars inside it. So it stays on the same music when sections are added, moved or renamed (a new section with `copy_of` that replaces its source is that section renamed), and when its tracks are renamed. A new track or section that only takes an old name does not take its tags.
 
-`get_tags` and `get_state` say where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12`. When its section, that play of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`). The tag is kept; move it with `set_tag` or delete it.
+`get_tags` and `get_state` say where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12`. When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it.
 
 ## Memos
 

@@ -7,7 +7,7 @@ from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.core.sounds import Sound, find_sound
-from bandroom.core.gm import PROGRAMS, close_programs, find_program, gm_item_id, instrument_name
+from bandroom.core.gm import close_programs, find_program, gm_item_id, instrument_name
 from bandroom.core.rules import prepare
 from bandroom.core.state import TRACK_EXTRAS, apply_event, clone, latest_version, library_body, ordered_tracks
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
@@ -53,10 +53,10 @@ def _instrument_item(
     default soundfont names: a variation of a program (kept with its bank) or another drum kit. With ``soundfont``
     (a path inside soundfonts/ other than the default one) it is that soundfont's sound of that name, or its sound
     at that General MIDI program, and the instrument keeps the soundfont's path. It may also be given by its numbers
-    (``{"program", "bank", "bank_lsb", "drums"}``, see ``_numbered_item``).
+    (``{"program", "bank", "bank_lsb", "drums"}``, see ``_patch_item``).
     """
     if isinstance(instrument, dict):
-        return _numbered_item(state, instrument, sounds, soundfont)
+        return _patch_item(state, instrument, sounds, soundfont)
     if soundfont is not None and soundfont != _default_soundfont(sounds):
         if sounds is None:
             raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
@@ -82,11 +82,11 @@ def _instrument_item(
     return _with_entry(state, item_id, body)
 
 
-NUMBER_FIELDS = ("program", "bank", "bank_lsb", "drums")
+PATCH_FIELDS = ("program", "bank", "bank_lsb", "drums")
 
 
-def _numbered_item(
-    state: dict[str, Any], numbers: dict[str, Any], sounds: Soundfonts | None, soundfont: str | None
+def _patch_item(
+    state: dict[str, Any], patch: dict[str, Any], sounds: Soundfonts | None, soundfont: str | None
 ) -> tuple[str, dict[str, Any] | None]:
     """An instrument given by its numbers: program, bank (bank select MSB, CC0), bank LSB (CC32) and whether it is a
     drum kit. Numbers at which the soundfont has a sound, with bank LSB 0, are that sound (or the General MIDI one);
@@ -94,11 +94,11 @@ def _numbered_item(
     def bad(message: str, where: str = "instrument") -> BandroomError:
         return BandroomError("BAD_INSTRUMENT", message, where=where, hint='For example {"program": 0, "bank": 121, "bank_lsb": 1}, or {"program": 25, "drums": true} for a drum kit.')
 
-    unknown = set(numbers) - set(NUMBER_FIELDS)
+    unknown = set(patch) - set(PATCH_FIELDS)
     if unknown:
-        raise bad(f"Unknown instrument fields: {sorted(unknown)}; an instrument by numbers takes {', '.join(NUMBER_FIELDS)}")
+        raise bad(f"Unknown instrument fields: {sorted(unknown)}; an instrument by numbers takes {', '.join(PATCH_FIELDS)}")
     whole = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 127  # noqa: E731
-    program, bank, lsb, drums = numbers.get("program"), numbers.get("bank", 0), numbers.get("bank_lsb", 0), numbers.get("drums", False)
+    program, bank, lsb, drums = patch.get("program"), patch.get("bank", 0), patch.get("bank_lsb", 0), patch.get("drums", False)
     for field, value in (("program", program), ("bank", bank), ("bank_lsb", lsb)):
         if not whole(value):
             raise bad(f"'{field}' must be a whole number 0-127, got {value!r}", f"instrument.{field}")
@@ -225,7 +225,6 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
     """A track as the tools report it: its instrument and the mix it actually plays with."""
     current = state["tracks"][track]
     body = library_body(state, current["instrument"])
-    mix = track_mix(body, current.get("mix"))
     return {
         "track": track,
         "instrument": current["instrument"],
@@ -234,7 +233,7 @@ def describe_track(state: dict[str, Any], track: str) -> dict[str, Any]:
         "drums": bool(body.get("drums", False)),
         "owner": current["owner"],
         "style": current["style"],
-        "mix": {"volume": mix.volume, "pan": mix.pan, "reverb": mix.reverb, "chorus": mix.chorus or 0},
+        "mix": track_mix(body, current.get("mix")).settings(),
         "own_mix": sorted(current.get("mix", {})),
         **{field: body[field] for field in ("bank", "bank_lsb") if body.get(field)},
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
@@ -348,4 +347,4 @@ def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:
     return {"revision": appended.revision, "deleted": track, "tracks": [name for name, _ in ordered_tracks(store.state)]}
 
 
-__all__ = ["PROGRAMS", "create_track", "delete_track", "describe_track", "resolve_program", "set_track"]
+__all__ = ["create_track", "delete_track", "describe_track", "resolve_program", "set_track"]

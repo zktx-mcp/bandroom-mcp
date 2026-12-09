@@ -65,7 +65,7 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noq
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
     dive = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": {"points": [["1:1:0", 0], ["1:3:0", -7]]}}
-    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))["code"] == "COMPILE_ERROR"
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))["code"] == "BEND_TOO_WIDE"
     assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))["bend_range"] == 12
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     events = messages(empty)

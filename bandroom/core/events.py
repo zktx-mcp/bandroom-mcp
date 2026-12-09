@@ -70,15 +70,11 @@ class EventStore:
     def latest_revision(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(revision), 0) FROM events").fetchone()[0]
 
-    def events(self, *, after: int = 0, limit: int | None = None) -> list[EventRow]:
+    def events(self, *, after: int = 0) -> list[EventRow]:
         sql = "SELECT revision, ts, author, type, target, payload FROM events WHERE revision > ? ORDER BY revision"
-        args: list[Any] = [after]
-        if limit is not None:
-            sql += " LIMIT ?"
-            args.append(limit)
         return [
             EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]))
-            for r in self.conn.execute(sql, args)
+            for r in self.conn.execute(sql, (after,))
         ]
 
     def outline(self) -> list[EventRow]:
@@ -99,14 +95,15 @@ class EventStore:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 self._catch_up()
-                target, normalized = prepare(self._state, author, type_, payload)
+                state_at = lambda at: replay.replay(self.conn, upto=at)  # noqa: E731
+                target, normalized = prepare(self._state, author, type_, payload, state_at=state_at)
                 revision = self.latest_revision() + 1
                 self.conn.execute(
                     "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
                     (revision, ts or _now(), author, type_, target, canonical_json(normalized)),
                 )
                 new_state = clone(self._state)
-                apply_event(new_state, revision, author, type_, normalized, state_at=lambda at: replay.replay(self.conn, upto=at))
+                apply_event(new_state, revision, author, type_, normalized, state_at=state_at)
                 self.conn.execute("COMMIT")
             except BaseException:
                 self.conn.execute("ROLLBACK")

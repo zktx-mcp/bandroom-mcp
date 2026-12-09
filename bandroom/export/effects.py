@@ -18,6 +18,7 @@ DEFAULT_CHORUS = "chorus3"
 # Setting name -> (GS address, highest value). The address is the last byte of 40 01 xx.
 REVERB_SETTINGS = {"damping": (0x32, 7), "level": (0x33, 127), "time": (0x34, 127), "pre_delay": (0x37, 127)}
 CHORUS_SETTINGS = {"level": (0x3A, 127), "feedback": (0x3B, 127), "delay": (0x3C, 127), "rate": (0x3D, 127), "depth": (0x3E, 127)}
+EFFECTS = ("reverb", "chorus")  # in the order their messages go out
 _TYPE_ADDRESS = {"reverb": 0x30, "chorus": 0x38}
 _TYPES = {"reverb": REVERB_TYPES, "chorus": CHORUS_TYPES}
 SETTINGS = {"reverb": REVERB_SETTINGS, "chorus": CHORUS_SETTINGS}
@@ -42,7 +43,7 @@ def effect_messages(effects: dict[str, Any] | None) -> list[list[int]]:
     the type goes first and the individual settings after it.
     """
     out: list[list[int]] = []
-    for effect in ("reverb", "chorus"):
+    for effect in EFFECTS:
         chosen = (effects or {}).get(effect) or {}
         if "type" in chosen:
             out.append(gs_data(_TYPE_ADDRESS[effect], _TYPES[effect].index(chosen["type"])))

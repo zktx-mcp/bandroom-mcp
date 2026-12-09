@@ -67,15 +67,18 @@ def test_bad_time_sigs(bad):
         parse_time_sig(bad)
 
 
-def test_the_bar_table_places_every_bar_and_the_song_end():
-    from bandroom.core.state import bar_at, bar_table, tick_at
+def test_the_layout_places_every_bar_occurrence_and_the_song_end():
+    from bandroom.core.layout import layout_of
 
-    state = {"song": {"time_sig": "6/8"}, "structure": {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}}
-    bars = bar_table(state)
-    assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in bars] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 1440, 240)]
-    assert tick_at(bars, 2, 4, 10) == 1440 + 3 * 240 + 10
-    assert tick_at(bars, 4) == 3 * 1440  # the bar after the last one is the end of the song
-    assert [bar_at(bars, t).number for t in (0, 1439, 1440, 2880, 99999)] == [1, 1, 2, 3, 3]
+    song = {"time_sig": "6/8", "time_sig_changes": [{"bar": 4, "time_sig": "2/4"}]}
+    layout = layout_of(song, [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}])
+    assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in layout.bars[:4]] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 1440, 240), (4, 4320, 960, 480)]
+    assert layout.tick(2, 4, 10) == 1440 + 3 * 240 + 10
+    assert layout.tick(6) == layout.end == 4320 + 2 * 960  # the bar after the last one is the end of the song
+    assert [(o.name, o.number, o.start_bar) for o in layout.occurrences] == [("A", 1, 1), ("B", 1, 3), ("A", 2, 4)]
+    assert layout.repeat_conflicts() == [("A", 1, 4)]  # A is in 6/8 at bar 1 and in 2/4 at bar 4
+    assert [(s.occurrence.name, s.occurrence.number, s.from_bar, s.to_bar) for s in layout.split(2, 4)] == [("A", 1, 2, 2), ("B", 1, 1, 1), ("A", 2, 1, 1)]
+    assert layout.played_tick({"bar": 4, "beat": 3}) is None  # 2/4 has no third beat: kept, not played
 
 
 def test_positions_follow_each_bars_time_signature():

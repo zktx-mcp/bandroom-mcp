@@ -29,6 +29,10 @@ class Mix:
     pedal: bool = False
     chorus: int | None = None  # no chorus message unless the track sets one
 
+    def settings(self) -> dict[str, int]:
+        """The levels as a track reports them; a chorus send never set is 0."""
+        return {"volume": self.volume, "pan": self.pan, "reverb": self.reverb, "chorus": self.chorus or 0}
+
 
 DRUMS = Mix(volume=96, pan=CENTER, reverb=25)
 

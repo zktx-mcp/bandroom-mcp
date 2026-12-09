@@ -3,10 +3,10 @@
 Each `golden/<name>_events.json` holds event rows exactly as a project
 database stores them: `full_song` uses every event type except `song_info_set`,
 `time_sig_key` uses `song_info_set` (title, key, time signature and their changes
-mid-song), and `note_tails` holds notes that ring past their section, same-pitch
+mid-song, and a time signature that moves written notes), and `note_tails` holds notes that ring past their section, same-pitch
 notes that overlap, and a tempo change between beats; `track_changes` renames,
 locks, unlocks and deletes tracks; `tags` writes tags and memos around a
-copied section, a renamed track and an undo; `sounds` chooses a variation by
+renamed section, a renamed track and an undo; `sounds` chooses a variation by
 bank, drum kits, a second drum track and instruments that change mid-song; `channel` tunes tracks, sends
 mode messages, gives an instrument by its numbers and writes key pressure, NRPN values and a shape per
 point. If a change to the code
@@ -92,8 +92,10 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {curve.get("shape", "linear") for curve in automation} == {"linear", "step", "smooth"}
     assert any(isinstance(curve["controller"], int) for curve in automation) and any(isinstance(curve["controller"], str) for curve in automation)
     effects = [row["payload"] for row in ROWS if row["type"] == "effects_set"]
-    assert any(e.get("reverb") is None and "reverb" in e for e in effects)  # a whole effect back to its default
+    assert any(e.get("reset") == ["reverb"] for e in effects)  # a whole effect back to its default
     assert any(None in (e.get("reverb") or {}).values() for e in effects)  # one setting back to its default
+    # Clips compiled again on new bars record what they compile to now.
+    assert any("compiled" in row["payload"] for row in LOGS["time_sig_key"] if row["type"] == "song_info_set")
 
 
 def test_the_full_song_log_replays_to_the_same_state_and_midi(tmp_path: Path) -> None:

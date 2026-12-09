@@ -2,7 +2,7 @@
 
 State is a plain JSON-compatible dict so it can be hashed and compared. Nothing
 may depend on dict ordering: anything that needs an order carries it explicitly
-(tracks have an ``order`` field) or is sorted when read.
+(tracks have an ``id``, the revision that created them) or is sorted when read.
 
 ``apply_event`` trusts its input. Events are validated and normalized once,
 before they are recorded (see ``rules.py``); replay only re-applies them.
@@ -11,11 +11,9 @@ before they are recorded (see ``rules.py``); replay only re-applies them.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
@@ -73,15 +71,11 @@ def apply_event(
         if state_at is None:
             raise BandroomError("NO_HISTORY", f"Event {revision} reverts to an earlier revision, which needs the event log", where=f"revision {revision}")
         earlier = state_at(payload["to_revision"])
-        record = {key: state[key] for key in ANNOTATION_KEYS if key in state}
-        plays = [(occurrence.name, occurrence.index) for occurrence in section_layout(state)]
-        made_at = {name: track["order"] for name, track in state["tracks"].items()}
+        annotations = {key: state[key] for key in ANNOTATION_KEYS if key in state}
         state.clear()
         state.update({k: v for k, v in earlier.items() if k not in ANNOTATION_KEYS})
-        state.update(copy.deepcopy(record))
+        state.update(copy.deepcopy(annotations))  # tags point at tracks and sections by id, so they find them by any name
         state["revision"] = revision
-        _move_tags_with_tracks(state, made_at)  # a track renamed back takes its tags with it
-        _move_tags_with_sections(state, plays)
         return
     handler = _HANDLERS.get(type_)
     if handler is None:
@@ -110,6 +104,14 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
                 song.pop(key, None)
     for key in p.get("reset", []):
         song.pop(key, None)
+    _restate_compiled(state, p)
+
+
+def _restate_compiled(state: dict[str, Any], p: dict[str, Any]) -> None:
+    """Clips compiled again for new bars (a new structure or new time signatures) record what they compile to now."""
+    for track, by_section in (p.get("compiled") or {}).items():
+        for section, compiled in by_section.items():
+            state["clips"][track][section].update(compiled)
 
 
 def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -118,20 +120,32 @@ def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    before = [(occurrence.name, occurrence.index) for occurrence in section_layout(state)]
-    state["structure"] = {"sections": p["sections"], "chords": p["chords"], "tempo_map": p["tempo_map"]}
-    _move_tags_with_sections(state, before)
+    old_ids = (state.get("structure") or {}).get("section_ids", {})
+    names = list(dict.fromkeys(section["name"] for section in p["sections"]))
+    copies = p.get("copy_of") or {}
+    # A section keeps its id under its name. A copy whose source leaves the song is that section renamed: it takes the
+    # source's id, and with it the tags on it. Any other new section gets a new id.
+    ids = {}
+    for i, name in enumerate(names):
+        source = copies.get(name)
+        if name in old_ids:
+            ids[name] = old_ids[name]
+        elif source is not None and source not in names and old_ids[source] not in ids.values():
+            ids[name] = old_ids[source]
+        else:
+            ids[name] = f"{revision}.{i}"
+    state["structure"] = {"sections": p["sections"], "section_ids": ids, "chords": p["chords"], "tempo_map": p["tempo_map"]}
     # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
-    for target, source in (p.get("copy_of") or {}).items():
+    for target, source in copies.items():
         for by_section in state["clips"].values():
             if source in by_section and target not in by_section:
                 entry = by_section[source]
                 by_section[target] = {**entry, "clip": {**entry["clip"], "section": target}, "revision": revision}
     # Clips of sections that left the song go with them (the rules only let a section leave when it is empty or copied).
-    names = {section["name"] for section in p["sections"]}
     for by_section in state["clips"].values():
         for gone in [name for name in by_section if name not in names]:
             del by_section[gone]
+    _restate_compiled(state, p)
 
 
 def _tempo_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -139,9 +153,11 @@ def _tempo_set(state: dict[str, Any], revision: int, author: str, p: dict[str, A
 
 
 def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items()}
+    effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items() if name not in p.get("reset", [])}
     for effect, changed in p.items():
-        merged = {} if changed is None else {**effects.get(effect, {}), **changed}
+        if effect == "reset":
+            continue
+        merged = {**effects.get(effect, {}), **changed}
         merged = {k: v for k, v in merged.items() if v is not None}  # null takes a setting back to its default
         if merged:
             effects[effect] = merged
@@ -158,7 +174,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "instrument": p["instrument"],
         "style": p["style"],
         "owner": p["owner"],
-        "order": revision,
+        "id": revision,
     }
     for key in ("mix", "bend_range", "fine_tuning", "coarse_tuning", "modulation_depth_range"):  # held only when given
         if key in p:
@@ -185,14 +201,10 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
             track["mix"] = mix
         else:
             track.pop("mix", None)
-    if "new_name" in p:  # the track keeps its place in the song's order
+    if "new_name" in p:  # the track keeps its id, so its place in the song's order and its tags
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
             state["clips"][p["new_name"]] = state["clips"].pop(p["track"])
-        for tag in state.get("tags", {}).values():  # tags follow the track
-            location = tag["location"]
-            if location and p["track"] in location["tracks"]:
-                location["tracks"] = [p["new_name"] if name == p["track"] else name for name in location["tracks"]]
 
 
 def _track_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -216,42 +228,10 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
 # --- tags and memos: about the song, kept apart from what a revert changes ----
 
 
-def _move_tags_with_sections(state: dict[str, Any], before: list[tuple[str, int]]) -> None:
-    """When the song keeps its number of section plays, a play that was renamed (a copy) keeps its tags.
-
-    A tag names a section and which occurrence of it. If the structure only renamed plays in place, the
-    tag moves to the new name at the same place; otherwise it keeps its section name and occurrence.
-    """
-    after = [occurrence.name for occurrence in section_layout(state)]
-    if not state.get("tags") or len(after) != len(before):
-        return
-    def numbered(names: list[str], index: int) -> int:
-        return sum(1 for name in names[:index] if name == names[index]) + 1
-    old_names = [name for name, _ in before]
-    where = {(name, numbered(old_names, i)): i for i, name in enumerate(old_names)}
-    for tag in state["tags"].values():
-        for entry in (tag["location"] or {}).get("sections", []):
-            i = where.get((entry["section"], entry["occurrence"]))
-            if i is not None:
-                entry["section"], entry["occurrence"] = after[i], numbered(after, i)
-
-
-def _move_tags_with_tracks(state: dict[str, Any], made_at: dict[str, int]) -> None:
-    """After a revert, tags name each track by the name it has now. A track is the same track across names: the
-    revision that created it."""
-    if not state.get("tags"):
-        return
-    name_now = {track["order"]: name for name, track in state["tracks"].items()}
-    for tag in state["tags"].values():
-        location = tag["location"]
-        if location:
-            location["tracks"] = [name_now.get(made_at.get(name, -1), name) for name in location["tracks"]]
-
-
 def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     memos = []
-    if p.get("memo"):
-        memos.append({"memo": 1, "text": p["memo"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
+    if p.get("text"):
+        memos.append({"memo": 1, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
     state.setdefault("tags", {})[p["tag"]] = {
         "location": copy.deepcopy(p["location"]),
         "author": author,
@@ -403,177 +383,6 @@ def role_of(state: dict[str, Any], author: str) -> str | None:
     return body.get("role") if body else None
 
 
-def time_sig(state: dict[str, Any]) -> TimeSig:
-    return parse_time_sig(state["song"]["time_sig"])
-
-
-@dataclass(frozen=True)
-class Bar:
-    """One bar of the song: where it starts and its time signature."""
-
-    number: int  # 1-based, counted over the whole song
-    start: int  # tick
-    numerator: int
-    denominator: int
-
-    @property
-    def beat_ticks(self) -> int:
-        return TimeSig(self.numerator, self.denominator).ticks_per_beat
-
-    @property
-    def ticks(self) -> int:
-        return self.numerator * self.beat_ticks
-
-    @property
-    def end(self) -> int:
-        return self.start + self.ticks
-
-
-def bar_time_sigs(song: dict[str, Any], total_bars: int) -> list[TimeSig]:
-    """The time signature of each of the song's bars: the song's own, changed from each time_sig change's bar on."""
-    current = parse_time_sig(song["time_sig"])
-    changes = sorted(song.get("time_sig_changes") or [], key=lambda change: change["bar"])
-    out, i = [], 0
-    for bar in range(1, total_bars + 1):
-        while i < len(changes) and changes[i]["bar"] <= bar:
-            current = parse_time_sig(changes[i]["time_sig"])
-            i += 1
-        out.append(current)
-    return out
-
-
-def bar_table(state: dict[str, Any]) -> list[Bar]:
-    """Every bar of the song in order. All song-wide bar and beat arithmetic goes through this table."""
-    structure = state.get("structure")
-    if not structure or not state.get("song"):
-        return []
-    total = sum(section["bars"] for section in structure["sections"])
-    out, start = [], 0
-    for n, time_sig in enumerate(bar_time_sigs(state["song"], total), start=1):
-        out.append(Bar(n, start, time_sig.numerator, time_sig.denominator))
-        start += time_sig.ticks_per_bar
-    return out
-
-
-def section_grids(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, Grid]:
-    """Each section's bars and their time signatures, from the section's first occurrence in the song."""
-    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
-    out: dict[str, Grid] = {}
-    bar = 0
-    for section in sections:
-        out.setdefault(section["name"], Grid(tuple(time_sigs[bar : bar + section["bars"]])))
-        bar += section["bars"]
-    return out
-
-
-def section_rooms(song: dict[str, Any], sections: list[dict[str, Any]]) -> dict[str, int]:
-    """How far a section's notes may run, in ticks from the section's start.
-
-    A note may continue past its section into whatever follows, but it must end
-    by the end of the song wherever the section plays: the tightest
-    occurrence (the one nearest the end) sets the room.
-    """
-    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
-    starts, tick = [], 0
-    for time_sig in time_sigs:
-        starts.append(tick)
-        tick += time_sig.ticks_per_bar
-    out: dict[str, int] = {}
-    bar = 0
-    for section in sections:
-        room = tick - (starts[bar] if bar < len(starts) else tick)
-        out[section["name"]] = min(out.get(section["name"], room), room)
-        bar += section["bars"]
-    return out
-
-
-def repeat_time_sig_conflicts(song: dict[str, Any], sections: list[dict[str, Any]]) -> list[tuple[str, int, int]]:
-    """Sections that repeat with different time signatures: (name, first start bar, other start bar)."""
-    time_sigs = bar_time_sigs(song, sum(section["bars"] for section in sections))
-    first: dict[str, tuple[int, tuple[TimeSig, ...]]] = {}
-    out = []
-    bar = 0
-    for section in sections:
-        these = tuple(time_sigs[bar : bar + section["bars"]])
-        if section["name"] in first and first[section["name"]][1] != these:
-            out.append((section["name"], first[section["name"]][0], bar + 1))
-        first.setdefault(section["name"], (bar + 1, these))
-        bar += section["bars"]
-    return out
-
-
-def section_grid(state: dict[str, Any], name: str) -> Grid:
-    """The bars of a section as clips count them. A section not in the song gets the song's starting time signature."""
-    structure = state.get("structure") or {"sections": []}
-    return section_grids(state["song"], structure["sections"]).get(name) or Grid((time_sig(state),))
-
-
-def section_room(state: dict[str, Any], name: str) -> int:
-    """How far notes in section ``name`` may run from its start (see ``section_rooms``). 0 for a section not in the song."""
-    structure = state.get("structure") or {"sections": []}
-    return section_rooms(state["song"], structure["sections"]).get(name, 0)
-
-
-def played_tick(bars: list[Bar], place: dict[str, Any]) -> int | None:
-    """The tick of something placed on the song's bars ({bar, beat?, tick?}), or None when that place is no longer in the
-    song (the song was shortened, or its bar got fewer beats): such things are kept but not played."""
-    bar, beat, tick = place["bar"], place.get("beat", 1), place.get("tick", 0)
-    if bar > len(bars) or beat > bars[bar - 1].numerator or tick >= bars[bar - 1].beat_ticks:
-        return None
-    return tick_at(bars, bar, beat, tick)
-
-
-def tick_at(bars: list[Bar], bar: int, beat: int = 1, tick: int = 0) -> int:
-    """The tick of a song position. Bar len(bars)+1, beat 1 is the end of the song."""
-    if bar == len(bars) + 1 and bars:
-        return bars[-1].end + (beat - 1) * bars[-1].beat_ticks + tick
-    row = bars[bar - 1]
-    return row.start + (beat - 1) * row.beat_ticks + tick
-
-
-def bar_at(bars: list[Bar], tick: int) -> Bar:
-    """The bar a tick falls in (the last bar for ticks at or past the end)."""
-    lo, hi = 0, len(bars) - 1
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if bars[mid].start <= tick:
-            lo = mid
-        else:
-            hi = mid - 1
-    return bars[lo]
-
-
-@dataclass(frozen=True)
-class SectionOccurrence:
-    index: int
-    name: str
-    bars: int
-    start_bar: int  # 1-based
-    start_tick: int
-    ticks: int
-
-
-def section_layout(state: dict[str, Any]) -> list[SectionOccurrence]:
-    structure = state.get("structure")
-    if not structure or not state.get("song"):
-        return []
-    bars = bar_table(state)
-    out: list[SectionOccurrence] = []
-    bar = 1
-    for i, section in enumerate(structure["sections"]):
-        start = tick_at(bars, bar)
-        end = tick_at(bars, bar + section["bars"])
-        out.append(SectionOccurrence(i, section["name"], section["bars"], bar, start, end - start))
-        bar += section["bars"]
-    return out
-
-
-def section_ticks(state: dict[str, Any], name: str) -> int | None:
-    for occurrence in section_layout(state):
-        if occurrence.name == name:
-            return occurrence.ticks
-    return None
-
-
 def ordered_tracks(state: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    return sorted(state["tracks"].items(), key=lambda kv: (kv[1]["order"], kv[0]))
+    """The tracks in the order they were created."""
+    return sorted(state["tracks"].items(), key=lambda kv: kv[1]["id"])

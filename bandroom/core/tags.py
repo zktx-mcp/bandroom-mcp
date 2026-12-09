@@ -6,9 +6,12 @@ are replies. The person and every agent may write them; an agent changes or
 deletes only what it wrote, the person anything. They are about the song, not
 in it: a revert leaves them as they are, and the MIDI file does not carry them.
 
-A location is kept by section, so a tag stays on the same music when sections
-are added or moved: ``{"tracks": [...], "sections": [{"section", "occurrence",
-"from_bar", "to_bar"}]}``, with bars counted inside the section.
+A location names tracks and sections by id, so a tag stays on the same music
+when tracks are renamed and sections are added, moved or renamed:
+``{"tracks": [{"id", "name"}], "sections": [{"id", "name", "occurrence",
+"from_bar", "to_bar"}]}``, with bars counted inside the section. The names are
+the ones they had when the tag was placed, for telling what a tag was on once
+that music has left the song.
 """
 
 from __future__ import annotations
@@ -16,7 +19,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from bandroom.core.state import ordered_tracks, role_of, section_layout
+from bandroom.core.layout import song_layout
+from bandroom.core.state import ordered_tracks
 from bandroom.errors import BandroomError
 
 MAX_MEMO = 10_000
@@ -32,10 +36,6 @@ AGENT_MENTION_RE = re.compile(r"@([\w.-]+)")
 def _require(cond: bool, code: str, message: str, *, where: str | None = None, hint: str | None = None) -> None:
     if not cond:
         raise BandroomError(code, message, where=where, hint=hint)
-
-
-def _known_author(state: dict[str, Any], author: str) -> None:
-    _require(author == "human" or role_of(state, author) is not None, "UNKNOWN_AGENT", f"Unknown author {author!r}")
 
 
 def _tag(state: dict[str, Any], p: dict[str, Any], *, deleted_ok: bool = False) -> tuple[str, dict[str, Any]]:
@@ -91,59 +91,67 @@ def _status(p: dict[str, Any]) -> str | None:
 
 
 def location_from_bars(state: dict[str, Any], tracks: Any, from_bar: Any, to_bar: Any) -> dict[str, Any]:
-    """A location from song bars (as the studio's selection gives them), kept by section."""
-    known = [name for name, _ in ordered_tracks(state)]
+    """A location from song bars (as the studio's selection gives them), kept by track and section id."""
+    known = ordered_tracks(state)
+    names = [name for name, _ in known]
     tracks = [] if tracks is None else tracks
     _require(isinstance(tracks, list) and all(isinstance(t, str) for t in tracks), "BAD_LOCATION", "'tracks' must be a list of track names", where="tracks")
-    missing = [t for t in tracks if t not in known]
-    _require(not missing, "TRACK_MISSING", f"Unknown tracks {missing}", where="tracks", hint=f"Tracks: {', '.join(known) or 'none'}.")
-    layout = section_layout(state)
-    total = sum(occurrence.bars for occurrence in layout)
+    missing = [t for t in tracks if t not in names]
+    _require(not missing, "TRACK_MISSING", f"Unknown tracks {missing}", where="tracks", hint=f"Tracks: {', '.join(names) or 'none'}.")
+    layout = song_layout(state)
     whole = lambda b: isinstance(b, int) and not isinstance(b, bool)  # noqa: E731
     _require(
-        whole(from_bar) and whole(to_bar) and 1 <= from_bar <= to_bar <= total,
+        whole(from_bar) and whole(to_bar) and 1 <= from_bar <= to_bar <= layout.total_bars,
         "BAD_LOCATION",
-        f"Bars must satisfy 1 <= from_bar <= to_bar <= {total}",
+        f"Bars must satisfy 1 <= from_bar <= to_bar <= {layout.total_bars}",
         where="from_bar",
         hint="Bars count over the whole song, from 1; get_state shows where each section starts.",
     )
-    sections = []
-    for occurrence in layout:
-        lo, hi = max(from_bar, occurrence.start_bar), min(to_bar, occurrence.start_bar + occurrence.bars - 1)
-        if lo <= hi:
-            number = sum(1 for other in layout[: occurrence.index] if other.name == occurrence.name) + 1
-            sections.append({"section": occurrence.name, "occurrence": number, "from_bar": lo - occurrence.start_bar + 1, "to_bar": hi - occurrence.start_bar + 1})
-    ordered = [t for t in known if t in tracks]
-    return {"tracks": ordered, "sections": sections}
+    ids = state["structure"]["section_ids"]
+    return {
+        "tracks": [{"id": track["id"], "name": name} for name, track in known if name in tracks],
+        "sections": [
+            {"id": ids[span.occurrence.name], "name": span.occurrence.name, "occurrence": span.occurrence.number, "from_bar": span.from_bar, "to_bar": span.to_bar}
+            for span in layout.split(from_bar, to_bar)
+        ],
+    }
 
 
 def describe_location(state: dict[str, Any], location: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Where a location is in the song now: song bars and labels, or ``missing`` when its music is gone."""
+    """Where a location is in the song now: its stretches of song bars and labels, or ``missing`` when its music is gone."""
     if location is None:
         return None
-    layout = section_layout(state)
-    known = {name for name, _ in ordered_tracks(state)}
-    places = []
+    layout = song_layout(state)
+    section_names = {section_id: name for name, section_id in (state.get("structure") or {}).get("section_ids", {}).items()}
+    track_names = {track["id"]: name for name, track in state["tracks"].items()}
+    tracks = [track_names.get(track["id"], track["name"]) for track in location["tracks"]]
+    gone = [track["name"] for track in location["tracks"] if track["id"] not in track_names]
+    sections, spans, lost = [], [], False
     for entry in location["sections"]:
-        plays = [o for o in layout if o.name == entry["section"]]
-        if entry["occurrence"] > len(plays) or entry["from_bar"] > plays[entry["occurrence"] - 1].bars:
-            places = []
-            break
-        occurrence = plays[entry["occurrence"] - 1]
-        to_bar = min(entry["to_bar"], occurrence.bars)
-        places.append((occurrence.start_bar + entry["from_bar"] - 1, occurrence.start_bar + to_bar - 1))
-    gone = [t for t in location["tracks"] if t not in known]
-    out: dict[str, Any] = {"tracks": location["tracks"], "sections": location["sections"]}
-    if not places or gone:
-        out["missing"] = True  # a section, a play of it or a track it named is no longer in the song
+        name = section_names.get(entry["id"])
+        sections.append({"section": name or entry["name"], **{k: entry[k] for k in ("occurrence", "from_bar", "to_bar")}})
+        occurrences = layout.of(name) if name else []
+        if entry["occurrence"] > len(occurrences) or entry["from_bar"] > occurrences[entry["occurrence"] - 1].bars:
+            lost = True  # the section, or this occurrence of it, is no longer in the song
+            continue
+        occurrence = occurrences[entry["occurrence"] - 1]
+        spans.append((occurrence.start_bar + entry["from_bar"] - 1, occurrence.start_bar + min(entry["to_bar"], occurrence.bars) - 1))
+    out: dict[str, Any] = {"tracks": tracks, "sections": sections}
+    if lost or gone:
+        out["missing"] = True
         if gone:
             out["missing_tracks"] = gone
         return out
-    first, last = places[0][0], places[-1][1]
-    bars = f"{first}-{last}" if last > first else str(first)
-    out["bars"] = bars
-    out["from_bar"], out["to_bar"] = first, last
-    out["labels"] = [f"{t}@{bars}" for t in location["tracks"]] or [f"@{bars}"]
+    ranges: list[list[int]] = []
+    for first, last in sorted(spans):  # stretches that meet are one
+        if ranges and first <= ranges[-1][1] + 1:
+            ranges[-1][1] = max(ranges[-1][1], last)
+        else:
+            ranges.append([first, last])
+    texts = [f"{first}-{last}" if last > first else str(first) for first, last in ranges]
+    out["ranges"] = ranges
+    out["bars"] = ", ".join(texts)
+    out["labels"] = [f"{t}@{text}" for t in tracks for text in texts] or [f"@{text}" for text in texts]
     return out
 
 
@@ -152,7 +160,7 @@ def auto_name(state: dict[str, Any], location: dict[str, Any] | None) -> str:
     if location is None:
         base = "song"
     else:
-        parts = [*location["tracks"][:1], *(entry["section"] for entry in location["sections"][:1])]
+        parts = [entry["name"] for entry in [*location["tracks"][:1], *location["sections"][:1]]]
         base = "_".join(parts) or "tag"
     tags = state.get("tags", {})
     name, n = base[:36], 2
@@ -169,26 +177,24 @@ def _location(state: dict[str, Any], p: dict[str, Any]) -> dict[str, Any] | None
     if location is None:
         return None
     _require(isinstance(location, dict), "BAD_LOCATION", "'location' must be an object or null", where="location")
-    if "sections" in location:  # already kept by section (a recorded payload)
-        return {"tracks": list(location.get("tracks", [])), "sections": [dict(entry) for entry in location["sections"]]}
     return location_from_bars(state, location.get("tracks"), location.get("from_bar"), location.get("to_bar"))
 
 
 def tag_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
+    """A new tag, with its first memo when given."""
     location = _location(state, p)
     name = _name(state, p["tag"], where="tag") if p.get("tag") is not None else auto_name(state, location)
+    status = _status(p)
     out: dict[str, Any] = {"tag": name, "location": location}
-    if p.get("memo") is not None:
-        out["memo"] = _text(p, "memo", where="memo")
-        status = _status(p)
-        if status:
-            out["status"] = status
+    if p.get("text") is not None:
+        out["text"] = _text(p, "text", where="text")
+    _require(status is None or "text" in out, "BAD_MEMO", "A status belongs to a memo", where="status", hint="Give the memo's text with it, or leave status out.")
+    if status:
+        out["status"] = status
     return name, out
 
 
 def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
     name, tag = _tag(state, p)
     _may_change(author, tag["author"], "tag")
     out: dict[str, Any] = {"tag": name}
@@ -203,14 +209,12 @@ def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[
 
 
 def tag_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
     name, tag = _tag(state, p)
     _may_change(author, tag["author"], "tag")
     return name, {"tag": name}
 
 
 def tag_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
     name, tag = _tag(state, p, deleted_ok=True)
     _require(tag["deleted"], "NO_CHANGE", f"Tag {name!r} is not deleted", where="tag")
     _may_change(author, tag["author"], "tag")
@@ -227,7 +231,6 @@ def _memo(tag: dict[str, Any], name: str, number: Any, *, deleted_ok: bool = Fal
 
 def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """A new memo under a tag (a reply when the tag has memos already), or a change to one."""
-    _known_author(state, author)
     name, tag = _tag(state, p)
     text = _text(p, "text", where="text")
     status = _status(p)
@@ -245,7 +248,6 @@ def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
 
 
 def memo_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
     name, tag = _tag(state, p)
     memo = _memo(tag, name, p.get("memo"))
     _may_change(author, memo["author"], "memo")
@@ -253,7 +255,6 @@ def memo_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
 
 
 def memo_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    _known_author(state, author)
     name, tag = _tag(state, p)
     memo = _memo(tag, name, p.get("memo"), deleted_ok=True)
     _require(memo["deleted"], "NO_CHANGE", f"Memo {memo['memo']} of {name!r} is not deleted", where="memo")
@@ -316,7 +317,7 @@ def listing(state: dict[str, Any], *, track: str | None = None, author: str | No
             continue
         if author is not None and tag["author"] != author and not any(m["author"] == author for m in tag["memos"]):
             continue
-        if track is not None and not (tag["location"] and track in tag["location"]["tracks"]):
+        if track is not None and not (tag["location"] and track in state["tracks"] and state["tracks"][track]["id"] in [t["id"] for t in tag["location"]["tracks"]]):
             continue
         out.append(view(state, name, with_deleted=with_deleted))
     return out
@@ -328,9 +329,9 @@ def brief(state: dict[str, Any]) -> list[dict[str, Any]]:
     for name, tag in state.get("tags", {}).items():
         if tag["deleted"]:
             continue
-        place = describe_location(state, tag["location"])
+        location = describe_location(state, tag["location"])
         memos = [m for m in tag["memos"] if not m["deleted"]]
-        where: dict[str, Any] = {"whole_song": True} if place is None else {"missing": True} if place.get("missing") else {"labels": place["labels"]}
+        where: dict[str, Any] = {"whole_song": True} if location is None else {"missing": True} if location.get("missing") else {"labels": location["labels"]}
         out.append({"tag": name, **where, "memos": len(memos), "first_line": memos[0]["text"].splitlines()[0][:120] if memos else ""})
     return out
 

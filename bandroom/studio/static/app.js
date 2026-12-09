@@ -379,21 +379,23 @@ function drawArrange() {
   for (const tag of song.tags || []) {
     const at = tag.location;
     if (tag.deleted || !at || at.missing) continue;
-    const x0 = x(barStart(at.from_bar));
-    const x1 = x(barStart(at.to_bar + 1));
     const lit = studio.focusTag === tag.tag || studio.hoverTag === tag.tag;
     const lanes = at.tracks.length ? at.tracks.map((n) => song.tracks.findIndex((t) => t.track === n)).filter((i) => i >= 0) : [-1];
-    for (const row of lanes) {
-      const y = row < 0 ? RULER_H - 4 : RULER_H + row * ROW_H;
-      ctx.fillStyle = lit ? TAG_LIT : TAG_COLOR;
-      ctx.fillRect(x0 + 1, y + 1, x1 - x0 - 2, lit ? 5 : 4);
-      if (lit && row >= 0) {
-        ctx.strokeStyle = TAG_LIT;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
-        ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
+    for (const [first, last] of at.ranges) {
+      const x0 = x(barStart(first));
+      const x1 = x(barStart(last + 1));
+      for (const row of lanes) {
+        const y = row < 0 ? RULER_H - 4 : RULER_H + row * ROW_H;
+        ctx.fillStyle = lit ? TAG_LIT : TAG_COLOR;
+        ctx.fillRect(x0 + 1, y + 1, x1 - x0 - 2, lit ? 5 : 4);
+        if (lit && row >= 0) {
+          ctx.strokeStyle = TAG_LIT;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x0 + 1.25, y + 1.25, x1 - x0 - 2.5, ROW_H - 2.5);
+          ctx.fillText(`#${tag.tag}`, x0 + 4, y + 13);
+        }
+        tagMarks.push({ tag: tag.tag, x0, x1, y0: y, y1: y + TAG_HIT });
       }
-      tagMarks.push({ tag: tag.tag, x0, x1, y0: y, y1: y + TAG_HIT });
     }
   }
 

@@ -17,10 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.state import section_grid
+from bandroom.core.layout import Layout
 from bandroom.dsl.compile import clip_curves
 from bandroom.dsl.automation import BEND_STEP, CONTROLLER_DEFAULTS, CONTROLLER_STEP, DEFAULT_BEND_RANGE, sample
-from bandroom.errors import BandroomError
 from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
 
 
@@ -36,14 +35,7 @@ class Automation:
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
 
-def clip_section_ticks(layout: list[Any], name: str) -> int:
-    for occurrence in layout:
-        if occurrence.name == name:
-            return occurrence.ticks
-    raise BandroomError("SECTION_MISSING", f"Clips exist for section {name}, which is not in the song", where=name)
-
-
-def track_automation(state: dict[str, Any], track_name: str, track: dict[str, Any], instrument: dict[str, Any], layout: list[Any]) -> Automation:
+def track_automation(state: dict[str, Any], track_name: str, track: dict[str, Any], instrument: dict[str, Any], layout: Layout) -> Automation:
     mix = track_mix(instrument, track.get("mix"))
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
@@ -53,7 +45,7 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
 
     clips = state["clips"].get(track_name, {})
     automation = {
-        section: clip_curves(entry["clip"], section_grid(state, section), clip_section_ticks(layout, section), where=f"{track_name}@{section}")
+        section: clip_curves(entry["clip"], layout.grids[section], layout.section_ticks(section), where=f"{track_name}@{section}")
         for section, entry in sorted(clips.items())
     }
     out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
@@ -73,14 +65,14 @@ def track_automation(state: dict[str, Any], track_name: str, track: dict[str, An
         for pitch in pressed:
             out.key_pressures[(at, pitch)] = 0
 
-    for occurrence in layout:
+    for occurrence in layout.occurrences:
         at = occurrence.start_tick
         reset(at)  # every section starts clean, whether or not the track has a clip there
         if occurrence.name not in automation:
             continue
         here = automation[occurrence.name]
         if mix.pedal and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
-            changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, section_grid(state, occurrence.name))]
+            changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, layout.grids[occurrence.name])]
             for tick, value in pedal_changes(changes, at + occurrence.ticks):
                 # A lift where the next section starts gives way to that section's own first change.
                 if value or (tick, SUSTAIN) not in out.controllers:

@@ -25,7 +25,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
 | `BAD_TUNING` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole. | See `channel` for the ranges. |
 | `BAD_MODE_MESSAGE` | A mode message is unknown, out of time order, past the song, or gives `channels` where it does not belong. | See `channel`. |
-| `BEND_TOO_WIDE` | The new `bend_range` is narrower than a bend already written. | Keep the range, or rewrite that clip first. |
+| `BEND_TOO_WIDE` | A bend is wider than its track's `bend_range`: one written in a clip, or one already written when the range is narrowed. | Keep bends within the range, or set a wider `bend_range` first (up to 24); to narrow the range, rewrite the clip first. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
 | `NESTED_NOTES` | A note would start and end inside a longer note of the same pitch on its track (also across sections, when a note rings on). | End the longer note before the shorter one starts, or let the shorter one end at or after the longer one. |
 | `TIME_SIG_CONFLICT` | A time signature change would give a repeated section different bars, or a written clip would no longer fit its bars. | Give that occurrence its own name (`copy_of`), or rewrite the clip first (see `song_info`). |

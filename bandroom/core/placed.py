@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.core.state import section_grid, section_layout, section_room
+from bandroom.core.layout import Layout, Occurrence
 from bandroom.dsl.compile import compile_clip
 
 
@@ -19,26 +19,25 @@ class PlacedNote:
     start: int  # tick in the song
     end: int  # tick in the song
     pitch: int
-    section: str  # the section whose clip holds the note
-    index: int  # which occurrence of the section in the song (layout index)
-    at: int  # start tick inside the section
+    occurrence: Occurrence  # the occurrence of the section whose clip holds the note
+    position: int  # start tick inside the section
 
 
-def placed_notes(state: dict[str, Any], track_name: str) -> list[PlacedNote]:
+def placed_notes(state: dict[str, Any], layout: Layout, track_name: str) -> list[PlacedNote]:
     """Every note of the track at every occurrence of its sections, in time order."""
     clips = state["clips"].get(track_name, {})
     compiled: dict[str, list[tuple[int, int, int, int]]] = {}
     out: list[PlacedNote] = []
-    for occurrence in section_layout(state):
+    for occurrence in layout.occurrences:
         entry = clips.get(occurrence.name)
         if entry is None:
             continue
         if occurrence.name not in compiled:
             compiled[occurrence.name], _ = compile_clip(
-                entry["clip"], section_grid(state, occurrence.name), occurrence.ticks, room=section_room(state, occurrence.name), where=f"{track_name}@{occurrence.name}"
+                entry["clip"], layout.grids[occurrence.name], occurrence.ticks, room=layout.rooms[occurrence.name], where=f"{track_name}@{occurrence.name}"
             )
         for start, duration, pitch, _ in compiled[occurrence.name]:
-            out.append(PlacedNote(occurrence.start_tick + start, occurrence.start_tick + start + duration, pitch, occurrence.name, occurrence.index, start))
+            out.append(PlacedNote(occurrence.start_tick + start, occurrence.start_tick + start + duration, pitch, occurrence, start))
     out.sort(key=lambda n: (n.start, n.end, n.pitch))
     return out
 

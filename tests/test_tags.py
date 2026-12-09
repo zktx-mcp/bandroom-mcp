@@ -28,21 +28,25 @@ def code(fn, *args, **kwargs) -> str:
 
 
 def test_a_tag_on_selected_bars_is_kept_by_section(song: EventStore) -> None:
-    made = tagging.create_tag(song, "human", memo="bass hook\nkeep the push", tracks=["Piano"], from_bar=2, to_bar=3)
+    made = tagging.create_tag(song, "human", text="bass hook\nkeep the push", tracks=["Piano"], from_bar=2, to_bar=3)
     assert made["tag"] == "Piano_A"  # named after its first track and section
+    ids = song.state["structure"]["section_ids"]
     assert song.state["tags"]["Piano_A"]["location"] == {
-        "tracks": ["Piano"],
-        "sections": [{"section": "A", "occurrence": 1, "from_bar": 2, "to_bar": 2}, {"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}],
+        "tracks": [{"id": song.state["tracks"]["Piano"]["id"], "name": "Piano"}],
+        "sections": [
+            {"id": ids["A"], "name": "A", "occurrence": 1, "from_bar": 2, "to_bar": 2},
+            {"id": ids["B"], "name": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1},
+        ],
     }
     assert made["location"]["bars"] == "2-3" and made["location"]["labels"] == ["Piano@2-3"]
     assert made["memos"] == [{"memo": 1, "text": "bass hook\nkeep the push", "author": "human", "revision": made["revision"]}]
-    assert tagging.create_tag(song, "ai.main", memo="for the whole song")["tag"] == "song"
+    assert tagging.create_tag(song, "ai.main", text="for the whole song")["tag"] == "song"
     assert tagging.create_tag(song, "ai.main", tracks=["Piano"], from_bar=1)["tag"] == "Piano_A_2"
 
 
 def test_tags_are_not_in_the_midi_and_a_revert_leaves_them(song: EventStore) -> None:
     before = export_bytes(song.state).data
-    tagging.create_tag(song, "human", tag="hook", memo="this", tracks=["Piano"], from_bar=1, to_bar=2)
+    tagging.create_tag(song, "human", tag="hook", text="this", tracks=["Piano"], from_bar=1, to_bar=2)
     assert export_bytes(song.state).data == before
     at = song.latest_revision()
     set_track(song, "ai.main", "Piano", style="soft")
@@ -55,7 +59,7 @@ def test_tags_are_not_in_the_midi_and_a_revert_leaves_them(song: EventStore) -> 
 
 
 def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(song: EventStore) -> None:
-    tagging.create_tag(song, "human", tag="hook", memo="the person's idea", tracks=["Piano"], from_bar=1)
+    tagging.create_tag(song, "human", tag="hook", text="the person's idea", tracks=["Piano"], from_bar=1)
     assert code(tagging.write_memo, song, "ai.main", "hook", "rewritten", memo=1) == "NOT_AUTHOR"
     assert code(tagging.delete_tag, song, "ai.main", "hook") == "NOT_AUTHOR"
     reply = tagging.write_memo(song, "ai.second", "hook", "a player may write too, @ai.main", status="open")
@@ -67,9 +71,9 @@ def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(song: EventSto
 
 
 def test_deleting_keeps_the_name_and_restoring_brings_memos_back(song: EventStore) -> None:
-    tagging.create_tag(song, "ai.main", tag="hook", memo="one", tracks=["Piano"], from_bar=1)
+    tagging.create_tag(song, "ai.main", tag="hook", text="one", tracks=["Piano"], from_bar=1)
     tagging.write_memo(song, "human", "hook", "two")
-    tagging.create_tag(song, "human", tag="other", memo="see #hook")
+    tagging.create_tag(song, "human", tag="other", text="see #hook")
     tagging.delete_tag(song, "ai.main", "hook")
     assert tags.listing(song.state) == [tags.view(song.state, "other")]
     assert tags.view(song.state, "other")["memos"][0]["mentions"] == [{"tag": "hook", "deleted": True}]  # shown dimmed
@@ -83,25 +87,33 @@ def test_deleting_keeps_the_name_and_restoring_brings_memos_back(song: EventStor
     assert [m["memo"] for m in tags.view(song.state, "hook")["memos"]] == [1, 2]
 
 
-def test_tags_follow_renamed_tracks_and_copied_sections(song: EventStore) -> None:
-    tagging.create_tag(song, "human", tag="second_a", memo="x", tracks=["Piano"], from_bar=4, to_bar=5)  # the second A
+def test_tags_follow_renamed_tracks_and_renamed_sections(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="second_a", text="x", tracks=["Piano"], from_bar=4, to_bar=5)  # the second A
     set_track(song, "ai.main", "Piano", new_name="Keys")
     assert tags.view(song.state, "second_a")["location"]["labels"] == ["Keys@4-5"]
-    sections = [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A2", "bars": 2, "copy_of": "A"}]
-    song.append("ai.main", "structure_set", {"sections": sections})
+    renamed = [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Verse", "bars": 2}]  # A leaves: Verse is A renamed
+    song.append("ai.main", "structure_set", {"sections": renamed})
     location = tags.view(song.state, "second_a")["location"]
-    assert location["sections"][0]["section"] == "A2" and location["sections"][0]["occurrence"] == 1 and location["bars"] == "4-5"
+    assert location["sections"] == [{"section": "Verse", "occurrence": 2, "from_bar": 1, "to_bar": 2}] and location["bars"] == "4-5"
     delete_track(song, "ai.main", "Keys")
     location = tags.view(song.state, "second_a")["location"]
-    assert location["missing"] is True and location["missing_tracks"] == ["Keys"]
+    assert location["missing"] is True and location["missing_tracks"] == ["Piano"]  # the name it had when tagged
+
+
+def test_a_copy_beside_its_source_is_new_music(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="second_a", text="x", from_bar=4, to_bar=5)  # the second A
+    song.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A2", "bars": 2, "copy_of": "A"}]})
+    assert tags.view(song.state, "second_a")["location"]["missing"] is True  # A plays once now; its second occurrence is gone
 
 
 def test_a_tag_whose_section_left_the_song_is_kept_as_missing(song: EventStore) -> None:
-    tagging.create_tag(song, "human", tag="bridge", memo="x", from_bar=3)  # B, all tracks
+    tagging.create_tag(song, "human", tag="bridge", text="x", from_bar=3)  # B, all tracks
     for track in ("Piano", "Drums"):
         song.append("ai.main", "clips_written", {"track": track, "clips": [{"section": "B", "kind": "notes", "notes": []}]})
     song.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
     assert tags.view(song.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
+    song.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
+    assert tags.view(song.state, "bridge")["location"]["missing"] is True  # a new B is not the B the tag was on
     assert tags.brief(song.state)[0]["missing"] is True
 
 
@@ -109,16 +121,16 @@ def test_bad_input_is_refused_with_where_it_is(song: EventStore) -> None:
     assert code(tagging.create_tag, song, "human", tag="has space") == "BAD_TAG"
     assert code(tagging.create_tag, song, "human", tracks=["Nope"], from_bar=1) == "TRACK_MISSING"
     assert code(tagging.create_tag, song, "human", tracks=["Piano"], from_bar=9) == "BAD_LOCATION"
-    assert code(tagging.create_tag, song, "human", memo="   ") == "BAD_MEMO"
+    assert code(tagging.create_tag, song, "human", text="   ") == "BAD_MEMO"
     assert code(tagging.write_memo, song, "human", "nope", "x") == "TAG_MISSING"
-    tagging.create_tag(song, "human", tag="t", memo="x")
+    tagging.create_tag(song, "human", tag="t", text="x")
     assert code(tagging.write_memo, song, "human", "t", "x", status="maybe") == "BAD_MEMO"
     assert code(tagging.delete_memo, song, "human", "t", 7) == "MEMO_MISSING"
     assert code(tagging.set_tag, song, "human", "t") == "NO_CHANGE"
 
 
 def test_undo_steps_over_tags_and_takes_them_along_with_a_track_renamed_back(song: EventStore) -> None:
-    tagging.create_tag(song, "human", tag="hook", memo="x", tracks=["Piano"], from_bar=1)
+    tagging.create_tag(song, "human", tag="hook", text="x", tracks=["Piano"], from_bar=1)
     set_track(song, "ai.main", "Piano", new_name="Keys")
     tagging.write_memo(song, "ai.second", "hook", "reply after the rename")
     undone = history.undo(song, "human")  # the last change to the song is the rename, not the memo
@@ -143,7 +155,7 @@ def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:  # noqa
         conn.close()
         return res.status, out
 
-    status, made = post("/api/tags/create", {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "memo": "keep this"})
+    status, made = post("/api/tags/create", {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "text": "keep this"})
     assert status == 200 and made["tag"] == "Piano_A" and made["author"] == "human"
     assert post("/api/memos/write", {"tag": "Piano_A", "text": "@ai.main softer here"})[0] == 200
     assert post("/api/tags/set", {"tag": "Piano_A", "new_name": "intro"})[1]["tag"] == "intro"
@@ -164,3 +176,49 @@ def studio_song(studio):
     out = json.loads(conn.getresponse().read())
     conn.close()
     return out
+
+
+def test_a_tag_stays_on_its_music_when_sections_are_reordered(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="bridge", text="x", tracks=["Drums"], from_bar=3)  # B
+    song.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
+    location = tags.view(song.state, "bridge")["location"]
+    assert location["sections"] == [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}] and location["labels"] == ["Drums@1"]
+
+
+def test_a_tag_whose_sections_moved_apart_is_shown_as_each_stretch(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="turn", text="x", tracks=["Piano"], from_bar=2, to_bar=3)  # the end of the first A, and B
+    song.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
+    location = tags.view(song.state, "turn")["location"]
+    assert location["ranges"] == [[1, 1], [3, 3]] and location["bars"] == "1, 3" and location["labels"] == ["Piano@1", "Piano@3"]
+
+
+def test_a_new_track_with_a_deleted_tracks_name_does_not_take_its_tags(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="keys", text="x", tracks=["Piano"], from_bar=1)
+    delete_track(song, "ai.main", "Piano")
+    song.append("ai.main", "track_created", {"track": "Piano", "instrument": "keys.piano"})
+    location = tags.view(song.state, "keys")["location"]
+    assert location["missing"] is True and location["missing_tracks"] == ["Piano"]
+
+
+def test_a_status_needs_a_memo_to_belong_to(song: EventStore) -> None:
+    assert code(tagging.create_tag, song, "human", status="done") == "BAD_MEMO"
+    assert code(tagging.create_tag, song, "human", text="x", status="maybe") == "BAD_MEMO"
+
+
+def test_of_two_copies_of_a_section_that_leaves_only_the_first_is_it_renamed(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="first_a", text="x", from_bar=1, to_bar=2)
+    sections = [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Chorus", "bars": 2, "copy_of": "A"}]
+    song.append("ai.main", "structure_set", {"sections": sections})
+    ids = song.state["structure"]["section_ids"]
+    assert ids["Verse"] != ids["Chorus"]
+    assert tags.view(song.state, "first_a")["location"]["sections"][0]["section"] == "Verse"
+
+
+def test_a_revert_across_a_section_rename_finds_the_tag_under_each_name(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="second_a", text="x", from_bar=4, to_bar=5)
+    song.append("ai.main", "structure_set", {"sections": [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Verse", "bars": 2}]})
+    history.undo(song, "human")
+    location = tags.view(song.state, "second_a")["location"]
+    assert location["sections"][0]["section"] == "A" and location["bars"] == "4-5"
+    history.redo(song, "human")
+    assert tags.view(song.state, "second_a")["location"]["sections"][0]["section"] == "Verse"

@@ -23,7 +23,8 @@ from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.dsl.compile import compile_clip
-from bandroom.core.state import library_body, agents, section_grid, section_room, section_ticks
+from bandroom.core.layout import song_layout
+from bandroom.core.state import library_body, agents
 from bandroom.errors import BandroomError
 from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
 
@@ -120,34 +121,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @_errors
     @news
     def set_structure(sections: list[dict[str, Any]], chords: dict[str, str] | None = None, tempo_map: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        agent = caller()
-        current = store.state.get("structure") or {}
-        names = {section.get("name") for section in sections if isinstance(section, dict)}
-        if chords is None:  # not given: keep the chords of the sections that stay, as far as their new lengths reach
-            bars = {s.get("name"): s.get("bars") for s in sections if isinstance(s, dict) and isinstance(s.get("bars"), int)}
-            chords = {
-                name: " | ".join(part.strip() for part in text.split("|")[: bars.get(name)])
-                for name, text in (current.get("chords") or {}).items()
-                if name in names
-            }
-        kept_tempo = tempo_map is None  # not given: keep the tempo changes
-        if kept_tempo:
-            tempo_map = current.get("tempo_map") or []
-        bars_before = sum(section["bars"] for section in current.get("sections", []))
-        try:
-            appended = store.append(agent, "structure_set", {"sections": sections, "chords": chords, "tempo_map": tempo_map})
-        except BandroomError as exc:
-            if exc.code == "BAD_TEMPO" and kept_tempo:
-                raise BandroomError(
-                    "BAD_TEMPO",
-                    "The song's tempo changes were kept, and one of them no longer fits the new length",
-                    where="tempo_map",
-                    hint="Tempo changes stay on their bars. Pass tempo_map in this call with bars that fit the new structure (an empty list removes them); get_state shows the current ones.",
-                ) from exc
-            raise
+        bars_before = song_layout(store.state).total_bars
+        appended = store.append(caller(), "structure_set", {"sections": sections, "chords": chords, "tempo_map": tempo_map})
         brief = views.song_brief(store.state)
         out = {"revision": appended.revision, "form": brief["form"], "bar_count": brief["bar_count"]}
-        if kept_tempo and tempo_map and bars_before and brief["bar_count"] != bars_before:
+        if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
             out["tempo_warning"] = (
                 f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
                 "Check them with get_state and move them with set_tempo if they should follow the music."
@@ -227,15 +205,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @_errors
     @news
     def set_effects(reverb: dict[str, Any] | None = None, chorus: dict[str, Any] | None = None, reset: list[str] | None = None) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
-        if reverb is not None:
-            payload["reverb"] = reverb
-        if chorus is not None:
-            payload["chorus"] = chorus
-        current = store.state.get("effects") or {}
-        for effect in reset or []:  # "reverb" or "chorus": back to the default as a whole, then what this call sets
-            given = payload.get(effect)
-            payload[effect] = {**{name: None for name in current.get(effect) or {}}, **given} if isinstance(given, dict) else None
+        payload = {"reverb": reverb, "chorus": chorus, "reset": reset}
         appended = store.append(caller(), "effects_set", payload)
         return {"revision": appended.revision, "effects": views.effects_view(store.state), **refresh_midi()}
 
@@ -290,13 +260,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         state = store.state
         drums = library_body(state, state["tracks"][track]["instrument"]).get("drums", False)
         name = (lambda pitch: str(pitch)) if drums else views.pitch_name  # drum tracks are read by drum number
+        layout = song_layout(state)
         written = []
         for entry in appended.payload["clips"]:
             clip = entry["clip"]
             section = clip["section"]
-            notes, _ = compile_clip(
-                clip, section_grid(state, section), section_ticks(state, section) or 0, room=section_room(state, section), where=f"{track}@{section}"
-            )
+            notes, _ = compile_clip(clip, layout.grids[section], layout.section_ticks(section), room=layout.rooms[section], where=f"{track}@{section}")
             pitches = [n[2] for n in notes]
             written.append(
                 {
@@ -390,7 +359,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         description=(
             "Put a tag on part of the song, or on the whole song, with a memo under it. tracks and from_bar/to_bar (bars over the whole song, "
             "as get_selection gives them) say where; leave all three out for the whole song. tag: a name such as bass_hook (made from the track "
-            "and section when left out). memo: free text, as long as needed; write #name to point at another tag and @agent_id to call an agent. "
+            "and section when left out). text: the first memo, free text, as long as needed; write #name to point at another tag and @agent_id to call an agent. "
             "status: 'open' or 'done' when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
             "and a revert does not touch them. Read get_guide('tags')."
         )
@@ -398,14 +367,14 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @_errors
     @news
     def create_tag(
-        memo: str | None = None,
+        text: str | None = None,
         tag: str | None = None,
         tracks: list[str] | None = None,
         from_bar: int | None = None,
         to_bar: int | None = None,
         status: str | None = None,
     ) -> dict[str, Any]:
-        return tagging.create_tag(store, caller(), memo=memo, tag=tag, tracks=tracks, from_bar=from_bar, to_bar=to_bar, status=status)
+        return tagging.create_tag(store, caller(), text=text, tag=tag, tracks=tracks, from_bar=from_bar, to_bar=to_bar, status=status)
 
     @mcp.tool(
         description=(

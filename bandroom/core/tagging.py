@@ -19,7 +19,7 @@ def create_tag(
     store: EventStore,
     author: str,
     *,
-    memo: str | None = None,
+    text: str | None = None,
     tag: str | None = None,
     tracks: list[str] | None = None,
     from_bar: int | None = None,
@@ -29,8 +29,8 @@ def create_tag(
     payload: dict[str, Any] = {"location": _location(tracks, from_bar, to_bar)}
     if tag is not None:
         payload["tag"] = tag
-    if memo is not None:
-        payload["memo"] = memo
+    if text is not None:
+        payload["text"] = text
     if status is not None:
         payload["status"] = status
     appended = store.append(author, "tag_created", payload)

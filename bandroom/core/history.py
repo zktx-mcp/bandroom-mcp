@@ -41,10 +41,10 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
             point[event.revision] = event.revision
             redo = []
             continue
-        kind = event.payload.get("step")
-        if kind == "undo":
+        step = event.payload.get("step")
+        if step == "undo":
             redo.append(event.revision - 1)  # the state this undo left behind
-        elif kind == "redo":
+        elif step == "redo":
             if redo:
                 redo.pop()
         else:
@@ -103,15 +103,15 @@ def redo(store: EventStore, author: str) -> dict[str, Any]:
 def revert_to(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
     events, _, stack = _trace(store)
     # Going to where the last undo came from is a redo: the undos before it can still be undone one by one.
-    kind = "redo" if stack and to_revision == stack[-1] else None
-    return _go(store, author, to_revision, kind, events)
+    step = "redo" if stack and to_revision == stack[-1] else None
+    return _go(store, author, to_revision, step, events)
 
 
-def _go(store: EventStore, author: str, to_revision: int, kind: str | None, events: list[Any]) -> dict[str, Any]:
+def _go(store: EventStore, author: str, to_revision: int, step: str | None, events: list[Any]) -> dict[str, Any]:
     before = in_effect(events)
     payload: dict[str, Any] = {"to_revision": to_revision}
-    if kind:
-        payload["step"] = kind
+    if step:
+        payload["step"] = step
     appended = store.append(author, "reverted", payload)
     after_events = store.outline()
     after = in_effect(after_events)
@@ -129,7 +129,7 @@ def _go(store: EventStore, author: str, to_revision: int, kind: str | None, even
 def _news(event: Any, reader: str) -> dict[str, Any]:
     """A change as told to someone who did not make it: a memo comes with its first line, and says if it calls the reader."""
     out = _brief(event)
-    text = event.payload.get("text") if event.type == "memo_written" else event.payload.get("memo") if event.type == "tag_created" else None
+    text = event.payload.get("text") if event.type in ("memo_written", "tag_created") else None
     if text:
         out["first_line"] = text.splitlines()[0][:120]
         if mentions_agent(text, reader):

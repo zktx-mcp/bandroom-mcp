@@ -12,8 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
-from bandroom.core.state import bar_table, ordered_tracks, section_layout, tick_at
+from bandroom.core.state import ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace, read_json, write_json
@@ -31,7 +32,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         selection_path(ws).unlink(missing_ok=True)
         return None
     check_argument_names("selection", payload, ("tracks", "from_bar", "to_bar"))
-    total = sum(occurrence.bars for occurrence in section_layout(state))
+    total = song_layout(state).total_bars
     tracks = payload.get("tracks")
     known = [track_name for track_name, _ in ordered_tracks(state)]
     if not isinstance(tracks, list) or not tracks or not all(isinstance(t, str) for t in tracks):
@@ -42,15 +43,15 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
     first, last = payload.get("from_bar"), payload.get("to_bar")
     if not all(isinstance(b, int) and not isinstance(b, bool) for b in (first, last)) or not 1 <= first <= last <= total:
         raise BandroomError("BAD_SELECTION", f"Bars must satisfy 1 <= from_bar <= to_bar <= {total}", where="from_bar")
-    record = {
+    selection = {
         "tracks": [t for t in known if t in tracks],  # song order
         "from_bar": first,
         "to_bar": last,
         "revision": state["revision"],
         "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
     }
-    write_json(selection_path(ws), record)
-    return describe(record, state)
+    write_json(selection_path(ws), selection)
+    return describe(selection, state)
 
 
 def load_selection(ws: Workspace, state: dict[str, Any]) -> dict[str, Any] | None:
@@ -58,46 +59,42 @@ def load_selection(ws: Workspace, state: dict[str, Any]) -> dict[str, Any] | Non
     if not path.exists():
         return None
     try:
-        record = read_json(path)
+        selection = read_json(path)
     except (OSError, ValueError):
         return None
-    return describe(record, state)
+    return describe(selection, state)
 
 
-def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | None:
+def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | None:
     """The stored selection, checked against the song as it is now and said in every useful way."""
-    layout = section_layout(state)
-    total = sum(occurrence.bars for occurrence in layout)
+    layout = song_layout(state)
     known = [track_name for track_name, _ in ordered_tracks(state)]
-    tracks = [t for t in record.get("tracks", []) if t in known]
-    first, last = record.get("from_bar"), record.get("to_bar")
-    if not tracks or not isinstance(first, int) or not isinstance(last, int) or first > total:
+    tracks = [t for t in selection.get("tracks", []) if t in known]
+    first, last = selection.get("from_bar"), selection.get("to_bar")
+    if not tracks or not isinstance(first, int) or not isinstance(last, int) or first > layout.total_bars:
         return None
-    last = min(last, total)
+    last = min(last, layout.total_bars)
     bars = f"{first}-{last}" if last > first else str(first)
-    sections = []
-    for occurrence in layout:
-        lo, hi = max(first, occurrence.start_bar), min(last, occurrence.start_bar + occurrence.bars - 1)
-        if lo <= hi:
-            local = (lo - occurrence.start_bar + 1, hi - occurrence.start_bar + 1)
-            sections.append(
-                {
-                    "section": occurrence.name,
-                    "occurrence": sum(1 for other in layout[: occurrence.index] if other.name == occurrence.name) + 1,
-                    "bars_in_section": f"{local[0]}-{local[1]}" if local[1] > local[0] else str(local[0]),
-                    "whole_section": local == (1, occurrence.bars),
-                }
-            )
-    shared = sorted({s["section"] for s in sections if sum(1 for i in layout if i.name == s["section"]) > 1})
+    spans = layout.split(first, last)
+    sections = [
+        {
+            "section": span.occurrence.name,
+            "occurrence": span.occurrence.number,
+            "bars_in_section": f"{span.from_bar}-{span.to_bar}" if span.to_bar > span.from_bar else str(span.from_bar),
+            "whole_section": (span.from_bar, span.to_bar) == (1, span.occurrence.bars),
+        }
+        for span in spans
+    ]
+    shared = sorted({span.occurrence.name for span in spans if len(layout.of(span.occurrence.name)) > 1})
     out: dict[str, Any] = {
         "tracks": tracks,
         "bars": bars,
         "labels": [f"{t}@{bars}" for t in tracks],
         "sections": sections,
-        "selected_at_revision": record.get("revision"),
-        "song_changed_since": record.get("revision") != state["revision"],
+        "selected_at_revision": selection.get("revision"),
+        "song_changed_since": selection.get("revision") != state["revision"],
     }
-    ringing = _ringing_in(state, tracks, tick_at(bar_table(state), first), layout)
+    ringing = _ringing_in(state, layout, tracks, layout.tick(first))
     if ringing:
         out["ringing_in"] = ringing
     if shared:
@@ -108,22 +105,15 @@ def describe(record: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | 
     return out
 
 
-def _ringing_in(state: dict[str, Any], tracks: list[str], start: int, layout: list[Any]) -> list[dict[str, Any]]:
+def _ringing_in(state: dict[str, Any], layout: Layout, tracks: list[str], start: int) -> list[dict[str, Any]]:
     """Notes that start before the selection and still sound in it: they belong to an earlier section's clip."""
     out: list[dict[str, Any]] = []
     for track_name in tracks:
         counts: dict[int, int] = {}
-        for note in placed_notes(state, track_name):
+        for note in placed_notes(state, layout, track_name):
             if note.start < start < note.end:
-                counts[note.index] = counts.get(note.index, 0) + 1
+                counts[note.occurrence.index] = counts.get(note.occurrence.index, 0) + 1
         for index, count in sorted(counts.items()):
-            occurrence = layout[index]
-            out.append(
-                {
-                    "track": track_name,
-                    "section": occurrence.name,
-                    "occurrence": sum(1 for other in layout[:index] if other.name == occurrence.name) + 1,
-                    "notes": count,
-                }
-            )
+            occurrence = layout.occurrences[index]
+            out.append({"track": track_name, "section": occurrence.name, "occurrence": occurrence.number, "notes": count})
     return out

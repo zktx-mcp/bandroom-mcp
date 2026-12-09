@@ -5,9 +5,12 @@ from __future__ import annotations
 import http.client
 import json
 
-from bandroom.core import history, replay
+import pytest
+
+from bandroom.core import history, replay, tagging
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
+from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.studio.server import StudioServer
 from tests.conftest import build_song
@@ -202,3 +205,15 @@ def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: Stu
     # From a tool: the change is recorded and its revision returned.
     changed = payload(tool(song, "set_track", {"track": "Piano", "style": "sparse, low"}))
     assert changed["revision"] == before + 2 and changed["export_warning"]["code"] == "EXPORT_FAILED" and changed["export_warning"]["hint"]
+
+
+def test_a_revert_to_the_song_as_it_already_is_is_refused_and_keeps_the_redo(store: EventStore) -> None:
+    build_song(store)
+    store.append("ai.main", "track_updated", {"track": "Piano", "style": "loud"})
+    undone_to = history.undo(store, "human")["reverted_to"]
+    tagging.create_tag(store, "human", text="a note about the song")
+    before = store.latest_revision()
+    with pytest.raises(BandroomError) as refused:
+        history.revert_to(store, "human", undone_to)
+    assert refused.value.code == "NO_CHANGE"
+    assert store.latest_revision() == before and history.status(store)["can_redo"]
