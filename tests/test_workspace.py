@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import stat
 import sys
 
@@ -10,6 +11,8 @@ from bandroom.core.events import EventStore
 from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project
 from bandroom.errors import BandroomError
 from bandroom.workspace import MAIN_AGENT_ID, TOKEN_ENV, Workspace, find_workspace, load_config
+
+from .conftest import REAL_DOWNLOADS, fake_fetch
 
 
 def test_init_creates_the_project_folder(project):
@@ -27,7 +30,6 @@ def test_init_creates_the_project_folder(project):
         "args": ["-m", "bandroom", "mcp", "--project", str(ws.root)],
         "env": {TOKEN_ENV: token},
     }
-    assert set(config) == {"agents"}
     assert stat.S_IMODE(ws.config_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(ws.mcp_json.stat().st_mode) == 0o600
 
@@ -73,6 +75,16 @@ def test_init_keeps_other_mcp_servers_and_existing_guidance(tmp_path):
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert guide.startswith("# My notes\n\nKeep this.\n")
     assert guide.count(GUIDE_BEGIN) == 1 and guide.count(GUIDE_END) == 1
+
+
+def test_init_replaces_an_earlier_bandroom_section_and_keeps_the_rest(tmp_path):
+    root = tmp_path / "song"
+    root.mkdir()
+    (root / "AGENTS.md").write_text(f"# My notes\n\n{GUIDE_BEGIN}\nan older guide\n{GUIDE_END}\n\nAfter it.\n", encoding="utf-8")
+    create_project(root)
+    guide = (root / "AGENTS.md").read_text(encoding="utf-8")
+    assert guide.startswith(f"# My notes\n\n{GUIDE_BEGIN}\n") and guide.endswith(f"{GUIDE_END}\n\nAfter it.\n")
+    assert "an older guide" not in guide and guide.count(GUIDE_BEGIN) == 1 and "get_guide" in guide
 
 
 def test_find_workspace_walks_up(project):
@@ -129,23 +141,18 @@ def test_no_connection_still_makes_the_song(tmp_path, monkeypatch):
 
 
 def test_the_default_is_the_mit_licensed_soundfont_from_musescore():
-    import importlib
-
-    from bandroom import soundfont
-
-    real = importlib.reload(soundfont).DEFAULT  # the module's own values, not the test stand-in
+    real = REAL_DOWNLOADS[0]  # the module's own values, not the test stand-in
     assert [d.name for d in real] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
     assert all(d.url.startswith("https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/") for d in real)
-    assert real[0].size == 39_900_972 and all(len(d.sha256) == 64 for d in real)
+    assert all(d.size > 0 and re.fullmatch(r"[0-9a-f]{64}", d.sha256) for d in real)  # each file pinned; the network test checks the pins
 
 
 @pytest.mark.skipif(os.environ.get("BANDROOM_NETWORK_TESTS") != "1", reason="reaches the internet; set BANDROOM_NETWORK_TESTS=1")
-def test_the_default_downloads_and_matches(tmp_path):
-    import importlib
-
+def test_the_default_downloads_and_matches(tmp_path, monkeypatch):
     from bandroom import soundfont
 
-    importlib.reload(soundfont)
+    monkeypatch.setattr(soundfont, "DEFAULT", REAL_DOWNLOADS[0])
+    monkeypatch.setattr(soundfont, "fetch", REAL_DOWNLOADS[1])
     ws = Workspace(tmp_path)
     written = soundfont.install_default(ws)
     assert [p.name for p in written] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
@@ -188,3 +195,13 @@ def test_a_download_cut_off_midway_still_makes_the_song(tmp_path, monkeypatch):
     assert result.workspace.db_path.is_file()
     assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD"
     assert list(result.workspace.soundfonts_dir.iterdir()) == []
+
+
+def test_a_download_longer_than_the_expected_file_is_not_kept(tmp_path, monkeypatch):
+    from bandroom import soundfont
+
+    monkeypatch.setattr(soundfont, "fetch", lambda url: io.BytesIO(fake_fetch(url).read() + b"more than was asked for"))
+    result = create_project(tmp_path / "song")
+    assert result.workspace.db_path.is_file()
+    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH"
+    assert list(result.workspace.soundfonts_dir.iterdir()) == []  # neither the file nor a partial one

@@ -2,7 +2,7 @@
 
 `set_song_info` changes the song's title, its key and time signature at bar 1, where in the song the time signature or the key changes, and the song's other information carried in the MIDI file: copyright, markers, cue points and the like. Give only what should change.
 
-```json
+```json set_song_info
 {"time_sig": "4/4", "time_sig_changes": [{"bar": 9, "time_sig": "3/4"}, {"bar": 13, "time_sig": "4/4"}],
  "key_changes": [{"bar": 17, "key": "D"}]}
 ```

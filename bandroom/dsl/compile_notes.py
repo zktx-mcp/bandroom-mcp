@@ -32,6 +32,7 @@ DEFAULT_VELOCITY = 90
 DEFAULT_RELEASE_VELOCITY = 64
 MAX_LYRIC_CHARS = 32
 CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
+NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric")
 
 
 class Note(NamedTuple):
@@ -70,11 +71,9 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
                 where=at,
                 hint='Write a note as {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90}. The lists from get_state detail="notes" are for reading only.',
             )
-        unknown = set(note) - {"position", "pitch", "duration", "velocity", "release_velocity", "lyric"}
+        unknown = set(note) - set(NOTE_FIELDS)
         if unknown:
-            raise BandroomError(
-                "COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint="Notes take position, pitch, duration, velocity, release_velocity and lyric."
-            )
+            raise BandroomError("COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint=f"Notes take {', '.join(NOTE_FIELDS)}.")
         if "release_velocity" in note:
             off = note["release_velocity"]
             if not is_whole(off, 0, 127):

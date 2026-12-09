@@ -1,0 +1,14 @@
+[
+  {"author": "human", "payload": {"bpm": 100, "key": "G", "template": null, "time_sig": "4/4", "title": "Meters"}, "ts": "2026-01-03T00:00:00.000Z", "type": "project_created"},
+  {"author": "system", "payload": {"body": {"aliases": ["main"], "app": "mcp-client", "invoke": "direct", "role": "main"}, "description": "", "item_id": "ai.main", "kind": "agent", "version": 1}, "ts": "2026-01-03T00:00:05.000Z", "type": "library_added"},
+  {"author": "ai.main", "payload": {"time_sig": "6/8", "title": "Meters and Keys"}, "ts": "2026-01-03T00:00:10.000Z", "type": "song_info_set"},
+  {"author": "ai.main", "payload": {"key_changes": [{"bar": 5, "key": "Em"}], "time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 5, "time_sig": "4/4"}]}, "ts": "2026-01-03T00:00:15.000Z", "type": "song_info_set"},
+  {"author": "ai.main", "payload": {"chords": {"W": "Em | D:1 C:2"}, "sections": [{"bars": 2, "name": "A"}, {"bars": 2, "name": "W"}, {"bars": 2, "name": "B"}], "tempo_map": [{"bar": 5, "beat": 3, "bpm": 90}]}, "ts": "2026-01-03T00:00:20.000Z", "type": "structure_set"},
+  {"author": "ai.main", "payload": {"instrument": "gm.acoustic_grand_piano@1", "library": [{"body": {"program": 0}, "description": "", "item_id": "gm.acoustic_grand_piano", "kind": "instrument", "version": 1}], "owner": "ai.main", "style": "", "track": "Keys"}, "ts": "2026-01-03T00:00:30.000Z", "type": "track_created"},
+  {"author": "ai.main", "payload": {"clips": [{"kind": "notes", "notes": [{"duration": 720, "pitch": "G4", "position": "1:1:0"}, {"duration": 200, "pitch": "D5", "position": "2:6:10"}], "section": "A"}, {"controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:3:0", 100]]}], "kind": "notes", "notes": [{"duration": "4n", "pitch": "E4", "position": "2:3:0"}], "section": "W"}, {"kind": "notes", "notes": [{"duration": "4n", "lyric": "la", "pitch": "B4", "position": "1:4:0"}], "section": "B"}], "track": "Keys"}, "ts": "2026-01-03T00:00:35.000Z", "type": "clips_written"},
+  {"author": "ai.main", "payload": {"key": "D", "key_changes": []}, "ts": "2026-01-03T00:00:40.000Z", "type": "song_info_set"},
+  {"author": "ai.main", "payload": {"step": "undo", "to_revision": 7}, "ts": "2026-01-03T00:00:45.000Z", "type": "reverted"},
+  {"author": "ai.main", "payload": {"step": "redo", "to_revision": 8}, "ts": "2026-01-03T00:00:50.000Z", "type": "reverted"},
+  {"author": "ai.main", "payload": {"time_sig": "12/8"}, "ts": "2026-01-03T00:00:55.000Z", "type": "song_info_set"},
+  {"author": "ai.main", "payload": {"chords": {"W": "Em | D:2 C:2"}, "sections": [{"bars": 2, "name": "A"}, {"bars": 2, "name": "Turn"}, {"bars": 2, "name": "W"}, {"bars": 2, "name": "B"}]}, "ts": "2026-01-03T00:01:00.000Z", "type": "structure_set"}
+]

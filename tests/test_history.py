@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import http.client
 import json
 
 import pytest
@@ -13,11 +12,9 @@ from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.studio.server import StudioServer
-from tests.conftest import build_song
 
-from .test_server import error, payload, tool
-from .test_studio import get, studio  # noqa: F401
-from .test_write_tools import empty  # noqa: F401
+from .conftest import build_song, error, get, payload, post, tool
+
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
 
@@ -32,14 +29,15 @@ def notes(song) -> list:
     return payload(tool(song, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]
 
 
-def test_undo_steps_back_one_change_at_a_time(empty) -> None:  # noqa: F811
+def test_undo_steps_back_one_change_at_a_time(empty) -> None:
     build(empty)
     first = export_bytes(empty["store"].state).data
+    pan = payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"]  # the instrument's own
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "pitch": "G4"}]}]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     undone = payload(tool(empty, "revert"))
     assert [c["type"] for c in undone["undone"]] == ["track_updated"] and undone["can_redo"] is True
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 64 and notes(empty)[0][1] == "G4"
+    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == pan and notes(empty)[0][1] == "G4"
     undone = payload(tool(empty, "revert"))
     assert [c["type"] for c in undone["undone"]] == ["clips_written"] and notes(empty)[0][1] == "E4"
     assert export_bytes(empty["store"].state).data == first  # exactly the song as it was
@@ -49,15 +47,16 @@ def test_undo_steps_back_one_change_at_a_time(empty) -> None:  # noqa: F811
     assert [c.get("in_effect") for c in changes[2:5]] == [False, False, True]
 
 
-def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  # noqa: F811
+def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:
     build(empty)
+    own = payload(tool(empty, "get_state"))["tracks"][0]["mix"]  # the instrument's own mix
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"volume": 50}}))
     with_both = state_hash({**empty["store"].state, "revision": 0})
     store = empty["store"]
     history.undo(store, "human")
     history.undo(store, "human")
-    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == {"volume": 96, "pan": 64, "reverb": 55, "chorus": 0}
+    assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == own
     back = history.redo(store, "human")
     assert [c["type"] for c in back["redone"]] == ["track_updated"] and back["can_redo"] is True
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"]["pan"] == 20
@@ -70,7 +69,7 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
     assert error(tool(empty, "revert", {"to_revision": 0}))["code"] == "BAD_REVISION"
 
 
-def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # noqa: F811
+def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:
     build(empty)
     after_build = empty["store"].latest_revision()
     at_creation = after_build - 3  # the song as it was created: build() made a structure, a track (with its instrument) and a clip
@@ -88,12 +87,12 @@ def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # no
     assert too_far["code"] == "BAD_REVISION" and "created" in too_far["hint"]
 
 
-def test_nothing_to_undo_on_a_fresh_song(empty) -> None:  # noqa: F811
+def test_nothing_to_undo_on_a_fresh_song(empty) -> None:
     assert error(tool(empty, "revert"))["code"] == "NOTHING_TO_UNDO"
     assert history.status(empty["store"]) == {"revision": empty["store"].latest_revision(), "can_undo": False, "can_redo": False}
 
 
-def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:  # noqa: F811
+def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     payload(tool(empty, "revert"))
@@ -108,16 +107,7 @@ def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:  # 
         reopened.close()
 
 
-def post(server: StudioServer, path: str):
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    conn.request("POST", path, body=b"", headers={"Content-Length": "0"})
-    res = conn.getresponse()
-    out = (res.status, json.loads(res.read()))
-    conn.close()
-    return out
-
-
-def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:  # noqa: F811
+def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:
     assert json.loads(get(studio, "/api/status")[1]) == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["undone"][0]["type"] == "clips_written" and body["can_redo"] is True
@@ -129,7 +119,7 @@ def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
     assert post(studio, "/api/redo")[1]["error"]["code"] == "NOTHING_TO_REDO"
 
 
-def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:  # noqa: F811
+def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:
     """Undo and redo point at earlier points of the log, some of them revert events themselves; a replay still applies each event once."""
     from bandroom.core import fold, replay
 
@@ -172,23 +162,7 @@ def test_a_revert_reaches_another_process(project) -> None:
         other.close()
 
 
-def test_the_studio_reads_the_log_only_when_it_grew(studio: StudioServer, monkeypatch) -> None:  # noqa: F811
-    calls = 0
-    real = history.status
-
-    def counting(store):
-        nonlocal calls
-        calls += 1
-        return real(store)
-
-    monkeypatch.setattr(history, "status", counting)
-    first = json.loads(get(studio, "/api/status")[1])
-    assert json.loads(get(studio, "/api/status")[1]) == first and calls == 1
-    studio.store.append("ai.main", "track_updated", {"track": "Piano", "style": "louder"})
-    assert json.loads(get(studio, "/api/status")[1])["revision"] == first["revision"] + 1 and calls == 2
-
-
-def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: StudioServer, monkeypatch) -> None:  # noqa: F811
+def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: StudioServer, monkeypatch) -> None:
     from bandroom.core import exports
     from bandroom.workspace import MAIN_AGENT_ID, load_config
 

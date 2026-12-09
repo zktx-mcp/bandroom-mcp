@@ -1,0 +1,136 @@
+{
+ "clips": {
+  "Lead": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "2n",
+       "pitch": "D5",
+       "position": "1:1:0",
+       "velocity": 80
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "4d9da840ab603b4e354e76f1af28a856f61927cae614354db37f6872807c3a14",
+    "compiler": "notes/1",
+    "revision": 6
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "The main agent: the AI app the person talks to.",
+     "revision": 2
+    }
+   }
+  },
+  "gm.flute": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 73
+     },
+     "description": "",
+     "revision": 5
+    }
+   }
+  }
+ },
+ "revision": 11,
+ "song": {
+  "bpm": 96,
+  "copyright": "(c) 2026 Bandroom tests",
+  "cue_points": [
+   {
+    "bar": 3,
+    "text": "door"
+   }
+  ],
+  "key": "G",
+  "markers": [
+   {
+    "bar": 2,
+    "beat": 3,
+    "text": "lift"
+   },
+   {
+    "bar": 4,
+    "beat": 4,
+    "text": "late"
+   }
+  ],
+  "smpte_offset": {
+   "fractional_frames": 40,
+   "frame_rate": 29.97,
+   "frames": 15,
+   "hours": 1,
+   "minutes": 0,
+   "seconds": 2
+  },
+  "template": null,
+  "texts": [
+   {
+    "bar": 1,
+    "beat": 2,
+    "text": "count in",
+    "tick": 240
+   }
+  ],
+  "time_sig": "4/4",
+  "title": "Song Meta"
+ },
+ "structure": {
+  "chords": {
+   "A": "G | D",
+   "B": "Em | C"
+  },
+  "section_ids": {
+   "A": "3.0",
+   "B": "3.1"
+  },
+  "sections": [
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 2,
+    "name": "B"
+   }
+  ],
+  "tempo_map": []
+ },
+ "tracks": {
+  "Lead": {
+   "id": 5,
+   "instrument": "gm.flute@1",
+   "owner": "ai.main",
+   "program_name": "Airy Flute",
+   "style": "airy",
+   "texts": [
+    {
+     "bar": 3,
+     "text": "brighter"
+    }
+   ]
+  }
+ }
+}

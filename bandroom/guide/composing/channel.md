@@ -4,7 +4,7 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 
 ## Tuning
 
-```json
+```json set_track
 {"track": "Pad2", "fine_tuning": 7, "coarse_tuning": -12, "modulation_depth_range": 0.5}
 ```
 
@@ -24,7 +24,7 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 
 Channel mode messages change how the channel plays from a position in the song on. `set_track(track, mode_messages=[...])` takes the whole list each time, in time order; an empty list removes them.
 
-```json
+```json set_track mode_messages
 [{"bar": 1, "message": "mono_on"}, {"bar": 17, "message": "poly_on"}, {"bar": 33, "beat": 3, "message": "all_notes_off"}]
 ```
 

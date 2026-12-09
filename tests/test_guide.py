@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
+import ast
 import re
+from pathlib import Path
 
-from mcp import Client
-
+import bandroom
+from bandroom.core.project import guide_text
 from bandroom.export import mix
 from bandroom.mcp_tools import guide, guide_topics
-from bandroom.server import INSTRUCTIONS, create_server
+from bandroom.server import INSTRUCTIONS
 
-from .test_server import error, payload, song, tool  # noqa: F401
+from .conftest import error, payload, registered_tools, tool
 
 
-def test_overview_lists_every_topic(song):  # noqa: F811
+def test_overview_lists_every_topic(song):
     overview = payload(tool(song, "get_guide"))
     assert overview["topic"] == "index"
     assert overview["topics"] == guide_topics()
@@ -22,28 +23,59 @@ def test_overview_lists_every_topic(song):  # noqa: F811
         assert f"`{topic}`" in overview["text"]
 
 
-def test_each_topic_reads(song):  # noqa: F811
+def test_each_topic_reads(song):
     for topic in guide_topics():
         page = payload(tool(song, "get_guide", {"topic": topic}))
         assert page["topic"] == topic and page["text"].startswith("# ")
 
 
-def test_unknown_topic_lists_the_topics(song):  # noqa: F811
+def test_unknown_topic_lists_the_topics(song):
     err = error(tool(song, "get_guide", {"topic": "orchestration"}))
     assert err["code"] == "UNKNOWN_TOPIC" and "performance" in err["hint"]
 
 
-def test_guide_needs_a_valid_token(song):  # noqa: F811
+def test_guide_needs_a_valid_token(song):
     assert error(tool(song, "get_guide", token=None))["code"] == "NO_TOKEN"
 
 
-def test_server_instructions_name_only_real_tools_and_point_to_the_guide(song):  # noqa: F811
-    async def names():
-        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
-            return {t.name for t in (await client.list_tools()).tools}
+def test_server_instructions_point_to_the_guide():
+    assert "`get_guide`" in INSTRUCTIONS
 
-    mentioned = set(re.findall(r"`(\w+)`", INSTRUCTIONS)) - {"hint"}
-    assert "get_guide" in mentioned and mentioned <= asyncio.run(names())
+
+def code_words() -> set[str]:
+    """Every string Bandroom's code writes: field names, setting values, event types and the rest."""
+    return {
+        node.value
+        for path in Path(bandroom.__file__).parent.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+
+
+def test_every_text_an_ai_reads_names_only_what_there_is(song):
+    """A name written as code (`set_track`, `set_track(track, ...)`, `export_warning`) is a tool, an argument, a guide
+    topic, a JSON literal, or a word Bandroom's code uses. A tool that is renamed or removed leaves its old name unknown
+    wherever it is still written, as long as no tool name is also a word of the code: that is checked first, and the
+    one exception is mido's message name `set_tempo`."""
+    tools = registered_tools(song)
+    assert {t.name for t in tools} & code_words() == {"set_tempo"}
+    known = {t.name for t in tools} | {a for t in tools for a in t.input_schema.get("properties") or {}}
+    known |= {"index", *guide_topics(), "true", "false", "null"} | code_words()
+    texts = {
+        "the server instructions": INSTRUCTIONS,
+        "AGENTS.md": guide_text(),
+        "README.md": (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8"),
+        **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
+        **{f"{t.name}'s description": t.description or "" for t in tools},
+    }
+    unknown = sorted(
+        (where, name)
+        for where, text in texts.items()
+        for span in re.findall(r"`([^`\n]+)`", text)
+        for name in re.findall(r"^([a-z][a-z0-9_]*)(?:\(.*\))?$", span)
+        if name not in known
+    )
+    assert unknown == []
 
 
 def test_the_guide_names_what_the_export_adds():
@@ -52,16 +84,17 @@ def test_the_guide_names_what_the_export_adds():
         assert f"CC{number}" in text
 
 
-def test_tools_page_lists_exactly_the_registered_tools(song):  # noqa: F811
+def test_the_readme_lists_every_tool(song):
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    assert [t.name for t in registered_tools(song) if f"`{t.name}`" not in readme] == []
+
+
+def test_tools_page_lists_exactly_the_registered_tools(song):
     table = guide("tools")["text"].split("## The tools", 1)[1].split("\n## ", 1)[0]
     first_cells = re.findall(r"^\| ([^|]+) \|", table, flags=re.MULTILINE)
     listed = {name for cell in first_cells for name in re.findall(r"`(\w+)`", cell)}
 
-    async def names():
-        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
-            return {t.name for t in (await client.list_tools()).tools}
-
-    assert listed == asyncio.run(names())
+    assert listed == {t.name for t in registered_tools(song)}
 
 
 def test_guide_pages_stay_readable_in_one_call():

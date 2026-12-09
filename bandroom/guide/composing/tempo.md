@@ -2,7 +2,7 @@
 
 The song starts at the tempo it was created with. `set_tempo` takes the whole list of changes, in time order:
 
-```json
+```json set_tempo
 {"tempo_map": [{"bar": 9, "bpm": 76}, {"bar": 15, "bpm": 76}, {"bar": 17, "bpm": 58, "ramp": true}]}
 ```
 

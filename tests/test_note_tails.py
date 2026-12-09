@@ -13,6 +13,7 @@ from bandroom.midi.read import paired_notes, read_midi
 
 from .conftest import build_song
 
+
 BAR = 1920  # a 4/4 bar
 
 

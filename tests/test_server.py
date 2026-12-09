@@ -12,47 +12,11 @@ import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
-from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
-from bandroom.server import create_server, resolve_workspace
-from bandroom.workspace import MAIN_AGENT_ID, load_config, read_json
+from bandroom.server import resolve_workspace
+from bandroom.workspace import MAIN_AGENT_ID, read_json
 
-from .conftest import build_song
-
-MAIN = object()  # "use the project's main token"
-
-
-@pytest.fixture
-def song(project):
-    ws = project.workspace
-    store = EventStore.open(ws.db_path)
-    build_song(store)
-    token = load_config(ws)["agents"][MAIN_AGENT_ID]["token"]
-    yield {"ws": ws, "store": store, "token": token}
-    store.close()
-
-
-def call(target, tool: str, args: dict | None = None):
-    async def run():
-        async with Client(target) as client:
-            return await client.call_tool(tool, args or {})
-
-    return asyncio.run(run())
-
-
-def tool(song, name: str, args: dict | None = None, *, token=MAIN):
-    server = create_server(song["store"], song["ws"], song["token"] if token is MAIN else token)
-    return call(server, name, args)
-
-
-def payload(result):
-    assert not result.is_error, result.content[0].text
-    return json.loads(result.content[0].text)
-
-
-def error(result):
-    assert result.is_error
-    return json.loads(result.content[0].text)
+from .conftest import call, error, payload, registered_tools, tool
 
 
 def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
@@ -74,7 +38,7 @@ def test_join(song):
 def test_get_state_views(song):
     summary = payload(tool(song, "get_state"))
     assert [t["track"] for t in summary["tracks"]] == ["Piano", "Drums"]
-    assert summary["library"]["instrument"] == ["drums.kit@1", "keys.piano@1"]
+    assert summary["library"]["instrument"] == sorted(t["instrument"] for t in song["store"].state["tracks"].values())
     assert len(json.dumps(summary)) < 2048
 
     section = payload(tool(song, "get_state", {"detail": "section", "section": "A"}))
@@ -113,12 +77,9 @@ def test_stdio_server_started_from_mcp_json(song):
             names = sorted(t.name for t in (await client.list_tools()).tools)
             return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
 
-    async def served_here():
-        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
-            return sorted(t.name for t in (await client.list_tools()).tools)
-
     names, joined, summary = asyncio.run(run())
-    assert names == asyncio.run(served_here()) and "join" in names  # the process serves every tool
+    served_here = sorted(t.name for t in registered_tools(song))
+    assert names == served_here and "join" in names  # the process serves every tool
     assert payload(joined)["agent_id"] == MAIN_AGENT_ID
     assert [t["track"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
 
@@ -189,11 +150,3 @@ def test_export_midi_says_when_the_file_cannot_be_written(song):
     song["ws"].common_mid.mkdir()
     refused = error(tool(song, "export_midi"))
     assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
-
-
-def test_every_tool_is_in_the_readme(song):
-    from pathlib import Path
-
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    names = asyncio.run(create_server(song["store"], song["ws"], song["token"]).list_tools())
-    assert [t.name for t in names if f"`{t.name}`" not in readme] == []

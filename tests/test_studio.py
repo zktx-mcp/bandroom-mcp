@@ -1,36 +1,15 @@
 from __future__ import annotations
 
-import http.client
 import json
-import threading
-from collections.abc import Iterator
 
 import pytest
 
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult
-from bandroom.studio.server import StudioServer
-from tests.conftest import build_song
+from bandroom.errors import BandroomError
+from bandroom.studio.server import MAX_BODY, StudioServer
 
-
-@pytest.fixture
-def studio(project: InitResult, store: EventStore) -> Iterator[StudioServer]:
-    build_song(store)
-    server = StudioServer(project.workspace, store, port=0)
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)  # shutdown waits one poll
-    thread.start()
-    yield server
-    server.shutdown()
-    server.server_close()
-
-
-def get(server: StudioServer, path: str, headers: dict[str, str] | None = None, method: str = "GET") -> tuple[int, bytes, dict[str, str]]:
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    conn.request(method, path, headers=headers or {})
-    res = conn.getresponse()
-    body = res.read()
-    conn.close()
-    return res.status, body, dict(res.getheaders())
+from .conftest import OTHER, PRESETS, get, post, request, use_soundfonts
 
 
 def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
@@ -121,11 +100,11 @@ def test_without_a_port_it_moves_past_a_busy_one(project: InitResult, store: Eve
     busy.listen()
     monkeypatch.setattr(studio_server, "DEFAULT_PORT", busy.getsockname()[1])
     try:
-        server = studio_server._listen(project.workspace, store, None)
+        server = studio_server.listen(project.workspace, store, None)
         assert server.server_port > busy.getsockname()[1]
         server.server_close()
-        with pytest.raises(Exception) as excinfo:
-            studio_server._listen(project.workspace, store, busy.getsockname()[1])
+        with pytest.raises(BandroomError) as excinfo:
+            studio_server.listen(project.workspace, store, busy.getsockname()[1])
         assert excinfo.value.code == "PORT_IN_USE"
     finally:
         busy.close()
@@ -149,6 +128,29 @@ def test_a_bad_content_length_is_a_clear_error(studio: StudioServer, length: str
     assert status == 400 and json.loads(body)["error"]["code"] == "BAD_REQUEST"
 
 
+@pytest.mark.parametrize("body", [b"{not json", b"[1, 2]"])
+def test_a_body_that_is_not_a_json_object_is_refused(studio: StudioServer, body: bytes) -> None:
+    status, raw, _ = request(studio, "POST", "/api/selection", body, {"Content-Type": "application/json", "Content-Length": str(len(body))})
+    assert status == 400 and json.loads(raw)["error"]["code"] == "BAD_JSON"
+
+
+def test_a_body_over_the_limit_is_refused_before_it_is_read(studio: StudioServer) -> None:
+    status, raw, _ = request(studio, "POST", "/api/selection", b"", {"Content-Length": str(MAX_BODY + 1)})
+    assert status == 400 and json.loads(raw)["error"]["code"] == "TOO_LARGE"
+
+
+def test_an_unknown_page_is_not_found(studio: StudioServer) -> None:
+    status, raw, _ = get(studio, "/api/nothing")
+    assert status == 404 and json.loads(raw)["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize("bank_lsb", ["128", "-1", "x"])
+def test_a_soundfont_bank_outside_0_to_127_is_refused(studio: StudioServer, bank_lsb: str) -> None:
+    status, raw, _ = get(studio, f"/api/soundfont?bank_lsb={bank_lsb}")
+    error = json.loads(raw)["error"]
+    assert status == 400 and (error["code"], error["where"]) == ("BAD_ARGUMENT", "bank_lsb")
+
+
 def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
     (studio.ws.soundfonts_dir / "._Default.sf3").write_bytes(b"\0\5\26\7 macOS metadata")
     assert get(studio, "/api/soundfont")[2]["X-Soundfont-Name"] == "Default.sf3"
@@ -157,15 +159,8 @@ def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
 def _fonts(studio: StudioServer) -> object:
     """Default.sf2 at the top, two more in a folder; returns what reads them."""
     from bandroom.soundfont import soundfont_sounds
-    from tests.test_sounds import OTHER, soundfont
 
-    folder = studio.ws.soundfonts_dir
-    for font in folder.iterdir():
-        font.unlink()
-    (folder / "Default.sf2").write_bytes(soundfont())
-    (folder / "piano").mkdir()
-    (folder / "piano" / "Concert.sf2").write_bytes(soundfont(OTHER))
-    (folder / "piano" / "Other.sf2").write_bytes(soundfont(OTHER))
+    use_soundfonts(studio.ws, {"Default.sf2": PRESETS, "piano/Concert.sf2": OTHER, "piano/Other.sf2": OTHER})
     return lambda font=None: soundfont_sounds(studio.ws, font)
 
 
@@ -226,15 +221,6 @@ def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> N
     assert rmidi["Concert Grand (piano/Concert.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
     assert rmidi["Studio Kit (piano/Concert.sf2)"][-1] == ("program", 1)
     assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]
-
-
-def post(server: StudioServer, path: str, body: dict) -> tuple[int, dict]:
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json"})
-    res = conn.getresponse()
-    data = json.loads(res.read())
-    conn.close()
-    return res.status, data
 
 
 def test_a_soundfont_with_any_name_is_served(studio: StudioServer) -> None:

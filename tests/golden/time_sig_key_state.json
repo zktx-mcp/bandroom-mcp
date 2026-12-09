@@ -1,0 +1,173 @@
+{
+ "clips": {
+  "Keys": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": 720,
+       "pitch": "G4",
+       "position": "1:1:0"
+      },
+      {
+       "duration": 200,
+       "pitch": "D5",
+       "position": "2:6:10"
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "d47db85ac36d3bf7e847b7a162d0a03217442dab354d9aa1ea6a4f7c5e55ba26",
+    "compiler": "notes/1",
+    "revision": 7
+   },
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "4n",
+       "lyric": "la",
+       "pitch": "B4",
+       "position": "1:4:0"
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "26bc209d6fb89323124360826550b769029d57b870e818f4724d0ef5f38c3749",
+    "compiler": "notes/1",
+    "revision": 7
+   },
+   "W": {
+    "author": "ai.main",
+    "clip": {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         60
+        ],
+        [
+         "2:3:0",
+         100
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "4n",
+       "pitch": "E4",
+       "position": "2:3:0"
+      }
+     ],
+     "section": "W"
+    },
+    "compiled_hash": "ff3609a58528291d42744d34c5d8f5561b283d85446e98962461c87bc0e6c2d2",
+    "compiler": "notes/1",
+    "revision": 7
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "",
+     "revision": 2
+    }
+   }
+  },
+  "gm.acoustic_grand_piano": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 0
+     },
+     "description": "",
+     "revision": 6
+    }
+   }
+  }
+ },
+ "revision": 12,
+ "song": {
+  "bpm": 100,
+  "key": "D",
+  "template": null,
+  "time_sig": "12/8",
+  "time_sig_changes": [
+   {
+    "bar": 3,
+    "time_sig": "3/4"
+   },
+   {
+    "bar": 5,
+    "time_sig": "4/4"
+   }
+  ],
+  "title": "Meters and Keys"
+ },
+ "structure": {
+  "chords": {
+   "W": "Em | D:2 C:2"
+  },
+  "section_ids": {
+   "A": "5.0",
+   "B": "5.2",
+   "Turn": "12.1",
+   "W": "5.1"
+  },
+  "sections": [
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 2,
+    "name": "Turn"
+   },
+   {
+    "bars": 2,
+    "name": "W"
+   },
+   {
+    "bars": 2,
+    "name": "B"
+   }
+  ],
+  "tempo_map": [
+   {
+    "bar": 5,
+    "beat": 3,
+    "bpm": 90
+   }
+  ]
+ },
+ "tracks": {
+  "Keys": {
+   "id": 6,
+   "instrument": "gm.acoustic_grand_piano@1",
+   "owner": "ai.main",
+   "style": ""
+  }
+ }
+}

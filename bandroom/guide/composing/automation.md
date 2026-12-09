@@ -4,7 +4,7 @@ What changes while notes sound: loudness inside a phrase, vibrato, pitch slides,
 
 A note's velocity is fixed when it starts. Everything that changes while notes sound is written as a curve in the same clip: give a few points and the export fills in between them.
 
-```json
+```json write_clips clip
 {"section": "A", "kind": "notes",
  "notes": [{"position": "1:1:0", "pitch": "C3", "duration": 1900, "velocity": 64}],
  "controllers": [
@@ -56,10 +56,10 @@ How curves behave:
 
 ## NRPN parameters
 
-Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers, `[MSB, LSB]` (sent as CC99 and CC98), and a value (the data entry, CC6).
+Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers, `[MSB, LSB]` (sent as CC99 and CC98), and a value (the data entry, CC6). A clip's `parameters` holds their curves:
 
-```json
-"parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 100]]}, {"nrpn": [26, 38], "points": [["1:1:0", 90]]}]
+```json write_clips clip.parameters
+[{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 100]]}, {"nrpn": [26, 38], "points": [["1:1:0", 90]]}]
 ```
 
 - Values are 0–127, the data entry MSB. A fraction adds the data entry LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
@@ -72,8 +72,8 @@ Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers
 | `[1, 8]`, `[1, 9]`, `[1, 10]` | Vibrato rate, depth, delay |
 | `[1, 32]`, `[1, 33]` | Filter cutoff (brightness) and resonance |
 | `[1, 99]`, `[1, 100]`, `[1, 102]` | Envelope attack, decay, release |
-| `[24, n]`, `[25, n]` | Drum note `n`: coarse pitch (in half-semitone steps in the studio) and fine pitch (cents) |
-| `[26, n]`, `[28, n]`, `[29, n]`, `[30, n]`, `[31, n]` | Drum note `n`: level, pan, reverb, chorus and delay send |
+| `[24, n]`, `[25, n]` | Drum note *n*: coarse pitch (in half-semitone steps in the studio) and fine pitch (cents) |
+| `[26, n]`, `[28, n]`, `[29, n]`, `[30, n]`, `[31, n]` | Drum note *n*: level, pan, reverb, chorus and delay send |
 
 The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 42]` is the closed hi-hat's level.
 

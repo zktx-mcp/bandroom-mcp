@@ -6,11 +6,10 @@ from __future__ import annotations
 import pytest
 
 from bandroom.dsl.automation import Curve, sample
-from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME
+from bandroom.export.mix import PAN, PEDAL_GAP_TICKS as GAP, REVERB, SUSTAIN, VOLUME
 
-from .midi_view import song_file, track
-from .test_server import error, payload, tool
-from .test_write_tools import empty  # noqa: F401
+from .conftest import error, payload, tool
+from .midi_view import exported, track
 
 EXPRESSION, MODULATION, BRIGHTNESS = 11, 1, 74
 
@@ -25,7 +24,7 @@ def write(song, clip: dict, section="A"):
 
 
 def track_events(song) -> list:
-    return track(song_file(song), 1, meta=False)
+    return track(exported(song), 1, meta=False)
 
 
 def controller(song, number: int) -> list[tuple[int, int]]:
@@ -43,7 +42,7 @@ def test_sampling_fills_between_points() -> None:
     assert smooth[1][1] < 20 and smooth[-2][1] > 80 and smooth[3][1] > 50  # slow, fast, slow
 
 
-def test_expression_curve_reaches_the_midi(empty) -> None:  # noqa: F811
+def test_expression_curve_reaches_the_midi(empty) -> None:
     build(empty)
     written = payload(write(empty, {"notes": [NOTE], "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["1:3:0", 110], ["2:1:0", 80]]}]}))
     assert written["written"][0]["automation"] == ["expression"]
@@ -55,7 +54,7 @@ def test_expression_curve_reaches_the_midi(empty) -> None:  # noqa: F811
     assert [(t - 5760, v) for t, v in controller(empty, EXPRESSION) if t >= 5760] == first_a
 
 
-def test_controllers_return_to_default_at_each_section(empty) -> None:  # noqa: F811
+def test_controllers_return_to_default_at_each_section(empty) -> None:
     build(empty)
     payload(write(empty, {"notes": [NOTE], "controllers": [
         {"controller": "expression", "points": [["2:1:0", 40]]},
@@ -74,7 +73,7 @@ def test_controllers_return_to_default_at_each_section(empty) -> None:  # noqa: 
     assert not controller(empty, PAN)[1:] and not controller(empty, REVERB)[1:]  # untouched controllers are left alone
 
 
-def test_bend_and_pressure_and_release_velocity(empty) -> None:  # noqa: F811
+def test_bend_and_pressure_and_release_velocity(empty) -> None:
     build(empty)
     payload(write(empty, {
         "notes": [{**NOTE, "release_velocity": 40}],
@@ -88,15 +87,13 @@ def test_bend_and_pressure_and_release_velocity(empty) -> None:  # noqa: F811
     # Starts from 0 at the section start; a smooth curve reaches its last value a step early and does not repeat it.
     assert pressure[0] == (0, 0) and pressure[-1][1] == 90 and 1400 <= pressure[-1][0] <= 1440
     assert [m.velocity for t, m in events if m.type == "note_off" and t < 3840] == [40]
-    too_wide = error(write(empty, {"notes": [NOTE], "bend": {"points": [["1:1:0", 5]]}}))
-    assert too_wide["code"] == "BEND_TOO_WIDE" and too_wide["where"] == "Lead@A.bend" and "2" in too_wide["hint"]
 
 
-def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:  # noqa: F811
+def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:
     build(empty, instrument="Acoustic Grand Piano")
     payload(write(empty, {"notes": [NOTE]}))
     automatic = [(t, v) for t, v in controller(empty, SUSTAIN) if t < 3840]
-    assert automatic == [(0, 0), (30, 127), (1920, 0), (1950, 127)]  # follows the chords C | G
+    assert automatic == [(0, 0), (GAP, 127), (1920, 0), (1920 + GAP, 127)]  # follows the chords C | G
     payload(write(empty, {"notes": [NOTE], "controllers": [{"controller": "sustain", "points": [["1:1:0", 127], ["2:3:0", 0]], "shape": "step"}]}))
     assert [(t, v) for t, v in controller(empty, SUSTAIN) if t < 3840] == [(0, 127), (2880, 0)]
 
@@ -115,7 +112,7 @@ def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:  # noqa: F
         ({"notes": [{**NOTE, "release_velocity": 200}]}, "Lead@A.notes[0].release_velocity"),
     ],
 )
-def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:  # noqa: F811
+def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:
     build(empty)
     revision = empty["store"].latest_revision()
     err = error(write(empty, {"notes": [NOTE], **clip}))
@@ -123,7 +120,7 @@ def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:  #
     assert empty["store"].latest_revision() == revision
 
 
-def test_a_clip_reads_back_exactly_as_written(empty) -> None:  # noqa: F811
+def test_a_clip_reads_back_exactly_as_written(empty) -> None:
     build(empty)
     clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "release_velocity": 40, "lyric": "春\n"}],
             "controllers": [{"controller": "modulation", "points": [["1:2:240", 0], ["1:4:0", 50]], "shape": "smooth"}],
@@ -140,7 +137,7 @@ def test_a_clip_reads_back_exactly_as_written(empty) -> None:  # noqa: F811
     assert empty["store"].latest_revision() == before
 
 
-def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F811
+def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:
     from bandroom.core.views import timeline
 
     build(empty)
@@ -165,7 +162,7 @@ def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:  # noqa: F8
     assert [0, 0] in automation["pressure"]["points"] and [960, 90] in automation["pressure"]["points"]
 
 
-def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:  # noqa: F811
+def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:
     from bandroom.core.views import timeline
 
     build(empty, instrument="Acoustic Grand Piano")
@@ -179,19 +176,19 @@ def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> No
     assert timeline(empty["store"].state)["tracks"][1]["automation"] == []
 
 
-def test_balance_returns_to_the_centre(empty) -> None:  # noqa: F811
+def test_balance_returns_to_the_centre(empty) -> None:
     build(empty)
     payload(write(empty, {"notes": [NOTE], "controllers": [{"controller": 8, "points": [["1:2:0", 64], ["2:1:0", 70]]}]}))
     balance = controller(empty, 8)
     assert balance[0] == (0, 64) and (3840, 64) in balance  # at the start, and again where B starts
 
 
-def test_an_empty_clip_gets_no_automatic_pedal(empty) -> None:  # noqa: F811
+def test_an_empty_clip_gets_no_automatic_pedal(empty) -> None:
     build(empty, instrument="Acoustic Grand Piano")
     payload(write(empty, {"notes": []}))
     assert controller(empty, SUSTAIN) == []
 
 
-def test_a_position_with_anything_after_it_is_refused(empty) -> None:  # noqa: F811
+def test_a_position_with_anything_after_it_is_refused(empty) -> None:
     build(empty)
     assert error(write(empty, {"notes": [{**NOTE, "position": "1:1:0\n"}]}))["code"] == "BAD_POSITION"

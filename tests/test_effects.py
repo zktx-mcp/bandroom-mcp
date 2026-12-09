@@ -6,13 +6,12 @@ from __future__ import annotations
 from bandroom.core.state import state_hash
 from bandroom.export.effects import effect_messages, gs_patch_data
 
-from .midi_view import song_file, track
-from .test_server import error, payload, tool
-from .test_write_tools import empty  # noqa: F401
+from .conftest import error, payload, tool
+from .midi_view import exported, track
 
 
 def sysex(song) -> list[tuple[int, ...]]:
-    return [m.data for _, m in track(song_file(song), 0) if m.type == "sysex"]
+    return [m.data for _, m in track(exported(song), 0) if m.type == "sysex"]
 
 
 def test_gs_message_bytes() -> None:
@@ -22,16 +21,15 @@ def test_gs_message_bytes() -> None:
     assert effect_messages(None) == [] and effect_messages({}) == []
 
 
-def test_a_song_without_effects_writes_no_sysex_and_stores_nothing(empty) -> None:  # noqa: F811
+def test_a_song_without_effects_writes_no_sysex_and_reads_the_defaults(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     assert sysex(empty) == []
     assert payload(tool(empty, "get_state"))["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
-    assert "effects" not in empty["store"].state
 
 
-def test_effects_reach_the_midi_type_first(empty) -> None:  # noqa: F811
+def test_effects_reach_the_midi_type_first(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
-    untouched = state_hash(empty["store"].state)
+    untouched = state_hash({**empty["store"].state, "revision": 0})
     made = payload(tool(empty, "set_effects", {"reverb": {"time": 90, "type": "hall1", "level": 70}, "chorus": {"type": "chorus2"}}))
     assert made["effects"] == {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2"}}
     # The type goes first (it resets the rest), then the settings; the reverb before the chorus.
@@ -44,11 +42,10 @@ def test_effects_reach_the_midi_type_first(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "set_effects", {"reverb": {"level": None}}))["effects"]["reverb"] == {"type": "hall1", "time": 110, "damping": 5}
     back = payload(tool(empty, "set_effects", {"reset": ["reverb", "chorus"]}))
     assert back["effects"] == {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}}
-    assert sysex(empty) == [] and state_hash(empty["store"].state) != untouched  # the revision moved on...
-    assert "effects" not in empty["store"].state  # ...but nothing about effects is left in the state
+    assert sysex(empty) == [] and state_hash({**empty["store"].state, "revision": 0}) == untouched  # the song is as it was before any effect
 
 
-def test_wrong_effects_are_refused(empty) -> None:  # noqa: F811
+def test_wrong_effects_are_refused(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
     revision = empty["store"].latest_revision()
     for args, where in (

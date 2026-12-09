@@ -6,6 +6,7 @@ import pytest
 from bandroom.core import replay
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
+from bandroom.core.tracks import create_track
 
 from .conftest import build_song
 
@@ -16,9 +17,12 @@ def test_a_full_replay_gives_the_state_the_store_built_as_it_went(store):
 
 
 def test_state_at_a_past_event(store):
-    build_song(store)
-    assert store.state_at(2)["structure"] is None
-    assert "Piano" in store.state_at(6)["tracks"] and "Drums" not in store.state_at(6)["tracks"]
+    before = store.latest_revision()
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+    piano = create_track(store, "ai.main", "Piano", "Acoustic Grand Piano")["revision"]
+    create_track(store, "ai.main", "Drums", "drums")
+    assert store.state_at(before)["structure"] is None
+    assert "Piano" in store.state_at(piano)["tracks"] and "Drums" not in store.state_at(piano)["tracks"]
 
 
 def test_events_are_append_only(store):

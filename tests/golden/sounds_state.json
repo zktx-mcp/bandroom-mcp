@@ -1,0 +1,240 @@
+{
+ "clips": {
+  "Drums": {
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "8n",
+       "pitch": 38,
+       "position": "1:1:0",
+       "velocity": 90
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "e7e58d2992cdaaf6a99439b15f102226afb66f3fb1142fae183395a976fc3e63",
+    "compiler": "notes/1",
+    "revision": 10
+   }
+  },
+  "Keys": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "F4",
+       "position": "1:1:0",
+       "velocity": 80
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "e467213a8e549036ed91fc5b216df59c99914bcbc5a91a56d823b826c4b3e12a",
+    "compiler": "notes/1",
+    "revision": 9
+   },
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "2n",
+       "pitch": "A4",
+       "position": "2:3:0",
+       "velocity": 70
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "f6a85736f71b68fc6c86174dc8333461d43bfb2dc47183e2d456d845d0a9a471",
+    "compiler": "notes/1",
+    "revision": 9
+   }
+  },
+  "Perc": {
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "8n",
+       "pitch": 38,
+       "position": "1:1:0",
+       "velocity": 90
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "e7e58d2992cdaaf6a99439b15f102226afb66f3fb1142fae183395a976fc3e63",
+    "compiler": "notes/1",
+    "revision": 11
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "The main agent: the AI app the person talks to.",
+     "revision": 2
+    }
+   }
+  },
+  "gm.drum_kit": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "drums": true,
+      "program": 0
+     },
+     "description": "",
+     "revision": 6
+    }
+   }
+  },
+  "gm.electric_piano_1": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 4
+     },
+     "description": "",
+     "revision": 7
+    }
+   }
+  },
+  "sound.brush": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "drums": true,
+      "name": "Brush",
+      "program": 40
+     },
+     "description": "",
+     "revision": 5
+    }
+   }
+  },
+  "sound.jazz": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "drums": true,
+      "name": "Jazz",
+      "program": 32
+     },
+     "description": "",
+     "revision": 8
+    }
+   }
+  },
+  "sound.mellow_grand_piano": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "bank": 8,
+      "name": "Mellow Grand Piano",
+      "program": 0
+     },
+     "description": "",
+     "revision": 4
+    }
+   }
+  }
+ },
+ "revision": 11,
+ "song": {
+  "bpm": 100,
+  "key": "F",
+  "template": null,
+  "time_sig": "4/4",
+  "title": "Sounds"
+ },
+ "structure": {
+  "chords": {
+   "A": "F | C"
+  },
+  "section_ids": {
+   "A": "3.0",
+   "B": "3.1"
+  },
+  "sections": [
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 2,
+    "name": "B"
+   }
+  ],
+  "tempo_map": []
+ },
+ "tracks": {
+  "Drums": {
+   "id": 5,
+   "instrument": "sound.brush@1",
+   "owner": "ai.main",
+   "style": ""
+  },
+  "Keys": {
+   "id": 4,
+   "instrument": "sound.mellow_grand_piano@1",
+   "instrument_changes": [
+    {
+     "bar": 3,
+     "instrument": "gm.electric_piano_1@1"
+    },
+    {
+     "bar": 4,
+     "beat": 3,
+     "instrument": "sound.mellow_grand_piano@1",
+     "tick": 120
+    }
+   ],
+   "owner": "ai.main",
+   "style": ""
+  },
+  "Perc": {
+   "id": 6,
+   "instrument": "gm.drum_kit@1",
+   "instrument_changes": [
+    {
+     "bar": 3,
+     "instrument": "sound.jazz@1"
+    }
+   ],
+   "owner": "ai.main",
+   "style": ""
+  }
+ }
+}

@@ -45,7 +45,7 @@ Give the soundfont with the instrument: `create_track(track="Keys", instrument="
 
 To send exact numbers, for a synthesizer or device that has other sounds at them, give the instrument as an object: `program`, `bank` (bank select MSB, CC0), `bank_lsb` (bank select LSB, CC32) and `drums` (true for a drum kit), each but `program` optional.
 
-```json
+```json set_track
 {"track": "Keys", "instrument": {"program": 0, "bank": 121, "bank_lsb": 1}}
 ```
 
@@ -62,7 +62,7 @@ Every instrument is a bank select (CC0, CC32; both 0 for a General MIDI sound) a
 
 A track may switch instrument at positions in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in time order.
 
-```json
+```json set_track instrument_changes
 [{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 

@@ -59,7 +59,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 ## Structure: sections and chords
 
-```json
+```json set_structure
 {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 8}, {"name": "A", "bars": 8}],
  "chords": {"Intro": "C | Am | F | G", "A": "C | Am | F G | C | F | Dm7:3 G7:1 | C | C"}}
 ```
@@ -73,7 +73,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 **Changing one occurrence only.** Give that occurrence a new name that starts as a copy:
 
-```json
+```json set_structure
 {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 8}, {"name": "A2", "bars": 8, "copy_of": "A"}]}
 ```
 
@@ -83,7 +83,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 ## Writing notes
 
-```json
+```json write_clips clip
 {"section": "A", "kind": "notes", "notes": [
   {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90}
 ]}

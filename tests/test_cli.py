@@ -1,13 +1,14 @@
 import sys
 
-import mido
 import pytest
 
 from bandroom.cli import main
 from bandroom.core.events import EventStore
+from bandroom.dsl import compile_notes
 from bandroom.workspace import read_json, write_json
 
-from .conftest import build_song
+from .conftest import build_song, fake_fetch
+from .midi_view import written
 
 
 def test_init_and_export(tmp_path, capsys):
@@ -19,15 +20,28 @@ def test_init_and_export(tmp_path, capsys):
     try:
         assert store.state["song"] == {"title": "Blue", "key": "Dm", "bpm": 88, "time_sig": "6/8", "template": None}
         build_song(store)
+        latest = store.latest_revision()
     finally:
         store.close()
 
     assert main(["export", str(root)]) == 0
-    assert "revision 9" in capsys.readouterr().out
-    assert len(mido.MidiFile(root / "common.mid").tracks) == 3
+    assert f"revision {latest}," in capsys.readouterr().out
+    assert written(root / "common.mid").track_count == 3
 
     assert main(["export", str(root), "--at-revision", "3"]) == 0
     assert (root / "exports" / "at-000003.mid").is_file()
+
+
+def test_export_warns_when_a_clip_compiles_differently_than_when_it_was_written(project, monkeypatch, capsys):
+    store = EventStore.open(project.workspace.db_path)
+    with monkeypatch.context() as older:  # the clips are written while the compiler gives notes left without a velocity another one
+        older.setattr(compile_notes, "DEFAULT_VELOCITY", compile_notes.DEFAULT_VELOCITY + 1)
+        build_song(store)
+    store.close()
+    assert main(["export", str(project.workspace.root)]) == 0
+    printed = capsys.readouterr()
+    assert "Wrote" in printed.out
+    assert sorted(line.split(":")[:2] for line in printed.err.splitlines()) == [["warning", " Drums@B"], ["warning", " Piano@A"]]
 
 
 def test_errors_print_code_and_hint(tmp_path, capsys):
@@ -54,6 +68,22 @@ def test_doctor(project, monkeypatch, capsys, isolated_home):
     assert main(["connect", str(project.workspace.root)]) == 0
     assert "Downloaded soundfonts/Default.sf3" in capsys.readouterr().out
     assert list(isolated_home.iterdir()) == []  # nothing was written to the home folder
+
+
+def test_doctor_outside_a_project_says_so(tmp_path, capsys):
+    assert main(["doctor", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "[warn] project" in out and "bandroom init" in out
+
+
+def test_init_without_the_soundfont_says_how_to_get_it(tmp_path, monkeypatch, capsys):
+    from bandroom import soundfont
+
+    monkeypatch.setattr(soundfont, "fetch", lambda url: fake_fetch("https://example.test/unreachable"))
+    assert main(["init", str(tmp_path / "song")]) == 0
+    printed = capsys.readouterr()
+    assert "Created Bandroom project" in printed.out
+    assert printed.err.startswith("warning: SOUNDFONT_DOWNLOAD:") and "\nhint: " in printed.err and "bandroom connect" in printed.err
 
 
 def test_doctor_flags_a_broken_mcp_json_and_connect_repairs_it(project, capsys):

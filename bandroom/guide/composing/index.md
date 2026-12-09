@@ -18,7 +18,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |
 | `errors` | A call was refused: what each error code means and what to do. |
 
-Call `get_guide` with one of these names to read it.
+Call `get_guide` with one of these names to read it. Each example in the guide starts with the tool it is for (`json set_tempo`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
 
 ## Working without ears
 

@@ -1,41 +1,51 @@
+"""What the tests share: an isolated home and soundfont server, projects, tool calls, the studio, and soundfonts."""
+
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import http.client
 import io
 import json
 import struct
+import threading
 import urllib.error
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp import Client
 
 from bandroom import soundfont
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
+from bandroom.core.tracks import create_track
+from bandroom.server import create_server
+from bandroom.studio.server import StudioServer
+from bandroom.workspace import MAIN_AGENT_ID, Workspace, load_config
 
 GOLDEN = Path(__file__).parent / "golden"
+REAL_DOWNLOADS = (soundfont.DEFAULT, soundfont.fetch)  # the module's own downloads, before the stand-in below replaces them
 
 
-@pytest.fixture(autouse=True)
-def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An empty home folder, and a small stand-in server for the default soundfont: tests never reach the internet."""
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(soundfont, "DEFAULT", tuple(soundfont.Download(name, f"https://example.test/{name}", len(data), hashlib.sha256(data).hexdigest()) for name, data in FAKE_SERVER.items()))
-    monkeypatch.setattr(soundfont, "fetch", fake_fetch)
-    return home
+# --- the machine ---------------------------------------------------------------------------------------------------
 
 
-def soundfont_file(presets: list[tuple[str, int, int]]) -> bytes:
-    """A soundfont with a preset list of (name, program, bank) and nothing else, enough to be read."""
-    records = b"".join(struct.pack("<20sHHHIII", name.encode(), program, bank, 0, 0, 0, 0) for name, program, bank in presets)
-    phdr = records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)
-    pdta = b"pdta" + b"phdr" + struct.pack("<I", len(phdr)) + phdr
-    sdta = b"sdta" + b"smpl" + struct.pack("<I", 4) + b"\0\0\0\0"
-    body = b"sfbk" + b"LIST" + struct.pack("<I", len(sdta)) + sdta + b"LIST" + struct.pack("<I", len(pdta)) + pdta
-    return b"RIFF" + struct.pack("<I", len(body)) + body
+def soundfont_file(presets: list[tuple[str, int, int]], *, name: str = "", copyright: str = "") -> bytes:
+    """A soundfont laid out as real ones are (an INFO list, the samples, the preset data) with a preset list of
+    (name, program, bank) and no sounds in it, enough to be read. Text chunks end in a zero and pad to even sizes."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
+
+    texts = [(b"INAM", name), (b"ICOP", copyright)]
+    info = b"INFO" + chunk(b"ifil", struct.pack("<HH", 2, 1)) + b"".join(chunk(kind, text.encode("latin-1") + b"\0") for kind, text in texts if text)
+    records = b"".join(struct.pack("<20sHHHIII", preset.encode(), program, bank, 0, 0, 0, 0) for preset, program, bank in presets)
+    pdta = b"pdta" + chunk(b"phdr", records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0))
+    sdta = b"sdta" + chunk(b"smpl", b"\0\0\0\0")
+    return chunk(b"RIFF", b"sfbk" + chunk(b"LIST", info) + chunk(b"LIST", sdta) + chunk(b"LIST", pdta))
 
 
 FAKE_SERVER = {"Default.sf3": soundfont_file([("Grand Piano", 0, 0), ("Standard", 0, 128)]), "Default_License.md": b"license text"}
@@ -48,41 +58,177 @@ def fake_fetch(url: str):
     return io.BytesIO(FAKE_SERVER[name])
 
 
+@pytest.fixture(autouse=True, scope="session")
+def offline_soundfonts() -> Iterator[None]:
+    """A small stand-in server for the default soundfont: tests never reach the internet."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(soundfont, "DEFAULT", tuple(soundfont.Download(name, f"https://example.test/{name}", len(data), hashlib.sha256(data).hexdigest()) for name, data in FAKE_SERVER.items()))
+        patch.setattr(soundfont, "fetch", fake_fetch)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty home folder for every test."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+# --- projects and tool calls ---------------------------------------------------------------------------------------
+
+
+def new_project(folder: Path) -> InitResult:
+    """The test project: Test Song in A minor at 96 bpm."""
+    return create_project(folder / "song", title="Test Song", key="Am", bpm=96)
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> InitResult:
-    return create_project(tmp_path / "song", title="Test Song", key="Am", bpm=96)
+    return new_project(tmp_path)
 
 
 @pytest.fixture
-def store(project: InitResult):
+def store(project: InitResult) -> Iterator[EventStore]:
     s = EventStore.open(project.workspace.db_path)
     yield s
     s.close()
 
 
-def load_events(name: str) -> list[dict[str, Any]]:
-    return json.loads((GOLDEN / name).read_text(encoding="utf-8"))
+Session = dict[str, Any]  # a project as the main agent uses it: {"ws", "store", "token"}
+MAIN = object()  # "use the project's main token"
 
 
-def apply_events(store: EventStore, events: list[dict[str, Any]]) -> None:
-    for i, event in enumerate(events):
-        store.append(event["author"], event["type"], event["payload"], ts=f"2026-01-01T00:00:{i:02d}.000Z")
+@contextmanager
+def opened(ws: Workspace) -> Iterator[Session]:
+    store = EventStore.open(ws.db_path)
+    try:
+        yield {"ws": ws, "store": store, "token": load_config(ws)["agents"][MAIN_AGENT_ID]["token"]}
+    finally:
+        store.close()
+
+
+@pytest.fixture
+def empty(project: InitResult) -> Iterator[Session]:
+    """A fresh project: no structure, no tracks."""
+    with opened(project.workspace) as session:
+        yield session
+
+
+@pytest.fixture
+def song(empty: Session) -> Session:
+    """The small song of `build_song`."""
+    build_song(empty["store"])
+    return empty
 
 
 def build_song(store: EventStore) -> None:
-    """A small song on top of a fresh project: two instruments, A2 B1 A2, two clips."""
-    store.append("human", "library_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 0, "range": ["A0", "C8"]}})
-    store.append("human", "library_added", {"item_id": "drums.kit", "kind": "instrument", "body": {"program": 0, "drums": True}})
+    """A small song on top of a fresh project, made as the tools make it: A2 B1 A2, a piano and drums, two clips."""
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}]})
-    store.append("ai.main", "track_created", {"track": "Piano", "instrument": "keys.piano", "style": "sparse"})
-    store.append("ai.main", "track_created", {"track": "Drums", "instrument": "drums.kit"})
-    store.append(
-        "ai.main",
-        "clips_written",
-        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]},
-    )
-    store.append(
-        "ai.main",
-        "clips_written",
-        {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]},
-    )
+    create_track(store, "ai.main", "Piano", "Acoustic Grand Piano", "sparse")
+    create_track(store, "ai.main", "Drums", "drums")
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]})
+    store.append("ai.main", "clips_written", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]})
+
+
+def call(target, name: str, args: dict | None = None):
+    """Call a tool on a server, or on a client target such as the stdio parameters."""
+    async def run():
+        async with Client(target) as client:
+            return await client.call_tool(name, args or {})
+
+    return asyncio.run(run())
+
+
+def tool(session: Session, name: str, args: dict | None = None, *, token=MAIN):
+    """Call a tool through the MCP server, as the main agent unless another token is given."""
+    return call(create_server(session["store"], session["ws"], session["token"] if token is MAIN else token), name, args)
+
+
+def payload(result) -> dict[str, Any]:
+    assert not result.is_error, result.content[0].text
+    return json.loads(result.content[0].text)
+
+
+def error(result) -> dict[str, Any]:
+    assert result.is_error
+    return json.loads(result.content[0].text)
+
+
+def registered_tools(session: Session) -> list:
+    """The tools the MCP server lists, with their descriptions and input schemas."""
+
+    async def run():
+        async with Client(create_server(session["store"], session["ws"], session["token"])) as client:
+            return (await client.list_tools()).tools
+
+    return asyncio.run(run())
+
+
+def record(store: EventStore, name: str) -> None:
+    """Append the inputs of golden/<name>_input.json through the write rules, with their authors and times."""
+    for entry in json.loads((GOLDEN / f"{name}_input.json").read_text(encoding="utf-8")):
+        store.append(entry["author"], entry["type"], entry["payload"], ts=entry["ts"])
+
+
+# --- the studio ----------------------------------------------------------------------------------------------------
+
+
+@contextmanager
+def serving(ws: Workspace, store: EventStore) -> Iterator[StudioServer]:
+    server = StudioServer(ws, store, port=0)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)  # shutdown waits one poll
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def studio(song: Session) -> Iterator[StudioServer]:
+    """The studio on the small song."""
+    with serving(song["ws"], song["store"]) as server:
+        yield server
+
+
+def request(server: StudioServer, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        res = conn.getresponse()
+        return res.status, res.read(), dict(res.getheaders())
+    finally:
+        conn.close()
+
+
+def get(server: StudioServer, path: str, headers: dict[str, str] | None = None, method: str = "GET") -> tuple[int, bytes, dict[str, str]]:
+    return request(server, method, path, headers=headers)
+
+
+def post(server: StudioServer, path: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+    """A POST as the studio page sends it: JSON, or an empty body."""
+    data = b"" if body is None else json.dumps(body).encode()
+    status, raw, _ = request(server, "POST", path, data, {"Content-Type": "application/json", "Content-Length": str(len(data)), **(headers or {})})
+    return status, json.loads(raw)
+
+
+def studio_song(server: StudioServer) -> dict[str, Any]:
+    return json.loads(get(server, "/api/song")[1])
+
+
+# --- soundfonts ----------------------------------------------------------------------------------------------------
+
+PRESETS = [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric Piano", 4, 0), ("Standard", 0, 128), ("Brush", 40, 128)]
+OTHER = [("Concert Grand", 0, 0), ("Bright Grand", 0, 1), ("Studio Kit", 0, 128)]
+
+
+def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] | None = None) -> None:
+    """Replace the project's soundfonts with these (path in soundfonts/ → presets); by default one, Test.sf2."""
+    for old in sorted(ws.soundfonts_dir.rglob("*"), reverse=True):
+        old.rmdir() if old.is_dir() else old.unlink()
+    for name, presets in (fonts or {"Test.sf2": PRESETS}).items():
+        (ws.soundfonts_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (ws.soundfonts_dir / name).write_bytes(soundfont_file(presets))

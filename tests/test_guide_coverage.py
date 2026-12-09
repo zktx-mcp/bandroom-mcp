@@ -6,23 +6,25 @@ An AI client only knows what the tool descriptions and the guide tell it.
 from __future__ import annotations
 
 import ast
-import asyncio
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
-from mcp import Client
 
 import bandroom
 
-from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, TUNING_SETTINGS
+from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, SONG_INFO_FIELDS, TUNING_SETTINGS
+from bandroom.core.tracks import PATCH_FIELDS
 from bandroom.core.state import EVENT_TYPES
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
+from bandroom.dsl.compile_notes import CLIP_FIELDS, NOTE_FIELDS
 from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
 from bandroom.mcp_tools import guide, guide_topics
-from bandroom.server import create_server
 
-from .test_server import song  # noqa: F401
+from .conftest import payload, registered_tools, tool, use_soundfonts
+
 
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
 # itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
@@ -57,6 +59,9 @@ def whole_guide() -> str:
     return "\n".join(guide(topic)["text"] for topic in ["index", *guide_topics()])
 
 
+FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+
+
 def guide_code() -> str:
     """Only what the guide writes as code: `inline` spans and fenced examples.
 
@@ -64,7 +69,7 @@ def guide_code() -> str:
     so finding them anywhere in the prose would prove nothing.
     """
     text = whole_guide()
-    fenced = re.findall(r"```.*?```", text, flags=re.DOTALL)
+    fenced = [match.group(2) for match in FENCE.finditer(text)]
     inline = re.findall(r"`[^`\n]+`", re.sub(r"```.*?```", "", text, flags=re.DOTALL))
     return "\n".join([*fenced, *inline])
 
@@ -73,15 +78,7 @@ def named(term: str, text: str) -> bool:
     return bool(re.search(r"(?<![A-Za-z_])" + re.escape(term) + r"(?![A-Za-z_])", text))
 
 
-def registered_tools(song):  # noqa: F811
-    async def run():
-        async with Client(create_server(song["store"], song["ws"], song["token"])) as client:
-            return (await client.list_tools()).tools
-
-    return asyncio.run(run())
-
-
-def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
+def test_every_tool_parameter_is_explained(song) -> None:
     text = guide_code()
     for tool in registered_tools(song):
         for parameter in tool.input_schema.get("properties") or {}:
@@ -93,14 +90,15 @@ def test_every_tool_parameter_is_explained(song) -> None:  # noqa: F811
 @pytest.mark.parametrize(
     ("what", "terms"),
     [
-        ("note and clip fields", ["position", "pitch", "duration", "velocity", "release_velocity", "lyric", "section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters", "nrpn", "points", "shape", "controller"]),
+        ("note and clip fields", [*NOTE_FIELDS, *sorted(CLIP_FIELDS), "nrpn", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
         ("controller names", list(CONTROLLER_NAMES)),
         ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
         ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
         ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "mode_messages", "channels", "bank_lsb"]),
         ("mode messages", list(MODE_MESSAGES)),
-        ("an instrument by its numbers", ["program", "bank", "bank_lsb", "drums"]),
+        ("an instrument by its numbers", list(PATCH_FIELDS)),
+        ("song info fields", list(SONG_INFO_FIELDS)),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "first_line", "mentions_you", "created_at_revision"]),
@@ -122,3 +120,50 @@ def test_every_error_code_is_either_in_the_guide_or_not_met_by_tools() -> None:
     assert NOT_MET_BY_TOOLS <= raised, f"not raised any more: {sorted(NOT_MET_BY_TOOLS - raised)}"
     in_guide = {code for code in re.findall(r"`([A-Z][A-Z0-9_]+)`", whole_guide()) if "_" in code or len(code) >= 4}
     assert in_guide <= raised, f"the guide names codes Bandroom does not raise: {sorted(in_guide - raised)}"
+
+
+# --- the guide's examples run ---------------------------------------------------------------------------------------
+
+def guide_examples() -> list[tuple[str, str, str]]:
+    """Every fenced block of the guide, as (where, label, text): each one is a JSON example labelled with its tool."""
+    out = []
+    for topic in ["index", *guide_topics()]:
+        text = guide(topic)["text"]
+        found = [(f"{topic}-{n}", match.group(1), match.group(2)) for n, match in enumerate(FENCE.finditer(text), start=1)]
+        marks = re.findall(r"^\s*(?:```|~~~)", text, flags=re.MULTILINE)
+        assert len(marks) == 2 * len(found), f"the guide's {topic}: a fence other than ```<label> ... ``` at the start of a line"
+        out += found
+    return out
+
+
+EXAMPLES = guide_examples()
+NOTE = {"position": "1:1:0", "pitch": "C4", "duration": "4n"}
+
+
+def example_call(label: str, value: Any, tools: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The tool an example's label names and the arguments that send it: `json <tool>` for all of its arguments,
+    `json <tool> <argument>` for one argument, `clip` for one entry of write_clips' clips, `clip.<field>` for one
+    field of a clip. The parts left out are the test song's own track and section."""
+    kind, tool_name, *part = label.split(" ")
+    assert kind == "json" and tool_name in tools and len(part) <= 1, f"label {label!r}: write `json <tool>` or `json <tool> <argument>`"
+    if not part:
+        return tool_name, value
+    (part,) = part
+    if tool_name == "write_clips" and part == "clip":
+        return tool_name, {"track": "Keys", "clips": [value]}
+    if tool_name == "write_clips" and part.startswith("clip.") and part.removeprefix("clip.") in CLIP_FIELDS:
+        return tool_name, {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], part.removeprefix("clip."): value}]}
+    arguments = tools[tool_name].input_schema.get("properties") or {}
+    assert part in arguments, f"label {label!r}: {tool_name} has no argument {part!r}"
+    return tool_name, {**({"track": "Keys"} if "track" in arguments else {}), part: value}
+
+
+@pytest.mark.parametrize(("where", "label", "text"), EXAMPLES, ids=[e[0] for e in EXAMPLES])
+def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, label: str, text: str) -> None:
+    tool_name, arguments = example_call(label, json.loads(text), {t.name: t for t in registered_tools(empty)})
+    use_soundfonts(empty["ws"])  # its sounds include the variation an example names
+    sections = [("Intro", 4), ("A", 8), ("B", 8), ("C", 8), ("Outro", 8)]  # 36 bars, each section once: every bar an example names
+    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections]}))
+    for track, instrument in (("Keys", "Acoustic Grand Piano"), ("Strings", "String Ensemble 1"), ("Pad2", "Pad 2 (warm)")):
+        payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
+    payload(tool(empty, tool_name, arguments))

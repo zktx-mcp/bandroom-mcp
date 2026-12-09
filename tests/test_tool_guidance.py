@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 
-import mido
-
-
-from .midi_view import song_file, track
-from .test_server import error, payload, tool
-from .test_write_tools import empty  # noqa: F401
+from .conftest import error, payload, tool
+from .midi_view import exported, tempos
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 BAR = 1920
@@ -21,29 +17,25 @@ def build(song) -> None:
         payload(tool(song, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
 
 
-def tempos(song) -> list[tuple[int, float]]:
-    return [(t, round(mido.tempo2bpm(m.tempo), 1)) for t, m in track(song_file(song), 0) if m.type == "set_tempo"]
-
-
-def test_a_ritardando_may_arrive_as_the_song_ends(empty) -> None:  # noqa: F811
+def test_a_ritardando_may_arrive_as_the_song_ends(empty) -> None:
     build(empty)  # 6 bars
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 5, "bpm": 96}, {"bar": 7, "bpm": 60, "ramp": True}]}))
-    points = tempos(empty)
+    points = tempos(exported(empty))
     assert points[-1] == (6 * BAR, 60.0) and points[-2][1] > 60  # slowing through the last two bars
     # Only a gradual change may sit there, and the hint says so.
     err = error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 7, "bpm": 60}]}))
     assert err["code"] == "BAD_TEMPO" and "ramp" in err["hint"]
 
 
-def test_a_tempo_right_after_a_ritardando(empty) -> None:  # noqa: F811
+def test_a_tempo_right_after_a_ritardando(empty) -> None:
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 2, "bpm": 96}, {"bar": 3, "bpm": 70, "ramp": True}, {"bar": 3, "bpm": 96}]}))
-    at_bar_3 = [bpm for tick, bpm in tempos(empty) if tick == 2 * BAR]
+    at_bar_3 = [bpm for tick, bpm in tempos(exported(empty)) if tick == 2 * BAR]
     assert at_bar_3 == [70.0, 96.0]  # arrive, then jump back
     assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 70}, {"bar": 3, "bpm": 96}]}))["hint"]
 
 
-def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:  # noqa: F811
+def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     build(empty)
     made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "chords": {"A": "C | G"}}))
     assert made["form"] == "Intro2 A2 A22"
@@ -58,20 +50,21 @@ def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:  # 
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][3] == 70
 
 
-def test_copy_of_rules(empty) -> None:  # noqa: F811
+def test_copy_of_rules(empty) -> None:
     build(empty)
     payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {**NOTE, "position": "2:1:0"}]}]}))
     base = [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}]
-    for last, message in (
-        ({"name": "B", "bars": 2, "copy_of": "Verse"}, "no such section"),
-        ({"name": "A", "bars": 2, "copy_of": "Intro"}, "already exists"),
-        ({"name": "A2", "bars": 1, "copy_of": "A"}, "too short"),
+    for last, code, named in (
+        ({"name": "B", "bars": 2, "copy_of": "Verse"}, "BAD_SECTION", "Verse"),  # no such section
+        ({"name": "A", "bars": 2, "copy_of": "Intro"}, "BAD_SECTION", "A"),  # A is already in the song
+        ({"name": "A2", "bars": 1, "copy_of": "A"}, "STRUCTURE_CONFLICT", "Cello"),  # too short for the clip it copies
     ):
         err = error(tool(empty, "set_structure", {"sections": [*base, last]}))
-        assert message in err["message"] and err["hint"], err
+        assert (err["code"], err["where"]) == (code, f"sections.{last['name']}.copy_of") and named in err["message"] and err["hint"], err
+    assert "copy_of" in error(tool(empty, "set_structure", {"sections": [*base, {"name": "A", "bars": 2, "copy_of": "Intro"}]}))["hint"]  # to keep A, leave it out
 
 
-def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) -> None:  # noqa: F811
+def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) -> None:
     build(empty)
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
@@ -79,7 +72,7 @@ def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) 
     assert all(track["sections"] == ["Verse"] for track in summary["tracks"])
 
 
-def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:  # noqa: F811
+def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:
     build(empty)
     gone = {"sections": [{"name": "Intro", "bars": 2}]}
     err = error(tool(empty, "set_structure", gone))
@@ -90,14 +83,14 @@ def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:  # noqa: F8
     assert all(track["sections"] == [] for track in payload(tool(empty, "get_state"))["tracks"])
 
 
-def test_a_misspelled_clip_field_is_refused(empty) -> None:  # noqa: F811
+def test_a_misspelled_clip_field_is_refused(empty) -> None:
     build(empty)
     for wrong in ("controller", "bends", "expression", "automation"):
         err = error(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], wrong: []}]}))
         assert err["code"] == "COMPILE_ERROR" and wrong in err["message"] and "controllers" in err["hint"]
 
 
-def test_instrument_names(empty) -> None:  # noqa: F811
+def test_instrument_names(empty) -> None:
     build(empty)
     err = error(tool(empty, "create_track", {"track": "Keys", "instrument": "Electric Piano"}))
     assert err["code"] == "BAD_INSTRUMENT" and "Electric Piano 1" in err["hint"] and "Electric Piano 2" in err["hint"]
@@ -107,7 +100,7 @@ def test_instrument_names(empty) -> None:  # noqa: F811
     assert error(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))["hint"]  # TRACK_EXISTS tells what to do
 
 
-def test_drum_hits_read_back_as_drum_numbers(empty) -> None:  # noqa: F811
+def test_drum_hits_read_back_as_drum_numbers(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
     payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]}))
@@ -115,7 +108,7 @@ def test_drum_hits_read_back_as_drum_numbers(empty) -> None:  # noqa: F811
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][1] == "E4"
 
 
-def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:  # noqa: F811
+def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
     # Only the sections are sent: the chords of sections that stay and the tempo changes are kept.

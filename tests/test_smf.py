@@ -1,36 +1,21 @@
-"""MIDI export: golden bytes plus a semantic check of what the bytes contain.
+"""MIDI export: what the bytes of the short golden song contain. Its bytes are checked with the other logs in test_recorded_logs."""
 
-Regenerate the golden file after an intended change with
-``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_smf.py``, then inspect the diff.
-"""
-
-import os
-
-import mido
 
 from bandroom.core.events import EventStore
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 
-from .conftest import GOLDEN, apply_events, load_events
-from .midi_view import track
+from .conftest import record
+from .midi_view import tempos, track
 
 
 def golden_state(tmp_path):
     store = EventStore.open(tmp_path / "golden.db")
     try:
-        apply_events(store, load_events("basic_events.json"))
+        record(store, "basic")
         return store.state
     finally:
         store.close()
-
-
-def test_golden_midi_bytes(tmp_path):
-    data = export_bytes(golden_state(tmp_path)).data
-    golden = GOLDEN / "basic.mid"
-    if os.environ.get("BANDROOM_UPDATE_GOLDEN") == "1":
-        golden.write_bytes(data)
-    assert data == golden.read_bytes()
 
 
 def test_midi_contents(tmp_path):
@@ -46,8 +31,7 @@ def test_midi_contents(tmp_path):
     meta = {(m.type, t): m for t, m in conductor}
     assert meta[("time_signature", 0)].numerator == 3 and meta[("time_signature", 0)].denominator == 4
     assert meta[("key_signature", 0)].key == "F#m"
-    tempos = [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"]
-    assert tempos == [(0, 92.5), (2 * 1440, 100.0)]
+    assert tempos(midi) == [(0, 92.5), (2 * 1440, 100.0)]
     markers = [(t, m.text) for t, m in conductor if m.type == "marker"]
     assert markers == [(0, "A"), (2 * 1440, "B"), (3 * 1440, "A")]
 

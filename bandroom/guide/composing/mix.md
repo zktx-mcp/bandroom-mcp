@@ -6,7 +6,7 @@ Where each instrument sits and what room the song is in. Two layers: each track'
 
 Each track has four mix settings: volume, pan, and the reverb and chorus sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
 
-```json
+```json set_track
 {"track": "Strings", "mix": {"volume": 78, "pan": 40, "reverb": 85, "chorus": 20}}
 ```
 
@@ -26,7 +26,7 @@ Each track has four mix settings: volume, pan, and the reverb and chorus sends. 
 
 Every track's `reverb` and `chorus` sends go into one reverb and one chorus for the whole song. `set_effects` chooses them:
 
-```json
+```json set_effects
 {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2", "level": 50}}
 ```
 

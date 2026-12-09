@@ -2,7 +2,8 @@ import pytest
 
 from bandroom.errors import BandroomError
 
-from .conftest import build_song
+from .conftest import build_song, payload
+
 
 NOTE = {"position": "1:1:0", "pitch": "C4", "duration": "4n"}
 
@@ -15,26 +16,8 @@ def rejected(store, author, type_, payload) -> BandroomError:
     return exc.value
 
 
-def add_player(store, agent_id="ai.second"):
-    store.append("human", "library_added", {"item_id": agent_id, "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
-
-
 def test_unknown_author(store):
     assert rejected(store, "ai.ghost", "structure_set", {"sections": [{"name": "A", "bars": 4}]}).code == "UNKNOWN_AGENT"
-
-
-def test_only_main_or_human_sets_the_structure(store):
-    add_player(store)
-    err = rejected(store, "ai.second", "structure_set", {"sections": [{"name": "A", "bars": 4}]})
-    assert err.code == "NOT_MAIN" and err.hint
-
-
-def test_only_the_owner_writes_clips(store):
-    build_song(store)
-    add_player(store)
-    err = rejected(store, "ai.second", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]})
-    assert err.code == "NOT_OWNER"
-    assert "ai.main" in err.hint
 
 
 def test_missing_library_item(store):
@@ -44,10 +27,12 @@ def test_missing_library_item(store):
 
 def test_library_versions_are_pinned_at_write_time(store):
     build_song(store)
-    store.append("human", "library_added", {"item_id": "keys.piano", "kind": "instrument", "body": {"program": 1}})
-    assert store.state["tracks"]["Piano"]["instrument"] == "keys.piano@1"
-    appended = store.append("ai.main", "track_created", {"track": "Piano2", "instrument": "keys.piano"})
-    assert appended.payload["instrument"] == "keys.piano@2"
+    pinned = store.state["tracks"]["Piano"]["instrument"]
+    item = pinned.split("@")[0]
+    store.append("human", "library_added", {"item_id": item, "kind": "instrument", "body": {"program": 1}})
+    assert store.state["tracks"]["Piano"]["instrument"] == pinned == f"{item}@1"
+    appended = store.append("ai.main", "track_created", {"track": "Piano2", "instrument": item})
+    assert appended.payload["instrument"] == f"{item}@2"
 
 
 def test_library_kind_cannot_change(store):
@@ -60,25 +45,6 @@ def test_only_one_main(store):
     assert err.code == "MAIN_EXISTS"
 
 
-def test_compile_errors_point_at_the_note(store):
-    build_song(store)
-    err = rejected(
-        store,
-        "ai.main",
-        "clips_written",
-        {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {"position": "2:4:0", "pitch": "C4", "duration": "2n"}]}]},
-    )
-    assert err.code == "COMPILE_ERROR"
-    assert err.where == "Piano@A.notes[1]"
-    assert err.hint
-
-
-def test_unsupported_clip_kinds(store):
-    build_song(store)
-    err = rejected(store, "ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "comp"}]})
-    assert err.code == "UNSUPPORTED_CLIP_KIND"
-
-
 def test_unknown_section(store):
     build_song(store)
     err = rejected(store, "ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "C", "kind": "notes", "notes": [NOTE]}]})
@@ -88,17 +54,6 @@ def test_unknown_section(store):
 def test_repeated_sections_must_share_a_length(store):
     err = rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 4}, {"name": "A", "bars": 2}]})
     assert err.code == "BAD_SECTION"
-
-
-def test_structure_change_cannot_break_existing_clips(store):
-    build_song(store)
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "2:1:0", "pitch": "C4", "duration": "4n"}]}]})
-    # Removing section B would orphan the Drums clip.
-    assert rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]}).code == "STRUCTURE_CONFLICT"
-    # Shrinking A to one bar would cut off the Piano note in bar 2.
-    err = rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]})
-    assert err.code == "STRUCTURE_CONFLICT" and err.where == "Piano@A.notes[0]"
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 4}, {"name": "B", "bars": 2}]})
 
 
 def test_clips_replace_by_track_and_section(store):

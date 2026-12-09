@@ -13,6 +13,7 @@ from bandroom.midi.read import read_midi, text_of
 
 from .conftest import GOLDEN
 
+
 END = bytes.fromhex("00FF2F00")
 
 

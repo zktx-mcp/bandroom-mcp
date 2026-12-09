@@ -1,0 +1,156 @@
+{
+ "clips": {
+  "Keys": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         50
+        ],
+        [
+         "2:4:0",
+         100
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": 960,
+       "pitch": "C4",
+       "position": "1:1:0",
+       "velocity": 80
+      },
+      {
+       "duration": 1440,
+       "pitch": "C4",
+       "position": "1:2:0",
+       "velocity": 70
+      },
+      {
+       "duration": 2400,
+       "pitch": "G4",
+       "position": "2:3:0",
+       "release_velocity": 30,
+       "velocity": 64
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "d40f3bc92ed2a48c96358349932a278b322eaaaae7181770ee6062ce40b36693",
+    "compiler": "notes/1",
+    "revision": 5
+   },
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "A3",
+       "position": "1:1:0",
+       "velocity": 72
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "aa5ca941059467ef6aa260bcc89aa66678df9664c9d0d805381aac5e94a1136b",
+    "compiler": "notes/1",
+    "revision": 5
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "The main agent: the AI app the person talks to.",
+     "revision": 2
+    }
+   }
+  },
+  "gm.acoustic_grand_piano": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 0
+     },
+     "description": "",
+     "revision": 4
+    }
+   }
+  }
+ },
+ "revision": 5,
+ "song": {
+  "bpm": 90,
+  "key": "C",
+  "template": null,
+  "time_sig": "4/4",
+  "title": "Ringing Notes"
+ },
+ "structure": {
+  "chords": {
+   "A": "C | G",
+   "B": "Am | F"
+  },
+  "section_ids": {
+   "A": "3.0",
+   "B": "3.1",
+   "C": "3.2"
+  },
+  "sections": [
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 2,
+    "name": "B"
+   },
+   {
+    "bars": 2,
+    "name": "A"
+   },
+   {
+    "bars": 1,
+    "name": "C"
+   }
+  ],
+  "tempo_map": [
+   {
+    "bar": 3,
+    "beat": 2,
+    "bpm": 84,
+    "tick": 240
+   }
+  ]
+ },
+ "tracks": {
+  "Keys": {
+   "id": 4,
+   "instrument": "gm.acoustic_grand_piano@1",
+   "owner": "ai.main",
+   "style": ""
+  }
+ }
+}

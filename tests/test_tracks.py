@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
 
-import mido
 import pytest
 
 from bandroom.core.events import EventStore
@@ -14,11 +12,11 @@ from bandroom.core.gm import gm_item_id
 from bandroom.core.tracks import resolve_program, set_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
+from bandroom.midi.read import read_midi
 from bandroom.studio.server import StudioServer
-from tests.conftest import build_song
 
-from .test_server import error, payload, song, tool  # noqa: F401
-from .test_studio import studio  # noqa: F401
+from .conftest import build_song, error, payload, post, tool
+from .midi_view import programs, written
 
 
 def test_program_by_number_or_name() -> None:
@@ -36,8 +34,7 @@ def test_changing_the_instrument_keeps_the_notes(store: EventStore) -> None:
     result = set_track(store, "ai.main", "Piano", instrument="Electric Piano 1")
     assert result["instrument"] == "gm.electric_piano_1@1" and result["instrument_name"] == "Electric Piano 1"
     assert store.state["clips"]["Piano"] == before
-    programs = [m.program for t in mido.MidiFile(file=__import__("io").BytesIO(export_bytes(store.state).data)).tracks for m in t if m.type == "program_change"]
-    assert programs[0] == 4
+    assert programs(read_midi(export_bytes(store.state).data))[0] == 4
     # Picking it again reuses the library entry instead of adding a new version.
     set_track(store, "human", "Piano", instrument=0)
     set_track(store, "human", "Piano", instrument=4)
@@ -71,28 +68,23 @@ def test_a_player_ai_may_not_change_a_track(store: EventStore) -> None:
     assert "gm.flute" not in store.state["library"]
 
 
-def test_ai_changes_an_instrument_through_the_tool(song) -> None:  # noqa: F811
+def test_ai_changes_an_instrument_through_the_tool(song) -> None:
     result = payload(tool(song, "set_track", {"track": "Piano", "instrument": "Clarinet"}))
     assert result["instrument_name"] == "Clarinet"
     assert error(tool(song, "set_track", {"track": "Drums", "instrument": "Clarinet"}))["code"] == "BAD_INSTRUMENT"
 
 
-def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:  # noqa: F811
-    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
-    conn.request("POST", "/api/track", body=json.dumps({"track": "Piano", "instrument": 40}), headers={"Content-Type": "application/json"})
-    res = conn.getresponse()
-    body = json.loads(res.read())
-    conn.close()
-    assert res.status == 200 and body["instrument_name"] == "Violin"
+def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:
+    status, body = post(studio, "/api/track", {"track": "Piano", "instrument": 40})
+    assert status == 200 and body["instrument_name"] == "Violin"
     author, type_, payload = studio.store.conn.execute("SELECT author, type, payload FROM events ORDER BY revision DESC LIMIT 1").fetchone()
     assert (author, type_) == ("human", "track_updated") and json.loads(payload)["library"][0]["item_id"] == "gm.violin"
     # common.mid follows the change.
     assert os.path.getsize(project.workspace.common_mid) > 0
-    programs = [m.program for t in mido.MidiFile(project.workspace.common_mid).tracks for m in t if m.type == "program_change"]
-    assert programs[0] == 40
+    assert programs(written(project.workspace.common_mid))[0] == 40
 
 
-def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:  # noqa: F811
+def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:
     renamed = payload(tool(song, "set_track", {"track": "Piano", "new_name": "Keys"}))
     assert renamed["track"] == "Keys"
     summary = payload(tool(song, "get_state"))
@@ -107,7 +99,7 @@ def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> No
     assert [t["track"] for t in payload(tool(song, "get_state"))["tracks"]] == ["Keys", "Drums"]
 
 
-def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:  # noqa: F811
+def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:
     store = song["store"]
     set_track(store, "human", "Piano", owner="human")
     for name, args in (("set_track", {"track": "Piano", "style": "soft"}), ("delete_track", {"track": "Piano"}),
@@ -124,17 +116,8 @@ def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None: 
     assert err.value.code == "FORBIDDEN"  # only the person locks, even a track the AI owns
 
 
-def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:  # noqa: F811
-    status, body = post_track(studio, {"track": "Piano", "owner": "human"})
+def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:
+    status, body = post(studio, "/api/track", {"track": "Piano", "owner": "human"})
     assert status == 200 and body["owner"] == "human"
-    status, body = post_track(studio, {"track": "Piano", "owner": "ai.main"})
+    status, body = post(studio, "/api/track", {"track": "Piano", "owner": "ai.main"})
     assert status == 200 and body["owner"] == "ai.main"
-
-
-def post_track(studio: StudioServer, body: dict):
-    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
-    conn.request("POST", "/api/track", body=json.dumps(body), headers={"Content-Type": "application/json"})
-    res = conn.getresponse()
-    out = json.loads(res.read())
-    conn.close()
-    return res.status, out

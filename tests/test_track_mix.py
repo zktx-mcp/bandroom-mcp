@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-
 from bandroom.core.state import state_hash
-from bandroom.export.mix import CHORUS, PAN, REVERB, VOLUME
+from bandroom.export.mix import CHORUS, PAN, REVERB, VOLUME, mix_for
 
-from .midi_view import song_file, track
-from .test_server import error, payload, tool
-from .test_write_tools import empty  # noqa: F401
+from .conftest import error, payload, tool
+from .midi_view import exported, track
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 
@@ -18,40 +16,40 @@ def build(song) -> None:
 
 
 def messages(song, index=1) -> list:
-    return track(song_file(song), index, meta=False)
+    return track(exported(song), index, meta=False)
 
 
 def at_start(song, track=1) -> dict[int, int]:
     return {m.control: m.value for t, m in messages(song, track) if t == 0 and m.type == "control_change" and m.control not in (0, 32)}  # mix, not the bank select
 
 
-def test_a_track_plays_with_its_own_mix(empty) -> None:  # noqa: F811
+def test_a_track_plays_with_its_own_mix(empty) -> None:
     build(empty)
     made = payload(tool(empty, "create_track", {"track": "Strings", "instrument": "String Ensemble 1", "mix": {"volume": 78, "pan": 40}}))
-    # What it plays with: its own volume and pan, the family's reverb, no chorus.
-    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": 70, "chorus": 0} and made["own_mix"] == ["pan", "volume"]
-    assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 70}
+    # What it plays with: its own volume and pan, the instrument's reverb, no chorus.
+    strings = mix_for({"program": 48})
+    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": strings.reverb, "chorus": 0} and made["own_mix"] == ["pan", "volume"]
+    assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: strings.reverb}
     changed = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"reverb": 90, "chorus": 24}}))
     assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24}
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 90, CHORUS: 24}
     assert payload(tool(empty, "get_state"))["tracks"][0]["mix"] == changed["mix"]
     # null gives a setting back to the instrument's default; the others stay.
     back = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"pan": None, "chorus": None}}))
-    assert back["mix"] == {"volume": 78, "pan": 64, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]
-    assert at_start(empty) == {VOLUME: 78, PAN: 64, REVERB: 90}
+    assert back["mix"] == {"volume": 78, "pan": strings.pan, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]
+    assert at_start(empty) == {VOLUME: 78, PAN: strings.pan, REVERB: 90}
 
 
-def test_a_track_without_settings_stores_no_mix_or_bend_range(empty) -> None:  # noqa: F811
+def test_a_track_without_its_own_settings_plays_its_instruments(empty) -> None:
     build(empty)
-    payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))
-    track = empty["store"].state["tracks"]["Piano"]
-    assert "mix" not in track and "bend_range" not in track
+    assert payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))["own_mix"] == []
     before = state_hash(empty["store"].state)
-    assert error(tool(empty, "set_track", {"track": "Piano", "mix": {"volume": None}}))["code"] == "NO_CHANGE"
+    assert error(tool(empty, "set_track", {"track": "Piano", "mix": {"volume": None}}))["code"] == "NO_CHANGE"  # already the instrument's
+    assert error(tool(empty, "set_track", {"track": "Piano", "bend_range": 2}))["code"] == "NO_CHANGE"  # already the standard range
     assert state_hash(empty["store"].state) == before
 
 
-def test_mix_curves_return_to_the_tracks_own_mix(empty) -> None:  # noqa: F811
+def test_mix_curves_return_to_the_tracks_own_mix(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 2 (warm)", "mix": {"volume": 60}}))
     fade = {"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{"controller": "volume", "points": [["1:1:0", 60], ["2:4:0", 10]]}]}
@@ -61,11 +59,13 @@ def test_mix_curves_return_to_the_tracks_own_mix(empty) -> None:  # noqa: F811
     assert volume[-1] == (3840, 60)  # section B starts from the track's own mix again
 
 
-def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noqa: F811
+def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
     dive = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": {"points": [["1:1:0", 0], ["1:3:0", -7]]}}
-    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))["code"] == "BEND_TOO_WIDE"
+    too_wide = error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
+    assert (too_wide["code"], too_wide["where"]) == ("BEND_TOO_WIDE", "Lead@A.bend")
+    assert "set_track" in too_wide["hint"] and "bend_range" in too_wide["hint"]  # how to widen it
     assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))["bend_range"] == 12
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     events = messages(empty)
@@ -80,7 +80,7 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:  # noq
     assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 7}))["bend_range"] == 7
 
 
-def test_wrong_settings_are_refused(empty) -> None:  # noqa: F811
+def test_wrong_settings_are_refused(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
     revision = empty["store"].latest_revision()

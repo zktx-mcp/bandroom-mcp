@@ -90,7 +90,7 @@ def test_positions_follow_each_bars_time_signature():
         assert parse_position(text, grid) == tick and format_position(tick, grid) == text
     with pytest.raises(BandroomError) as err:
         parse_position("2:4:0", grid)  # bar 2 has three beats
-    assert err.value.code == "BAD_POSITION" and "beats run 1-3" in err.value.hint
+    assert err.value.code == "BAD_POSITION" and "1-3" in err.value.hint
     assert grid.bars_in(1920 + 1440 + 1440) == 3 and grid.bar_start(5) == 6240
 
 

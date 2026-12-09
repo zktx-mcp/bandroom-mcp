@@ -279,7 +279,7 @@ def run_studio(ws: Workspace, port: int | None = None) -> None:
     """Serve until Ctrl+C. Without a port, use the first free one from DEFAULT_PORT."""
     store = EventStore.open(ws.db_path)
     try:
-        server = _listen(ws, store, port)
+        server = listen(ws, store, port)
         print(f"Bandroom studio for {ws.root}", flush=True)
         print(f"Open {server.url}  (Ctrl+C to stop)", flush=True)
         try:
@@ -292,7 +292,8 @@ def run_studio(ws: Workspace, port: int | None = None) -> None:
         store.close()
 
 
-def _listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
+def listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
+    """A studio server on this port; without one, on the first free port of PORT_TRIES from DEFAULT_PORT."""
     candidates = [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES)
     last: OSError | None = None
     for candidate in candidates:

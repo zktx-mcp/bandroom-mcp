@@ -7,18 +7,14 @@ in the exported bytes, as written.
 
 from __future__ import annotations
 
-import mido
 import pytest
 
 from bandroom.dsl.automation import CONTROLLER_NAMES
 from bandroom.export.effects import gs_patch_data
-from bandroom.export.smf import export_bytes
-from bandroom.midi.read import MidiFile, paired_notes, read_midi
+from bandroom.midi.read import MidiFile, paired_notes
 
-from .midi_view import track
-from .test_server import payload, tool
-from .test_sounds import soundfont
-from .test_write_tools import empty  # noqa: F401
+from .conftest import Session, new_project, opened, payload, tool, use_soundfonts
+from .midi_view import exported, tempos, track
 
 OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
 B_START = 3840  # section B starts at bar 3
@@ -35,12 +31,19 @@ SUPPORTED = (
 )  # fmt: skip
 
 
-@pytest.fixture
-def song(empty):  # noqa: F811
-    folder = empty["ws"].root / "soundfonts"
-    for old in folder.glob("*"):
-        old.unlink()
-    (folder / "Test.sf2").write_bytes(soundfont())  # a variation of program 0 at bank 8, and the Brush kit
+@pytest.fixture(scope="module")
+def midi(tmp_path_factory: pytest.TempPathFactory) -> MidiFile:
+    """The song, written once for every check: building it takes most of this module's time."""
+    root = tmp_path_factory.mktemp("coverage")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HOME", str(root))  # nothing here may use the real home folder
+        with opened(new_project(root).workspace) as empty:
+            write_song(empty)
+            return exported(empty)
+
+
+def write_song(empty: Session) -> None:
+    use_soundfonts(empty["ws"])  # a variation of program 0 at bank 8, and the Brush kit
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
     payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
     payload(tool(empty, "set_song_info", {
@@ -75,7 +78,6 @@ def song(empty):  # noqa: F811
     payload(tool(empty, "write_clips", {"track": "Organ", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
     for drums in ("Drums", "Perc"):
         payload(tool(empty, "write_clips", {"track": drums, "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n", "velocity": 100}]}]}))
-    return read_midi(export_bytes(empty["store"].state).data)
 
 
 def check(feature: str, midi: MidiFile) -> None:
@@ -193,7 +195,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.marker":
         assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (1920 + 960, "turn"), (3840, "B")]  # sections and the song's own
     elif feature == "meta.tempo":
-        assert [(t, round(mido.tempo2bpm(m.tempo), 2)) for t, m in conductor if m.type == "set_tempo"] == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats
+        assert tempos(midi) == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats
     elif feature == "meta.time_signature":
         assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4)]
     elif feature == "meta.key_signature":
@@ -222,5 +224,5 @@ def nrpn_values(events, msb: int, lsb: int) -> list[tuple[int, tuple[int, int | 
 
 
 @pytest.mark.parametrize("feature", SUPPORTED)
-def test_written_through_the_tools_and_read_back(song, feature: str) -> None:
-    check(feature, song)
+def test_written_through_the_tools_and_read_back(midi: MidiFile, feature: str) -> None:
+    check(feature, midi)

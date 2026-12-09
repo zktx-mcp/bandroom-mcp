@@ -9,5 +9,6 @@
   {"author": "ai.main", "payload": {"key": "D", "key_changes": []}, "revision": 8, "target": "song_info", "ts": "2026-01-03T00:00:40.000Z", "type": "song_info_set"},
   {"author": "ai.main", "payload": {"step": "undo", "to_revision": 7}, "revision": 9, "target": "revision 7", "ts": "2026-01-03T00:00:45.000Z", "type": "reverted"},
   {"author": "ai.main", "payload": {"step": "redo", "to_revision": 8}, "revision": 10, "target": "revision 8", "ts": "2026-01-03T00:00:50.000Z", "type": "reverted"},
-  {"author": "ai.main", "payload": {"compiled": {"Keys": {"A": {"compiled_hash": "d47db85ac36d3bf7e847b7a162d0a03217442dab354d9aa1ea6a4f7c5e55ba26", "compiler": "notes/1"}}}, "time_sig": "12/8"}, "revision": 11, "target": "song_info", "ts": "2026-01-03T00:00:55.000Z", "type": "song_info_set"}
+  {"author": "ai.main", "payload": {"compiled": {"Keys": {"A": {"compiled_hash": "d47db85ac36d3bf7e847b7a162d0a03217442dab354d9aa1ea6a4f7c5e55ba26", "compiler": "notes/1"}}}, "time_sig": "12/8"}, "revision": 11, "target": "song_info", "ts": "2026-01-03T00:00:55.000Z", "type": "song_info_set"},
+  {"author": "ai.main", "payload": {"chords": {"W": "Em | D:2 C:2"}, "compiled": {"Keys": {"W": {"compiled_hash": "ff3609a58528291d42744d34c5d8f5561b283d85446e98962461c87bc0e6c2d2", "compiler": "notes/1"}}}, "sections": [{"bars": 2, "name": "A"}, {"bars": 2, "name": "Turn"}, {"bars": 2, "name": "W"}, {"bars": 2, "name": "B"}], "tempo_map": [{"bar": 5, "beat": 3, "bpm": 90}]}, "revision": 12, "target": "structure", "ts": "2026-01-03T00:01:00.000Z", "type": "structure_set"}
 ]
