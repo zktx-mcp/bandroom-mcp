@@ -34,7 +34,7 @@ Every tag and memo tool returns `revision`, the change it recorded, and the tag 
 ## Reading them
 
 - `get_state` (summary) lists live tags: `tag`, where it is (`labels`, or `whole_song: true`, or `missing: true`), how many `memos`, and the `first_line` of the first one.
-- `get_tags(tag)`, `get_tags(track)`, `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
+- `get_tags()` lists every tag, those on the whole song too; `get_tags(tag)`, `get_tags(track)` (tags that include that track; not those on the whole song), `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
 - New memos by others come in any tool's `changes_by_others`, with their `first_line` and `mentions_you`. Read the whole memo with `get_tags` before acting on it.
 
 ## Changing and deleting
@@ -45,6 +45,6 @@ Every tag and memo tool returns `revision`, the change it recorded, and the tag 
 
 ## Using them while composing
 
-- Before changing a part, look for tags on it (`get_tags(track=...)`) and do what their memos ask, or answer them.
+- Before changing a part, look for tags on it and on the whole song (`get_tags`) and do what their memos ask, or answer them.
 - A memo the person marked as something to avoid is a warning, not a rule against ever doing it; ask when unsure.
 - Keep memos short to read: the first line says what it is about; details below it.
