@@ -825,7 +825,7 @@ function showSelection(described) {
   if (described) {
     const where = described.sections.map((s) => `${s.section}${s.whole_section ? "" : " " + s.bars_in_section}`).join(", ");
     $("selection-text").textContent = $("selection-text").title = `bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
-    $("selection-copy").dataset.text = described.labels.join(" ");
+    $("selection-copy").dataset.text = described.labels.join(", ");
   }
   drawArrange();
 }

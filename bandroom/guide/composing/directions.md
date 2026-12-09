@@ -12,7 +12,7 @@ The person can drag over tracks and bars in the studio and then say "make this p
 - `song_changed_since`: true if the song changed after the selection was made (`selected_at_revision` is the change it was made at); check that it still points at what they mean;
 - `warning` when a selected section repeats elsewhere: its clip is shared, so a change applies to every occurrence. Ask whether they mean every occurrence or only this one; for only this one, use `copy_of` (see `tools`).
 
-`selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A).
+`selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
 ## The person's own words
 

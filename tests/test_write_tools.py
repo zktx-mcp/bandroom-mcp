@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from bandroom.core.tracks import set_track
 from bandroom.workspace import MAIN_AGENT_ID
 
 from .conftest import error, payload, reference_clips, reference_song, tool
@@ -91,6 +92,7 @@ def test_only_the_main_ai_builds(empty) -> None:
 
 def test_writing_a_tracks_clips_on_a_full_song_takes_under_300_ms(empty) -> None:
     reference_song(empty)
+    set_track(empty["store"], "human", "Piano", owner=MAIN_AGENT_ID)  # the person hands it to the main agent
     assert empty["store"].state["structure"] and len(empty["store"].state["tracks"]) == 8
     clips = reference_clips(drums=False)
     took = []

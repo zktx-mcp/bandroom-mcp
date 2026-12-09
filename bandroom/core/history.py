@@ -202,7 +202,7 @@ def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = N
 
 
 MEMO_TEXT = "Memo text: get_tags with tag= its tag, else target; deleted=true if deleted."
-CHANGES_SHOWN = 2  # changes by others told in one answer, since every answer carries them (3 goes past 2 KB in tests/test_server.py)
+CHANGES_SHOWN = 2  # changes by others told in one answer, since every answer carries them (the sizes are measured in tests/test_server.py)
 
 
 def changes_by_others(store: EventStore, author: str, since: int) -> dict[str, Any] | None:

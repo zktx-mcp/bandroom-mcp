@@ -293,12 +293,12 @@ def set_track(
         payload["owner"] = owner
     if library:
         payload["library"] = library
-    revision = store.append(author, "track_updated", payload).revision
-    return {"revision": revision, **describe_track(store.state, payload.get("new_name", track))}
+    appended = store.append(author, "track_updated", payload)
+    return {"revision": appended.revision, **describe_track(store.state, appended.payload.get("new_name", appended.payload["track"]))}
 
 
 def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:
     """Remove a track and its clips. A revert brings them back."""
     appended = store.append(author, "track_deleted", {"track": track})
-    return {"revision": appended.revision, "deleted": track, "tracks": [name for name, _ in ordered_tracks(store.state)]}
+    return {"revision": appended.revision, "deleted": appended.payload["track"], "tracks": [name for name, _ in ordered_tracks(store.state)]}
 

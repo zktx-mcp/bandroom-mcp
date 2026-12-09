@@ -239,8 +239,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
         state = store.state
         layout = song_layout(state)
-        written = [{"section": entry["clip"]["section"], **views.clip_brief(state, layout, track, entry["clip"])} for entry in appended.payload["clips"]]
-        return {"revision": appended.revision, "track": track, "written": written}
+        track_name = appended.payload["track"]  # as the song keeps it
+        written = [{"section": entry["clip"]["section"], **views.clip_brief(state, layout, track_name, entry["clip"])} for entry in appended.payload["clips"]]
+        return {"revision": appended.revision, "track": track_name, "written": written}
 
     @tool(
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "

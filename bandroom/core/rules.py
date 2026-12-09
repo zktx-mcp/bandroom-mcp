@@ -40,7 +40,7 @@ from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.parse import Grid, chord_bars, chord_lengths, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import canonical_json, is_number, is_whole
-from bandroom.core.inputs import require_owner, track_of
+from bandroom.core.inputs import find_name, name_key, require_new_track_name, require_owner, track_of
 from bandroom.export.effects import EFFECTS, SETTINGS, types_of
 from bandroom.export.smf import MODE_CONTROLLERS
 from bandroom.export.tempo import fits_midi
@@ -560,13 +560,27 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     require(not unknown, "BAD_PAYLOAD", f"Unknown structure fields: {sorted(unknown)}", hint="A structure takes sections, chords and tempo_map; copy_of goes on a section.")
     sections = p.get("sections")
     require(isinstance(sections, list) and sections, "BAD_PAYLOAD", "'sections' must be a non-empty list", where="sections")
+    current = state.get("structure") or {"sections": [], "chords": {}, "tempo_map": []}
+    current_names = list(dict.fromkeys(s["name"] for s in current["sections"]))
     normalized: list[dict[str, Any]] = []
     lengths: dict[str, int] = {}
-    copies: dict[str, Any] = {}  # new section name -> the existing section whose clips and chords it starts with
+    copies: dict[str, str] = {}  # new section name -> the existing section whose clips and chords it starts with
+    # The list calls sections by name, matched as every call matches names (name_key): names that match call one
+    # section. It keeps the name the song has (or the list first gives), unless a copy of that very section gives it
+    # another spelling: the copy takes its place, so this is how a section's name is respelled.
+    spelling: dict[str, str] = {}
+    for section in sections:
+        if isinstance(section, dict) and isinstance(section.get("name"), str) and section.get("copy_of") is not None:
+            itself = find_name(current_names, section["name"])
+            if itself is not None and itself == find_name(current_names, section["copy_of"]):
+                spelling.setdefault(name_key(itself), section["name"])
+    for name in current_names:
+        spelling.setdefault(name_key(name), name)
     for i, section in enumerate(sections):
         where = f"sections[{i}]"
         require(isinstance(section, dict), "BAD_PAYLOAD", "Each section must be an object", where=where)
-        name = _name(section.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
+        given = _name(section.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
+        name = spelling.setdefault(name_key(given), given)
         bars = section.get("bars")
         require(is_whole(bars, 1), "BAD_SECTION", f"Section {name} needs 'bars', a whole number from 1", where=f"{where}.bars")
         require(
@@ -580,30 +594,29 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         unknown = set(section) - {"name", "bars", "copy_of", "start_bar"}  # start_bar: as the summary lists sections; worked out again here
         require(not unknown, "BAD_SECTION", f"Unknown section fields: {sorted(unknown)}", where=where, hint="A section takes name, bars and copy_of.")
         if section.get("copy_of") is not None:
-            source = section["copy_of"]
+            source = find_name(current_names, section["copy_of"])
+            if source is None:
+                raise BandroomError(
+                    "BAD_SECTION",
+                    f"Section {name} cannot copy {section['copy_of']!r}: there is no such section in the song now",
+                    where=f"sections.{name}.copy_of",
+                    hint=f"Sections now: {', '.join(sorted(current_names)) or 'none'}.",
+                )
             require(
                 copies.setdefault(name, source) == source,
                 "BAD_SECTION",
                 f"Section {name} is said to copy both {copies[name]} and {source}",
                 where=f"{where}.copy_of",
             )
-    current = state.get("structure") or {"sections": [], "chords": {}, "tempo_map": []}
-    current_names = {s["name"] for s in current["sections"]}
     for name, source in sorted(copies.items()):
         where = f"sections.{name}.copy_of"
+        itself = find_name(current_names, name)
         require(
-            isinstance(source, str) and source in current_names,
+            itself is None or itself == source != name,  # a new section, or that section respelled
             "BAD_SECTION",
-            f"Section {name} cannot copy {source!r}: there is no such section in the song now",
+            f"Section {name!r} already exists; only a new section can start as a copy",
             where=where,
-            hint=f"Sections now: {', '.join(sorted(current_names)) or 'none'}.",
-        )
-        require(
-            name not in current_names,
-            "BAD_SECTION",
-            f"Section {name} already exists; only a new section can start as a copy",
-            where=where,
-            hint=f"To keep {name} as it is, leave copy_of out. For a new copy, pick a name the song does not use yet.",
+            hint=f"To keep {name!r} as it is, leave copy_of out. For a new copy, pick a name the song does not use yet.",
         )
     layout = layout_of(state["song"], normalized)
     _check_repeats_keep_their_time_sigs(layout)
@@ -655,10 +668,13 @@ def _chords(given: Any, current: dict[str, str], layout: Layout, copies: dict[st
         chords = {name: chord_bars(text)[: lengths[name]] for name, text in current.items() if name in lengths}
     else:
         require(isinstance(given, dict), "BAD_PAYLOAD", "'chords' must map section names to chord strings", where="chords")
-        for name, text in given.items():
-            require(name in lengths, "BAD_SECTION", f"Chords given for unknown section {name!r}", where=f"chords.{name}")
-            require(isinstance(text, str), "BAD_PAYLOAD", "Chords must be a string", where=f"chords.{name}")
-        chords = {name: chord_bars(text) for name, text in given.items()}
+        chords = {}
+        for called, text in given.items():
+            name = find_name(lengths, called)
+            require(name is not None, "BAD_SECTION", f"Chords given for unknown section {called!r}", where=f"chords.{called}")
+            require(name not in chords, "BAD_SECTION", f"Chords given twice for section {name}", where=f"chords.{called}")
+            require(isinstance(text, str), "BAD_PAYLOAD", "Chords must be a string", where=f"chords.{called}")
+            chords[name] = chord_bars(text)
     for name, source in copies.items():
         if name not in chords and source in current:
             chords[name] = chord_bars(current[source])[: lengths[name]]
@@ -827,13 +843,7 @@ def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     _require_role(state, author, ("human",), "create tracks")
     state, library = _with_library(state, author, p)
     track_name = _track_name(p, "track")
-    require(
-        track_name not in state["tracks"],
-        "TRACK_EXISTS",
-        f"Track {track_name} already exists",
-        where="track",
-        hint="Use set_track to change it, or pick another name for a second track of the same instrument (for example Piano2).",
-    )
+    require_new_track_name(state, track_name, where="track")
     instrument = resolve_ref(state, _string(p, "instrument", where="instrument"), "instrument", where="instrument")
     style = _string(p, "style", where="style", required=False)
     owner = main_agent(state)
@@ -929,8 +939,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     The person may change any track; an agent only its own tracks, and only as the main agent.
     """
     _require_role(state, author, ("human",), "change tracks")
-    track_name = _string(p, "track", where="track")
-    track = track_of(state, track_name)
+    track_name, track = track_of(state, _string(p, "track", where="track"))
     require_owner(author, track_name, track, person_may=True)
     state, library = _with_library(state, author, p)
     out: dict[str, Any] = {"track": track_name, **({"library": library} if library else {})}
@@ -969,7 +978,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     if p.get("new_name") is not None:
         new_name = _track_name(p, "new_name")
         if new_name != track_name:
-            require(new_name not in state["tracks"], "TRACK_EXISTS", f"Track {new_name!r} already exists", where="new_name", hint="Choose another name.")
+            require_new_track_name(state, new_name, where="new_name", keep=track_name)
             out["new_name"] = new_name
     for field in ("program_name", "device_name"):
         if p.get(field) is not None:
@@ -1046,8 +1055,7 @@ def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve
 def _track_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """Remove a track and its clips. The person may delete any track; an agent only its own tracks, and only as the main agent."""
     _require_role(state, author, ("human",), "delete tracks")
-    track_name = _string(p, "track", where="track")
-    track = track_of(state, track_name)
+    track_name, track = track_of(state, _string(p, "track", where="track"))
     require_owner(author, track_name, track, person_may=True)
     return track_name, {"track": track_name}
 
@@ -1056,8 +1064,7 @@ def _track_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 
 
 def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    track_name = _string(p, "track", where="track")
-    track = track_of(state, track_name)
+    track_name, track = track_of(state, _string(p, "track", where="track"))
     require_owner(author, track_name, track, person_may=False)
     require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
     clips = p.get("clips")
@@ -1071,6 +1078,7 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         section = layout.section(clip.get("section"), where=f"{where}.section")
         require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
+        clip = {**clip, "section": section}  # recorded by the section's name as the song keeps it
         compiled = layout.compile_clip(clip, where=f"{track_name}@{section}")
         _check_bends(track_name, [(section, compiled.curves)], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
         out.append({"clip": clip, "compiled_hash": compiled.hash, "compiler": compiled.compiler})

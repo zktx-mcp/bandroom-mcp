@@ -20,7 +20,7 @@ import re
 from typing import Any
 
 from bandroom.core.layout import Layout, bars_text, song_layout
-from bandroom.core.inputs import song_bars, track_names
+from bandroom.core.inputs import find_name, song_bars, track_names
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
@@ -311,10 +311,11 @@ def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, 
     """The tags (laid out as ``layout``), with their memos: all, or those on a track or by an author (who made the tag
     or wrote one of the memos shown)."""
     out = []
+    on = None if track is None else find_name(state["tracks"], track)
     for name, tag in state.get("tags", {}).items():
         if tag["deleted"] and not with_deleted:
             continue
-        if track is not None and not (tag["location"] and track in state["tracks"] and state["tracks"][track]["id"] in [t["id"] for t in tag["location"]["tracks"]]):
+        if track is not None and not (tag["location"] and on is not None and state["tracks"][on]["id"] in [t["id"] for t in tag["location"]["tracks"]]):
             continue
         shown = _view(state, layout, name, with_deleted=with_deleted)
         if author is None or author in {shown["author"], *(m["author"] for m in shown["memos"])}:

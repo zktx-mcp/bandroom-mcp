@@ -109,7 +109,7 @@ def song_view(state: dict[str, Any]) -> dict[str, Any]:
 
 def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     """One track whole: its instrument, the mix it plays with, its settings and the sections it plays."""
-    track_of(state, track)
+    track, _ = track_of(state, track)
     return {**describe_track(state, track), "sections": sorted(state["clips"].get(track, {}))}
 
 
@@ -253,7 +253,8 @@ def _key_points(state: dict[str, Any], layout: Layout) -> list[list[Any]]:
 
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     layout = song_layout(state)
-    occurrences = layout.of(layout.section(section, where="section"))
+    section = layout.section(section, where="section")
+    occurrences = layout.of(section)
     clips = {}
     for track_name, _ in ordered_tracks(state):
         entry = state["clips"].get(track_name, {}).get(section)
@@ -295,8 +296,8 @@ def curve_names(curves: tuple[Curve, ...], *, drums: bool) -> list[str]:
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
     """The clip exactly as it was written: the thing to edit and send back to rewrite it."""
-    song_layout(state).section(section, where="section")
-    track_of(state, track)
+    section = song_layout(state).section(section, where="section")
+    track, _ = track_of(state, track)
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
         return {"track": track, "section": section, "clip": None, "hint": f"{track} has no clip in {section} yet."}
@@ -305,8 +306,8 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
 
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
     layout = song_layout(state)
-    layout.section(section, where="section")
-    track_of(state, track)
+    section = layout.section(section, where="section")
+    track, _ = track_of(state, track)
     entry = state["clips"].get(track, {}).get(section)
     grid = layout.grids[section]
     notes: list[list[Any]] = []

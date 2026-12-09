@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from bandroom.core.inputs import find_name
 from bandroom.dsl.compile import Compiled, compile_clip
 from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
@@ -87,11 +88,13 @@ class Layout:
     def lengths(self) -> dict[str, int]:
         return {o.name: o.bars for o in self.occurrences}
 
-    def section(self, name: Any, *, where: str) -> str:
-        """``name`` when it names a section of the song; otherwise SECTION_MISSING, with the sections there are."""
-        if not isinstance(name, str) or name not in self.grids:
+    def section(self, given: Any, *, where: str) -> str:
+        """The section a call names, by its name as the song keeps it (matched by ``name_key``); otherwise
+        SECTION_MISSING, with the sections there are."""
+        name = find_name(self.grids, given)
+        if name is None:
             hint = f"Sections: {', '.join(sorted(self.grids))}." if self.grids else "The song has no sections yet."
-            raise BandroomError("SECTION_MISSING", f"Unknown section {name!r}", where=where, hint=hint)
+            raise BandroomError("SECTION_MISSING", f"Unknown section {given!r}", where=where, hint=hint)
         return name
 
     def compile_clip(self, clip: dict[str, Any], *, where: str) -> Compiled:

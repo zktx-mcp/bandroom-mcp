@@ -22,7 +22,7 @@ from mcp import Client
 from bandroom import soundfont
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
-from bandroom.core.tracks import create_track
+from bandroom.core.tracks import create_track, set_track
 from bandroom.server import create_server
 from bandroom.studio.server import StudioServer
 from bandroom.workspace import MAIN_AGENT_ID, Workspace, load_config
@@ -242,9 +242,13 @@ def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] |
         (ws.soundfonts_dir / name).write_bytes(soundfont_file(presets))
 
 
-# The song the size limits are set for: 32 bars, 8 tracks, eighth notes in every bar, with the names, styles,
-# chords and tags a real song has.
-REFERENCE_FORM = [("Intro", 4), ("Verse", 8), ("Chorus", 8), ("Verse", 8), ("Outro", 4)]
+# The song the size limits are set for, shaped as a real song: 32 bars in 10 sections as they play, 8 tracks with
+# eighth notes in every bar, the names, styles, chords and tags a real song has, and two agents, with every track
+# owned by someone other than the main agent (so the summary names each track's owner).
+REFERENCE_FORM = [
+    ("Intro", 2), ("Verse", 4), ("Pre-Chorus", 2), ("Chorus", 4), ("Verse", 4),
+    ("Pre-Chorus", 2), ("Chorus", 4), ("Bridge", 4), ("Chorus", 4), ("Outro", 2),
+]  # fmt: skip
 REFERENCE_TRACKS = [
     ("Drums", "drums", "steady backbeat, ghost notes on the snare, open hi-hat into each chorus"),
     ("Bass", "Electric Bass (finger)", "root and fifth, walks into section changes, locks with the kick"),
@@ -256,11 +260,16 @@ REFERENCE_TRACKS = [
     ("Organ", "Drawbar Organ", "drawbar organ fills only in the outro"),
 ]
 REFERENCE_CHORDS = {
-    "Intro": "Am7 | Fmaj7 | C | G",
-    "Verse": "Am7 | Fmaj7 | C | G | Am7 | Fmaj7 | Dm7 | E7",
-    "Chorus": "F | G | Em7 | Am | F | G | C | C",
-    "Outro": "Am7 | Fmaj7 | C | C",
+    "Intro": "Am7 | Fmaj7",
+    "Verse": "Am7 | Fmaj7 | C | G",
+    "Pre-Chorus": "Dm7 | E7",
+    "Chorus": "F | G | Em7 | Am",
+    "Bridge": "Dm7 | G | Cmaj7 | E7sus4 E7",
+    "Outro": "Am7 | C",
 }
+SECOND_AGENT = "ai.second"
+# Who owns each track once the song is made: the second agent plays most of them; the person has locked the lead.
+REFERENCE_OWNERS = {"Lead": "human"}
 
 
 def reference_clips(drums: bool, in_multibyte: bool = False) -> list[dict]:
@@ -282,7 +291,8 @@ def reference_clips(drums: bool, in_multibyte: bool = False) -> list[dict]:
 REFERENCE_NAMES_IN_MULTIBYTE = {
     "Drums": multibyte("**"), "Bass": multibyte("***"), "Piano": multibyte("***"), "Guitar": multibyte("**"),
     "Strings": multibyte("**"), "Lead": multibyte("**"), "Pad": multibyte("**"), "Organ": multibyte("***"),
-    "Intro": multibyte("**"), "Verse": multibyte("**"), "Chorus": multibyte("**"), "Outro": multibyte("**"),
+    "Intro": multibyte("**"), "Verse": multibyte("**"), "Pre-Chorus": multibyte("*****"), "Chorus": multibyte("**"),
+    "Bridge": multibyte("***"), "Outro": multibyte("**"),
 }
 
 
@@ -299,13 +309,14 @@ REFERENCE_IN_MULTIBYTE = {
     "the turn into the chorus: let the strings swell here": multibyte("**** **** *: *** *** *** ***"),
     "lead too busy here, thin it out": multibyte("** *** ** *** ** **"),
     "song": multibyte("***_***"),
-    "Strings_Verse": multibyte("****_**"),
+    "Strings_Pre-Chorus": multibyte("****_**"),
     "Lead_Chorus": multibyte("**_**"),
 }
 
 
 def reference_song(session: Session, in_multibyte: bool = False) -> None:
-    """Make the reference song through the tools, as an agent would (its names and words in multibyte letters when asked)."""
+    """Make the reference song through the tools, as an agent would (its names and words in multibyte letters when asked); then
+    the second agent joins, the person hands the tracks over as in the studio, and the main agent reads the song."""
     word = (lambda text: REFERENCE_IN_MULTIBYTE[text]) if in_multibyte else (lambda text: text)
     tag = (lambda name: {"tag": REFERENCE_IN_MULTIBYTE[name]}) if in_multibyte else (lambda name: {})
     name = lambda english: reference_name(english, in_multibyte)  # noqa: E731
@@ -317,6 +328,11 @@ def reference_song(session: Session, in_multibyte: bool = False) -> None:
         payload(tool(session, "write_clips", {"track": name(track), "clips": reference_clips(instrument == "drums", in_multibyte)}))
     payload(tool(session, "set_track", {"track": name("Lead"), "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
     payload(tool(session, "create_tag", {**tag("song"), "text": word("keep the bass simple everywhere")}))
-    payload(tool(session, "create_tag", {**tag("Strings_Verse"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": [name("Strings")], "from_bar": 11, "to_bar": 12}))
-    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": [name("Lead")], "from_bar": 13, "to_bar": 20}))
+    payload(tool(session, "create_tag", {**tag("Strings_Pre-Chorus"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": [name("Strings")], "from_bar": 7, "to_bar": 8}))
+    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": [name("Lead")], "from_bar": 9, "to_bar": 12}))
+    store = session["store"]
+    store.append("human", "library_added", {"item_id": SECOND_AGENT, "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    for track, _, _ in REFERENCE_TRACKS:
+        set_track(store, "human", name(track), owner=REFERENCE_OWNERS.get(track, SECOND_AGENT))
+    payload(tool(session, "get_state"))  # the main agent reads the song as it is now
 

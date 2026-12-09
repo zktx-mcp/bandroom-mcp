@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+from collections.abc import Iterable
 from typing import Any
 
 from bandroom.core.state import ordered_tracks
@@ -9,15 +11,55 @@ from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
 
+# The characters of the Unicode White_Space property (PropList.txt). Python's str.strip() also takes U+001C-U+001F,
+# which are not white space in Unicode.
+WHITE_SPACE = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
+def name_key(name: str) -> str:
+    """What a track or section name is matched by: its text in Unicode Normalization Form C (UAX #15), without white
+    space (the Unicode White_Space property) at either end. Names are kept as given (another program wrote them so);
+    only finding one compares them this way, so a name typed with a stray space, or with its letters composed another
+    way (syllable blocks may come decomposed), finds the same track or section. Two names with the same key cannot both be in
+    a song: a call could not tell them apart."""
+    return unicodedata.normalize("NFC", name).strip(WHITE_SPACE)
+
+
+def find_name(names: Iterable[str], given: Any) -> str | None:
+    """The name among ``names`` that ``given`` calls (matched by ``name_key``), as the song keeps it; None if none."""
+    if not isinstance(given, str):
+        return None
+    key = name_key(given)
+    return next((name for name in names if name_key(name) == key), None)
+
+
 def _tracks_hint(state: dict[str, Any]) -> str:
     return f"Tracks: {', '.join(name for name, _ in ordered_tracks(state)) or 'none'}."
 
 
-def track_of(state: dict[str, Any], name: Any, *, where: str = "track") -> dict[str, Any]:
-    """The track of that name (TRACK_MISSING when the song has none)."""
-    track = state["tracks"].get(name) if isinstance(name, str) else None
-    require(track is not None, "TRACK_MISSING", f"Track {name!r} does not exist", where=where, hint=_tracks_hint(state))
-    return track
+def track_of(state: dict[str, Any], given: Any, *, where: str = "track") -> tuple[str, dict[str, Any]]:
+    """The track a call names, with its name as the song keeps it (TRACK_MISSING when the song has none)."""
+    name = find_name(state["tracks"], given)
+    if name is None:
+        raise BandroomError("TRACK_MISSING", f"Track {given!r} does not exist", where=where, hint=_tracks_hint(state))
+    return name, state["tracks"][name]
+
+
+def require_new_track_name(state: dict[str, Any], given: str, *, where: str, keep: str | None = None) -> None:
+    """A name for a new or renamed track (``keep``, the track being renamed, may keep its own): no other track may be
+    called by it (TRACK_EXISTS)."""
+    taken = find_name([name for name in state["tracks"] if name != keep], given)
+    require(
+        taken is None,
+        "TRACK_EXISTS",
+        f"Track {taken!r} already exists",
+        where=where,
+        hint=(
+            "Pick another name (for example Piano2 for a second track of the same instrument)."
+            if taken == given
+            else f"To the tools {given!r} is the name {taken!r}: white space at either end and how its letters are composed do not count. Pick another name."
+        ),
+    )
 
 
 def require_owner(author: str, track_name: str, track: dict[str, Any], *, person_may: bool) -> None:
@@ -41,9 +83,10 @@ def track_names(state: dict[str, Any], tracks: Any, *, code: str, where: str = "
     """Names of tracks in the song, given as a list, in the song's track order."""
     require(isinstance(tracks, list) and all(isinstance(t, str) for t in tracks), code, f"'{where}' must be a list of track names", where=where)
     known = [name for name, _ in ordered_tracks(state)]
-    missing = [t for t in tracks if t not in known]
+    found = {t: find_name(known, t) for t in tracks}
+    missing = [t for t, name in found.items() if name is None]
     require(not missing, "TRACK_MISSING", f"Unknown tracks {missing}", where=where, hint=_tracks_hint(state))
-    return [name for name in known if name in tracks]
+    return [name for name in known if name in found.values()]
 
 
 def song_bars(total_bars: int, from_bar: Any, to_bar: Any, *, code: str) -> None:

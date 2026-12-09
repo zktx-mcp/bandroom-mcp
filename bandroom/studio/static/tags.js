@@ -212,7 +212,7 @@ function tagCard(tag) {
   card.className = "tag-card" + (tag.deleted ? " gone" : "") + (studio.focusTag === tag.created_at_revision ? " lit" : "");
   card.dataset.created = tag.created_at_revision;
   const at = tag.location;
-  const where = !at ? "whole song" : at.missing ? "no longer in the song" : at.labels.join(" ");
+  const where = !at ? "whole song" : at.missing ? "no longer in the song" : at.labels.join(", ");
   const head = document.createElement("div");
   head.className = "tag-head";
   const locationLabel = document.createElement("span");

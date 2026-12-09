@@ -23,7 +23,7 @@ COMPUTATION = sorted(
         PACKAGE / "jsonutil.py",
     ]
 )
-ALLOWED_STDLIB = {"__future__", "typing", "dataclasses", "collections", "copy", "re", "difflib", "hashlib", "json", "io", "math", "itertools", "functools", "enum", "bisect", "fractions"}
+ALLOWED_STDLIB = {"__future__", "typing", "dataclasses", "collections", "copy", "re", "difflib", "hashlib", "json", "io", "math", "itertools", "functools", "enum", "bisect", "fractions", "unicodedata"}
 ALLOWED_THIRD_PARTY = {"mido"}
 ALLOWED_OWN = {
     "bandroom.core.state", "bandroom.core.layout", "bandroom.core.fold", "bandroom.core.rules", "bandroom.core.views", "bandroom.core.gm", "bandroom.core.placed", "bandroom.core.tool_input", "bandroom.core.tags", "bandroom.core.inputs",
