@@ -52,10 +52,10 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 
 
 REVERTED = "reverted"
-# Parts of the state that are about the song rather than the song itself: a revert leaves them as they are.
-RECORD_KEYS = ("tags",)
+# Annotations: parts of the state about the song rather than the song itself (tags and their memos). A revert leaves them as they are.
+ANNOTATION_KEYS = ("tags",)
 # The events that write that part. Undo and redo step over them: they change nothing a revert would take back.
-RECORD_EVENTS = ("tag_created", "tag_updated", "tag_deleted", "tag_restored", "memo_written", "memo_deleted", "memo_restored")
+ANNOTATION_EVENTS = ("tag_created", "tag_updated", "tag_deleted", "tag_restored", "memo_written", "memo_deleted", "memo_restored")
 
 
 def apply_event(
@@ -72,17 +72,17 @@ def apply_event(
     A ``reverted`` event puts the song back as it was after an earlier event.
     That earlier state comes from ``state_at``, which whoever replays the log
     provides; the log itself stays append-only. What is kept about the song
-    rather than in it (``RECORD_KEYS``: tags and their memos) stays as it is.
+    rather than in it (the annotations: tags and their memos) stays as it is.
     """
     if type_ == REVERTED:
         if state_at is None:
             raise BandroomError("NO_HISTORY", f"Event {revision} reverts to an earlier revision, which needs the event log", where=f"revision {revision}")
         earlier = state_at(payload["to_revision"])
-        record = {key: state[key] for key in RECORD_KEYS if key in state}
+        record = {key: state[key] for key in ANNOTATION_KEYS if key in state}
         plays = [(occurrence.name, occurrence.index) for occurrence in section_layout(state)]
         made_at = {name: track["order"] for name, track in state["tracks"].items()}
         state.clear()
-        state.update({k: v for k, v in earlier.items() if k not in RECORD_KEYS})
+        state.update({k: v for k, v in earlier.items() if k not in ANNOTATION_KEYS})
         state.update(copy.deepcopy(record))
         state["revision"] = revision
         _move_tags_with_tracks(state, made_at)  # a track renamed back takes its tags with it

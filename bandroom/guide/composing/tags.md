@@ -31,7 +31,7 @@ A tag is kept by section: which section, which time it plays (`occurrence`), and
 
 ## Reading them
 
-- `get_state` (summary) lists live tags: `tag`, `location` (`song`, `missing`, or its labels), how many `memos`, and the `first_line` of the first one.
+- `get_state` (summary) lists live tags: `tag`, where it is (`labels`, or `whole_song: true`, or `missing: true`), how many `memos`, and the `first_line` of the first one.
 - `get_tags(tag)`, `get_tags(track)`, `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
 - New memos by others come in any tool's `changes_by_others`, with their `first_line` and `mentions_you`. Read the whole memo with `get_tags` before acting on it.
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import RECORD_EVENTS, created_at_revision
+from bandroom.core.state import ANNOTATION_EVENTS, created_at_revision
 from bandroom.core.tags import mentions_agent
 from bandroom.errors import BandroomError
 
@@ -32,7 +32,7 @@ def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
     redo: list[int] = []
     last = 0
     for event in events:
-        if event.type in RECORD_EVENTS:
+        if event.type in ANNOTATION_EVENTS:
             point[event.revision] = point[last]
             last = event.revision
             continue
@@ -62,7 +62,7 @@ def in_effect(events: list[Any]) -> set[int]:
         event = by_revision[revision]
         if event.type == "reverted":
             revision = event.payload["to_revision"]
-        elif event.type in RECORD_EVENTS:  # not part of the song: a revert leaves it as it is
+        elif event.type in ANNOTATION_EVENTS:  # not part of the song: a revert leaves it as it is
             revision -= 1
         else:
             out.add(revision)
@@ -151,7 +151,7 @@ def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
             row["reverted_to"] = event.payload["to_revision"]
             if event.payload.get("step"):
                 row["step"] = event.payload["step"]
-        elif event.type not in RECORD_EVENTS:  # tags and memos stay whatever a revert does
+        elif event.type not in ANNOTATION_EVENTS:  # tags and memos stay whatever a revert does
             row["in_effect"] = event.revision in effective
         rows.append(row)
     latest = events[-1].revision if events else 0

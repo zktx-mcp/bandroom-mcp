@@ -330,14 +330,8 @@ def brief(state: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         place = describe_location(state, tag["location"])
         memos = [m for m in tag["memos"] if not m["deleted"]]
-        out.append(
-            {
-                "tag": name,
-                "location": "song" if place is None else ("missing" if place.get("missing") else " ".join(place["labels"])),
-                "memos": len(memos),
-                "first_line": memos[0]["text"].splitlines()[0][:120] if memos else "",
-            }
-        )
+        where: dict[str, Any] = {"whole_song": True} if place is None else {"missing": True} if place.get("missing") else {"labels": place["labels"]}
+        out.append({"tag": name, **where, "memos": len(memos), "first_line": memos[0]["text"].splitlines()[0][:120] if memos else ""})
     return out
 
 

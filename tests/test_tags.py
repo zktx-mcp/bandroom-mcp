@@ -102,7 +102,7 @@ def test_a_tag_whose_section_left_the_song_is_kept_as_missing(song: EventStore) 
         song.append("ai.main", "clips_written", {"track": track, "clips": [{"section": "B", "kind": "notes", "notes": []}]})
     song.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
     assert tags.view(song.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
-    assert tags.brief(song.state)[0]["location"] == "missing"
+    assert tags.brief(song.state)[0]["missing"] is True
 
 
 def test_bad_input_is_refused_with_where_it_is(song: EventStore) -> None:
