@@ -11,9 +11,23 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.layout import Layout
+from bandroom.jsonutil import is_number
 
 # A gradual change is written as a small step this often, in ticks (480 per quarter note).
 RAMP_STEP = 120
+# A MIDI file's set-tempo event holds microseconds per quarter note in three bytes.
+MAX_MICROSECONDS = 0xFFFFFF
+
+
+def microseconds_per_quarter(bpm: float) -> int:
+    """The tempo as a MIDI file's set-tempo event holds it."""
+    return round(60_000_000 / bpm)
+
+
+def fits_midi(bpm: object) -> bool:
+    """A tempo in quarter notes per minute that a set-tempo event can hold: from about 3.58 (the most microseconds
+    per quarter note) to 60,000,000 (one microsecond)."""
+    return is_number(bpm, 60_000_000 / MAX_MICROSECONDS, 60_000_000)
 
 
 def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float]]:

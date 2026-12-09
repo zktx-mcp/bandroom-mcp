@@ -10,9 +10,9 @@ Every error is `{code, message, where, hint}`. `where` points at the value: `Cel
 | `TRACK_MISSING` | No track with that name. | The hint lists the tracks. Names are exact, including capitals. |
 | `TRACK_EXISTS` | A track with that name is already there. | `set_track` to change it, or another name for a second one. |
 | `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
-| `BAD_SECTION` | A section name, length or `copy_of` is wrong. | Names: letters, digits, underscore. A repeated name must keep its length. `copy_of` needs an existing section and a new name; leave it out for a section that already exists. |
+| `BAD_SECTION` | A section name, length or `copy_of` is wrong. | Names: any text but empty. A repeated name must keep its length. `copy_of` needs an existing section and a new name; leave it out for a section that already exists. |
 | `BAD_CHORDS` | A section's chords cover more bars than the section, or beats that do not fill a bar. | One group of chords per bar between `|`; beats for every chord of a bar or for none (see `tools`). |
-| `BAD_TRACK` | A track name is not valid. | Letters, digits and underscore, starting with a letter. |
+| `BAD_TRACK` | A track name is not valid. | Any text but empty. |
 | `BAD_PAYLOAD` | A list or object has the wrong shape: no sections, no clips, the same section twice in one `write_clips` call. | `where` names the argument. |
 | `STRUCTURE_CONFLICT` | The new structure would drop or cut notes or automation that are written. | Keep the section, empty its clips first (no notes and no automation), or rename it with `copy_of` (see `tools`). |
 | `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note starting after its section or ending after the song, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
@@ -23,21 +23,21 @@ Every error is `{code, message, where, hint}`. `where` points at the value: `Cel
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or the exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry is not a list item with a position and an instrument, is out of time order, shares a position with another, or sits at the very start or past the song's end. | One change per position, in time order, after the start; what plays from the start is the track's own `instrument`. |
 | `BAD_MIX` | A mix setting is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`. |
-| `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
+| `BAD_BEND_RANGE` | `bend_range` is not semitones from 0 to 127.99 in whole cents (at most two decimals). | |
 | `BAD_TUNING` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole. | See `channel` for the ranges. |
 | `BAD_MODE_MESSAGE` | A mode message is unknown, out of time order, past the song, or gives `channels` where it does not belong. | See `channel`. |
-| `BEND_TOO_WIDE` | A bend is wider than its track's `bend_range`: one written in a clip, or one already written when the range is narrowed. | Keep bends within the range, or set a wider `bend_range` first (up to 24); to narrow the range, rewrite the clip first. |
+| `BEND_TOO_WIDE` | A bend is wider than its track's `bend_range`: one written in a clip, or one already written when the range is narrowed. | Keep bends within the range, or set a wider `bend_range` first (up to 127.99); to narrow the range, rewrite the clip first. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
 | `NESTED_NOTES` | A note would start and end inside a longer note of the same pitch on its track (also across sections, when a note rings on). | End the longer note before the shorter one starts, or let the shorter one end at or after the longer one. |
 | `TIME_SIG_CONFLICT` | A time signature change would give a repeated section different bars, or a written clip would no longer fit its bars. | Give that occurrence its own name (`copy_of`), or rewrite the clip first (see `song_info`). |
 | `BAD_KEY` | Not a key, or a key change's bar is out of range. | `C`, `G`, `Bb`, `F#m`, ... (see `song_info`). |
-| `BAD_TIME_SIG` | Not a time signature, or a time signature change's bar is 1, past the end of the song, or not after the one before it. | `4/4`, `3/4`, `6/8`: the lower number is 1, 2, 4, 8, 16 or 32. Change bars count over the whole song, from 2; set bar 1 with `time_sig`. |
+| `BAD_TIME_SIG` | Not a time signature, or a time signature change's bar is 1, past the end of the song, or not after the one before it. | See `song_info`. Change bars count over the whole song, from 2; set bar 1 with `time_sig`. |
 | `BAD_TEMPO` | A tempo change is out of range or out of order, or a kept one no longer fits after `set_structure` made the song shorter. | See `tempo`. Bars count over the whole song; pass `tempo_map` with the structure when the length changes. |
 | `NO_CHANGE` | The call would leave the song as it is: the same structure, tempo changes, clips, song info, effects or track settings, or a `revert` to where the song already is. Nothing was recorded. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
-| `TAG_MISSING`, `TAG_EXISTS`, `TAG_DELETED`, `BAD_TAG` | No such tag; the name is taken (deleted tags keep theirs); the tag was deleted (`restore_tag`); the name is not up to 40 letters, digits, `_` or `-`. | See `tags`. |
-| `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty or too long text, or a status other than `open` or `done`. | See `tags`. |
+| `TAG_MISSING`, `TAG_EXISTS`, `TAG_DELETED`, `BAD_TAG` | No such tag; the name is taken (deleted tags keep theirs); the tag was deleted (`restore_tag`); the name is not letters, digits, `_` or `-` (no spaces). | See `tags`. |
+| `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty text, or a status other than `open` or `done`. | See `tags`. |
 | `NOT_AUTHOR` | An agent tried to change or delete a tag or memo someone else wrote. | Reply with `write_memo`, or ask the person. |
 | `BAD_LOCATION` | `from_bar`/`to_bar` are not bars of the song. | Bars count over the whole song, from 1. |
 | `NO_SOUNDFONT`, `BAD_SOUNDFONT` | The project has no soundfont, or the file is not one. | Ask the person to run `bandroom connect`, or to put an `.sf2` or `.sf3` file in `soundfonts/`. |

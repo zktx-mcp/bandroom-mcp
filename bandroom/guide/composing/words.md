@@ -9,7 +9,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | the person | The human you work with. They listen and select in the studio. |
 | song info | The song's title, key and time signature, and the bars where the time signature or key changes. |
 | section | A named stretch of the song with a length in bars (`Intro`, `A`, `Chorus`). A section can come back later; each time it plays is an occurrence. |
-| structure | The order of the sections, their lengths and the chords of each. `form` is a one-line summary of it, such as `Intro4 A8 B8 A8`. |
+| structure | The order of the sections, their lengths and the chords of each. Answers list it as `sections`: each name, its bars and the bar it starts at. |
 | track | One instrument, named such as `Piano`; the tools take the name as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |

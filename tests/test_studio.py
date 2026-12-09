@@ -8,7 +8,7 @@ import pytest
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
-from bandroom.studio.server import MAX_BODY, StudioServer
+from bandroom.studio.server import StudioServer
 
 from .conftest import OTHER, PRESETS, get, post, request, soundfont_file, use_soundfonts
 
@@ -133,11 +133,6 @@ def test_a_bad_content_length_is_a_clear_error(studio: StudioServer, length: str
 def test_a_body_that_is_not_a_json_object_is_refused(studio: StudioServer, body: bytes) -> None:
     status, raw, _ = request(studio, "POST", "/api/selection", body, {"Content-Type": "application/json", "Content-Length": str(len(body))})
     assert status == 400 and json.loads(raw)["error"]["code"] == "BAD_JSON"
-
-
-def test_a_body_over_the_limit_is_refused_before_it_is_read(studio: StudioServer) -> None:
-    status, raw, _ = request(studio, "POST", "/api/selection", b"", {"Content-Length": str(MAX_BODY + 1)})
-    assert status == 400 and json.loads(raw)["error"]["code"] == "TOO_LARGE"
 
 
 def test_an_unknown_page_is_not_found(studio: StudioServer) -> None:

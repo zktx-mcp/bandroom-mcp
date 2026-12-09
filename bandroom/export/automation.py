@@ -30,7 +30,7 @@ class Automation:
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
     key_pressures: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, pitch) -> 0..127
     parameters: dict[tuple[int, int], tuple[int, int | None]] = field(default_factory=dict)  # (tick, NRPN) -> data entry MSB, LSB or None
-    bend_range: int = DEFAULT_BEND_RANGE
+    bend_range: int | float = DEFAULT_BEND_RANGE
     written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
@@ -78,7 +78,8 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
             last: int | None = None
             for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
                 if curve.kind == "bend":
-                    whole = max(-8192, min(8191, round(value / out.bend_range * 8192)))
+                    # no bend is the rest whatever the range, a range of 0 included
+                    whole = max(-8192, min(8191, round(value / out.bend_range * 8192))) if value else 0
                 elif curve.fine:  # the data entry MSB and LSB together, in 128ths of a step
                     whole = min(16383, round(value * 128))
                 else:

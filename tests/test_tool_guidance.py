@@ -44,10 +44,10 @@ def played(session) -> list[list[str]]:
 def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     build(empty)
     made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "chords": {"A": "C | G"}}))
-    assert made["form"] == "Intro2 A2 A22"
+    assert [(s["name"], s["bars"]) for s in made["sections"]] == [("Intro", 2), ("A", 2), ("A2", 2)]  # a name ending in a digit stays apart from its bars
     summary = payload(tool(empty, "get_state"))
     assert [s["name"] for s in summary["sections"]] == ["Intro", "A", "A2"]
-    assert summary["chords"] == {"A": "C | G", "A2": "C | G"}  # the chords came along
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C | G", "A2": "C | G"}  # the chords came along
     assert all(sections == ["A", "A2"] for sections in played(empty))  # and every track's clip
     copied = payload(tool(empty, "get_state", {"detail": "clip", "section": "A2", "track": "Piano"}))["clip"]
     assert copied == {"section": "A2", "kind": "notes", "notes": [NOTE]}
@@ -74,7 +74,7 @@ def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) 
     build(empty)
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
     summary = payload(tool(empty, "get_state"))
-    assert [s["name"] for s in summary["sections"]] == ["Intro", "Verse", "Verse"] and summary["chords"] == {"Verse": "C | G"}
+    assert [s["name"] for s in summary["sections"]] == ["Intro", "Verse", "Verse"] and payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Verse": "C | G"}
     assert all(sections == ["Verse"] for sections in played(empty))
 
 
@@ -124,11 +124,11 @@ def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
     # Only the sections are sent: the chords of sections that stay and the tempo changes are kept.
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}]}))
-    summary = payload(tool(empty, "get_state"))
-    assert summary["chords"] == {"A": "C | G"} and summary["tempo_map"] == [{"bar": 3, "bpm": 80}]
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert song["chords"] == {"A": "C | G"} and song["tempo_map"] == [{"bar": 3, "bpm": 80}]
     # Given, chords replaces all of it.
     payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}], "chords": {"Intro": "F | G | F | G"}}))
-    assert payload(tool(empty, "get_state"))["chords"] == {"Intro": "F | G | F | G"}
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Intro": "F | G | F | G"}
 
 
 def test_the_guide_lists_every_instrument() -> None:

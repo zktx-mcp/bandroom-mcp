@@ -600,7 +600,8 @@ function drawCurves(track, w, scale, total) {
   if (!automation.length && !modes.length) return;
   const h = Math.max(CURVE_MIN_H, (automation.length + (modes.length ? 1 : 0)) * CURVE_ROW_H + 8);
   const pad = 6;
-  const y = (c, v) => pad + (1 - (v - c.min) / (c.max - c.min)) * (h - 2 * pad);
+  const share = (c, v) => (c.max > c.min ? (v - c.min) / (c.max - c.min) : 0.5); // a curve with no room (bend range 0) sits in the middle
+  const y = (c, v) => pad + (1 - share(c, v)) * (h - 2 * pad);
 
   // the list: color, name, and the value where the playhead is
   const keys = canvas2d($("curve-keys"), HEAD_W, h);

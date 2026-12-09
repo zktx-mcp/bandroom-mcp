@@ -16,7 +16,7 @@ from bandroom.errors import BandroomError
 from bandroom.server import resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
-from .conftest import REFERENCE_TRACKS, call, error, multibyte, payload, reference_song, registered_tools, tool
+from .conftest import REFERENCE_TRACKS, call, error, multibyte, payload, reference_name, reference_song, registered_tools, tool
 
 
 def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
@@ -32,7 +32,7 @@ def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
 def test_join(song):
     data = payload(tool(song, "join"))
     assert data["agent_id"] == MAIN_AGENT_ID and data["role"] == "main"
-    assert data["song"]["form"] == "A2 B1 A2"
+    assert [(s["name"], s["bars"]) for s in data["song"]["sections"]] == [("A", 2), ("B", 1), ("A", 2)]
 
 
 def test_get_state_views(song):
@@ -131,7 +131,7 @@ def test_the_working_directory_wins_over_the_project_path(project, tmp_path, mon
         ("create_track", {"track": "Lead", "instrument": True}, "instrument", "a whole number or text or an object"),
         ("create_track", {"track": "Lead", "instrument": 73.0}, "instrument", "a whole number"),
         ("create_track", {"track": "Lead", "instrument": ["Flute"]}, "instrument", "a whole number or text or an object"),
-        ("set_track", {"track": "Piano", "bend_range": "12"}, "bend_range", "a whole number, or leave it out"),
+        ("set_track", {"track": "Piano", "bend_range": "12"}, "bend_range", "a number, or leave it out"),
         ("create_tag", {"text": "x", "from_bar": True}, "from_bar", "a whole number, or leave it out"),
         ("create_tag", {"text": "x", "tracks": "Piano"}, "tracks", "a list of text, or leave it out"),
     ],
@@ -200,32 +200,35 @@ MULTIBYTE_TAG = multibyte("**_**_***")
 RENAMED = multibyte("_*")
 
 
-def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, tag: str = "Lead_air") -> None:
+def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, tag: str = "Lead_air", in_multibyte: bool = False) -> None:
     """The person works for a while: mix moves on every track, locks Lead and writes in it, then leaves memos that
-    call the agent."""
+    call the agent (on the reference song with its names in multibyte letters when asked)."""
+    name = lambda english: reference_name(english, in_multibyte)  # noqa: E731
     for i in range(volumes):
-        store.append("human", "track_updated", {"track": REFERENCE_TRACKS[i % len(REFERENCE_TRACKS)][0], "mix": {"volume": 50 + i}})
-    store.append("human", "track_updated", {"track": "Lead", "owner": "human"})
-    store.append("human", "clips_written", {"track": "Lead", "clips": [{"section": "Verse", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E5", "duration": "2n"}]}]})
+        store.append("human", "track_updated", {"track": name(REFERENCE_TRACKS[i % len(REFERENCE_TRACKS)][0]), "mix": {"volume": 50 + i}})
+    store.append("human", "track_updated", {"track": name("Lead"), "owner": "human"})
+    store.append("human", "clips_written", {"track": name("Lead"), "clips": [{"section": name("Verse"), "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E5", "duration": "2n"}]}]})
     for n in range(memos):
-        store.append("human", "tag_created", {"tag": f"{tag}_{n}", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
+        store.append("human", "tag_created", {"tag": f"{tag}_{n}", "location": {"tracks": [name("Lead")], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
 
 
 def test_what_others_changed_rides_on_an_answer_within_2_kb(empty):
-    """The largest default answer as the person and agents would make it: the summary of the reference song in
-    multibyte letters, with a second agent owning every track (so each says its owner), and memos in multibyte letters on tag names in multibyte letters,
+    """A large default answer as the person and agents would make it: the summary of the reference song in
+    multibyte letters (its track and section names too), with a second agent owning every track (so each says its owner), and memos in multibyte letters on tag names in multibyte letters,
     most of them not shown, each renamed and deleted since, after a thousand changes. A memo is told by its tag,
     never its text. Names have no byte bound (a title has no length limit at all), so this is measured on realistic
     names on the reference song."""
     reference_song(empty, in_multibyte=True)
     store = empty["store"]
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 29, "bpm": 96}, {"bar": 32, "bpm": 70, "ramp": True}]}))  # a ritardando at the end
+    payload(tool(empty, "set_song_info", {"key_changes": [{"bar": 25, "key": "Bb"}]}))
     for i in range(1000):  # a long session, so revisions take four digits
-        store.append("ai.main", "track_updated", {"track": "Bass", "mix": {"volume": i % 100}})
+        store.append("ai.main", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": i % 100}})
     payload(tool(empty, "get_state"))
     store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
-    edits_in_the_studio(store, memos=12, tag=MULTIBYTE_TAG)
+    edits_in_the_studio(store, memos=12, tag=MULTIBYTE_TAG, in_multibyte=True)
     for track, _, _ in REFERENCE_TRACKS:
-        store.append("human", "track_updated", {"track": track, "owner": "ai.second"})
+        store.append("human", "track_updated", {"track": reference_name(track, True), "owner": "ai.second"})
     for n in range(12):  # each memo row at its largest: renamed since (in multibyte letters) and deleted since
         store.append("human", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
         store.append("human", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
@@ -248,7 +251,7 @@ def test_a_page_of_history_stays_within_2_kb(empty):
     store = empty["store"]
     store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
     for i in range(1000):
-        store.append("ai.main", "track_updated", {"track": "Bass", "mix": {"volume": i % 100}})
+        store.append("ai.main", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": i % 100}})
     payload(tool(empty, "revert"))  # an undo: the history says where to redo
     first = store.latest_revision() + 1
     for n in range(HISTORY_PAGE):
@@ -431,7 +434,7 @@ def test_names_and_texts_of_any_length_are_kept_and_shown_whole(empty):
     payload(tool(empty, "set_structure", {"sections": [{"name": "Introduction_" + "A" * 300, "bars": 2}]}))
     payload(tool(empty, "create_track", {"track": long_name, "instrument": "Cello", "style": "slow " * 2000}))
     summary = payload(tool(empty, "get_state"))
-    assert summary["title"] == long_title.strip() and summary["tracks"][0]["track"] == long_name
+    assert summary["title"] == long_title and summary["tracks"][0]["track"] == long_name
     assert summary["sections"][0]["name"] == "Introduction_" + "A" * 300
     assert len(payload(tool(empty, "get_state", {"detail": "song"}))["copyright"]) == 5004
     assert payload(tool(empty, "get_state", {"detail": "track", "track": long_name}))["style"] == "slow " * 2000

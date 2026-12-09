@@ -43,7 +43,7 @@ from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.automation import track_automation
 from bandroom.export.effects import effect_messages, gs_data
-from bandroom.export.tempo import tempo_points
+from bandroom.export.tempo import microseconds_per_quarter, tempo_points
 
 DRUM_CHANNEL = 9
 OTHER_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
@@ -126,7 +126,8 @@ def rpn_values(track: dict[str, Any]) -> list[tuple[int, int, int]]:
     out: list[tuple[int, int, int]] = []
     bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
     if bend_range != DEFAULT_BEND_RANGE:
-        out.append((RPN_BEND_RANGE, bend_range, 0))
+        semitones, cents = divmod(round(bend_range * 100), 100)
+        out.append((RPN_BEND_RANGE, semitones, cents))
     if "fine_tuning" in track:
         value = max(0, min(16383, round(8192 + track["fine_tuning"] * 8192 / 100)))
         out.append((RPN_FINE_TUNING, value >> 7, value & 127))
@@ -251,7 +252,7 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             note = placed.note
             events.append((placed.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))
             events.append((placed.end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity)))
-            if note.lyric:  # in MIDI lyric events a carriage return ends a line
+            if note.lyric is not None:  # in MIDI lyric events a carriage return ends a line
                 events.append((placed.start, _LYRIC, n, mido.MetaMessage("lyrics", text=note.lyric.replace("\n", "\r"))))
             note_count += 1
 
@@ -303,7 +304,7 @@ def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
         if (at := layout.played_tick(change)) is not None:
             events.append((at, _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state, layout):
-        events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
+        events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm))))
     for occurrence in layout.occurrences:  # each section's name, then the song's own markers
         events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.name)))
     for field, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):

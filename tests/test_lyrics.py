@@ -57,10 +57,17 @@ def test_a_lyric_of_any_length_is_kept_and_written_whole(store: EventStore) -> N
     assert sung == [line[:-1] + "\r"] * 2  # section A plays twice
 
 
-@pytest.mark.parametrize("bad", ["", "   ", 7])
-def test_bad_lyric_is_rejected(store: EventStore, bad: object) -> None:
+def test_a_blank_or_empty_lyric_is_kept_as_a_lyric_event_can_carry_it(store: EventStore) -> None:
     build_song(store)
-    note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": bad}
+    notes = [{"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": " "}, {"position": "1:2:0", "pitch": "D4", "duration": "4n", "lyric": ""}]
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": notes}]})
+    sung = [(t, m.text) for t, m in named(read_midi(export_bytes(store.state).data), "Piano") if m.type == "lyrics"]
+    assert sung == [(0, " "), (480, ""), (5760, " "), (6240, "")]
+
+
+def test_a_lyric_that_is_not_text_is_rejected(store: EventStore) -> None:
+    build_song(store)
+    note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": 7}
     with pytest.raises(BandroomError) as err:
         store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [note]}]})
     assert err.value.code == "COMPILE_ERROR" and err.value.where.endswith(".lyric")

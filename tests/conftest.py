@@ -263,9 +263,10 @@ REFERENCE_CHORDS = {
 }
 
 
-def reference_clips(drums: bool) -> list[dict]:
+def reference_clips(drums: bool, in_multibyte: bool = False) -> list[dict]:
     clips = []
     for section, bars in dict(REFERENCE_FORM).items():
+        section = reference_name(section, in_multibyte)
         notes = [
             {"position": f"{bar}:{beat}:{half * 240}", "pitch": 36 + beat % 2 * 2 if drums else 48 + (bar * 3 + beat) % 24, "duration": "8n", "velocity": 70 + (beat * 7 + half * 5) % 40}
             for bar in range(1, bars + 1) for beat in range(1, 5) for half in (0, 1)
@@ -277,8 +278,20 @@ def reference_clips(drums: bool) -> list[dict]:
     return clips
 
 
-# The reference song's words in multibyte letters, where the rules take any script: title, copyright, tag names and memos (track
-# and section names are letters, digits and underscores).
+# The reference song's track and section names in multibyte letters, as a person would give them.
+REFERENCE_NAMES_IN_MULTIBYTE = {
+    "Drums": multibyte("**"), "Bass": multibyte("***"), "Piano": multibyte("***"), "Guitar": multibyte("**"),
+    "Strings": multibyte("**"), "Lead": multibyte("**"), "Pad": multibyte("**"), "Organ": multibyte("***"),
+    "Intro": multibyte("**"), "Verse": multibyte("**"), "Chorus": multibyte("**"), "Outro": multibyte("**"),
+}
+
+
+def reference_name(name: str, in_multibyte: bool = False) -> str:
+    """A track or section of the reference song, by its English name: as the song has it, in multibyte letters when asked."""
+    return REFERENCE_NAMES_IN_MULTIBYTE[name] if in_multibyte else name
+
+
+# The reference song's other words in multibyte letters: title, copyright, tag names and memos.
 REFERENCE_IN_MULTIBYTE = {
     "Late Train Home": multibyte("** ** ** ** *"),
     "(c) 2026 The Band": multibyte("(c) 2026 ** **"),
@@ -292,16 +305,18 @@ REFERENCE_IN_MULTIBYTE = {
 
 
 def reference_song(session: Session, in_multibyte: bool = False) -> None:
-    """Make the reference song through the tools, as an agent would (its words in multibyte letters when asked)."""
+    """Make the reference song through the tools, as an agent would (its names and words in multibyte letters when asked)."""
     word = (lambda text: REFERENCE_IN_MULTIBYTE[text]) if in_multibyte else (lambda text: text)
     tag = (lambda name: {"tag": REFERENCE_IN_MULTIBYTE[name]}) if in_multibyte else (lambda name: {})
+    name = lambda english: reference_name(english, in_multibyte)  # noqa: E731
     payload(tool(session, "set_song_info", {"title": word("Late Train Home"), "copyright": word("(c) 2026 The Band")}))
-    payload(tool(session, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in REFERENCE_FORM], "chords": REFERENCE_CHORDS}))
+    sections = [{"name": name(section), "bars": bars} for section, bars in REFERENCE_FORM]
+    payload(tool(session, "set_structure", {"sections": sections, "chords": {name(section): chords for section, chords in REFERENCE_CHORDS.items()}}))
     for track, instrument, style in REFERENCE_TRACKS:
-        payload(tool(session, "create_track", {"track": track, "instrument": instrument, "style": style}))
-        payload(tool(session, "write_clips", {"track": track, "clips": reference_clips(instrument == "drums")}))
-    payload(tool(session, "set_track", {"track": "Lead", "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
+        payload(tool(session, "create_track", {"track": name(track), "instrument": instrument, "style": style}))
+        payload(tool(session, "write_clips", {"track": name(track), "clips": reference_clips(instrument == "drums", in_multibyte)}))
+    payload(tool(session, "set_track", {"track": name("Lead"), "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
     payload(tool(session, "create_tag", {**tag("song"), "text": word("keep the bass simple everywhere")}))
-    payload(tool(session, "create_tag", {**tag("Strings_Verse"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": ["Strings"], "from_bar": 11, "to_bar": 12}))
-    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": ["Lead"], "from_bar": 13, "to_bar": 20}))
+    payload(tool(session, "create_tag", {**tag("Strings_Verse"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": [name("Strings")], "from_bar": 11, "to_bar": 12}))
+    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": [name("Lead")], "from_bar": 13, "to_bar": 20}))
 

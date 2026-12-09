@@ -10,7 +10,7 @@ from bandroom.core.layout import song_layout
 from bandroom.export.tempo import tempo_points
 
 from .conftest import error, payload, tool
-from .midi_view import exported, tempos
+from .midi_view import exported, tempos, track
 
 
 BAR = 1920  # 4/4 at 480 ticks per quarter note
@@ -60,12 +60,23 @@ def test_the_studio_gets_the_same_tempo_points_as_the_midi(empty) -> None:
     assert song["tempo_points"][0] == [0, mido.bpm2tempo(96)] and song["tempo_points"][-1] == [4 * BAR, mido.bpm2tempo(48)]
 
 
+def test_any_tempo_a_midi_file_holds_is_written(empty) -> None:
+    """From the slowest a set-tempo event holds (16,777,215 microseconds a quarter note) to the fastest (one)."""
+    build(empty)
+    slowest = 60_000_000 / 0xFFFFFF
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 2, "bpm": slowest}, {"bar": 3, "bpm": 1000}, {"bar": 4, "bpm": 60_000_000}]}))
+    held = [(t, m.tempo) for t, m in track(exported(empty), 0) if m.type == "set_tempo"]
+    assert held == [(0, 625_000), (BAR, 0xFFFFFF), (2 * BAR, 60_000), (3 * BAR, 1)]
+
+
 @pytest.mark.parametrize(
     ("tempo_map", "where"),
     [
         ([{"bar": 9, "bpm": 80}], "tempo_map[0].bar"),
         ([{"bar": 2, "beat": 5, "bpm": 80}], "tempo_map[0].beat"),
-        ([{"bar": 2, "bpm": 10}], "tempo_map[0].bpm"),
+        ([{"bar": 2, "bpm": 3.5}], "tempo_map[0].bpm"),  # slower than a MIDI file can hold
+        ([{"bar": 2, "bpm": 0}], "tempo_map[0].bpm"),
+        ([{"bar": 2, "bpm": 60_000_001}], "tempo_map[0].bpm"),  # faster than one microsecond a quarter note
         ([{"bar": 3, "bpm": 80}, {"bar": 3, "bpm": 90}], "tempo_map[1]"),
         ([{"bar": 3, "beat": 3, "bpm": 80}, {"bar": 3, "beat": 2, "bpm": 90}], "tempo_map[1]"),
         ([{"bar": 2, "bpm": 80, "ramp": "slowly"}], "tempo_map[0].ramp"),

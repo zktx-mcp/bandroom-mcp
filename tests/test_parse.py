@@ -63,10 +63,15 @@ def test_bad_positions(bad):
     assert exc.value.code == "BAD_POSITION"
 
 
-@pytest.mark.parametrize("bad", ["4/3", "0/4", "33/4", "4", "four/4"])
+@pytest.mark.parametrize("bad", ["4/3", "0/4", "256/4", "4/256", "4", "four/4"])
 def test_bad_time_sigs(bad):
     with pytest.raises(BandroomError):
         parse_time_sig(bad)
+
+
+def test_time_sigs_reach_what_a_midi_file_holds():
+    # A numerator is one byte; a beat of 1/128 is still a whole number of ticks (15).
+    assert parse_time_sig("255/128").ticks_per_bar == 255 * 15 and parse_time_sig("33/64").ticks_per_beat == 30
 
 
 def test_the_layout_places_every_bar_occurrence_and_the_song_end():
@@ -100,3 +105,14 @@ def test_chord_beats_are_whole_or_decimal_numbers_that_fill_the_bar() -> None:
     assert chord_lengths(["C:7/3", "F"], 4) == [2, 2]  # not a number of beats: part of the chord's name
     assert chord_lengths(["C:3", "G"], 4) is None  # beats for some chords only
     assert chord_lengths(["C:1", "G:1"], 4) is None  # beats that do not fill the bar
+
+
+def test_bars_are_found_by_their_starts_in_any_mix_of_time_signatures() -> None:
+    """Bar starts and whole bars in a span agree with adding the bars one by one, past the listed bars too."""
+    grid = Grid(tuple(map(parse_time_sig, ["4/4", "3/4", "7/8", "5/16", "4/4"])))
+    starts = [0]
+    for bar in range(1, 12):
+        starts.append(starts[-1] + grid.time_sig(bar).ticks_per_bar)
+    assert [grid.bar_start(bar) for bar in range(1, 13)] == starts
+    for ticks in [0, 1, *starts, *(s - 1 for s in starts[1:]), starts[-1] + 5000]:
+        assert grid.bars_in(ticks) == sum(1 for s in starts[1:] if s <= ticks) + max(0, ticks - starts[-1]) // 1920 * (ticks > starts[-1])

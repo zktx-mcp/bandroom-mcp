@@ -112,10 +112,10 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
 
 
 def _check_lyric(text: Any, *, where: str) -> None:
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str):  # any text a lyric event carries, kept whole
         raise BandroomError(
             "COMPILE_ERROR",
-            f"A lyric must be text that is not empty, got {text!r}",
+            f"A lyric must be text (leave it out for none), got {text!r}",
             where=where,
             hint='Give one syllable per note, like "la". Add a trailing space to end a word and a newline to end a line.',
         )

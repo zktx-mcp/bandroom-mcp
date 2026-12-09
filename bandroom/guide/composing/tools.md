@@ -34,15 +34,15 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `chords`, `tempo_map`, `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects` and the `library`. |
 | `detail="track"`, `track` | One track whole: instrument, `owner`, `style`, `mix`, `bend_range`, tuning, mode messages, instrument changes, texts, the sections it plays. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
-| `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking. At most 400; `truncated` says if there were more. On a drum track the pitch is the drum number. |
+| `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: all of them. On a drum track the pitch is the drum number. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.
-- To send the structure again, take `sections` and `chords` from the summary as they are (`start_bar` is ignored).
+- To send the structure again, take `sections` from the summary as they are (`start_bar` is ignored) and `chords` from `detail="song"`, or leave `chords` out to keep them.
 - Each `detail` takes only the arguments in its row; others are refused (`BAD_ARGUMENT`). `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
 
@@ -62,7 +62,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
  "chords": {"Intro": "C | Am | F | G", "A": "C | Am | F G | C | F | Dm7:3 G7:1 | C | C"}}
 ```
 
-- **Names**: letters, digits and underscore, starting with a letter (`Verse1`, `Pre_Chorus`). **Bars**: 1–256.
+- **Names**: any text but empty (`Verse 1`). **Bars**: 1 or more.
 - A name used twice is the same section: its clips and chords are shared, and it must have the same length each time.
 - **Chords** are one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` (whole or decimal, as `G7:1.5`) is read as beats, so write `G7`, not `G:7`; a chord starts on the tick nearest its beat. Chords may cover fewer bars than the section has, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see `mix`).
 - **`sections` is always the whole list.** `chords`, when you pass it, replaces all chords: a section missing from it loses its chords. Leave `chords` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
@@ -99,7 +99,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the auto
 
 **Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick, down to one tick short of a beat back (−479), places a note just before a beat without arithmetic: `2:1:-6` is six ticks before bar 2. See `performance`.
 
-**Whole numbers.** Ticks, velocities, controller values and mix settings are whole numbers; round them. Only `bend` and `parameters` values, `bpm` and tuning take decimals.
+**Whole numbers.** Ticks, velocities, controller values and mix settings are whole numbers; round them. Only `bend` and `parameters` values, `bpm`, tuning and `bend_range` take decimals.
 
 Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick is about 1 ms.
 

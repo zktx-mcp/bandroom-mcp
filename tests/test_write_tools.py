@@ -25,7 +25,7 @@ def build(empty) -> None:
 
 def test_ai_builds_a_song_from_nothing(empty) -> None:
     structure = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "chords": {"A": "C | G"}}))
-    assert structure["form"] == "A2 B1 A2" and structure["bar_count"] == 5
+    assert [(s["name"], s["bars"]) for s in structure["sections"]] == [("A", 2), ("B", 1), ("A", 2)] and structure["bar_count"] == 5
     lead = payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute", "style": "airy"}))
     assert lead["instrument_name"] == "Flute" and lead["drums"] is False and lead["owner"] == MAIN_AGENT_ID
     drums = payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
@@ -71,7 +71,7 @@ def test_structure_changes_that_break_clips_are_refused(empty) -> None:
     gone = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 4}]}))
     assert (gone["code"], gone["where"]) == ("STRUCTURE_CONFLICT", "Lead@A")
     longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}, {"name": "B", "bars": 2}], "tempo_map": [{"bar": 5, "bpm": 80}]}))
-    assert longer["form"] == "A4 B2"
+    assert [(s["name"], s["bars"]) for s in longer["sections"]] == [("A", 4), ("B", 2)]
 
 
 def test_only_the_main_ai_builds(empty) -> None:

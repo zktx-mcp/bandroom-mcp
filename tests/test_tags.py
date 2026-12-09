@@ -95,6 +95,13 @@ def test_a_tag_is_listed_under_who_made_it_or_wrote_a_memo_shown(two_agents: Eve
     assert by("ai.second") == [] and by("ai.second", with_deleted=True) == ["hook"]
 
 
+def test_a_tag_named_after_a_track_with_a_space_can_still_be_called_by_its_name(two_agents: EventStore) -> None:
+    set_track(two_agents, "ai.main", "Piano", new_name="Grand Piano")
+    made = tagging.create_tag(two_agents, "human", text="see #Grand_Piano_A", tracks=["Grand Piano"], from_bar=1)
+    assert made["tag"] == "Grand_Piano_A" and made["location"]["labels"] == ["Grand Piano@1"]
+    assert tags.view(two_agents.state, "Grand_Piano_A")["memos"][0]["mentions"] == [{"tag": "Grand_Piano_A", "at": [4]}]
+
+
 def test_tags_follow_renamed_tracks_and_renamed_sections(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="second_a", text="x", tracks=["Piano"], from_bar=4, to_bar=5)  # the second A
     set_track(two_agents, "ai.main", "Piano", new_name="Keys")
@@ -149,6 +156,15 @@ def test_undo_steps_over_tags_and_takes_them_along_with_a_track_renamed_back(two
     assert "in_effect" not in rows[1] and rows[1]["type"] == "memo_written"  # a memo is never undone
     history.redo(two_agents, "human")
     assert tags.view(two_agents.state, "hook")["location"]["labels"] == ["Keys@1"]
+
+
+def test_tag_names_and_memos_have_no_length_limit(studio) -> None:
+    """A memo of any length, even past a megabyte from the studio, and a tag name of any length, kept whole."""
+    long_name = "the_turn_into_the_chorus_where_the_strings_swell_and_the_lead_rests"
+    memo = "let the strings swell here. " * 40_000
+    status, made = post(studio, "/api/tags/create", {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "text": memo})
+    assert status == 200 and made["memos"][0]["text"] == memo and len(memo.encode()) > 1 << 20
+    assert post(studio, "/api/tags/set", {"tag": made["tag"], "new_name": long_name})[1]["tag"] == long_name
 
 
 def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:

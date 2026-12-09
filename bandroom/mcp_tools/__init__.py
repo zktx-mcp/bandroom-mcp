@@ -77,8 +77,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"agent_id": agent_id, "role": body.get("role"), "app": body.get("app"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
-        "Read the song. detail='summary' (default): the song at a glance (sections, chords, tempo, each track's instrument and its owner when not the main agent, agents, how many tags). "
-        "detail='song': all song info, effects and the library. "
+        "Read the song. detail='summary' (default): the song at a glance (sections, starting tempo, time signature and key changes, each track's instrument and its owner when not the main agent, agents, how many tags). "
+        "detail='song': all song info, chords, tempo changes, effects and the library. "
         "detail='track': one track whole, with its style, mix, settings and the sections it plays (needs track). "
         "detail='section': chords and clips in one section (needs section). "
         "detail='notes': the notes as played, of one track in one section (needs section and track). "
@@ -124,11 +124,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         state = store.state
         layout = song_layout(state)
         brief = views.song_brief(state, layout)
-        out = {"revision": appended.revision, "form": brief["form"], "bar_count": brief["bar_count"], **_not_played(state, layout)}
+        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **_not_played(state, layout)}
         if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
             out["tempo_warning"] = (
                 f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
-                "Check them with get_state and move them with set_tempo if they should follow the music."
+                "Check them with get_state (detail='song') and move them with set_tempo if they should follow the music."
             )
         return out
 
@@ -173,7 +173,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
         "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
         "bar: the bar counted over the whole song from 1; beat (optional, default 1); tick (optional, default 0): ticks after the beat, "
-        "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, 20-400. "
+        "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, any a MIDI file can hold (about 3.58 to 60,000,000). "
         "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
         "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
         "An empty list removes all changes. Main agent only."
@@ -198,13 +198,13 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"revision": appended.revision, "effects": views.effects_view(store.state)}
 
     @tool(
-        "Add a track. track: a short name such as Piano or Drums (letters, digits, underscore, starting with a letter). "
+        "Add a track. track: its name, any text but empty; a short one such as Piano or Drums is easiest to call it by. "
         "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
         "style: free text on how the track should be played, kept with the track (it does not change the sound). "
         "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
-        "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, up to 24). "
+        "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, 0 to 127.99; a fraction is sent as cents). "
         "fine_tuning (cents, -100 to 100), coarse_tuning (semitones, -64 to 63) and modulation_depth_range (semitones, how far full "
         "modulation moves the pitch) tune the track's channel. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
@@ -215,10 +215,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         instrument: int | str | dict[str, Any],
         style: str = "",
         mix: dict[str, Any] | None = None,
-        bend_range: int | None = None,
-        fine_tuning: float | None = None,
-        coarse_tuning: float | None = None,
-        modulation_depth_range: float | None = None,
+        bend_range: int | float | None = None,
+        fine_tuning: int | float | None = None,
+        coarse_tuning: int | float | None = None,
+        modulation_depth_range: int | float | None = None,
         soundfont: str | None = None,
     ) -> dict[str, Any]:
         made = add_track(
@@ -246,8 +246,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
         "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a setting returns it to the instrument's default. "
-        "bend_range: how far pitch bends reach, in semitones (1-24). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
-        "the channel's tuning. new_name: a new name for the track (letters, digits, underscore). "
+        "bend_range: how far pitch bends reach, in semitones (0 to 127.99). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
+        "the channel's tuning. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
         "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
         "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
@@ -264,10 +264,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         instrument: int | str | dict[str, Any] | None = None,
         style: str | None = None,
         mix: dict[str, Any] | None = None,
-        bend_range: int | None = None,
-        fine_tuning: float | None = None,
-        coarse_tuning: float | None = None,
-        modulation_depth_range: float | None = None,
+        bend_range: int | float | None = None,
+        fine_tuning: int | float | None = None,
+        coarse_tuning: int | float | None = None,
+        modulation_depth_range: int | float | None = None,
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
         mode_messages: list[dict[str, Any]] | None = None,
@@ -307,7 +307,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @tool(
         "Put a tag on part of the song, or on the whole song, with a memo under it. tracks and from_bar/to_bar (bars over the whole song, "
         "as get_selection gives them) say where; leave all three out for the whole song. tag: a name such as bass_hook (made from the track "
-        "and section when left out). text: the first memo, free text up to 10,000 characters; write #name to point at another tag and @agent_id to call an agent. "
+        "and section when left out). text: the first memo, free text of any length; write #name to point at another tag and @agent_id to call an agent. "
         "status: 'open' or 'done' when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
         "and a revert does not touch them. Read get_guide('tags')."
     )
@@ -543,6 +543,8 @@ def _takes(schema: dict[str, Any]) -> str:
             kinds.append(f"a list of {_takes(option['items'])}")
         elif kind in _KINDS:
             kinds.append(_KINDS[kind])
+    if _KINDS["number"] in kinds and _KINDS["integer"] in kinds:  # a number covers whole ones
+        kinds.remove(_KINDS["integer"])
     optional = ", or leave it out" if {"type": "null"} in schema.get("anyOf", []) else ""
     return (" or ".join(kinds) or "a JSON value") + optional
 

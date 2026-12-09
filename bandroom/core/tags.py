@@ -24,10 +24,10 @@ from bandroom.core.inputs import song_bars, track_names
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
-MAX_MEMO = 10_000
 STATUSES = ("open", "done")
-_NAME_RE = re.compile(r"[\w-]{1,40}")
-MENTION_RE = re.compile(r"#([\w-]{1,40})")
+# A tag name is one word of letters (any script), digits, '_' and '-', so that a memo can name it as #name.
+_NAME_RE = re.compile(r"[\w-]+")
+MENTION_RE = re.compile(r"#([\w-]+)")
 AGENT_MENTION_RE = re.compile(r"@([\w.-]+)")
 
 
@@ -70,7 +70,7 @@ def _name(state: dict[str, Any], name: Any, *, where: str) -> str:
         "BAD_TAG",
         f"Invalid tag name {name!r}",
         where=where,
-        hint="Up to 40 letters (any script), digits, '_' or '-', no spaces: bass_hook, intro-idea.",
+        hint="Letters (any script), digits, '_' or '-', no spaces, so a memo can name it as #name: bass_hook, intro-idea.",
     )
     require(name not in state.get("tags", {}), "TAG_EXISTS", f"Tag {name!r} already exists", where=where, hint="Choose another name. A deleted tag keeps its name; restore_tag brings it back.")
     return name
@@ -79,7 +79,6 @@ def _name(state: dict[str, Any], name: Any, *, where: str) -> str:
 def _text(p: dict[str, Any], key: str, *, where: str) -> str:
     text = p.get(key)
     require(isinstance(text, str) and text.strip() != "", "BAD_MEMO", "A memo needs text", where=where, hint="Write what the tag is about; it may be long, with line breaks.")
-    require(len(text) <= MAX_MEMO, "BAD_MEMO", f"A memo is at most {MAX_MEMO} characters", where=where, hint="Split it into replies.")
     return text
 
 
@@ -145,16 +144,17 @@ def describe_location(state: dict[str, Any], layout: Layout, location: dict[str,
 
 
 def auto_name(state: dict[str, Any], location: dict[str, Any] | None) -> str:
-    """A name for a new tag: its first track and section, or 'song' for the whole song; numbered when taken."""
+    """A name for a new tag: its first track and section, or 'song' for the whole song; numbered when taken. What a tag
+    name cannot hold (a space, say) becomes '_'."""
     if location is None:
         base = "song"
     else:
         parts = [entry["name"] for entry in [*location["tracks"][:1], *location["sections"][:1]]]
-        base = "_".join(parts) or "tag"
+        base = re.sub(r"[^\w-]+", "_", "_".join(parts)) or "tag"
     tags = state.get("tags", {})
-    name, n = base[:36], 2
+    name, n = base, 2
     while name in tags:
-        name, n = f"{base[:36]}_{n}", n + 1
+        name, n = f"{base}_{n}", n + 1
     return name
 
 

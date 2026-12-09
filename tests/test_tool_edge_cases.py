@@ -6,6 +6,7 @@ from bandroom.core.gm import close_programs
 from bandroom.export.smf import export_bytes, track_channels
 
 from .conftest import error, payload, tool
+from .midi_view import exported, named
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
@@ -50,10 +51,10 @@ def test_any_revert_can_be_undone_with_was_at(empty) -> None:
     payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
     gone = payload(tool(empty, "revert", {"to_revision": before}))
     assert [c["type"] for c in gone["undone"]] == ["tempo_set", "track_updated"]
-    assert payload(tool(empty, "get_state"))["tempo_map"] == []
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["tempo_map"] == []
     back = payload(tool(empty, "revert", {"to_revision": gone["was_at"]}))
     assert [c["type"] for c in back["redone"]] == ["tempo_set", "track_updated"]
-    assert payload(tool(empty, "get_state"))["tempo_map"] == [{"bar": 3, "bpm": 80}] and payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["tempo_map"] == [{"bar": 3, "bpm": 80}] and payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
     # An undone change can be named directly as well.
     payload(tool(empty, "revert"))
     undone_revision = next(c["revision"] for c in history_rows(empty) if c.get("in_effect") is False)
@@ -66,7 +67,7 @@ def test_history_tells_tempo_from_structure(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
     rows = history_rows(empty, 2)
     assert [(c["type"], c["target"]) for c in rows] == [("structure_set", "structure"), ("tempo_set", "tempo")]
-    assert payload(tool(empty, "get_state"))["tempo_map"] == [{"bar": 3, "bpm": 80}]  # the structure kept the tempo
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["tempo_map"] == [{"bar": 3, "bpm": 80}]  # the structure kept the tempo
     assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 9, "bpm": 80}]}))["code"] == "BAD_TEMPO"
 
 
@@ -92,11 +93,33 @@ def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:
 # --- structure --------------------------------------------------------------
 
 
+def test_names_are_any_text_and_a_section_any_length(empty) -> None:
+    """Names with spaces and signs are called as given, and a section may run past 256 bars."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Verse 1", "bars": 300}, {"name": "Chorus: big!", "bars": 2}]}))
+    payload(tool(empty, "create_track", {"track": "Grand Piano", "instrument": "Acoustic Grand Piano"}))
+    clips = [{"section": "Verse 1", "kind": "notes", "notes": [{**NOTE, "position": "300:1:0"}]}, {"section": "Chorus: big!", "kind": "notes", "notes": [NOTE]}]
+    payload(tool(empty, "write_clips", {"track": "Grand Piano", "clips": clips}))
+    assert payload(tool(empty, "get_state", {"detail": "section", "section": "Chorus: big!"}))["start_bars"] == [301]
+    assert [n[0] for n in payload(tool(empty, "get_state", {"detail": "notes", "section": "Verse 1", "track": "Grand Piano"}))["notes"]] == ["300:1:0"]
+    assert [t for t, m in named(exported(empty), "Grand Piano") if m.type == "note_on"] == [299 * 1920, 300 * 1920]
+
+
+def test_reading_notes_gives_them_all(empty) -> None:
+    """Notes are read on request, so none are left out, however many."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 300}]}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
+    read = lambda: payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]  # noqa: E731
+    assert read() == []  # no clip yet
+    notes = [{**NOTE, "position": f"{n // 4 + 1}:{n % 4 + 1}:0", "duration": 120} for n in range(1200)]
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": notes}]}))
+    assert [n[0] for n in read()] == [note["position"] for note in notes]
+
+
 def test_sections_from_the_summary_can_be_sent_back(empty) -> None:
     build(empty)
-    summary = payload(tool(empty, "get_state"))
+    summary, song = payload(tool(empty, "get_state")), payload(tool(empty, "get_state", {"detail": "song"}))
     # Accepted as they are (start_bar is ignored), and the same structure again changes nothing.
-    again = error(tool(empty, "set_structure", {"sections": summary["sections"], "chords": summary["chords"]}))
+    again = error(tool(empty, "set_structure", {"sections": summary["sections"], "chords": song["chords"]}))
     assert again["code"] == "NO_CHANGE"
 
 
@@ -104,7 +127,7 @@ def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:
     build(empty)
     sections = [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]
     payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "| C  G |  F |"}}))
-    assert payload(tool(empty, "get_state"))["chords"] == {"A": "C G | F"}  # bar lines at the edges are not bars
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C G | F"}  # bar lines at the edges are not bars
     too_long = error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | G | F"}}))
     assert too_long["code"] == "BAD_CHORDS" and too_long["where"] == "chords.A" and too_long["hint"]
     for wrong in ("Dm7:3 G7", "Dm7:3 G7:3", "Dm7:x G7:1"):
@@ -113,7 +136,7 @@ def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | Dm7:3 G7:1", "B": "F"}}))  # fewer bars than the section is fine
     # A colon may belong to the chord's name; only a number after it counts as beats, and one chord fills its bar anyway.
     payload(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C:maj7 A:min | G:7", "B": "F"}}))
-    assert payload(tool(empty, "get_state"))["chords"]["A"] == "C:maj7 A:min | G:7"
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"]["A"] == "C:maj7 A:min | G:7"
     hint = error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "C | D:min G:7"}}))["hint"]
     assert "G7" in hint and "G:7" in hint  # the spelling it takes, next to the one given
 
@@ -121,7 +144,7 @@ def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:
 def test_a_shorter_section_keeps_the_start_of_its_chords(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}], "chords": {"A": "C | Am | F | G"}}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
-    assert payload(tool(empty, "get_state"))["chords"] == {"A": "C | Am"}
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C | Am"}
 
 
 def test_tempo_changes_stay_on_their_bars_and_say_so(empty) -> None:
@@ -142,7 +165,7 @@ def test_a_clip_with_only_automation_keeps_its_section_and_the_error_says_why(em
     err = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))
     assert err["code"] == "STRUCTURE_CONFLICT" and "automation" in err["message"] and "automation" in err["hint"]
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    assert payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))["form"] == "B2"
+    assert payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))["sections"] == [{"name": "B", "bars": 2, "start_bar": 1}]
 
 
 # --- tracks and export ------------------------------------------------------
@@ -220,9 +243,10 @@ def test_a_tool_name_that_does_not_exist_is_refused(empty) -> None:
 
 def test_a_write_that_changes_nothing_is_not_recorded(empty) -> None:
     build(empty)
-    summary = payload(tool(empty, "get_state"))
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80, "ramp": True}]}))
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
     before = empty["store"].latest_revision()
-    assert error(tool(empty, "set_tempo", {"tempo_map": summary["tempo_map"]}))["code"] == "NO_CHANGE"
+    assert error(tool(empty, "set_tempo", {"tempo_map": song["tempo_map"]}))["code"] == "NO_CHANGE"  # what is read is sent back as it is
     clip = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
     assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))["code"] == "NO_CHANGE"
     assert empty["store"].latest_revision() == before

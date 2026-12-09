@@ -101,7 +101,7 @@ def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> No
     assert [t["track"] for t in summary["tracks"]] == ["Keys", "Drums"]  # same place in the order
     assert payload(tool(song, "get_state", {"detail": "clip", "section": "A", "track": "Keys"}))["clip"] is not None
     assert error(tool(song, "set_track", {"track": "Keys", "new_name": "Drums"}))["code"] == "TRACK_EXISTS"
-    assert error(tool(song, "set_track", {"track": "Keys", "new_name": "2nd"}))["code"] == "BAD_TRACK"
+    assert error(tool(song, "set_track", {"track": "Keys", "new_name": ""}))["code"] == "BAD_TRACK"
     deleted = payload(tool(song, "delete_track", {"track": "Drums"}))
     assert deleted["deleted"] == "Drums" and deleted["tracks"] == ["Keys"]
     assert "Drums" not in song["store"].state["clips"]

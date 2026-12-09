@@ -1,4 +1,4 @@
-"""JSON values: their canonical form, hashing, and telling a whole number from true or false.
+"""JSON values: their canonical form, hashing, and telling numbers (whole or not) from true or false.
 
 Hashes must not depend on key order, whitespace or platform, so everything
 that is hashed or compared goes through :func:`canonical_json`.
@@ -17,6 +17,13 @@ def canonical_json(obj: Any) -> str:
 
 def sha256_hex(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+def is_number(value: Any, low: float | None = None, high: float | None = None) -> bool:
+    """A number, whole or not (JSON's true and false are not; NaN is not), within ``low``-``high`` when they are given."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
+        return False
+    return (low is None or value >= low) and (high is None or value <= high)
 
 
 def is_whole(value: Any, low: int | None = None, high: int | None = None) -> bool:

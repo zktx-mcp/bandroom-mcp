@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import mido
-
 from bandroom.core.tags import listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
@@ -19,9 +17,8 @@ from bandroom.export.effects import DEFAULT_TYPES, EFFECTS
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
 from bandroom.export.smf import track_channels
-from bandroom.export.tempo import tempo_points
+from bandroom.export.tempo import microseconds_per_quarter, tempo_points
 
-MAX_NOTES = 400
 def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
     """What is kept on bars or beats the song no longer has, and so is not played: "markers[1] at bar 9",
     "Lead.mode_messages[0] at bar 5"."""
@@ -45,29 +42,30 @@ def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     }
 
 
+def section_list(layout: Layout) -> list[dict[str, Any]]:
+    """The song's sections in playing order: each name, its bars and the bar it starts at."""
+    return [{"name": occurrence.name, "bars": occurrence.bars, "start_bar": occurrence.start_bar} for occurrence in layout.occurrences]
+
+
 def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    """The song in a few words: its heading, the form in one line and how many tracks."""
-    form = " ".join(f"{occurrence.name}{occurrence.bars}" for occurrence in layout.occurrences) or None
-    return {**song_heading(state, layout), "form": form, "track_count": len(state["tracks"])}
+    """The song in a few words: its heading, its sections and how many tracks."""
+    return {**song_heading(state, layout), "sections": section_list(layout), "track_count": len(state["tracks"])}
 
 
 # How to read what the summary leaves out, one level down.
-READ_MORE = "More: get_state with detail='song', 'track' (with the sections it plays) or 'section'; tags and memos with get_tags."
+READ_MORE = "More: get_state with detail='song' (chords, tempo changes), 'track' (with the sections it plays) or 'section' (its chords); tags and memos with get_tags."
 
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:
-    """The song at a glance: the parts that say where things are (sections, chords, tempo, time signature and key
-    changes), each track's instrument (and its owner when not the main agent), agents, and how many tags there are.
-    What it leaves out, the sections each track plays and the tags among it, is read one level down (``READ_MORE``);
-    names are never shortened."""
+    """The song at a glance: where things are (its sections, and the time signature and key changes the bars and notes
+    are read by), each track's instrument (and its owner when not the main agent), agents, and how many tags there are.
+    What grows with the song, chords and tempo changes, the sections each track plays and the tags, is read one level
+    down (``READ_MORE``); names are never shortened."""
     song = state["song"] or {}
-    structure = state.get("structure") or {}
     layout = song_layout(state)
     return {
         **song_heading(state, layout),
-        "sections": [{"name": occurrence.name, "bars": occurrence.bars, "start_bar": occurrence.start_bar} for occurrence in layout.occurrences],
-        "chords": structure.get("chords") or {},
-        "tempo_map": structure.get("tempo_map") or [],
+        "sections": section_list(layout),
         "time_sig_changes": song.get("time_sig_changes") or [],
         "key_changes": song.get("key_changes") or [],
         "seconds": song_seconds(state, layout),
@@ -120,7 +118,7 @@ def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
     if not layout.occurrences:
         return None
     points = [*tempo_points(state, layout), (layout.end, 0.0)]
-    seconds = sum((after - tick) * mido.bpm2tempo(bpm) / 1_000_000 / PPQ for (tick, bpm), (after, _) in zip(points, points[1:]) if after > tick)
+    seconds = sum((after - tick) * microseconds_per_quarter(bpm) / 1_000_000 / PPQ for (tick, bpm), (after, _) in zip(points, points[1:]) if after > tick)
     return round(seconds, 1)
 
 
@@ -168,7 +166,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         compiled = layout.compile_track(track_name, clips)
         placed = placed_notes(layout, compiled)
         notes = [[p.start, p.note.duration, p.pitch, p.note.velocity] for p in placed]
-        lyrics = [[p.start, p.note.duration, p.note.lyric] for p in placed if p.note.lyric]
+        lyrics = [[p.start, p.note.duration, p.note.lyric] for p in placed if p.note.lyric is not None]
         tracks.append(
             {
                 **describe_track(state, track_name),
@@ -191,7 +189,7 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         "revision": state["revision"],
         "info": {**{k: song.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state, layout)[0][1] if state["song"] else None},
         # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the studio keeps time with it.
-        "tempo_points": [[tick, mido.bpm2tempo(bpm)] for tick, bpm in tempo_points(state, layout)] if state["song"] else [],
+        "tempo_points": [[tick, microseconds_per_quarter(bpm)] for tick, bpm in tempo_points(state, layout)] if state["song"] else [],
         "ppq": PPQ,
         # Every bar as [start tick, beats in the bar, beat note value]. The studio does all bar and beat arithmetic with this.
         "bars": [[bar.start, bar.numerator, bar.denominator] for bar in layout.bars],
@@ -285,7 +283,7 @@ def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dic
     return {
         "notes": len(compiled.notes),
         "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
-        "lyrics": sum(1 for note in compiled.notes if note.lyric),
+        "lyrics": sum(1 for note in compiled.notes if note.lyric is not None),
         "automation": curve_names(compiled.curves, drums=drums),
     }
 
@@ -321,7 +319,6 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
         "track": track,
         "section": section,
         "format": ["position (bar:beat:tick in the section)", "pitch (a drum number on a drum track)", "duration (ticks, PPQ 480)", "velocity"],
-        "notes": notes[:MAX_NOTES],
-        "truncated": len(notes) > MAX_NOTES,
+        "notes": notes,
         "automation": curve_names(compiled.curves, drums=drums) if compiled else [],
     }

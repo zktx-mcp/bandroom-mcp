@@ -22,7 +22,7 @@ from typing import Any
 
 from bandroom.dsl.parse import Grid, parse_pitch, parse_position, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import is_whole
+from bandroom.jsonutil import is_number, is_whole
 
 # Names a clip may use instead of controller numbers.
 CONTROLLER_NAMES = {
@@ -54,7 +54,8 @@ _NAME_OF_CONTROLLER = {number: name for name, number in CONTROLLER_NAMES.items()
 RESERVED = {0, 32, 6, 38, 96, 97, 98, 99, 100, 101, *range(120, 128)}
 NULL_PARAMETER = (127, 127)  # the parameter number that selects none
 SHAPES = ("linear", "step", "smooth")
-MAX_BEND_SEMITONES = 24
+# The widest bend range a MIDI file can set (RPN 0: data entry MSB in semitones, 0-127, LSB in cents, 0-99).
+MAX_BEND_RANGE = 127.99
 DEFAULT_BEND_RANGE = 2
 
 # NRPNs of Roland GS parts that synthesizers (the studio's among them) understand: 64 leaves the sound as it is.
@@ -162,7 +163,7 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
             seen.add(number)
             points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
             out.append(Curve(kind, number, points, shapes))
-    for kind, low, high, values in (("bend", -MAX_BEND_SEMITONES, MAX_BEND_SEMITONES, SEMITONES), ("pressure", 0, 127, WHOLE)):
+    for kind, low, high, values in (("bend", -MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES), ("pressure", 0, 127, WHOLE)):
         item = clip.get(kind)
         if item is None:
             continue
@@ -224,8 +225,7 @@ def _points(
         tick = parse_position(point[0], grid, where=at)
         value = point[1]
         whole, hint = values
-        ok = isinstance(value, int) if whole else isinstance(value, (int, float))
-        if not ok or isinstance(value, bool) or not low <= value <= high:
+        if not (is_whole if whole else is_number)(value, low, high):
             kind = "a whole number" if whole else "a number"
             raise BandroomError("COMPILE_ERROR", f"The value must be {kind} from {low} to {high}, got {value!r}", where=at, hint=hint)
         if tick >= section_ticks:

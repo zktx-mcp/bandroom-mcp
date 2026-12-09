@@ -29,7 +29,7 @@ from .conftest import payload, registered_tools, tool, use_soundfonts
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
 # itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
 NOT_MET_BY_TOOLS = {
-    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_AVAILABLE", "NOT_FOUND", "PORT_IN_USE", "TOO_LARGE",
+    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_AVAILABLE", "NOT_FOUND", "PORT_IN_USE",
     "TOO_MANY_SOUNDS", "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
     "BAD_MCP_JSON", "NON_ASCII_PATH", "NOT_A_PROJECT", "NO_PYTHON", "OUTSIDE_PROJECT", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "BAD_MIDI",
@@ -167,3 +167,14 @@ def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, l
     for track, instrument in (("Keys", "Acoustic Grand Piano"), ("Strings", "String Ensemble 1"), ("Pad2", "Pad 2 (warm)")):
         payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
     payload(tool(empty, tool_name, arguments))
+
+
+def test_the_summary_row_names_only_what_the_summary_holds(song) -> None:
+    """The guide's row for the default read names fields of the summary and of its tracks, and nothing it has left
+    for a level down."""
+    row = next(line for line in guide("tools")["text"].splitlines() if line.startswith('| `detail="summary"`'))
+    named = set(re.findall(r"`([a-z_]+)`", row))
+    song["store"].append("human", "track_updated", {"track": "Piano", "owner": "human"})  # a track says its owner when not the main agent's
+    summary = payload(tool(song, "get_state"))
+    held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["sections"] for field in section}
+    assert "sections" in named and named <= held, named - held  # the row is found and read

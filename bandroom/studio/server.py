@@ -49,7 +49,6 @@ from bandroom.soundfont import (
 )
 from bandroom.workspace import Workspace
 
-MAX_BODY = 1 << 20  # only a guard against runaway requests: names and texts have no length limit, a memo up to 10,000 characters
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 PORT_TRIES = 20
@@ -197,8 +196,6 @@ class StudioHandler(BaseHTTPRequestHandler):
             raise BandroomError("BAD_REQUEST", "Content-Length must be a whole number") from exc
         if length < 0:
             raise BandroomError("BAD_REQUEST", "Content-Length must not be negative")
-        if length > MAX_BODY:
-            raise BandroomError("TOO_LARGE", f"Request body over {MAX_BODY} bytes")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError as exc:

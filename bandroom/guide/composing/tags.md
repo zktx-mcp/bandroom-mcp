@@ -1,6 +1,6 @@
 # Tags and memos
 
-A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text, up to 10,000 characters each. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
+A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text of any length. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
 
 Tags and memos are about the song, not in it. They are not in the MIDI file, and a `revert` does not touch them.
 
@@ -9,7 +9,7 @@ Tags and memos are about the song, not in it. They are not in the MIDI file, and
 `create_tag(text, tracks, from_bar, to_bar, tag, status)`
 
 - `tracks` and `from_bar`/`to_bar` are as `get_selection` gives them: track names and bars counted over the whole song. Give only `from_bar` for one bar. Leave all three out for a tag on the whole song (a lasting direction, such as "keep the bass simple everywhere").
-- `tag` is the name: up to 40 letters, digits, `_` or `-`, no spaces. Left out, it is made from the first track and section (`Piano_B`), or `song`, numbered when taken.
+- `tag` is the name: letters (any script), digits, `_` or `-`, no spaces, so a memo can name it as `#name`. Left out, it is made from the first track and section (`Piano_B`, a space becoming `_`), or `song`, numbered when taken.
 - `text` is the first memo. It may have line breaks. `status` belongs to it.
 
 When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.

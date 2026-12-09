@@ -36,13 +36,14 @@ from bandroom.core.state import (
     created_at_revision,
 )
 from bandroom.dsl.automation import Curve
-from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_SEMITONES
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.parse import Grid, chord_bars, chord_lengths, format_position, parse_pitch, parse_time_sig, pitch_name
 from bandroom.errors import BandroomError, require
-from bandroom.jsonutil import canonical_json, is_whole
+from bandroom.jsonutil import canonical_json, is_number, is_whole
 from bandroom.core.inputs import require_owner, track_of
 from bandroom.export.effects import EFFECTS, SETTINGS, types_of
 from bandroom.export.smf import MODE_CONTROLLERS
+from bandroom.export.tempo import fits_midi
 
 LIBRARY_KINDS = ("instrument", "groove", "rhythm", "voicing", "bassline", "motif", "progression", "agent")
 INVOKE_METHODS = ("direct", "computer_use", "manual")
@@ -54,7 +55,6 @@ KEYS = (
 )  # fmt: skip
 
 _ITEM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
-_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
 @dataclass(frozen=True)
@@ -230,11 +230,12 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 
 
 def _meta_text(value: Any, where: str) -> str:
-    """Text carried by a MIDI meta event: copyright, marker, cue point, text, program or device name."""
+    """Text carried by a MIDI meta event: copyright, marker, cue point, text, program or device name. Any text, kept whole:
+    a meta event may carry an empty one."""
     require(
-        isinstance(value, str) and value.strip() != "",
+        isinstance(value, str),
         "BAD_META",
-        f"'{where}' must be text that is not empty",
+        f"'{where}' must be text",
         where=where,
         hint="Use reset to take a name or copyright away, or an empty list to remove markers, cue points or texts.",
     )
@@ -345,26 +346,29 @@ def _reset(value: Any, allowed: tuple[str, ...], *, given: dict[str, Any]) -> li
 
 
 def _title(p: dict[str, Any]) -> str:
-    title = _string(p, "title", where="title").strip()
-    require(title != "", "BAD_PAYLOAD", "Title must not be empty", where="title")
-    return title
+    """The song's title, the name of the MIDI file's first track: any text, kept whole."""
+    return _string(p, "title", where="title")
 
 
 def _bpm(value: Any, where: str) -> int | float:
     require(
-        isinstance(value, (int, float)) and not isinstance(value, bool) and 20 <= value <= 400,
+        fits_midi(value),
         "BAD_TEMPO",
-        f"bpm must be a number from 20 to 400, got {value!r}",
+        f"bpm must be a number a MIDI file's tempo can hold, from about 3.58 to 60,000,000, got {value!r}",
         where=where,
         hint="bpm is quarter notes per minute.",
     )
     return value
 
 
+def _name(value: Any, *, code: str, what: str, where: str) -> str:
+    """A track's or section's name: any text but empty, kept whole. Tools call the track or section by it."""
+    require(isinstance(value, str) and value != "", code, f"A {what} needs a name, got {value!r}", where=where, hint="Any text but empty: Piano, Lead Vox, Verse 1.")
+    return value
+
+
 def _track_name(p: dict[str, Any], key: str) -> str:
-    name = _string(p, key, where=key)
-    require(bool(_NAME_RE.match(name)), "BAD_TRACK", f"Invalid track name {name!r}", where=key, hint="Use letters, digits and underscores, starting with a letter: Piano, Lead_2.")
-    return name
+    return _name(p.get(key), code="BAD_TRACK", what="track", where=key)
 
 
 def _key_value(value: Any, where: str) -> str:
@@ -562,20 +566,9 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     for i, section in enumerate(sections):
         where = f"sections[{i}]"
         require(isinstance(section, dict), "BAD_PAYLOAD", "Each section must be an object", where=where)
-        name, bars = section.get("name"), section.get("bars")
-        require(
-            isinstance(name, str) and bool(_NAME_RE.match(name)),
-            "BAD_SECTION",
-            f"Invalid section name {name!r}",
-            where=f"{where}.name",
-            hint="Use letters, digits and underscores, starting with a letter (A, B, Intro).",
-        )
-        require(
-            is_whole(bars, 1, 256),
-            "BAD_SECTION",
-            f"Section {name} needs 'bars' between 1 and 256",
-            where=f"{where}.bars",
-        )
+        name = _name(section.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
+        bars = section.get("bars")
+        require(is_whole(bars, 1), "BAD_SECTION", f"Section {name} needs 'bars', a whole number from 1", where=f"{where}.bars")
         require(
             lengths.setdefault(name, bars) == bars,
             "BAD_SECTION",
@@ -633,7 +626,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     compiled = _refit_clips(state, layout, copies, conflict)
     # Chords and tempo changes left out are kept: the chords as far as the new lengths reach, the tempo changes on their bars.
     if p.get("chords") is None:
-        chords = _kept(lambda: _chords(None, current["chords"], layout, copies), "chords", "A section's chords were kept and no longer fit", "Pass chords in this call; get_state shows the current ones.")
+        chords = _kept(lambda: _chords(None, current["chords"], layout, copies), "chords", "A section's chords were kept and no longer fit", "Pass chords in this call; get_state with detail='song' shows the current ones.")
     else:
         chords = _chords(p["chords"], current["chords"], layout, copies)
     if p.get("tempo_map") is None:
@@ -641,7 +634,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             lambda: _tempo_changes(layout, current["tempo_map"]),
             "tempo_map",
             "The song's tempo changes were kept, and one of them no longer fits the new length",
-            "Tempo changes stay on their bars. Pass tempo_map in this call with bars that fit the new structure (an empty list removes them); get_state shows the current ones.",
+            "Tempo changes stay on their bars. Pass tempo_map in this call with bars that fit the new structure (an empty list removes them); get_state with detail='song' shows the current ones.",
         )
     else:
         tempos = _tempo_changes(layout, p["tempo_map"])
@@ -878,14 +871,15 @@ def _mix(value: Any) -> dict[str, int | None]:
     return dict(value)
 
 
-def _bend_range(value: Any) -> int:
-    ok = is_whole(value, 1, MAX_BEND_SEMITONES)
+def _bend_range(value: Any) -> int | float:
+    """How far a full bend reaches, in semitones and whole cents, as registered parameter 0 sends it."""
+    ok = is_number(value, 0, MAX_BEND_RANGE) and value == round(value * 100) / 100
     require(
         ok,
         "BAD_BEND_RANGE",
-        f"bend_range must be a whole number of semitones 1-{MAX_BEND_SEMITONES}, got {value!r}",
+        f"bend_range must be semitones from 0 to {MAX_BEND_RANGE}, with at most two decimals (cents), got {value!r}",
         where="bend_range",
-        hint="2 is the usual range; 12 allows an octave.",
+        hint="2 is the usual range; 12 allows an octave. A fraction is sent as cents: 2.5 is 2 semitones 50 cents.",
     )
     return value
 
@@ -893,7 +887,7 @@ def _bend_range(value: Any) -> int:
 def _tuning(setting: str, value: Any) -> int | float:
     """A track's fine tuning (cents), coarse tuning (semitones) or modulation depth range (semitones)."""
     low, high, whole = TUNING_SETTINGS[setting]
-    number = isinstance(value, (int, float)) and not isinstance(value, bool) and (not whole or float(value).is_integer())
+    number = is_number(value) and (not whole or float(value).is_integer())
     unit = "cents" if setting == "fine_tuning" else "semitones"
     require(
         number and low <= value <= high,
@@ -1032,7 +1026,7 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
     return out
 
 
-def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve, ...]]], bend_range: int, *, where: str) -> None:
+def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve, ...]]], bend_range: int | float, *, where: str) -> None:
     """Every bend in these clips of a track (their compiled curves, by section) must stay within the track's bend range."""
     for section, curves in curves_by_section:
         for curve in curves:
@@ -1042,7 +1036,7 @@ def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve
                 "BEND_TOO_WIDE",
                 f"{track_name}@{section} bends by {widest} semitones, more than {track_name}'s bend range of {bend_range}",
                 where=where,
-                hint=f"Keep bends within ±{bend_range} semitones, or widen the track's range first: set_track(track, bend_range=N), up to {MAX_BEND_SEMITONES}.",
+                hint=f"Keep bends within ±{bend_range} semitones, or widen the track's range first: set_track(track, bend_range=N), up to {MAX_BEND_RANGE}.",
             )
 
 

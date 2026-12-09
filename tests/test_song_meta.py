@@ -66,12 +66,21 @@ def test_song_meta_is_checked(empty) -> None:
     assert bad(smpte_offset={"frame_rate": 60})["where"] == "smpte_offset.frame_rate"
     assert bad(smpte_offset={"frame_rate": 24, "frames": 24})["where"] == "smpte_offset.frames"
     assert bad(sequence_number=70000)["code"] == "BAD_META"
-    assert bad(copyright="")["code"] == bad(copyright="   ")["code"] == bad(texts=[{"bar": 1, "text": " "}])["code"] == "BAD_META"
-    assert error(tool(empty, "set_song_info", {"title": "  "}))["where"] == "title"
+    assert bad(texts=[{"bar": 1, "text": None}])["code"] == "BAD_META"
     assert bad(markers=[{"bar": 3, "text": "b"}, {"bar": 2, "text": "a"}])["where"] == "markers[1]"  # time order
     assert bad(markers=[{"bar": 9, "text": "late"}])["where"] == "markers[0].bar"
     assert bad(cue_points=[{"bar": 1, "beat": 5, "text": "x"}])["where"] == "cue_points[0].beat"
     assert bad(texts=[{"bar": 1, "words": "x"}])["code"] == "BAD_META"
+
+
+def test_texts_are_kept_as_given_empty_ones_too(empty) -> None:
+    """A MIDI file may carry an empty text or one with spaces around it; other programs' files come in as they are."""
+    build(empty)
+    payload(tool(empty, "set_song_info", {"title": " Late ", "copyright": "", "texts": [{"bar": 1, "text": " "}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "program_name": ""}))
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert (song["title"], song["copyright"], song["texts"]) == (" Late ", "", [{"bar": 1, "text": " "}])
+    assert (0, "copyright", "") in metas(empty, 0) and (0, "program_name", "") in metas(empty, 1)
 
 
 def test_a_track_carries_program_and_device_names_and_texts(empty) -> None:

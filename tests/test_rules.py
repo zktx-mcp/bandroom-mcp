@@ -72,7 +72,7 @@ def test_project_is_created_once(store):
 
 @pytest.mark.parametrize(
     ("field", "value", "code"),
-    [("key", "H", "BAD_KEY"), ("bpm", 5, "BAD_TEMPO"), ("time_sig", "4/3", "BAD_TIME_SIG")],
+    [("key", "H", "BAD_KEY"), ("bpm", 3.5, "BAD_TEMPO"), ("time_sig", "4/3", "BAD_TIME_SIG")],
 )
 def test_project_fields_are_validated(tmp_path, field, value, code):
     from bandroom.core.events import EventStore

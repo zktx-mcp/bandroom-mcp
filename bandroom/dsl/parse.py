@@ -14,7 +14,10 @@ platform.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import accumulate
 from fractions import Fraction
 
 from bandroom.errors import BandroomError
@@ -24,7 +27,8 @@ PPQ = 480
 _LENGTH_RE = re.compile(r"(1|2|4|8|16|32)n(\.?)|(2|4|8|16|32)t")
 _PITCH_RE = re.compile(r"([A-Ga-g])(#|b)?(-1|[0-9])")
 _POSITION_RE = re.compile(r"(\d+):(\d+):(-?\d+)")
-_TIME_SIG_RE = re.compile(r"(\d{1,2})/(1|2|4|8|16|32)")
+# A MIDI time signature: a numerator of 1-255 over a power of two; up to 128, where a beat is still a whole number of ticks.
+_TIME_SIG_RE = re.compile(r"(\d{1,3})/(1|2|4|8|16|32|64|128)")
 _STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
@@ -59,18 +63,22 @@ class Grid:
         """The time signature of bar ``bar`` (1-based)."""
         return self.time_sigs[min(bar, len(self.time_sigs)) - 1]
 
+    @cached_property
+    def _starts(self) -> list[int]:
+        """Where each listed bar starts, and where the bars after them start: the sums, made once."""
+        return list(accumulate((m.ticks_per_bar for m in self.time_sigs), initial=0))
+
     def bar_start(self, bar: int) -> int:
         """The tick where bar ``bar`` (1-based) starts."""
         listed = min(bar - 1, len(self.time_sigs))
-        start = sum(m.ticks_per_bar for m in self.time_sigs[:listed])
-        return start + (bar - 1 - listed) * self.time_sigs[-1].ticks_per_bar
+        return self._starts[listed] + (bar - 1 - listed) * self.time_sigs[-1].ticks_per_bar
 
     def bars_in(self, ticks: int) -> int:
         """How many whole bars fit in ``ticks``."""
-        bar = 0
-        while self.bar_start(bar + 2) <= ticks:
-            bar += 1
-        return bar
+        last = self._starts[-1]
+        if ticks >= last:
+            return len(self.time_sigs) + (ticks - last) // self.time_sigs[-1].ticks_per_bar
+        return max(0, bisect_right(self._starts, ticks) - 1)
 
     def __str__(self) -> str:
         names = sorted({str(m) for m in self.time_sigs})
@@ -79,12 +87,12 @@ class Grid:
 
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     m = _TIME_SIG_RE.fullmatch(str(text))
-    if not m or not 1 <= int(m.group(1)) <= 32:
+    if not m or not 1 <= int(m.group(1)) <= 255:
         raise BandroomError(
             "BAD_TIME_SIG",
             f"Invalid time signature {text!r}",
             where=where,
-            hint="Use numerator/denominator, for example 4/4, 3/4 or 6/8.",
+            hint="Use numerator/denominator, for example 4/4, 3/4 or 6/8: a numerator of 1-255 over 1, 2, 4, 8, 16, 32, 64 or 128.",
         )
     return TimeSig(int(m.group(1)), int(m.group(2)))
 

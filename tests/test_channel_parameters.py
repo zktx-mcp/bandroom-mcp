@@ -109,6 +109,8 @@ def test_bad_curves_are_refused(empty) -> None:
         ({"parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 128]]}]}, "Lead@A.parameters[0].points[0]"),
         ({"key_pressure": [{"pitch": "C4", "points": [["1:1:0", 1]]}, {"pitch": 60, "points": [["1:1:0", 2]]}]}, "Lead@A.key_pressure[1]"),
         ({"key_pressure": [{"pitch": "C4", "points": [["1:1:0", 1.5]]}]}, "Lead@A.key_pressure[0].points[0]"),
+        ({"key_pressure": [{"pitch": "C4", "points": [["1:1:0", True]]}]}, "Lead@A.key_pressure[0].points[0]"),  # true is not 1
+        ({"bend": {"points": [["1:1:0", True]]}}, "Lead@A.bend.points[0]"),  # nor a number of semitones
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 1, "bounce"]]}]}, "Lead@A.controllers[0].points[0][2]"),
         ({"controllers": [{"controller": 98, "points": [["1:1:0", 1]]}]}, "Lead@A.controllers[0].controller"),
     ):

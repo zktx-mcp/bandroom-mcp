@@ -66,7 +66,8 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     too_wide = error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     assert (too_wide["code"], too_wide["where"]) == ("BEND_TOO_WIDE", "Lead@A.bend")
     assert "set_track" in too_wide["hint"] and "bend_range" in too_wide["hint"]  # how to widen it
-    assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))["bend_range"] == 12
+    widened = payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))["bend_range"]
+    assert widened == 12 and type(widened) is int  # a number is recorded as it was sent
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     events = messages(empty)
     # Registered parameter 0 (bend range): select, 12 semitones, 0 cents, deselect; in this order, before the mix.
@@ -80,6 +81,20 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 7}))["bend_range"] == 7
 
 
+def test_any_bend_range_a_midi_file_sets_is_sent(empty) -> None:
+    """RPN 0 carries semitones (MSB, 0-127) and cents (LSB): 48 is the usual range of MPE notes; 0 turns bending off."""
+    build(empty)
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 48.5}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0], ["2:1:0", 36]]}}]}))
+    rpn = [(m.control, m.value) for t, m in messages(empty) if t == 0 and m.type == "control_change" and m.control in (6, 38)][:2]
+    assert rpn == [(6, 48), (38, 50)]
+    assert max(m.pitch for _, m in messages(empty) if m.type == "pitchwheel") == round(36 / 48.5 * 8192)
+    assert error(tool(empty, "set_track", {"track": "Lead", "bend_range": 0}))["code"] == "BEND_TOO_WIDE"  # the bend is written
+    payload(tool(empty, "create_track", {"track": "Flat", "instrument": "Flute", "bend_range": 0}))
+    payload(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0]]}}]}))
+    assert error(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0.5]]}}]}))["code"] == "BEND_TOO_WIDE"
+
+
 def test_wrong_settings_are_refused(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
@@ -87,8 +102,11 @@ def test_wrong_settings_are_refused(empty) -> None:
     for args, code, where in (
         ({"mix": {"volume": 128}}, "BAD_MIX", "mix.volume"),
         ({"mix": {"loudness": 90}}, "BAD_MIX", "mix"),
-        ({"bend_range": 0}, "BAD_BEND_RANGE", "bend_range"),
-        ({"bend_range": 25}, "BAD_BEND_RANGE", "bend_range"),
+        ({"bend_range": -1}, "BAD_BEND_RANGE", "bend_range"),
+        ({"bend_range": 128}, "BAD_BEND_RANGE", "bend_range"),  # RPN 0 holds up to 127 semitones 99 cents
+        ({"bend_range": 2.004}, "BAD_BEND_RANGE", "bend_range"),  # finer than a cent: the file could not send it
+        ({"bend_range": 2.000000001}, "BAD_BEND_RANGE", "bend_range"),
+        ({"bend_range": 1e-9}, "BAD_BEND_RANGE", "bend_range"),
     ):
         err = error(tool(empty, "set_track", {"track": "Lead", **args}))
         assert (err["code"], err["where"]) == (code, where)

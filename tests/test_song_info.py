@@ -24,6 +24,16 @@ def test_title_key_and_time_signature(empty) -> None:
     assert error(tool(empty, "set_song_info", {"key": "D"}))["code"] == "NO_CHANGE"
 
 
+def test_any_time_signature_a_midi_file_holds_down_to_whole_ticks_is_written(empty) -> None:
+    """A numerator up to 255 (one byte) over a denominator up to 128, where a beat is still 15 ticks."""
+    build(empty)
+    payload(tool(empty, "set_song_info", {"time_sig": "7/64", "time_sig_changes": [{"bar": 3, "time_sig": "255/128"}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "W", "kind": "notes", "notes": [{**NOTE, "position": "1:255:0", "duration": 15}]}]}))
+    midi = exported(empty)
+    assert [(t, m.numerator, m.denominator) for t, m in track(midi, 0) if m.type == "time_signature"] == [(0, 7, 64), (2 * 7 * 30, 255, 128)]
+    assert [t for t, m in track(midi, 1) if m.type == "note_on"] == [2 * 7 * 30 + 254 * 15]
+
+
 def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:
     build(empty)  # A 2 bars, W 2 bars, B 2 bars, all 4/4
     out = payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 5, "time_sig": "4/4"}], "key_changes": [{"bar": 5, "key": "E"}]}))
