@@ -51,6 +51,14 @@ class ExportResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def program_messages(channel: int, body: dict[str, Any]) -> list[mido.Message]:
+    """Choose an instrument on a channel: bank select first when it is a variation (bank above 0), then the program."""
+    out = []
+    if body.get("bank"):
+        out += [mido.Message("control_change", channel=channel, control=0, value=body["bank"]), mido.Message("control_change", channel=channel, control=32, value=0)]
+    return out + [mido.Message("program_change", channel=channel, program=body["program"])]
+
+
 def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     """The MIDI channel (0-15) each track plays on: drums on 10 (index 9), the rest in track order.
 
@@ -105,7 +113,7 @@ def export_bytes(state: dict[str, Any]) -> ExportResult:
         authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
-        events.append((0, _PROGRAM, 0, mido.Message("program_change", channel=channel, program=instrument["program"])))
+        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument))]
         bend_range = track.get("bend_range", DEFAULT_BEND_RANGE)
         if bend_range != DEFAULT_BEND_RANGE:
             # Registered parameter 0 is the pitch-bend range: select it, set semitones and cents, then deselect.

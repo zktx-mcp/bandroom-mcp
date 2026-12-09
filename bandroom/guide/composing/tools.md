@@ -14,6 +14,7 @@ Read `words` first if a term here is new to you.
 | `set_song_info` | Change the title, key and time signature, and where the time signature or key changes. See `song_info`. |
 | `set_tempo` | Set the tempo changes: instant or gradual. See `tempo`. |
 | `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
+| `get_sounds` | Sounds beyond General MIDI in the soundfont: variations and drum kits. See `instruments`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
 | `set_track` | Change a track's instrument, style, mix settings, pitch-bend range or name (`new_name`). The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |

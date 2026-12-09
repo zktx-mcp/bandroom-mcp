@@ -287,7 +287,7 @@ def _library_added(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 
 
 def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any]) -> None:
-    unknown = set(body) - {"program", "drums", "range", "soundfont"}
+    unknown = set(body) - {"program", "bank", "name", "drums", "range", "soundfont"}
     _require(not unknown, "BAD_PAYLOAD", f"Unknown instrument fields: {sorted(unknown)}", where="body")
     program = body.get("program")
     _require(
@@ -297,6 +297,15 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
         where="body.program",
     )
     _require(isinstance(body.get("drums", False), bool), "BAD_PAYLOAD", "'drums' must be true or false", where="body.drums")
+    _require(isinstance(body.get("name", ""), str), "BAD_PAYLOAD", "Instrument 'name' must be text", where="body.name")
+    if "bank" in body:
+        bank = body["bank"]
+        _require(
+            isinstance(bank, int) and not isinstance(bank, bool) and 0 <= bank <= 127 and not body.get("drums", False),
+            "BAD_PAYLOAD",
+            "Instrument 'bank' must be 0-127, and a drum kit is chosen by its program, not a bank",
+            where="body.bank",
+        )
     if "range" in body:
         rng = body["range"]
         _require(isinstance(rng, list) and len(rng) == 2, "BAD_PAYLOAD", "'range' must be [low, high]", where="body.range")

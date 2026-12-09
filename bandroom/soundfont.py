@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
+from bandroom.core.sounds import Sound, parse_presets
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace
 
@@ -117,3 +118,37 @@ def _download(item: Download, target: Path) -> None:
         ) from exc
     finally:
         partial.unlink(missing_ok=True)
+
+
+# --- what a soundfont offers -----------------------------------------------
+
+
+def read_presets(path: Path) -> bytes:
+    """The data of the soundfont's ``phdr`` chunk (its preset list), found without reading the samples."""
+    with path.open("rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
+            raise BandroomError("BAD_SOUNDFONT", f"{path.name} is not a soundfont", hint="Use an .sf2 or .sf3 file.")
+        end = 8 + int.from_bytes(head[4:8], "little")
+        while f.tell() + 8 <= end:
+            chunk = f.read(8)
+            size = int.from_bytes(chunk[4:8], "little")
+            if chunk[:4] == b"LIST" and f.read(4) == b"pdta":
+                stop = f.tell() + size - 4
+                while f.tell() + 8 <= stop:
+                    sub = f.read(8)
+                    sub_size = int.from_bytes(sub[4:8], "little")
+                    if sub[:4] == b"phdr":
+                        return f.read(sub_size)
+                    f.seek(sub_size + (sub_size & 1), os.SEEK_CUR)
+                break
+            f.seek(size + (size & 1) - (4 if chunk[:4] == b"LIST" else 0), os.SEEK_CUR)
+    raise BandroomError("BAD_SOUNDFONT", f"{path.name} has no preset list", hint="Use another .sf2 or .sf3 file.")
+
+
+def project_sounds(ws: Workspace) -> tuple[str | None, list[Sound]]:
+    """The name of the soundfont the song plays with and the sounds it offers; no soundfont, no sounds."""
+    path = song_soundfont(ws)
+    if path is None:
+        return None, []
+    return path.name, parse_presets(read_presets(path))

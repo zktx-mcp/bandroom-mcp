@@ -16,7 +16,9 @@ from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import export_project, refresh_common_mid
 from bandroom.core.selection import load_selection
+from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names
+from bandroom.soundfont import project_sounds
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
@@ -233,7 +235,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def create_track(
         track: str, instrument: int | str, style: str = "", mix: dict[str, Any] | None = None, bend_range: int | None = None
     ) -> dict[str, Any]:
-        return {**add_track(store, caller(), track, instrument, style, mix=mix, bend_range=bend_range), **refresh_midi()}
+        return {**add_track(store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, sounds=lambda: project_sounds(ws)[1]), **refresh_midi()}
 
     @mcp.tool(
         description=(
@@ -290,7 +292,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         bend_range: int | None = None,
         new_name: str | None = None,
     ) -> dict[str, Any]:
-        result = change_track(store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name)
+        result = change_track(store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, new_name=new_name, sounds=lambda: project_sounds(ws)[1])
         return {**result, **refresh_midi()}
 
     @mcp.tool(
@@ -303,6 +305,23 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @news
     def delete_track(track: str) -> dict[str, Any]:
         return {**remove_track(store, caller(), track), **refresh_midi()}
+
+    @mcp.tool(
+        description=(
+            "List the sounds the project's soundfont offers beyond the 128 General MIDI ones: variations of a program "
+            "(another sound at the same program number, chosen with a bank) and drum kits. Without arguments: how many there are, "
+            "which programs have variations, and the drum kits. program: every sound at that program number. search: sounds whose "
+            "name contains the text. Give a sound's exact name as the instrument in create_track or set_track; a drum kit only on a drum track."
+        )
+    )
+    @_errors
+    @news
+    def get_sounds(program: int | None = None, search: str | None = None) -> dict[str, Any]:
+        caller()
+        name, sounds = project_sounds(ws)
+        if name is None:
+            raise BandroomError("NO_SOUNDFONT", "The project has no soundfont", hint="Ask the person to run `bandroom connect` in the project folder.")
+        return {"soundfont": name, **sound_list(sounds, program=program, search=search)}
 
     @mcp.tool(
         description=(

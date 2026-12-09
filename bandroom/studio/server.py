@@ -31,6 +31,7 @@ from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
+from bandroom.soundfont import project_sounds
 from bandroom.export.smf import export_bytes
 from bandroom.soundfont import missing_hint, song_soundfont
 from bandroom.workspace import Workspace
@@ -126,7 +127,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 track = body.get("track")
                 if not isinstance(track, str):
                     raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
-                result = set_track(self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"), owner=body.get("owner"))
+                result = set_track(
+                    self.server.store, "human", track, instrument=body.get("instrument"), style=body.get("style"), owner=body.get("owner"),
+                    sounds=lambda: project_sounds(self.server.ws)[1],
+                )
                 self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
             elif path in TAG_ACTIONS:
                 action, accepted = TAG_ACTIONS[path]

@@ -45,6 +45,9 @@ assert len(PROGRAMS) == 128
 
 
 def instrument_name(body: dict) -> str:
+    """The name to show: the soundfont's name for a variation or another drum kit, else the General MIDI one."""
+    if body.get("name"):
+        return body["name"]
     return DRUM_KIT if body.get("drums") else PROGRAMS[body["program"]]
 
 

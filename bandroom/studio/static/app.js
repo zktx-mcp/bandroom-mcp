@@ -280,10 +280,13 @@ function instrumentPicker(t) {
   const picker = document.createElement("select");
   picker.className = "instrument";
   picker.title = `Change ${t.track}'s instrument. The notes stay; the change is saved in the song.`;
+  // A sound the soundfont adds (a variation of a program) is shown as itself, above the General MIDI list.
+  const variation = t.instrument_name !== song.programs[t.program];
+  if (variation) picker.append(new Option(t.instrument_name, "", false, true));
   FAMILIES.forEach((family, f) => {
     const group = document.createElement("optgroup");
     group.label = family;
-    for (let p = f * 8; p < f * 8 + 8; p++) group.append(new Option(song.programs[p], String(p), false, p === t.program));
+    for (let p = f * 8; p < f * 8 + 8; p++) group.append(new Option(song.programs[p], String(p), false, !variation && p === t.program));
     picker.append(group);
   });
   // Keep the click on the list: it must not select the track (which redraws the heads and closes the list).
@@ -302,7 +305,7 @@ function instrumentPicker(t) {
       await load(); // show and play the new instrument now, without waiting for the poll
     } catch (err) {
       showError(err, "track");
-      picker.value = String(t.program);
+      picker.value = variation ? "" : String(t.program);
       picker.disabled = false;
     }
     picker.blur();

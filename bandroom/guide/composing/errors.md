@@ -38,6 +38,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty or too long text, or a status other than `open` or `done`. | See `tags`. |
 | `NOT_AUTHOR` | An agent tried to change or delete a tag or memo someone else wrote. | Reply with `write_memo`, or ask the person. |
 | `BAD_LOCATION` | `from_bar`/`to_bar` are not bars of the song. | Bars count over the whole song, from 1. |
+| `NO_SOUNDFONT`, `BAD_SOUNDFONT` | The project has no soundfont, or the file is not one. | Ask the person to run `bandroom connect`, or to put an `.sf2` or `.sf3` file in `soundfonts/`. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |
 | `BAD_ARGUMENT` | A `get_state` `detail` needs a `section` or a `track`, or they were given without a `detail`. | Add what is missing. |
 | `UNKNOWN_TOPIC` | No such guide topic. | The hint lists the topics. |
