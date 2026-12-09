@@ -20,6 +20,7 @@ change to the song, ``common.mid`` is rewritten.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import sys
@@ -44,7 +45,7 @@ from bandroom.core.sounds import Sound
 from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
 from bandroom.export.smf import export_bytes, soundfont_patch
 from bandroom.soundfont import (
-    chosen_soundfont, soundfont_sounds, soundfont_bytes, soundfont_list, studio_bank_lsb,
+    chosen_soundfont, soundfont_bytes, soundfont_list, soundfont_name, soundfont_sounds, studio_bank_lsb,
 )
 from bandroom.workspace import Workspace
 
@@ -76,10 +77,10 @@ TAG_ACTIONS = {
 }
 
 
-def call_as_person(store: EventStore, path: str, action: Callable[..., Any], body: dict[str, Any]) -> Any:
-    """Call a core function as the person, with the request body as its arguments: names it does not take are refused,
-    and so is one it needs that is missing."""
-    params = list(inspect.signature(action).parameters.values())[2:]  # after the store and the author
+def call_as_person(store: EventStore, path: str, action: Callable[..., Any], body: dict[str, Any], *, takes: tuple[str, ...] | None = None) -> Any:
+    """Call a core function as the person, with the request body as its arguments (only ``takes`` of them, when
+    given): names it does not take are refused, and so is one it needs that is missing."""
+    params = [p for p in list(inspect.signature(action).parameters.values())[2:] if takes is None or p.name in takes]  # after the store and the author
     check_argument_names(path, body, [p.name for p in params])
     for p in params:
         if p.default is p.empty and p.name not in body:
@@ -166,30 +167,24 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
     def _post(self, path: str, query: dict[str, str]) -> None:
+        store, ws = self.server.store, self.server.ws
+        since = store.latest_revision()
         if path == "/api/selection":
             body = self._body()
             check_argument_names("/api/selection", body, ("selection",))
-            self._json({"selection": save_selection(self.server.ws, self.server.store.state, body.get("selection"))})
+            result = {"selection": save_selection(ws, store.state, body.get("selection"))}
         elif path == "/api/track":
-            body = self._body()
-            check_argument_names("/api/track", body, ("track", "instrument", "soundfont", "owner"))
-            track = body.get("track")
-            if not isinstance(track, str):
-                raise BandroomError("BAD_ARGUMENT", "'track' is required", where="track")
-            result = set_track(
-                self.server.store, "human", track, instrument=body.get("instrument"), soundfont=body.get("soundfont"),
-                owner=body.get("owner"), sounds=lambda font=None: soundfont_sounds(self.server.ws, font),
-            )
-            self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
+            change = functools.partial(set_track, sounds=functools.partial(soundfont_sounds, ws))
+            result = call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
         elif path in TAG_ACTIONS:
-            self._json(call_as_person(self.server.store, path, TAG_ACTIONS[path], self._body()))
+            result = call_as_person(store, path, TAG_ACTIONS[path], self._body())
         elif path in ("/api/undo", "/api/redo"):
-            step = history.undo if path == "/api/undo" else history.redo
-            result = step(self.server.store, "human")
-            # The step is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
-            self._json({**result, **refresh_common_mid(self.server.store, self.server.ws)})
+            result = (history.undo if path == "/api/undo" else history.redo)(store, "human")
         else:
             self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
+            return
+        # A change is recorded; a MIDI file that cannot be written is told alongside it, not instead of it.
+        self._json({**result, **refresh_common_mid(store, ws, since)})
 
     def _body(self) -> dict[str, Any]:
         try:
@@ -253,7 +248,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         ws, state = self.server.ws, self.server.store.state
         sounds = rmidi_sounds(state)
         for sound in sounds:  # each refused if it is gone; the default one stands for a sound that names none
-            sound["soundfont"] = chosen_soundfont(ws, sound["soundfont"]).relative_to(ws.soundfonts_dir).as_posix()
+            sound["soundfont"] = soundfont_name(ws, chosen_soundfont(ws, sound["soundfont"]))
         title = (state.get("song") or {}).get("title") or ws.root.name
         return {"sounds": sounds, "title": title}
 

@@ -154,6 +154,11 @@ class Layout:
         return tuple(bar.time_sig for bar in self.bars[o.start_bar - 1 : o.end_bar])
 
 
+def bars_text(first: int, last: int) -> str:
+    """A stretch of bars as written: '9-16', or '9' for one bar."""
+    return f"{first}-{last}" if last > first else str(first)
+
+
 def bar_time_sigs(song: dict[str, Any], total_bars: int) -> list[TimeSig]:
     """The time signature of each of the song's bars: the song's own, changed from each time_sig change's bar on."""
     current = parse_time_sig(song["time_sig"])

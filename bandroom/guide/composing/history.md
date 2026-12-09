@@ -29,7 +29,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 - on a revert, `reverted_to` and `step` (`undo`, `redo`, or none when a `to_revision` was named);
 - for the whole list: `revision` (the latest), `can_undo`, `can_redo`, `redo_to` (only right after an undo), `created_at_revision` (the earliest revision `to_revision` accepts) and `older` (how many changes are not listed; raise `limit`).
 
-`author` is who made the change: your agent id, `human` for the person, or `system` for the entries made when the project was created.
+`author` is who made the change: your agent id, `human` for the person, or `system` for the main agent's registration when the project was created.
 
 | `type` | The change | `target` |
 |---|---|---|
@@ -38,10 +38,10 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `structure_set` | Sections and chords (`set_structure`). | `structure` |
 | `tempo_set` | Tempo changes (`set_tempo`). | `tempo` |
 | `effects_set` | The song's reverb and chorus. | `effects` |
-| `track_created`, `track_updated` | A new track; a track's instrument, style, mix, bend range, name (`new_name`) or owner (the person locking or unlocking it). | the track (its name before a rename) |
+| `track_created`, `track_updated` | A new track; a track's instrument, style, mix, bend range, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track and its clips removed. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
-| `library_added` | An instrument added to the song's library, just before the track change that needed it. | the instrument |
+| `library_added` | The main agent registered when the project was created. | the agent (`ai.main@1`) |
 | `tag_created`, `tag_updated`, `tag_deleted`, `tag_restored` | A tag made, renamed or moved, deleted, restored (see `tags`). A revert leaves tags and memos as they are, so these have no `in_effect`. | the tag (its name before a rename) |
 | `memo_written`, `memo_deleted`, `memo_restored` | A memo written or changed, deleted, restored. | the tag |
 | `reverted` | A revert: an undo, a redo, or a return to an earlier revision. | `revision N` |
@@ -52,7 +52,7 @@ Any tool's result may carry `changes_by_others`: the changes the person or anoth
 
 ## Rules
 
-- **One `revert()` undoes one change**, yours or the person's. An instrument added to the library for a track change (`library_added`) is undone together with that change.
+- **One `revert()` undoes one change**, yours or the person's.
 - **Undoing a revert.** Use `was_at` from its result. After several `revert()` calls in a row, `get_history` gives `redo_to`: `revert(to_revision=redo_to)` redoes the change undone last, and the next `redo_to` the one before it. To return in one step, name the revision the song had before the first undo.
 - **A new change after an undo ends `redo_to`**, but nothing is lost: the undone state is still reached by its revision.
 - **`to_revision` may be any revision** from `created_at_revision` up to the one before the latest: an ordinary change, an undone one, or a revert. The song becomes what it was right after that revision.

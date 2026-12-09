@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 
 from bandroom.errors import BandroomError
 
@@ -76,10 +77,6 @@ class Grid:
         return names[0] if len(names) == 1 else ", ".join(names)
 
 
-def as_grid(time_sig: TimeSig | Grid) -> Grid:
-    return time_sig if isinstance(time_sig, Grid) else Grid((time_sig,))
-
-
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     m = _TIME_SIG_RE.fullmatch(str(text))
     if not m or not 1 <= int(m.group(1)) <= 32:
@@ -123,13 +120,37 @@ def pitch_name(number: int) -> str:
     return f"{_PITCH_NAMES[number % 12]}{number // 12 - 1}"
 
 
-def chord_beats(chord: str) -> float | None:
-    """The beats a chord is given ("Dm7:3"), or None. Anything else after a colon belongs to the chord's name ("C:maj7")."""
+def chord_bars(text: str | None) -> list[list[str]]:
+    """Chords as written, bar by bar: '|' separates bars, and a bar line before the first bar or after the last is allowed, as on a chord chart."""
+    text = (text or "").strip()
+    if text.startswith("|"):
+        text = text[1:]
+    if text.endswith("|"):
+        text = text[:-1]
+    return [bar.split() for bar in text.split("|")] if text.strip() else []
+
+
+def chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None:
+    """How many beats each chord of one bar lasts: a bar with one chord (or none) is one stretch; chords that all give
+    their beats ("Dm7:3 G7:1") last that long, which must fill the bar; chords that give none share the bar evenly.
+    None when the beats are given for some chords only, or do not fill the bar."""
+    if len(chords) < 2:
+        return [Fraction(beats_in_bar)]
+    given = [chord_beats(chord) for chord in chords]
+    if all(b is None for b in given):
+        return [Fraction(beats_in_bar, len(chords))] * len(chords)
+    lengths = [b for b in given if b is not None and b > 0]
+    return lengths if len(lengths) == len(chords) and sum(lengths) == beats_in_bar else None
+
+
+_BEATS_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def chord_beats(chord: str) -> Fraction | None:
+    """The beats a chord is given after a colon, whole or decimal ("Dm7:3", "G7:1.5"), exactly; or None. Anything else
+    after a colon belongs to the chord's name ("C:maj7", "C:7/3")."""
     _, sep, beats = chord.rpartition(":")
-    try:
-        return float(beats) if sep else None
-    except ValueError:
-        return None
+    return Fraction(beats) if sep and _BEATS_RE.fullmatch(beats) else None
 
 
 def parse_pitch(value: str | int, *, where: str | None = None) -> int:
@@ -154,7 +175,7 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
     return number
 
 
-def parse_position(value: str, grid: TimeSig | Grid, *, where: str | None = None) -> int:
+def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
     """Return a tick offset from the start of the section.
 
     The tick part may be negative, to place something a little before a beat
@@ -170,7 +191,6 @@ def parse_position(value: str, grid: TimeSig | Grid, *, where: str | None = None
             hint="Use bar:beat:tick counted from 1, for example 1:1:0 or 5:3:240.",
         )
     bar, beat, tick = (int(g) for g in m.groups())
-    grid = as_grid(grid)
     time_sig = grid.time_sig(max(bar, 1))
     per_beat = time_sig.ticks_per_beat
     total = grid.bar_start(max(bar, 1)) + (beat - 1) * per_beat + tick
@@ -187,8 +207,7 @@ def parse_position(value: str, grid: TimeSig | Grid, *, where: str | None = None
     return total
 
 
-def format_position(ticks: int, grid: TimeSig | Grid) -> str:
-    grid = as_grid(grid)
+def format_position(ticks: int, grid: Grid) -> str:
     bar = grid.bars_in(ticks) + 1
     beat, tick = divmod(ticks - grid.bar_start(bar), grid.time_sig(bar).ticks_per_beat)
     return f"{bar}:{beat + 1}:{tick}"

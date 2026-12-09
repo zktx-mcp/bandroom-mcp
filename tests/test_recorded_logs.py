@@ -78,8 +78,8 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
     assert keys("structure_set") == {"sections", "chords", "tempo_map", "copy_of"}
     assert keys("tempo_set") == {"tempo_map"}
-    assert keys("track_created") == {"track", "instrument", "style", "owner", "mix", "bend_range"}
-    assert keys("track_updated") == {"track", "instrument", "style", "mix", "bend_range"}
+    assert keys("track_created") == {"track", "instrument", "library", "style", "owner", "mix", "bend_range"}
+    assert keys("track_updated") == {"track", "instrument", "library", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
     assert keys("reverted") == {"to_revision", "step"}
     tempos = [change for row in ROWS if row["type"] in ("structure_set", "tempo_set") for change in row["payload"]["tempo_map"]]

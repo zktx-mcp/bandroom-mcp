@@ -49,4 +49,4 @@ A section that plays more than once shares one clip, so it must have the same ti
 
 The conductor track carries a time signature event wherever the time signature changes and a key signature event at each key change. The key is information for people and notation programs; it does not change any note.
 
-At its start it carries the sequence number, the title, the copyright and the SMPTE offset, in that order; then the markers, cue points and texts at their places. A marker, cue point or text whose place is no longer in the song (the song got shorter, or its bar fewer beats) is kept and played again when the place comes back.
+At its start it carries the sequence number, the title, the copyright and the SMPTE offset, in that order; then the markers, cue points and texts at their positions. A marker, cue point or text whose position is no longer in the song (the song got shorter, or its bar fewer beats) is kept and played again when the position comes back.

@@ -7,7 +7,7 @@
 // LSB follows the folder, so it is asked again before each MIDI the studio loads.
 
 import { Sequencer, WorkletSynthesizer } from "spessasynth_lib";
-import { api, apiError, redrawPlayhead, showError, studio } from "./app.js";
+import { api, bytes, redrawPlayhead, request, showError, studio } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const PROCESSOR = "/static/vendor/spessasynth_lib/spessasynth_processor.min.js";
@@ -31,8 +31,7 @@ function status(text) {
 
 // Fetch a soundfont (the default one without a path) moved to its bank LSB, showing how far it has come.
 async function fetchSoundfont(soundfont, bankLsb) {
-  const res = await fetch(`/api/soundfont?bank_lsb=${bankLsb}${soundfont ? `&soundfont=${encodeURIComponent(soundfont)}` : ""}`);
-  if (!res.ok) throw await apiError(res);
+  const res = await request(`/api/soundfont?bank_lsb=${bankLsb}${soundfont ? `&soundfont=${encodeURIComponent(soundfont)}` : ""}`);
   const total = Number(res.headers.get("Content-Length")) || 0;
   const name = decodeURIComponent(res.headers.get("X-Soundfont-Name") || "soundfont");
   const reader = res.body.getReader();
@@ -55,9 +54,7 @@ async function fetchSoundfont(soundfont, bankLsb) {
 }
 
 async function songMidi() {
-  const res = await fetch("/api/playback.mid", { cache: "no-store" });
-  if (!res.ok) throw await apiError(res);
-  return { binary: await res.arrayBuffer(), fileName: "common.mid" };
+  return { binary: await bytes("/api/playback.mid"), fileName: "common.mid" };
 }
 
 function loadInto(sequencer, midi) {
@@ -152,7 +149,7 @@ async function start() {
 let previewOff = null;
 function previewChannel() {
   const used = new Set((studio.song?.tracks ?? []).map((t) => t.channel));
-  for (let channel = 15; channel >= 0; channel--) if (channel !== 9 && !used.has(channel)) return channel;
+  for (let channel = 15; channel >= 0; channel--) if (!used.has(channel)) return channel;
   return 16;
 }
 studio.previewSound = async ({ soundfont, program, bank, drums }) => {

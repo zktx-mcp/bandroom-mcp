@@ -19,15 +19,14 @@ from bandroom.core.tags import mentions_agent
 from bandroom.errors import BandroomError
 
 
-def _trace(store: EventStore) -> tuple[list[Any], dict[int, int], list[int]]:
-    """Walk the log. Returns the events, the point each revision's state stands at, and what a redo would return to.
+def _trace(events: list[Any]) -> tuple[list[Any], dict[int, int], list[int]]:
+    """Walk the log (``EventStore.outline``). Returns the events, the point each revision's state stands at, and what a redo would return to.
 
     The "point" of a revision is the latest ordinary change its state includes: after
     an ordinary change it is that change, after a revert it is the revision of
     where it went. A tag or memo changes no song, so it keeps the point before it
     and leaves a pending redo possible.
     """
-    events = store.outline()
     point: dict[int, int] = {0: 0}
     redo: list[int] = []
     last = 0
@@ -71,37 +70,34 @@ def in_effect(events: list[Any]) -> set[int]:
 
 
 def status(store: EventStore) -> dict[str, Any]:
-    events, point, redo = _trace(store)
+    return _status(store.outline(), store.state)
+
+
+def _status(log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    events, point, redo = _trace(log)
     latest = events[-1].revision if events else 0
-    return {"revision": latest, "can_undo": point[latest] > created_at_revision(store.state), "can_redo": bool(redo)}
+    return {"revision": latest, "can_undo": point[latest] > created_at_revision(state), "can_redo": bool(redo)}
 
 
 def undo(store: EventStore, author: str) -> dict[str, Any]:
-    events, point, _ = _trace(store)
+    events, point, _ = _trace(store.outline())
     latest = events[-1].revision if events else 0
     here = point[latest]
     floor = created_at_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
-    # Instruments added to the library for a track change, in the same call, belong to that change: undo them too.
-    by_revision = {event.revision: event for event in events}
-    changed = by_revision[here]
-    target = here - 1
-    if changed.type in ("track_created", "track_updated"):
-        while target > floor and by_revision[target].type == "library_added" and by_revision[target].author == changed.author:
-            target -= 1
-    return _go(store, author, target, "undo", events)
+    return _go(store, author, here - 1, "undo", events)
 
 
 def redo(store: EventStore, author: str) -> dict[str, Any]:
-    events, _, stack = _trace(store)
+    events, _, stack = _trace(store.outline())
     if not stack:
         raise BandroomError("NOTHING_TO_REDO", "There is no undo to redo", hint="A redo is possible only right after an undo, before anything else changes.")
     return _go(store, author, stack[-1], "redo", events)
 
 
 def revert_to(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
-    events, _, stack = _trace(store)
+    events, _, stack = _trace(store.outline())
     # Going to where the last undo came from is a redo: the undos before it can still be undone one by one.
     step = "redo" if stack and to_revision == stack[-1] else None
     return _go(store, author, to_revision, step, events)
@@ -122,7 +118,7 @@ def _go(store: EventStore, author: str, to_revision: int, step: str | None, even
         "was_at": appended.revision - 1,  # revert(to_revision=was_at) takes this step back
         "undone": [_brief(by_revision[revision]) for revision in sorted(before - after)],
         "redone": [_brief(by_revision[revision]) for revision in sorted(after - before)],
-        **status(store),
+        **_status(after_events, store.state),
     }
 
 
@@ -143,7 +139,7 @@ def _brief(event: Any) -> dict[str, Any]:
 
 def history(store: EventStore, limit: int = 20) -> dict[str, Any]:
     """The latest changes, newest first, and whether each is part of the song as it is now."""
-    events, point, stack = _trace(store)
+    events, point, stack = _trace(store.outline())
     effective = in_effect(events)
     rows = []
     for event in reversed(events[-limit:] if limit > 0 else events):

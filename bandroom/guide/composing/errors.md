@@ -21,7 +21,7 @@ Every error is `{code, message, where, hint}`. `where` points at the place: `Cel
 | `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or the exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
-| `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry is not a list item with a place and an instrument, is out of time order, shares a place with another, or sits at the very start or past the song's end. | One change per place, in time order, after the start; what plays from the start is the track's own `instrument`. |
+| `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry is not a list item with a position and an instrument, is out of time order, shares a position with another, or sits at the very start or past the song's end. | One change per position, in time order, after the start; what plays from the start is the track's own `instrument`. |
 | `BAD_MIX` | A mix setting is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`. |
 | `BAD_BEND_RANGE` | `bend_range` is not a whole number 1–24. | |
 | `BAD_TUNING` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole. | See `channel` for the ranges. |

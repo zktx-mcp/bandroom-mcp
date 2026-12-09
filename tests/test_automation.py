@@ -7,7 +7,6 @@ import pytest
 
 from bandroom.dsl.automation import Curve, sample
 from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME
-from bandroom.export.smf import export_bytes
 
 from .midi_view import song_file, track
 from .test_server import error, payload, tool

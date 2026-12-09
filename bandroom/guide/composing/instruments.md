@@ -60,7 +60,7 @@ Every instrument is a bank select (CC0, CC32; both 0 for a General MIDI sound) a
 
 ## Changing instrument during the song
 
-A track may switch instrument at places in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in time order.
+A track may switch instrument at positions in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in time order.
 
 ```json
 [{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
@@ -69,5 +69,5 @@ A track may switch instrument at places in the song: `set_track(track, instrumen
 - `bar` counts over the whole song, as in `tempo_map`; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
 - An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes. `get_state` shows them under the track.
-- In the MIDI file each change is a program change (with its bank select for a variation) at that place, on the track's channel.
+- In the MIDI file each change is a program change (with its bank select for a variation) at that position, on the track's channel.
 - Changes stay on their bars when sections are added, removed or resized, as tempo changes do; one past the end of a shortened song is kept but not played. Move them with `set_track`.

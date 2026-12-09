@@ -9,10 +9,12 @@ or delete them.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, as_grid, chord_beats
+from bandroom.dsl.parse import Grid, chord_bars, chord_lengths
 
 VOLUME, PAN, SUSTAIN, REVERB, CHORUS = 7, 10, 64, 91, 93
 CENTER = 64
@@ -94,30 +96,24 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
     )
 
 
-def chord_starts(text: str | None, bars: int, grid: TimeSig | Grid) -> list[int]:
+def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
     """Ticks, relative to the section, where the chord changes.
 
     Bars are separated by ``|``. Chords in a bar share it evenly unless every
     one gives its beats (``Dm7:3 G7:1``). A bar without chords changes once,
     at its start.
     """
-    grid = as_grid(grid)
-    written = [bar.split() for bar in (text or "").split("|")]
+    written = chord_bars(text)
     out: list[int] = []
     for bar in range(bars):
         start = grid.bar_start(bar + 1)
         time_sig = grid.time_sig(bar + 1)
-        chords = written[bar] if bar < len(written) else []
-        beats = [chord_beats(chord) for chord in chords]
-        if len(chords) < 2:
-            out.append(start)
-        elif all(b is not None for b in beats):
-            at = 0.0
-            for b in beats:
-                out.append(start + round(at * time_sig.ticks_per_beat))
-                at += b or 0.0
-        else:
-            out += [start + i * time_sig.ticks_per_bar // len(chords) for i in range(len(chords))]
+        lengths = chord_lengths(written[bar] if bar < len(written) else [], time_sig.numerator)
+        assert lengths is not None, "the rules keep only chords whose beats fill their bar"
+        at = Fraction(0)
+        for length in lengths:
+            out.append(start + math.floor(at * time_sig.ticks_per_beat + Fraction(1, 2)))  # the nearest tick, halves up
+            at += length
     return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
 
 

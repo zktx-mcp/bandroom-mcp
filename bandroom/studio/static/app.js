@@ -75,18 +75,38 @@ studio.bpmAt = (tick) => 60 / (tempoRow(tick, "tick").perTick * (song?.ppq || 48
 
 // --- data ------------------------------------------------------------------
 
-// The error the server answered with, or one that says what failed when it gave none.
-export async function apiError(res) {
+// One request to the studio server: its response, or the error the server answered with thrown (one that says what
+// failed when it gave none).
+export async function request(path, init) {
+  const res = await fetch(path, init);
+  if (res.ok) return res;
   const body = await res.json().catch(() => null);
-  return body?.error ?? { code: `HTTP_${res.status}`, message: res.statusText || "The studio server refused the request" };
+  throw body?.error ?? { code: `HTTP_${res.status}`, message: res.statusText || "The studio server refused the request" };
 }
 
-// One request to the studio server: a GET without a body, a POST with one. Its JSON answer, or its error thrown.
+// A GET without a body, a POST with one: its JSON answer.
 export async function api(path, body) {
   const init = body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(path, init);
-  if (!res.ok) throw await apiError(res);
-  return res.json();
+  return (await request(path, init)).json();
+}
+
+// The bytes of a file the studio server makes (the song's MIDI, a soundfont).
+export async function bytes(path) {
+  return (await request(path, { cache: "no-store" })).arrayBuffer();
+}
+
+// A change the person makes: sent to the studio server, then the song read again. What went wrong is shown under
+// source: the refusal, or the warning that common.mid did not follow the change. done(answer) runs before the song
+// is drawn again.
+export async function change(path, body, source, done) {
+  try {
+    const data = await api(path, body);
+    showError(data.export_warning ?? null, source);
+    done?.(data);
+    await load();
+  } catch (err) {
+    showError(err, source);
+  }
 }
 
 // What went wrong, one line per source (the server, a soundfont, an action the person took). A line stays until its
@@ -284,7 +304,7 @@ function renderHeads() {
 // What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range.
 function channelNote(t) {
   const parts = [];
-  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
+  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank ?? 0}, bank LSB ${t.bank_lsb ?? 0}`);
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
@@ -294,15 +314,8 @@ function channelNote(t) {
 // Lock or unlock a track: recorded in the song as the person, and undone like any change.
 async function setOwner(track, owner, button) {
   button.disabled = true;
-  try {
-    const data = await api("/api/track", { track, owner });
-    showError(data.export_warning ?? null, "track");
-    await load();
-  } catch (err) {
-    showError(err, "track");
-  } finally {
-    button.disabled = false;
-  }
+  await change("/api/track", { track, owner }, "track");
+  button.disabled = false;
 }
 
 // The track's sound: a button that opens the sound picker (sounds.js). A sound
@@ -564,7 +577,7 @@ function curveValueAt(points, tick) {
 function drawCurves(track, w, scale, total) {
   const automation = track?.automation ?? [];
   const modes = []; // [tick, names]: messages on the same tick share one label
-  for (const [tick, message] of track?.mode_messages ?? []) {
+  for (const [tick, message] of track?.mode_messages_played ?? []) {
     const name = message.replaceAll("_", " ");
     if (modes.length && modes.at(-1)[0] === tick) modes.at(-1)[1] += `, ${name}`;
     else modes.push([tick, name]);
@@ -743,15 +756,10 @@ async function step(which) {
   const button = $(which);
   if (button.disabled) return;
   button.disabled = true;
-  try {
-    const data = await api(`/api/${which}`, {});
-    showError(data.export_warning ?? null, "history"); // the step was made; the MIDI file may not have followed
+  await change(`/api/${which}`, {}, "history", (data) => {
     $("undo").disabled = !data.can_undo;
     $("redo").disabled = !data.can_redo;
-    await load();
-  } catch (err) {
-    showError(err, "history");
-  }
+  });
 }
 
 $("undo").addEventListener("click", () => step("undo"));

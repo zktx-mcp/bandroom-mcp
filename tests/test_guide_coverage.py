@@ -39,14 +39,14 @@ CODE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{4,}")
 
 def raised_codes() -> set[str]:
     """Every error code written in Bandroom's source where an error is made: BandroomError(code, ...),
-    _require(cond, code, ...) and code=... arguments."""
+    require(cond, code, ...) and code=... arguments."""
     codes = set()
     for path in Path(bandroom.__file__).parent.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call):
                 continue
             name = getattr(node.func, "id", getattr(node.func, "attr", ""))
-            places = node.args[:1] if name == "BandroomError" else node.args[1:2] if name == "_require" else []
+            places = node.args[:1] if name == "BandroomError" else node.args[1:2] if name == "require" else []
             places += [k.value for k in node.keywords if k.arg == "code"]
             for place in places:
                 codes |= {n.value for n in ast.walk(place) if isinstance(n, ast.Constant) and isinstance(n.value, str) and CODE.fullmatch(n.value)}

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import is_whole
 
 BANDROOM_DIR = ".bandroom"
 MAIN_AGENT_ID = "ai.main"
@@ -234,7 +235,7 @@ def last_seen_revision(ws: Workspace, agent: str) -> int | None:
         value = read_json(path).get(agent)
     except (OSError, ValueError, AttributeError):
         return None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return value if is_whole(value) else None
 
 
 def save_seen_revision(ws: Workspace, agent: str, revision: int) -> None:

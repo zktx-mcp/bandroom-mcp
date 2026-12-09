@@ -8,15 +8,16 @@ song, so it lives in the project's cache folder and is never an event.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bandroom.core.layout import Layout, song_layout
+from bandroom.core.layout import Layout, bars_text, song_layout
 from bandroom.core.placed import placed_notes
 from bandroom.core.state import ordered_tracks
 from bandroom.core.tool_input import check_argument_names
-from bandroom.errors import BandroomError
+from bandroom.core.inputs import song_bars, track_names
+from bandroom.core.events import utc_now
+from bandroom.errors import require
 from bandroom.workspace import Workspace, read_json, write_json
 
 FILE = "selection.json"
@@ -32,23 +33,16 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         selection_path(ws).unlink(missing_ok=True)
         return None
     check_argument_names("selection", payload, ("tracks", "from_bar", "to_bar"))
-    total = song_layout(state).total_bars
-    tracks = payload.get("tracks")
-    known = [track_name for track_name, _ in ordered_tracks(state)]
-    if not isinstance(tracks, list) or not tracks or not all(isinstance(t, str) for t in tracks):
-        raise BandroomError("BAD_SELECTION", "'tracks' must be a non-empty list of track names", where="tracks")
-    missing = [t for t in tracks if t not in known]
-    if missing:
-        raise BandroomError("TRACK_MISSING", f"Unknown tracks {missing}", where="tracks", hint=f"Tracks: {', '.join(known) or 'none'}.")
+    tracks = track_names(state, payload.get("tracks"), code="BAD_SELECTION")
+    require(bool(tracks), "BAD_SELECTION", "A selection takes at least one track", where="tracks")
     first, last = payload.get("from_bar"), payload.get("to_bar")
-    if not all(isinstance(b, int) and not isinstance(b, bool) for b in (first, last)) or not 1 <= first <= last <= total:
-        raise BandroomError("BAD_SELECTION", f"Bars must satisfy 1 <= from_bar <= to_bar <= {total}", where="from_bar")
+    song_bars(song_layout(state).total_bars, first, last, code="BAD_SELECTION")
     selection = {
-        "tracks": [t for t in known if t in tracks],  # song order
+        "tracks": tracks,
         "from_bar": first,
         "to_bar": last,
         "revision": state["revision"],
-        "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+        "time": utc_now(),
     }
     write_json(selection_path(ws), selection)
     return describe(selection, state)
@@ -74,13 +68,13 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     if not tracks or not isinstance(first, int) or not isinstance(last, int) or first > layout.total_bars:
         return None
     last = min(last, layout.total_bars)
-    bars = f"{first}-{last}" if last > first else str(first)
+    bars = bars_text(first, last)
     spans = layout.split(first, last)
     sections = [
         {
             "section": span.occurrence.name,
             "occurrence": span.occurrence.number,
-            "bars_in_section": f"{span.from_bar}-{span.to_bar}" if span.to_bar > span.from_bar else str(span.from_bar),
+            "bars_in_section": bars_text(span.from_bar, span.to_bar),
             "whole_section": (span.from_bar, span.to_bar) == (1, span.occurrence.bars),
         }
         for span in spans
@@ -112,7 +106,7 @@ def _ringing_in(state: dict[str, Any], layout: Layout, tracks: list[str], start:
     out: list[dict[str, Any]] = []
     for track_name in tracks:
         counts: dict[int, int] = {}
-        for note in placed_notes(state, layout, track_name):
+        for note in placed_notes(layout, layout.compile_track(track_name, state["clips"].get(track_name, {}))):
             if note.start < start < note.end:
                 counts[note.occurrence.index] = counts.get(note.occurrence.index, 0) + 1
         for index, count in sorted(counts.items()):

@@ -73,17 +73,17 @@ def test_history_tells_tempo_from_structure(empty) -> None:  # noqa: F811
 
 def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:  # noqa: F811
     build(empty)
-    payload(tool(empty, "set_track", {"track": "Lead", "instrument": "Oboe"}))  # registers the oboe, then changes the track
-    assert [c["type"] for c in history_rows(empty, 2)] == ["track_updated", "library_added"]
+    payload(tool(empty, "set_track", {"track": "Lead", "instrument": "Oboe"}))  # the oboe joins the library with the change
+    assert [c["type"] for c in history_rows(empty, 2)] == ["track_updated", "clips_written"]
     undone = payload(tool(empty, "revert"))
-    assert [c["type"] for c in undone["undone"]] == ["library_added", "track_updated"]
+    assert [c["type"] for c in undone["undone"]] == ["track_updated"]
     state = payload(tool(empty, "get_state"))
     assert state["tracks"][0]["instrument"] == "gm.flute@1" and "gm.oboe@1" not in state["library"]["instrument"]
     # The next undo is the write before it, not a leftover.
     assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
     # A new track with a new instrument is one step too.
     payload(tool(empty, "create_track", {"track": "Horn", "instrument": "French Horn"}))
-    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["library_added", "track_created"]
+    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["track_created"]
 
 
 def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:  # noqa: F811

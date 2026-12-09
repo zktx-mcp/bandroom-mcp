@@ -6,7 +6,6 @@ import pytest
 from bandroom.core import replay
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
-from bandroom.errors import BandroomError
 
 from .conftest import build_song
 

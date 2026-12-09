@@ -20,8 +20,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.parse import Grid, TimeSig, parse_pitch, parse_position, pitch_name
+from bandroom.dsl.parse import Grid, parse_pitch, parse_position, pitch_name
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import is_whole
 
 # Names a clip may use instead of controller numbers.
 CONTROLLER_NAMES = {
@@ -119,7 +120,7 @@ class Curve:
 def controller_number(value: Any, *, where: str) -> int:
     if isinstance(value, str) and value in CONTROLLER_NAMES:
         return CONTROLLER_NAMES[value]
-    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 127:
+    if is_whole(value, 0, 127):
         if value in RESERVED:
             raise BandroomError(
                 "COMPILE_ERROR",
@@ -137,7 +138,7 @@ def controller_number(value: Any, *, where: str) -> int:
     )
 
 
-def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, where: str) -> list[Curve]:
+def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> list[Curve]:
     """Validate and return the clip's automation. Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
     for field, key, number_of, low, high, values, example in (
@@ -176,7 +177,7 @@ def parse_curves(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int,
 
 def _nrpn_number(value: Any, *, where: str) -> int:
     """An NRPN as [MSB, LSB] (CC99, CC98), each 0-127: MSB * 128 + LSB."""
-    ok = isinstance(value, list) and len(value) == 2 and all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 127 for v in value)
+    ok = isinstance(value, list) and len(value) == 2 and all(is_whole(v, 0, 127) for v in value)
     if not ok or tuple(value) == NULL_PARAMETER:
         raise BandroomError(
             "COMPILE_ERROR",
@@ -206,7 +207,7 @@ DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LS
 
 
 def _points(
-    item: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str
+    item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str
 ) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
     """The curve's points and the shape of the move from each one to the next."""
     default = _shape(item.get("shape", "linear"), where=f"{where}.shape")

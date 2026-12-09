@@ -8,12 +8,11 @@ from typing import Any
 from bandroom.dsl.automation import Curve, parse_curves
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, compile_notes
-from bandroom.dsl.parse import Grid, TimeSig
+from bandroom.dsl.parse import Grid
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 CLIP_KINDS = ("drums", "comp", "bass", "arp", "melody", "notes")
-SUPPORTED_KINDS = ("notes",)
 
 
 @dataclass(frozen=True)
@@ -30,11 +29,12 @@ class Compiled:
         return sha256_hex({"compiler": self.compiler, "notes": [list(note[:4]) for note in self.notes]})
 
 
-def compile_clip(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, room: int, where: str) -> Compiled:
+def compile_clip(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room: int, where: str) -> Compiled:
     """Compile one clip on its section's bars.
 
     Notes and curve points start inside the section (``section_ticks``); notes
-    end within ``room`` ticks of its start (see ``Layout.rooms``).
+    end within ``room`` ticks of its start (see ``Layout.rooms``). ``where`` names
+    the clip in an error.
     """
     kind = clip.get("kind")
     if kind == "notes":

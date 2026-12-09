@@ -114,7 +114,8 @@ def _restate_compiled(state: dict[str, Any], p: dict[str, Any]) -> None:
             state["clips"][track][section].update(compiled)
 
 
-def _library_added(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+def add_to_library(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """Add a version of a library item: a library_added event, or an instrument a track change brings with it."""
     item = state["library"].setdefault(p["item_id"], {"kind": p["kind"], "versions": {}})
     item["versions"][str(p["version"])] = {"body": p["body"], "description": p.get("description", ""), "author": author, "revision": revision}
 
@@ -170,6 +171,8 @@ def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str,
 
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    for entry in p.get("library", []):
+        add_to_library(state, revision, author, entry)
     state["tracks"][p["track"]] = {
         "instrument": p["instrument"],
         "style": p["style"],
@@ -182,6 +185,8 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    for entry in p.get("library", []):
+        add_to_library(state, revision, author, entry)
     track = state["tracks"][p["track"]]
     for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range"):
         if key in p:
@@ -281,7 +286,7 @@ def _memo_restored(state: dict[str, Any], revision: int, author: str, p: dict[st
 _HANDLERS = {
     "project_created": _project_created,
     "song_info_set": _song_info_set,
-    "library_added": _library_added,
+    "library_added": add_to_library,
     "structure_set": _structure_set,
     "tempo_set": _tempo_set,
     "effects_set": _effects_set,
@@ -341,6 +346,11 @@ def library_body(state: dict[str, Any], ref: str) -> dict[str, Any]:
     item_id, version = split_ref(ref)
     item = state["library"][item_id]
     return item["versions"][str(version if version is not None else latest_version(state, item_id))]["body"]
+
+
+def is_drums(state: dict[str, Any], ref: str) -> bool:
+    """Whether the library's instrument ``ref`` is a drum kit."""
+    return bool(library_body(state, ref).get("drums", False))
 
 
 def agents(state: dict[str, Any]) -> dict[str, dict[str, Any]]:

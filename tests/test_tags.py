@@ -6,6 +6,7 @@ import pytest
 
 from bandroom.core import history, tagging, tags
 from bandroom.core.events import EventStore
+from bandroom.core.layout import song_layout
 from bandroom.core.tracks import delete_track, set_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
@@ -75,7 +76,7 @@ def test_deleting_keeps_the_name_and_restoring_brings_memos_back(song: EventStor
     tagging.write_memo(song, "human", "hook", "two")
     tagging.create_tag(song, "human", tag="other", text="🎵 see #hook, not #hooked, then #hook")
     tagging.delete_tag(song, "ai.main", "hook")
-    assert tags.listing(song.state) == [tags.view(song.state, "other")]
+    assert tags.listing(song.state, song_layout(song.state)) == [tags.view(song.state, "other")]
     # where each #hook starts, counted in characters (the studio links them there); shown dimmed
     assert tags.view(song.state, "other")["memos"][0]["mentions"] == [{"tag": "hook", "at": [6, 31], "deleted": True}]
     assert code(tagging.write_memo, song, "human", "hook", "three") == "TAG_DELETED"
@@ -86,6 +87,16 @@ def test_deleting_keeps_the_name_and_restoring_brings_memos_back(song: EventStor
     assert [m["memo"] for m in tags.view(song.state, "hook")["memos"]] == [1]
     tagging.restore_memo(song, "human", "hook", 2)
     assert [m["memo"] for m in tags.view(song.state, "hook")["memos"]] == [1, 2]
+
+
+def test_a_tag_is_listed_under_who_made_it_or_wrote_a_memo_shown(song: EventStore) -> None:
+    tagging.create_tag(song, "human", tag="hook", text="the person's idea", tracks=["Piano"], from_bar=1)
+    tagging.create_tag(song, "human", tag="fill", text="later")
+    tagging.write_memo(song, "ai.second", "hook", "an answer")
+    by = lambda author, **kw: [t["tag"] for t in tags.listing(song.state, song_layout(song.state), author=author, **kw)]  # noqa: E731
+    assert by("human") == ["hook", "fill"] and by("ai.second") == ["hook"]
+    tagging.delete_memo(song, "ai.second", "hook", 2)  # what is left of ai.second is not shown
+    assert by("ai.second") == [] and by("ai.second", with_deleted=True) == ["hook"]
 
 
 def test_tags_follow_renamed_tracks_and_renamed_sections(song: EventStore) -> None:
@@ -115,7 +126,7 @@ def test_a_tag_whose_section_left_the_song_is_kept_as_missing(song: EventStore) 
     assert tags.view(song.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
     song.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
     assert tags.view(song.state, "bridge")["location"]["missing"] is True  # a new B is not the B the tag was on
-    assert tags.brief(song.state)[0]["missing"] is True
+    assert tags.brief(song.state, song_layout(song.state))[0]["missing"] is True
 
 
 def test_bad_input_is_refused_with_where_it_is(song: EventStore) -> None:

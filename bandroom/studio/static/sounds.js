@@ -3,7 +3,7 @@
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
 
-import { api, showError, studio } from "./app.js";
+import { api, change, showError, studio } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -147,17 +147,9 @@ async function apply() {
   picker.sending = true;
   renderUse();
   const instrument = picked.drums ? { program: picked.program, drums: true } : { program: picked.program, bank: picked.bank };
-  try {
-    const data = await api("/api/track", { track: track.track, instrument, soundfont: shown });
-    showError(data.export_warning ?? null, "track");
-    $("sounds-dialog").close();
-    await studio.reload(); // show and play the new sound now
-  } catch (err) {
-    showError(err, "track");
-  } finally {
-    picker.sending = false;
-    renderUse();
-  }
+  await change("/api/track", { track: track.track, instrument, soundfont: shown }, "track", () => $("sounds-dialog").close());
+  picker.sending = false;
+  renderUse();
 }
 
 $("sounds-search").addEventListener("input", renderSounds);

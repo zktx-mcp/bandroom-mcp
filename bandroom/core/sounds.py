@@ -17,7 +17,8 @@ from bandroom.core.gm import PROGRAMS
 from bandroom.errors import BandroomError
 
 DRUM_BANK = 128  # where a soundfont keeps its drum kits
-_PHDR = struct.Struct("<20sHHHIII")  # name, program, bank, first zone, library, genre, morphology
+PRESET_RECORD = struct.Struct("<20sHHHIII")  # a phdr record: name, program, bank, first zone, library, genre, morphology
+PRESET_BANK_AT = struct.calcsize("<20sH")  # where the bank (two bytes, little-endian) starts in a record
 
 
 @dataclass(frozen=True)
@@ -33,11 +34,11 @@ class Sound:
 
 def parse_presets(phdr: bytes) -> list[Sound]:
     """The presets in a ``phdr`` chunk's data, without its end marker, in program and bank order."""
-    if len(phdr) % _PHDR.size:
+    if len(phdr) % PRESET_RECORD.size:
         raise BandroomError("BAD_SOUNDFONT", "The soundfont's preset list is cut short")
     out = []
-    for i in range(0, len(phdr) - _PHDR.size, _PHDR.size):  # the last record only marks the end
-        raw, program, bank, *_ = _PHDR.unpack_from(phdr, i)
+    for i in range(0, len(phdr) - PRESET_RECORD.size, PRESET_RECORD.size):  # the last record only marks the end
+        raw, program, bank, *_ = PRESET_RECORD.unpack_from(phdr, i)
         name = raw.split(b"\0", 1)[0].decode("latin-1").strip()
         if program < 128 and (bank < 128 or bank == DRUM_BANK):
             out.append(Sound(name, program, bank))

@@ -36,7 +36,8 @@ import mido
 
 from bandroom.core.gm import instrument_name
 from bandroom.core.layout import Layout, song_layout
-from bandroom.core.state import ordered_tracks, library_body, track_is_empty
+from bandroom.core.placed import placed_notes
+from bandroom.core.state import ordered_tracks, library_body, track_is_empty, is_drums
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
@@ -99,7 +100,7 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     channel gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
-    drums = [track_name for track_name, track in tracks if library_body(state, track["instrument"]).get("drums", False)]
+    drums = [track_name for track_name, track in tracks if is_drums(state, track["instrument"])]
     others = [track_name for track_name, _ in tracks if not drums or track_name != drums[0]]
     crowded = len(others) > len(OTHER_CHANNELS)
     free_channels = iter(OTHER_CHANNELS)
@@ -244,19 +245,15 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             if clip.hash != entry["compiled_hash"]:
                 warnings.append(f"{track_name}@{section}: compiled notes differ from when the clip was written ({entry['compiler']} -> {clip.compiler})")
 
-        for occurrence in layout.occurrences:
-            if occurrence.name not in compiled:
-                continue
-            at = occurrence.start_tick
-            # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
-            # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
-            for n, note in enumerate(compiled[occurrence.name].notes):
-                events.append((at + note.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))
-                end = at + note.start + note.duration
-                events.append((end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity)))
-                if note.lyric:  # in MIDI lyric events a carriage return ends a line
-                    events.append((at + note.start, _LYRIC, n, mido.MetaMessage("lyrics", text=note.lyric.replace("\n", "\r"))))
-                note_count += 1
+        # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
+        # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
+        for n, placed in enumerate(placed_notes(layout, compiled)):
+            note = placed.note
+            events.append((placed.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))
+            events.append((placed.end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity)))
+            if note.lyric:  # in MIDI lyric events a carriage return ends a line
+                events.append((placed.start, _LYRIC, n, mido.MetaMessage("lyrics", text=note.lyric.replace("\n", "\r"))))
+            note_count += 1
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
         sent = track_automation(state, track, instrument, layout, compiled)
@@ -303,8 +300,8 @@ def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
         if (bar.numerator, bar.denominator) != (previous.numerator, previous.denominator):
             events.append((bar.start, _META, 4, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
     for change in song.get("key_changes") or []:
-        if change["bar"] <= layout.total_bars:
-            events.append((layout.tick(change["bar"]), _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
+        if (at := layout.played_tick(change)) is not None:
+            events.append((at, _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
     for tick, bpm in tempo_points(state, layout):
         events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))))
     for occurrence in layout.occurrences:  # each section's name, then the song's own markers

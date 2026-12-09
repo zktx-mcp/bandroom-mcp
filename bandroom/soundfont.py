@@ -26,7 +26,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import IO, TypeVar
 
-from bandroom.core.sounds import Sound, parse_presets
+from bandroom.core.sounds import PRESET_BANK_AT, PRESET_RECORD, Sound, parse_presets
 from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace
 
@@ -63,7 +63,7 @@ def default_soundfont(ws: Workspace) -> Path | None:
     folder = ws.soundfonts_dir
     if not folder.is_dir():
         return None
-    return min((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUFFIXES and not p.name.startswith(".")), default=None)
+    return min((p for p in folder.iterdir() if _is_soundfont(folder, p)), default=None)
 
 
 def all_soundfonts(ws: Workspace) -> list[Path]:
@@ -71,17 +71,23 @@ def all_soundfonts(ws: Workspace) -> list[Path]:
     folder = ws.soundfonts_dir
     if not folder.is_dir():
         return []
-    found = [
-        p for p in folder.rglob("*")
-        if p.is_file() and p.suffix.lower() in SUFFIXES and not any(part.startswith(".") for part in p.relative_to(folder).parts)
-    ]
     default = default_soundfont(ws)
-    return sorted(found, key=lambda p: (p != default, p.relative_to(folder).as_posix().lower()))
+    return sorted((p for p in folder.rglob("*") if _is_soundfont(folder, p)), key=lambda p: (p != default, soundfont_name(ws, p).lower()))
+
+
+def _is_soundfont(folder: Path, path: Path) -> bool:
+    """A soundfont file under ``folder``: .sf2 or .sf3, and neither it nor a folder on its way hidden."""
+    return path.is_file() and path.suffix.lower() in SUFFIXES and not any(part.startswith(".") for part in path.relative_to(folder).parts)
+
+
+def soundfont_name(ws: Workspace, path: Path) -> str:
+    """How a soundfont is named everywhere: its path inside ``soundfonts/``, with '/' between folders."""
+    return path.relative_to(ws.soundfonts_dir).as_posix()
 
 
 def soundfont_path(ws: Workspace, name: str) -> Path:
     """A soundfont by its path inside ``soundfonts/``; refused if it is not one of them."""
-    known = {p.relative_to(ws.soundfonts_dir).as_posix(): p for p in all_soundfonts(ws)}
+    known = {soundfont_name(ws, p): p for p in all_soundfonts(ws)}
     if name not in known:
         raise BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=_listing(ws))
     return known[name]
@@ -107,7 +113,7 @@ def chosen_soundfont(ws: Workspace, name: str | None) -> Path:
 
 def _listing(ws: Workspace, *, besides: Path | None = None) -> str:
     """The soundfonts there are, by path, for a hint."""
-    paths = [p.relative_to(ws.soundfonts_dir).as_posix() for p in all_soundfonts(ws) if p != besides]
+    paths = [soundfont_name(ws, p) for p in all_soundfonts(ws) if p != besides]
     return f"Soundfonts: {', '.join(paths[:20]) or 'none'}. get_sounds lists them."
 
 
@@ -188,8 +194,8 @@ def _moved_to_bank_lsb(path: Path, bank_lsb: int) -> bytes:
         return data
     _, phdr, at = _read_lists(path)
     out = bytearray(data)
-    for i in range(at, at + len(phdr) - 38, 38):  # each 38-byte record but the end marker; the bank is at byte 22
-        out[i + 23] = bank_lsb
+    for i in range(at, at + len(phdr) - PRESET_RECORD.size, PRESET_RECORD.size):  # each record but the end marker
+        out[i + PRESET_BANK_AT + 1] = bank_lsb  # the bank's high byte
     return bytes(out)
 
 
@@ -241,7 +247,7 @@ def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tu
     cannot be read."""
     path = chosen_soundfont(ws, soundfont)
     try:
-        return path.relative_to(ws.soundfonts_dir).as_posix(), read(path)
+        return soundfont_name(ws, path), read(path)
     except BandroomError as exc:
         raise BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}") from exc
 
@@ -249,7 +255,7 @@ def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tu
 def studio_bank_lsb(ws: Workspace) -> dict[str, int]:
     """The bank LSB the studio gives each soundfont but the default one (which keeps 0): 1, 2, ... in list order."""
     default = default_soundfont(ws)
-    others = [p.relative_to(ws.soundfonts_dir).as_posix() for p in all_soundfonts(ws) if p != default]
+    others = [soundfont_name(ws, p) for p in all_soundfonts(ws) if p != default]
     return {name: n for n, name in enumerate(others[:127], start=1)}
 
 

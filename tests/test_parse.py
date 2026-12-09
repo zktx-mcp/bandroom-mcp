@@ -1,6 +1,8 @@
+from fractions import Fraction
+
 import pytest
 
-from bandroom.dsl.parse import TimeSig, format_position, parse_duration, parse_pitch, parse_position, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, chord_lengths, format_position, parse_duration, parse_pitch, parse_position, parse_time_sig
 from bandroom.errors import BandroomError
 
 
@@ -32,14 +34,14 @@ def test_bad_pitches(bad):
 
 
 def test_positions_four_four():
-    ts = TimeSig(4, 4)
+    ts = Grid((TimeSig(4, 4),))
     assert parse_position("1:1:0", ts) == 0
     assert parse_position("5:3:240", ts) == 4 * 1920 + 2 * 480 + 240
     assert format_position(4 * 1920 + 2 * 480 + 240, ts) == "5:3:240"
 
 
 def test_a_negative_tick_is_just_before_the_beat():
-    ts = TimeSig(4, 4)
+    ts = Grid((TimeSig(4, 4),))
     assert parse_position("2:1:-6", ts) == parse_position("1:4:474", ts) == 1914
     assert parse_position("1:2:-7", ts) == 473
     for bad in ("1:1:-1", "2:1:-480", "1:2:-481"):  # before the section, or more than a beat back
@@ -51,13 +53,13 @@ def test_a_negative_tick_is_just_before_the_beat():
 def test_positions_six_eight():
     ts = parse_time_sig("6/8")
     assert ts.ticks_per_beat == 240 and ts.ticks_per_bar == 1440
-    assert parse_position("2:6:0", ts) == 1440 + 5 * 240
+    assert parse_position("2:6:0", Grid((ts,))) == 1440 + 5 * 240
 
 
 @pytest.mark.parametrize("bad", ["0:1:0", "1:0:0", "1:5:0", "1:1:480", "1-1-0", "1:1"])
 def test_bad_positions(bad):
     with pytest.raises(BandroomError) as exc:
-        parse_position(bad, TimeSig(4, 4))
+        parse_position(bad, Grid((TimeSig(4, 4),)))
     assert exc.value.code == "BAD_POSITION"
 
 
@@ -82,7 +84,6 @@ def test_the_layout_places_every_bar_occurrence_and_the_song_end():
 
 
 def test_positions_follow_each_bars_time_signature():
-    from bandroom.dsl.parse import Grid
 
     grid = Grid((TimeSig(4, 4), TimeSig(3, 4), TimeSig(6, 8)))  # bars past the third stay in 6/8
     for text, tick in (("1:1:0", 0), ("2:1:0", 1920), ("2:3:0", 2880), ("3:1:0", 3360), ("3:6:0", 4560), ("4:1:0", 4800), ("5:2:10", 6490)):
@@ -91,3 +92,11 @@ def test_positions_follow_each_bars_time_signature():
         parse_position("2:4:0", grid)  # bar 2 has three beats
     assert err.value.code == "BAD_POSITION" and "beats run 1-3" in err.value.hint
     assert grid.bars_in(1920 + 1440 + 1440) == 3 and grid.bar_start(5) == 6240
+
+
+def test_chord_beats_are_whole_or_decimal_numbers_that_fill_the_bar() -> None:
+    assert chord_lengths(["C:1.5", "G:2.5"], 4) == [Fraction(3, 2), Fraction(5, 2)]
+    assert chord_lengths(["C", "F", "G"], 4) == [Fraction(4, 3)] * 3  # shared evenly, exactly
+    assert chord_lengths(["C:7/3", "F"], 4) == [2, 2]  # not a number of beats: part of the chord's name
+    assert chord_lengths(["C:3", "G"], 4) is None  # beats for some chords only
+    assert chord_lengths(["C:1", "G:1"], 4) is None  # beats that do not fill the bar

@@ -23,3 +23,9 @@ class BandroomError(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message}"
+
+
+def require(cond: bool, code: str, message: str, *, where: str | None = None, hint: str | None = None) -> None:
+    """Raise a BandroomError with these fields unless ``cond`` holds."""
+    if not cond:
+        raise BandroomError(code, message, where=where, hint=hint)

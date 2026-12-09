@@ -73,7 +73,7 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:  #
 def test_reverting_to_an_earlier_revision_and_undoing_that(empty) -> None:  # noqa: F811
     build(empty)
     after_build = empty["store"].latest_revision()
-    at_creation = after_build - 4  # the song as it was created: build() made a structure, a library entry, a track and a clip
+    at_creation = after_build - 3  # the song as it was created: build() made a structure, a track (with its instrument) and a clip
     full = state_hash({**empty["store"].state, "revision": 0})
     reverted = payload(tool(empty, "revert", {"to_revision": at_creation}))
     assert {c["type"] for c in reverted["undone"]} >= {"structure_set", "track_created", "clips_written"}

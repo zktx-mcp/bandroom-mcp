@@ -89,7 +89,7 @@ def test_a_track_changes_instrument_during_the_song(song) -> None:
     # after the clip, one undo takes back the change with the instruments it added to the library
     payload(tool(song, "revert"))
     undone = payload(tool(song, "revert"))["undone"]
-    assert [c["type"] for c in undone] == ["library_added", "library_added", "track_updated"]
+    assert [c["type"] for c in undone] == ["track_updated"]
     assert "sound.mellow_grand_piano" not in song["store"].state["library"] and "instrument_changes" not in song["store"].state["tracks"]["Keys"]
 
 

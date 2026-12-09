@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bandroom.core.events import EventStore
-from bandroom.dsl.parse import parse_time_sig
+from bandroom.dsl.parse import Grid, parse_time_sig
 from bandroom.export.mix import PAN, REVERB, SUSTAIN, VOLUME, chord_starts, mix_for, pedal_changes
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
@@ -9,7 +9,7 @@ from tests.conftest import build_song
 
 from .midi_view import track
 
-FOUR_FOUR = parse_time_sig("4/4")
+FOUR_FOUR = Grid((parse_time_sig("4/4"),))
 
 
 def controllers(events) -> list[tuple[int, int, int]]:
@@ -34,6 +34,10 @@ def test_chord_starts_follow_the_written_chords() -> None:
     assert chord_starts(None, 2, FOUR_FOUR) == [0, 1920]
     # Chords longer than the section is cut off.
     assert chord_starts("C | F | G", 1, FOUR_FOUR) == [0]
+    # A chord whose beat falls between ticks starts on the nearest one, shared evenly or given.
+    assert chord_starts("C Dm Em F G Am Bdim", 1, FOUR_FOUR) == [0, 274, 549, 823, 1097, 1371, 1646]
+    assert chord_starts("C:1.333 G:2.667", 1, FOUR_FOUR) == [0, 640]
+    assert chord_starts("C:1.009375 G:2.990625", 1, FOUR_FOUR) == [0, 485]  # half a tick: up
 
 
 def test_pedal_lifts_at_each_change_and_at_the_end() -> None:

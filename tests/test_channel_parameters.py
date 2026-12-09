@@ -164,7 +164,7 @@ def test_the_studio_sees_every_curve_and_mode_message(empty) -> None:  # noqa: F
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead_clip]}))
     payload(tool(empty, "write_clips", {"track": "Kit", "clips": [{"section": "B", "kind": "notes", "notes": [], "parameters": [{"nrpn": [26, 38], "points": [["1:1:0", 100]]}]}]}))
     lead_row, kit_row = timeline(empty["store"].state)["tracks"]
-    assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages"] == [[BAR, "all_notes_off"]]
+    assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages_played"] == [[BAR, "all_notes_off"]]
     curves = {c["name"]: c for c in lead_row["automation"]}
     assert curves["key_pressure C5"]["points"] == [[0, 10], [BAR, 0], [2 * BAR, 10]]
     assert curves["nrpn 1:32"]["points"] == [[0, 64.5], [2 * BAR, 64.5]] and curves["nrpn 1:32"]["description"] == "cutoff"

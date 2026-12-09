@@ -17,7 +17,7 @@ from typing import Any
 
 from bandroom.core import replay
 from bandroom.core.rules import prepare
-from bandroom.core.state import apply_event, clone, state_hash
+from bandroom.core.state import clone, state_hash
 from bandroom.db import connect
 from bandroom.jsonutil import canonical_json
 
@@ -56,11 +56,10 @@ class EventStore:
     @property
     def state(self) -> dict[str, Any]:
         """A copy of the latest state (picks up events written by other processes)."""
-        with self._lock:
-            self._catch_up()
-            return clone(self._state)
+        return self.state_at(None)
 
     def state_at(self, revision: int | None = None) -> dict[str, Any]:
+        """A copy of the state after event ``revision``; the latest when None."""
         with self._lock:
             if revision is None:
                 self._catch_up()
@@ -96,20 +95,18 @@ class EventStore:
             try:
                 self._catch_up()
                 state_at = lambda at: replay.replay(self.conn, upto=at)  # noqa: E731
-                target, normalized = prepare(self._state, author, type_, payload, state_at=state_at)
-                revision = self.latest_revision() + 1
+                prepared = prepare(self._state, author, type_, payload, state_at=state_at)
+                revision = prepared.after["revision"]
                 self.conn.execute(
                     "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
-                    (revision, ts or _now(), author, type_, target, canonical_json(normalized)),
+                    (revision, ts or utc_now(), author, type_, prepared.target, canonical_json(prepared.payload)),
                 )
-                new_state = clone(self._state)
-                apply_event(new_state, revision, author, type_, normalized, state_at=state_at)
                 self.conn.execute("COMMIT")
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
-            self._state = new_state
-            return Appended(revision, target, normalized)
+            self._state = prepared.after
+            return Appended(revision, prepared.target, prepared.payload)
 
     def _catch_up(self) -> None:
         """Apply events another process recorded since our cached state."""
@@ -117,5 +114,6 @@ class EventStore:
             replay.apply_from(self.conn, self._state)
 
 
-def _now() -> str:
+def utc_now() -> str:
+    """The time now, as recorded: UTC to the millisecond."""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")

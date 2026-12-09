@@ -26,13 +26,14 @@ Each idea has one name, used the same way in the tools, their results, the error
 | main agent | The agent the person talks to. It is the only one that changes the song. |
 | role | What an agent may do: `main` changes the song; `player` reads it. |
 | owner | Who may change a track: the main agent, or `human` when the person has locked it in the studio. |
-| author | Who made a change: an agent id, `human` (the person) or `system` (entries made when the project was created). |
+| author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the project was created). |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song and selects tracks and bars. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Free text under a tag. The first says what the tag is about; the rest are replies. `#name` points at a tag, `@agent_id` calls an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. |
-| marker | A named place in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
-| cue point | A place where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
+| position | A point on the song's bars: `bar`, counted over the whole song, with `beat` and `tick` when it is not the bar's start. A note's `position` (`bar:beat:tick`) counts within its section. |
+| marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
+| cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
 | reset | In `set_song_info`, `set_track` and `set_effects`: names of settings to take away or return to their default. |

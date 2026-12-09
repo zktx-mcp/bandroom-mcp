@@ -8,31 +8,35 @@ section's clip. This is where that is worked out.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from bandroom.core.layout import Layout, Occurrence
+from bandroom.dsl.compile import Compiled
+from bandroom.dsl.compile_notes import Note
 
 
 @dataclass(frozen=True)
 class PlacedNote:
-    start: int  # tick in the song
-    end: int  # tick in the song
-    pitch: int
+    note: Note  # as its clip compiles it, timed from the start of its section
     occurrence: Occurrence  # the occurrence of the section whose clip holds the note
-    position: int  # start tick inside the section
+
+    @property
+    def start(self) -> int:
+        """Tick in the song."""
+        return self.occurrence.start_tick + self.note.start
+
+    @property
+    def end(self) -> int:
+        return self.start + self.note.duration
+
+    @property
+    def pitch(self) -> int:
+        return self.note.pitch
 
 
-def placed_notes(state: dict[str, Any], layout: Layout, track_name: str) -> list[PlacedNote]:
-    """Every note of the track at every occurrence of its sections, in time order."""
-    compiled = layout.compile_track(track_name, state["clips"].get(track_name, {}))
-    out: list[PlacedNote] = []
-    for occurrence in layout.occurrences:
-        if occurrence.name not in compiled:
-            continue
-        for note in compiled[occurrence.name].notes:
-            out.append(PlacedNote(occurrence.start_tick + note.start, occurrence.start_tick + note.start + note.duration, note.pitch, occurrence, note.start))
-    out.sort(key=lambda n: (n.start, n.end, n.pitch))
-    return out
+def placed_notes(layout: Layout, compiled: dict[str, Compiled]) -> list[PlacedNote]:
+    """A track's notes at every occurrence of its sections, from its clips compiled by section: occurrence by
+    occurrence, each clip's notes in its own order."""
+    return [PlacedNote(note, occurrence) for occurrence in layout.occurrences if occurrence.name in compiled for note in compiled[occurrence.name].notes]
 
 
 def nested_overlap(notes: list[PlacedNote]) -> tuple[PlacedNote, PlacedNote] | None:
@@ -45,7 +49,7 @@ def nested_overlap(notes: list[PlacedNote]) -> tuple[PlacedNote, PlacedNote] | N
     longest: dict[int, PlacedNote] = {}  # per pitch, the note reaching furthest among those that started earlier
     pending: dict[int, list[PlacedNote]] = {}  # notes starting at the current tick, not yet counted as earlier
     current = None
-    for note in notes:
+    for note in sorted(notes, key=lambda n: (n.start, n.end, n.pitch)):
         if note.start != current:
             for pitch, group in pending.items():
                 for other in group:

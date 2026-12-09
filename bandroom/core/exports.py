@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.core.events import EventStore
+from bandroom.core.state import ANNOTATION_EVENTS
 from bandroom.errors import BandroomError
 from bandroom.export.smf import ExportResult, export_bytes
 from bandroom.workspace import Workspace, atomic_write_bytes
@@ -26,8 +27,11 @@ def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
     return result
 
 
-def refresh_common_mid(store: EventStore, ws: Workspace) -> dict[str, Any]:
-    """Rewrite common.mid after a change. The change is already recorded, so a failure here is reported, not raised."""
+def refresh_common_mid(store: EventStore, ws: Workspace, since: int) -> dict[str, Any]:
+    """Rewrite common.mid when the song changed after revision ``since`` (tags and memos are not in it). The change is
+    already recorded, so a failure here is reported as ``export_warning``, not raised."""
+    if all(event.type in ANNOTATION_EVENTS for event in store.events(after=since)):
+        return {}
     try:
         export_project(store, ws)
     except BandroomError as exc:

@@ -161,12 +161,12 @@ def test_every_declared_way_to_reach_a_agent_is_accepted(store):
 
 
 def test_every_declared_clip_kind_is_known_and_only_notes_is_written(store):
-    from bandroom.dsl.compile import CLIP_KINDS, SUPPORTED_KINDS
+    from bandroom.dsl.compile import CLIP_KINDS
 
-    assert set(CLIP_KINDS) == {"drums", "comp", "bass", "arp", "melody", "notes"} and SUPPORTED_KINDS == ("notes",)
+    assert set(CLIP_KINDS) == {"drums", "comp", "bass", "arp", "melody", "notes"}
     build_song(store)
     for kind in CLIP_KINDS:
-        if kind in SUPPORTED_KINDS:
+        if kind == "notes":
             continue
         err = rejected(store, "ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": kind}]})
         assert err.code == "UNSUPPORTED_CLIP_KIND" and err.where == "Piano@A.kind" and "notes" in err.hint

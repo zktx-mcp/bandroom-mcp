@@ -84,8 +84,8 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     body = json.loads(res.read())
     conn.close()
     assert res.status == 200 and body["instrument_name"] == "Violin"
-    events = [tuple(r) for r in studio.store.conn.execute("SELECT author, type FROM events ORDER BY revision DESC LIMIT 2")]
-    assert events == [("human", "track_updated"), ("human", "library_added")]
+    author, type_, payload = studio.store.conn.execute("SELECT author, type, payload FROM events ORDER BY revision DESC LIMIT 1").fetchone()
+    assert (author, type_) == ("human", "track_updated") and json.loads(payload)["library"][0]["item_id"] == "gm.violin"
     # common.mid follows the change.
     assert os.path.getsize(project.workspace.common_mid) > 0
     programs = [m.program for t in mido.MidiFile(project.workspace.common_mid).tracks for m in t if m.type == "program_change"]

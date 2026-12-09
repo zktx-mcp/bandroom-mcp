@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from bandroom.dsl.parse import Grid, TimeSig, as_grid, parse_duration, parse_pitch, parse_position
+from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, parse_position
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import is_whole
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
@@ -44,7 +45,7 @@ class Note(NamedTuple):
     lyric: str | None = None  # the syllable sung on it
 
 
-def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int, *, room: int, where: str) -> list[Note]:
+def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room: int, where: str) -> list[Note]:
     """``section_ticks`` bounds where notes and curve points may sit; ``room`` bounds where notes may end."""
     unknown = set(clip) - CLIP_FIELDS
     if unknown:
@@ -76,7 +77,7 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
             )
         if "release_velocity" in note:
             off = note["release_velocity"]
-            if not isinstance(off, int) or isinstance(off, bool) or not 0 <= off <= 127:
+            if not is_whole(off, 0, 127):
                 raise BandroomError(
                     "COMPILE_ERROR", f"release_velocity must be an integer 0-127, got {off!r}", where=f"{at}.release_velocity", hint="Use a whole number, or leave release_velocity out."
                 )
@@ -89,12 +90,12 @@ def compile_notes(clip: dict[str, Any], grid: TimeSig | Grid, section_ticks: int
         duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
-        if not isinstance(velocity, int) or isinstance(velocity, bool) or not 1 <= velocity <= 127:
+        if not is_whole(velocity, 1, 127):
             raise BandroomError(
                 "COMPILE_ERROR", f"Velocity must be an integer 1-127, got {velocity!r}", where=f"{at}.velocity", hint="Round to a whole number from 1 to 127."
             )
         if start >= section_ticks:
-            bars = as_grid(grid).bars_in(section_ticks)
+            bars = grid.bars_in(section_ticks)
             raise BandroomError(
                 "COMPILE_ERROR",
                 f"Note at {note['position']} starts after the end of the {bars}-bar section",

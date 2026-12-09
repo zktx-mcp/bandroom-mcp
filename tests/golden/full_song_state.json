@@ -59,7 +59,7 @@
     },
     "compiled_hash": "c304cff0cc379933a362ad05b3ac73d4c5f1b376039eee10fba262f5d5e9f744",
     "compiler": "notes/1",
-    "revision": 15
+    "revision": 13
    }
   },
   "Keys": {
@@ -91,7 +91,7 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "revision": 14
+    "revision": 12
    },
    "A2": {
     "author": "ai.main",
@@ -121,7 +121,7 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "revision": 24
+    "revision": 21
    }
   },
   "Lead": {
@@ -260,7 +260,7 @@
     },
     "compiled_hash": "45335ab026a8cddb61c744af69b99b92830c5bd91a778220dc6680b11c18a7cf",
     "compiler": "notes/1",
-    "revision": 13
+    "revision": 11
    },
    "A2": {
     "author": "ai.main",
@@ -385,7 +385,7 @@
     },
     "compiled_hash": "8c7c13687a4c7426eb0debd8701658cac48f06935d8160eb35866e997995c83e",
     "compiler": "notes/1",
-    "revision": 25
+    "revision": 22
    },
    "Intro": {
     "author": "ai.main",
@@ -402,7 +402,7 @@
     },
     "compiled_hash": "5d2a9d18e04dbdcf68e83a8b7a7252542982c7c8465d32d1550af1416e76393b",
     "compiler": "notes/1",
-    "revision": 13
+    "revision": 11
    }
   }
  },
@@ -470,7 +470,7 @@
       "program": 0
      },
      "description": "",
-     "revision": 11
+     "revision": 10
     }
    }
   },
@@ -496,7 +496,7 @@
       "program": 11
      },
      "description": "",
-     "revision": 19
+     "revision": 17
     }
    }
   },
@@ -553,7 +553,7 @@
    }
   }
  },
- "revision": 29,
+ "revision": 26,
  "song": {
   "bpm": 92.5,
   "key": "Bbm",
@@ -570,7 +570,7 @@
   },
   "section_ids": {
    "A": "7.1",
-   "A2": "24.3",
+   "A2": "21.3",
    "B": "7.3",
    "Intro": "7.0"
   },
@@ -619,7 +619,7 @@
  },
  "tracks": {
   "Drums": {
-   "id": 12,
+   "id": 10,
    "instrument": "gm.drum_kit@1",
    "mix": {
     "reverb": 20
@@ -628,7 +628,7 @@
    "style": "brushes"
   },
   "Keys": {
-   "id": 10,
+   "id": 9,
    "instrument": "gm.vibraphone@1",
    "owner": "ai.main",
    "style": "soft mallets"

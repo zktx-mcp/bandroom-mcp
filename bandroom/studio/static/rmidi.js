@@ -4,15 +4,9 @@
 // each goes (bandroom/export/rmidi.py); this builds the soundfont and the file.
 
 import { BasicMIDI, BasicSoundBank, SoundBankCloner, SoundBankLoader } from "spessasynth_core";
-import { api, apiError, showError } from "./app.js";
+import { api, bytes, showError } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
-
-async function bytes(path) {
-  const res = await fetch(path, { cache: "no-store" });
-  if (!res.ok) throw await apiError(res);
-  return res.arrayBuffer();
-}
 
 // The preset a sound names in its soundfont, or the one the synthesizer would play for it.
 function findPreset(source, s) {

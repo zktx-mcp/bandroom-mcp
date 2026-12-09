@@ -2,21 +2,12 @@
 // under each tag, and see which strip on the lanes a memo belongs to. Every edit
 // goes to the server as the person; the rules live in Python.
 
-import { api, showError, studio, trackColorOf } from "./app.js";
+import { change, studio, trackColorOf } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const expanded = new Set(); // tags whose memos are shown whole, by revision (as studio.focusTag and studio.hoverTag)
 
-async function act(path, body, after) {
-  try {
-    const data = await api(path, body);
-    showError(null, "tags");
-    if (after) after(data);
-    await studio.reload();
-  } catch (err) {
-    showError(err, "tags");
-  }
-}
+const act = (path, body, done) => change(path, body, "tags", done);
 
 // --- drafts --------------------------------------------------------------------
 // What the person is writing: a memo (editing) or a tag's new name (renaming). A draft is kept here, not in the
@@ -237,7 +228,7 @@ function tagCard(tag) {
     );
   }
   card.append(head);
-  const shown = tag.memos.filter((m) => showDeleted() || !m.deleted);
+  const shown = shownMemos(tag);
   const writing = draftOn(editing, tag);
   const open = expanded.has(tag.created_at_revision) || writing; // a card with an editor in it stays open
   for (const memo of open ? shown : shown.slice(0, 1)) card.append(memoView(tag, memo));
@@ -268,6 +259,7 @@ function tagCard(tag) {
 }
 
 const showDeleted = () => $("memos-deleted").checked;
+const shownMemos = (tag) => tag.memos.filter((m) => showDeleted() || !m.deleted);
 
 // Memos are grouped under the track the tag is on (its first track), in track order; tags on every track or on the
 // whole song come last. A draft being typed keeps its cursor across the redraw.
@@ -276,12 +268,14 @@ function render() {
   const list = $("memo-list");
   if (!song) return;
   const typingIn = [editing, renaming].find((draft) => draft?.field && draft.field === document.activeElement);
-  const authors = [...new Set((song.tags || []).flatMap((t) => [t.author, ...t.memos.map((m) => m.author)]))].sort();
+  // A tag is someone's when they made it or wrote one of its memos that are shown (as get_tags filters by author), so
+  // the authors offered are those of the tags and memos shown, and one no longer among them falls back to everyone.
+  const shownTags = (song.tags || []).filter((t) => showDeleted() || !t.deleted);
+  const authors = [...new Set(shownTags.flatMap((t) => [t.author, ...shownMemos(t).map((m) => m.author)]))].sort();
   const pickAuthor = $("memos-author");
-  const chosen = pickAuthor.value;
+  const chosen = authors.includes(pickAuthor.value) ? pickAuthor.value : "";
   pickAuthor.replaceChildren(new Option("everyone", ""), ...authors.map((a) => new Option(a === "human" ? "you" : a, a, false, a === chosen)));
-  const by = (t) => !chosen || t.author === chosen || t.memos.some((m) => m.author === chosen);
-  const tags = (song.tags || []).filter((t) => (showDeleted() || !t.deleted) && by(t));
+  const tags = shownTags.filter((t) => !chosen || t.author === chosen || shownMemos(t).some((m) => m.author === chosen));
   const live = (song.tags || []).filter((t) => !t.deleted).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
   const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.created_at_revision));
