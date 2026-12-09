@@ -17,10 +17,10 @@ WHITE_SPACE = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005
 
 
 def name_key(name: str) -> str:
-    """What a track or section name is matched by: its text in Unicode Normalization Form C (UAX #15), without white
+    """What a track, section or tag name is matched by: its text in Unicode Normalization Form C (UAX #15), without white
     space (the Unicode White_Space property) at either end. Names are kept as given (another program wrote them so);
     only finding one compares them this way, so a name typed with a stray space, or with its letters composed another
-    way (syllable blocks may come decomposed), finds the same track or section. Two names with the same key cannot both be in
+    way (syllable blocks may come decomposed), finds the same one. Two names with the same key cannot both be in
     a song: a call could not tell them apart."""
     return unicodedata.normalize("NFC", name).strip(WHITE_SPACE)
 
@@ -45,20 +45,26 @@ def track_of(state: dict[str, Any], given: Any, *, where: str = "track") -> tupl
     return name, state["tracks"][name]
 
 
-def require_new_track_name(state: dict[str, Any], given: str, *, where: str, keep: str | None = None) -> None:
-    """A name for a new or renamed track (``keep``, the track being renamed, may keep its own): no other track may be
-    called by it (TRACK_EXISTS)."""
-    taken = find_name([name for name in state["tracks"] if name != keep], given)
+def require_new_name(names: Iterable[str], given: str, *, code: str, what: str, where: str, hint: str, keep: str | None = None) -> None:
+    """A name for something new or renamed (``keep``, the one being renamed, may keep its own): nothing else among
+    ``names`` may be called by it (``code``). ``hint`` says what to do; when the name is taken in another spelling,
+    the answer first says so."""
+    taken = find_name([name for name in names if name != keep], given)
     require(
         taken is None,
-        "TRACK_EXISTS",
-        f"Track {taken!r} already exists",
+        code,
+        f"{what} {taken!r} already exists",
         where=where,
-        hint=(
-            "Pick another name (for example Piano2 for a second track of the same instrument)."
-            if taken == given
-            else f"To the tools {given!r} is the name {taken!r}: white space at either end and how its letters are composed do not count. Pick another name."
-        ),
+        hint=hint
+        if taken == given
+        else f"To the tools {given!r} is the name {taken!r}: white space at either end and how its letters are composed do not count. {hint}",
+    )
+
+
+def require_new_track_name(state: dict[str, Any], given: str, *, where: str, keep: str | None = None) -> None:
+    require_new_name(
+        state["tracks"], given, code="TRACK_EXISTS", what="Track", where=where, keep=keep,
+        hint="Pick another name (for example Piano2 for a second track of the same instrument).",
     )
 
 

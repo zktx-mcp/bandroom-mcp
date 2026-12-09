@@ -9,7 +9,7 @@ Tags and memos are about the song, not in it. They are not in the MIDI file, and
 `create_tag(text, tracks, from_bar, to_bar, tag, status)`
 
 - `tracks` and `from_bar`/`to_bar` are as `get_selection` gives them: track names and bars counted over the whole song. Give only `from_bar` for one bar. Leave all three out for a tag on the whole song (a lasting direction, such as "keep the bass simple everywhere").
-- `tag` is the name: letters (any script), digits, `_` or `-`, no spaces, so a memo can name it as `#name`. Left out, it is made from the first track and section (`Piano_B`, a space becoming `_`), or `song`, numbered when taken.
+- `tag` is the name: letters (any script, an accent after its letter), digits, `_` or `-`, no spaces, so a memo can name it as `#name`. It is found as track names are (see `get_guide('words')`). Left out, it is made from the first track and section (`Piano_B`, a space becoming `_`), or `song`, numbered when taken.
 - `text` is the first memo. It may have line breaks. `status` belongs to it.
 
 When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.
@@ -26,7 +26,7 @@ Every tag and memo tool returns `revision`, the change it recorded, and the tag 
 
 `write_memo(tag, text)` adds a memo under a tag: a reply when there are memos already. Anyone may reply.
 
-- `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters) and `deleted: true` for a tag that was deleted.
+- `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters), `written_as` when the memo composes the name's letters otherwise, and `deleted: true` for a tag that was deleted.
 - `@agent_id` (such as `@ai.main`) calls an agent. That agent sees the memo with `mentions_you: true`.
 - `status` is `open` for a memo that asks for something, `done` when it is answered.
 - `write_memo(tag, text, memo=N)` changes memo N. You change or delete only what you wrote (`NOT_AUTHOR`); reply instead. The person may change anything.

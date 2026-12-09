@@ -74,7 +74,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         agent_id = caller()
         state = store.state
         body = agents(state).get(agent_id, {})
-        return {"agent_id": agent_id, "role": body.get("role"), "app": body.get("app"), "song": views.song_brief(state, song_layout(state))}
+        return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
         "Read the song. detail='summary' (default): the song at a glance (sections, starting tempo, time signature and key changes, each track's instrument and its owner when not the main agent, agents, how many tags). "
@@ -367,8 +367,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     def get_tags(tag: str | None = None, track: str | None = None, author: str | None = None, deleted: bool = False) -> dict[str, Any]:
         state = store.state
         if tag is not None:
-            tags.tag_of(state, tag, deleted_ok=True)
-            return {"tags": [tags.view(state, tag, with_deleted=deleted)]}
+            name, _ = tags.tag_of(state, tag, deleted_ok=True)
+            return {"tags": [tags.view(state, name, with_deleted=deleted)]}
         return {"tags": tags.listing(state, song_layout(state), track=track, author=author, with_deleted=deleted)}
 
     @tool(

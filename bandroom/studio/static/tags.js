@@ -70,7 +70,8 @@ function draftField(draft, make) {
   return draft.field;
 }
 
-// Memo text with each #name the server found turned into a link to that tag; a deleted tag is dimmed.
+// Memo text with each #name the server found turned into a link to that tag, spelled as the memo wrote it
+// (`written_as` when that differs from the tag's name); a deleted tag is dimmed.
 // `at` counts characters (code points), so the text is cut by characters too.
 function memoText(text, mentions) {
   const chars = Array.from(text);
@@ -82,7 +83,7 @@ function memoText(text, mentions) {
     out.append(chars.slice(pos, at).join(""));
     const link = document.createElement("span");
     link.className = "mention" + (m.deleted ? " gone" : "");
-    link.textContent = `#${m.tag}`;
+    link.textContent = `#${m.written_as ?? m.tag}`;
     link.title = m.deleted ? "This tag was deleted" : "Show this tag";
     const mentioned = studio.song.tags.find((t) => t.tag === m.tag)?.created_at_revision ?? null;
     link.addEventListener("mouseenter", () => hover(mentioned));
@@ -92,7 +93,7 @@ function memoText(text, mentions) {
       if (!m.deleted && mentioned != null) pick(mentioned);
     });
     out.append(link);
-    pos = at + 1 + Array.from(m.tag).length;
+    pos = at + 1 + Array.from(m.written_as ?? m.tag).length;
   }
   out.append(chars.slice(pos).join(""));
   return out;

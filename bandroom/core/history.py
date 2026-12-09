@@ -165,7 +165,7 @@ def _brief(event: Any) -> dict[str, Any]:
     return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
 
 
-HISTORY_PAGE = 6  # changes in one answer unless more are asked for (7 goes past 2 KB in tests/test_server.py)
+HISTORY_PAGE = 6  # changes in one answer unless more are asked for (the largest rows take about 1.4 KB of the 2 KB; tests/test_server.py checks the page)
 
 
 def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = None, reader: str | None = None) -> dict[str, Any]:
@@ -202,7 +202,7 @@ def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = N
 
 
 MEMO_TEXT = "Memo text: get_tags with tag= its tag, else target; deleted=true if deleted."
-CHANGES_SHOWN = 2  # changes by others told in one answer, since every answer carries them (the sizes are measured in tests/test_server.py)
+CHANGES_SHOWN = 2  # changes by others told in one answer: every answer carries them, so they are bounded by how many are told
 
 
 def changes_by_others(store: EventStore, author: str, since: int) -> dict[str, Any] | None:

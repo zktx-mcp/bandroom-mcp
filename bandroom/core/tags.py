@@ -17,27 +17,52 @@ that music has left the song.
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterator
 from typing import Any
 
 from bandroom.core.layout import Layout, bars_text, song_layout
-from bandroom.core.inputs import find_name, song_bars, track_names
+from bandroom.core.inputs import find_name, name_key, require_new_name, song_bars, track_names
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
 STATUSES = ("open", "done")
-# A tag name is one word of letters (any script), digits, '_' and '-', so that a memo can name it as #name.
-_NAME_RE = re.compile(r"[\w-]+")
-MENTION_RE = re.compile(r"#([\w-]+)")
 AGENT_MENTION_RE = re.compile(r"@([\w.-]+)")
+
+
+# --- names -----------------------------------------------------------------
+
+
+def _name_end(text: str, start: int) -> int:
+    """Where the tag name that starts at ``start`` in ``text`` ends (``start`` when none does). A tag name is letters
+    and digits of any script, '_' and '-', each with the combining marks that follow it (nonspacing or spacing, as
+    Unicode identifiers take them, UAX #31), so that a memo can name the tag as #name and letters written decomposed
+    (as accented letters may come) stay inside it."""
+    end = start
+    while end < len(text) and (text[end].isalnum() or text[end] in "_-" or (end > start and unicodedata.category(text[end]) in ("Mn", "Mc"))):
+        end += 1
+    return end
+
+
+def _mentioned(text: str) -> Iterator[tuple[int, str]]:
+    """Each #name in a memo: where its '#' is (in characters) and the name as written."""
+    at = text.find("#")
+    while at != -1:
+        end = _name_end(text, at + 1)
+        if end > at + 1:
+            yield at, text[at + 1 : end]
+        at = text.find("#", at + 1)
 
 
 # --- checks shared by the rules -------------------------------------------
 
 
-def tag_of(state: dict[str, Any], name: Any, *, deleted_ok: bool = False) -> tuple[str, dict[str, Any]]:
-    """The tag of that name (TAG_MISSING), unless deleted (TAG_DELETED) where ``deleted_ok`` is false."""
+def tag_of(state: dict[str, Any], given: Any, *, deleted_ok: bool = False) -> tuple[str, dict[str, Any]]:
+    """The tag ``given`` calls (TAG_MISSING), by its name as the song keeps it, unless deleted (TAG_DELETED) where
+    ``deleted_ok`` is false."""
     tags = state.get("tags", {})
-    require(isinstance(name, str) and name in tags, "TAG_MISSING", f"No tag {name!r}", where="tag", hint=_tag_hint(state))
+    name = find_name(tags, given)
+    require(name is not None, "TAG_MISSING", f"No tag {given!r}", where="tag", hint=_tag_hint(state))
     tag = tags[name]
     if not deleted_ok:
         require(not tag["deleted"], "TAG_DELETED", f"Tag {name!r} was deleted", where="tag", hint=f"restore_tag(tag='{name}') brings it back with its memos.")
@@ -64,15 +89,19 @@ def _may_change(author: str, owner: str, what: str) -> None:
         )
 
 
-def _name(state: dict[str, Any], name: Any, *, where: str) -> str:
+def _name(state: dict[str, Any], name: Any, *, where: str, keep: str | None = None) -> str:
+    """A name for a new or renamed tag (``keep``, the tag being renamed, may keep its own)."""
     require(
-        isinstance(name, str) and bool(_NAME_RE.fullmatch(name)),
+        isinstance(name, str) and name != "" and _name_end(name, 0) == len(name),
         "BAD_TAG",
         f"Invalid tag name {name!r}",
         where=where,
-        hint="Letters (any script), digits, '_' or '-', no spaces, so a memo can name it as #name: bass_hook, intro-idea.",
+        hint="Letters (any script, an accent after its letter), digits, '_' or '-', no spaces, so a memo can name it as #name: bass_hook, intro-idea.",
     )
-    require(name not in state.get("tags", {}), "TAG_EXISTS", f"Tag {name!r} already exists", where=where, hint="Choose another name. A deleted tag keeps its name; restore_tag brings it back.")
+    require_new_name(
+        state.get("tags", {}), name, code="TAG_EXISTS", what="Tag", where=where, keep=keep,
+        hint="Choose another name. A deleted tag keeps its name; restore_tag brings it back.",
+    )
     return name
 
 
@@ -143,6 +172,21 @@ def describe_location(state: dict[str, Any], layout: Layout, location: dict[str,
     return out
 
 
+def _fitted(text: str) -> str:
+    """``text`` as a tag name: each stretch that cannot be in one becomes a single '_'."""
+    out, at, gap = [], 0, False
+    while at < len(text):
+        end = _name_end(text, at)
+        if end > at:
+            out.append(text[at:end])
+            at, gap = end, False
+        else:
+            if not gap:
+                out.append("_")
+            at, gap = at + 1, True
+    return "".join(out)
+
+
 def auto_name(state: dict[str, Any], location: dict[str, Any] | None) -> str:
     """A name for a new tag: its first track and section, or 'song' for the whole song; numbered when taken. What a tag
     name cannot hold (a space, say) becomes '_'."""
@@ -150,10 +194,10 @@ def auto_name(state: dict[str, Any], location: dict[str, Any] | None) -> str:
         base = "song"
     else:
         parts = [entry["name"] for entry in [*location["tracks"][:1], *location["sections"][:1]]]
-        base = re.sub(r"[^\w-]+", "_", "_".join(parts)) or "tag"
+        base = _fitted("_".join(parts)) or "tag"
     tags = state.get("tags", {})
     name, n = base, 2
-    while name in tags:
+    while find_name(tags, name) is not None:
         name, n = f"{base}_{n}", n + 1
     return name
 
@@ -192,7 +236,7 @@ def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[
         if location != tag["location"]:
             out["location"] = location
     if p.get("new_name") is not None and p["new_name"] != name:
-        out["new_name"] = _name(state, p["new_name"], where="new_name")
+        out["new_name"] = _name(state, p["new_name"], where="new_name", keep=name)
     require("location" in out or "new_name" in out, "NO_CHANGE", f"Nothing to change on tag {name!r}", where="tag", hint="Give a different location or new_name.")
     return name, out
 
@@ -275,7 +319,7 @@ def view(state: dict[str, Any], name: str, *, with_deleted: bool = False) -> dic
 def _view(state: dict[str, Any], layout: Layout, name: str, *, with_deleted: bool) -> dict[str, Any]:
     tag = state["tags"][name]
     memos = [m for m in tag["memos"] if with_deleted or not m["deleted"]]
-    known = set(state.get("tags", {}))
+    known = {name_key(n): n for n in state.get("tags", {})}
     live = {n for n, t in state.get("tags", {}).items() if not t["deleted"]}
     out: dict[str, Any] = {
         "tag": name,
@@ -297,14 +341,18 @@ def _view(state: dict[str, Any], layout: Layout, name: str, *, with_deleted: boo
     return out
 
 
-def _mentions(text: str, known: set[str], live: set[str]) -> list[dict[str, Any]]:
-    """The tags a memo names with #name, each with where its #name starts in the text (in characters); a deleted one
-    is marked so it can be shown dimmed."""
-    found: dict[str, list[int]] = {}
-    for match in MENTION_RE.finditer(text):
-        if match[1] in known:
-            found.setdefault(match[1], []).append(match.start())
-    return [{"tag": name, "at": at, **({} if name in live else {"deleted": True})} for name, at in found.items()]
+def _mentions(text: str, known: dict[str, str], live: set[str]) -> list[dict[str, Any]]:
+    """The tags a memo names with #name (``known``: tag names by ``name_key``), each with where its #name starts in the
+    text (in characters) and, when the memo spells it otherwise, ``written_as``; a deleted one is marked so it can be
+    shown dimmed."""
+    found: dict[tuple[str, str], list[int]] = {}
+    for at, written in _mentioned(text):
+        if (name := known.get(name_key(written))) is not None:
+            found.setdefault((name, written), []).append(at)
+    return [
+        {"tag": name, "at": at, **({} if written == name else {"written_as": written}), **({} if name in live else {"deleted": True})}
+        for (name, written), at in found.items()
+    ]
 
 
 def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, author: str | None = None, with_deleted: bool = False) -> list[dict[str, Any]]:

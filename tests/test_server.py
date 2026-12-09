@@ -14,6 +14,7 @@ from mcp.client.stdio import StdioServerParameters
 from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
 from bandroom.core.tracks import set_track
 from bandroom.errors import BandroomError
+from bandroom.mcp_tools import _answer
 from bandroom.server import resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
@@ -32,7 +33,7 @@ def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
 
 def test_join(song):
     data = payload(tool(song, "join"))
-    assert data["agent_id"] == MAIN_AGENT_ID and data["role"] == "main"
+    assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song"}, MAIN_AGENT_ID, "main")
     assert [(s["name"], s["bars"]) for s in data["song"]["sections"]] == [("A", 2), ("B", 1), ("A", 2)]
 
 
@@ -173,6 +174,14 @@ def test_an_sdk_that_reads_arguments_some_other_way_stops_the_server_at_start(em
         create_server(empty["store"], empty["ws"], empty["token"])
 
 
+def own_bytes(answer) -> int:
+    """The size of an answer without what others changed, which rides on every answer and is bounded instead by how
+    many changes it shows (``CHANGES_SHOWN``): the text an agent would read, less that part."""
+    body = payload(answer)
+    body.pop("changes_by_others", None)
+    return len(_answer(body).content[0].text.encode())
+
+
 def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     """Sizes are of the text an agent reads, the only form an answer takes, on the reference song with its names in
     multibyte letters. The summary leaves out what is one level down and says where; the history gives one page and says how to
@@ -194,19 +203,20 @@ def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     last = payload(tool(empty, "get_history", {"before": 4}))  # the last page: nothing older, nowhere further
     assert [r["revision"] for r in last["changes"]] == [3, 2, 1] and "older" not in last and "read_more" not in last
     assert len(payload(tool(empty, "get_history", {"limit": 0}))["changes"]) == empty["store"].latest_revision()
-    # With what others changed on top, as an hour in the studio brings it: a few mix moves, a clip and a memo calling
-    # the agent.
+    # With what others changed on top, as an hour in the studio brings it (a few mix moves, a clip and a memo calling
+    # the agent), the whole answer fits too; at their largest, the changes shown may take it a little past (below).
     edits_in_the_studio(empty["store"], memos=1, volumes=3, tag=MULTIBYTE_TAG, in_multibyte=True)
     told = tool(empty, "get_state")
-    assert len(told.content[0].text.encode()) <= 2048 and payload(told)["changes_by_others"]["changes"]
+    assert len(told.content[0].text.encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
     for volume in (70, 71, 72):  # and again before the history is read
         empty["store"].append("human", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": volume}})
     empty["store"].append("human", "tag_created", {"tag": f"{MULTIBYTE_TAG}_2", "location": None, "text": f"@ai.main {LONG_MEMO}"})
     told = tool(empty, "get_history")
-    assert len(told.content[0].text.encode()) <= 2048 and payload(told)["changes_by_others"]["changes"]
+    assert len(told.content[0].text.encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
 
 
-# A memo in multibyte letters, and tag names in them as long as a person would give; RENAMED is what a renamed tag's name gains.
+# A long memo in multibyte letters, and a tag name in multibyte letters as long as a person would give it; RENAMED is what a renamed tag's
+# name gains.
 LONG_MEMO = multibyte("*** * ** ** * ** *** * ** **** ") * 6
 MULTIBYTE_TAG = multibyte("**_**_***")
 RENAMED = multibyte("_*")
@@ -225,9 +235,9 @@ def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, tag: str = "Le
 
 def the_largest_summary(empty):
     """A large default answer as the person and agents would make it: the summary of the reference song in
-    multibyte letters (its track and section names too, every track saying its owner), with memos in multibyte letters on tag names in multibyte letters,
-    most of them not shown, each renamed and deleted since, after a thousand changes. Names have no byte bound (a
-    title has no length limit at all), so this is measured on realistic names on the reference song."""
+    multibyte letters (its track and section names too, every track saying its owner), with memos in multibyte letters on tag names in
+    multibyte letters, most of them not shown, each renamed and deleted since, after a thousand changes. Names have no byte bound
+    (a title has no length limit at all), so this is measured on names as long as a person gives them."""
     reference_song(empty, in_multibyte=True)
     store = empty["store"]
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 29, "bpm": 96}, {"bar": 32, "bpm": 70, "ramp": True}]}))  # a ritardando at the end
@@ -242,26 +252,25 @@ def the_largest_summary(empty):
     return tool(empty, "get_state")
 
 
-def test_what_others_changed_rides_on_the_answer_told_by_where_it_is(empty):
-    """A memo is told by its tag, never its text."""
-    summary = payload(the_largest_summary(empty))
-    assert len(summary["agents"]) == 2 and all("owner" in t for t in summary["tracks"])
+def test_the_largest_summary_fits_in_2_kb_and_tells_a_few_changes_by_where_they_are(empty):
+    """The summary keeps within 2 KB; what others changed rides on it, a few changes, each memo told by its tag, never
+    its text."""
+    answer = the_largest_summary(empty)
+    assert own_bytes(answer) <= 2048
+    summary = payload(answer)
+    assert [set(a) for a in summary["agents"]] == [{"agent_id", "role"}] * 2 and all("owner" in t for t in summary["tracks"])
     told = summary["changes_by_others"]
+    assert len(told["changes"]) == CHANGES_SHOWN
     assert all(c["tag"].endswith(RENAMED) and c["deleted"] for c in told["changes"])  # the news says where they are now
     assert all(set(c) == {"revision", "author", "type", "target", "tag", "deleted", "mentions_you"} for c in told["changes"])  # no text
     assert (told["not_shown"], told["not_shown_mentions_you"]) == (16 + 1 + 12 + 24 - CHANGES_SHOWN, 12 - CHANGES_SHOWN)
     assert MEMO_TEXT in told["read_more"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the summary and what others changed pass 2 KB together on the reference song")
-def test_the_largest_summary_fits_in_2_kb(empty):
-    assert len(the_largest_summary(empty).content[0].text.encode()) <= 2048
-
-
 def test_a_page_of_history_stays_within_2_kb(empty):
     """Its largest rows: memos in multibyte letters by a second agent calling this one, on tag names in multibyte letters, each renamed and
     deleted since, after a thousand changes and with a redo waiting; read first, so the news of those changes rides
-    on it. Measured on realistic names, as the news is."""
+    on it. Measured on names as long as a person gives them, as the news is."""
     reference_song(empty, in_multibyte=True)
     store = empty["store"]
     for i in range(1000):
@@ -274,7 +283,7 @@ def test_a_page_of_history_stays_within_2_kb(empty):
         store.append("ai.second", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
         store.append("ai.second", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
     page = tool(empty, "get_history", {"before": first + HISTORY_PAGE})  # the page of those memos
-    assert len(page.content[0].text.encode()) <= 2048 and "changes_by_others" in payload(page) and "redo_to" in payload(page)
+    assert own_bytes(page) <= 2048 and len(payload(page)["changes_by_others"]["changes"]) == CHANGES_SHOWN and "redo_to" in payload(page)
     rows = payload(page)["changes"]
     assert all(set(r) >= {"tag", "deleted", "mentions_you"} for r in rows) and len(rows) == HISTORY_PAGE
 

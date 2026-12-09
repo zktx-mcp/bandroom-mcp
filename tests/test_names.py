@@ -1,12 +1,14 @@
-"""Tracks and sections are called by name as a person or an agent types it: a name is kept as given, and a call finds
-it by comparing names in Unicode NFC without white space at either end."""
+"""Tracks, sections and tags are called by name as a person or an agent types it: a name is kept as given, and a call
+finds it by comparing names in Unicode NFC without white space at either end."""
 
 from __future__ import annotations
 
-from .conftest import error, payload, tool
+import unicodedata
 
-COMPOSED = "Café"  # the accented letter as one character
-DECOMPOSED = "Café"  # a letter and a combining accent, as some systems and programs give it
+from .conftest import error, multibyte, payload, tool
+
+COMPOSED = "Caf\u00e9"  # the accented letter as one character
+DECOMPOSED = "Cafe\u0301"  # a letter and a combining accent, as some systems and programs give it
 NOTE = {"position": "1:1:0", "pitch": "C5", "duration": "4n"}
 
 
@@ -71,3 +73,54 @@ def test_a_section_is_called_by_its_name_typed_another_way(empty) -> None:
     assert [s["name"] for s in made["sections"]] == [COMPOSED, "Bridge ", "Bridge ", COMPOSED, "Coda"]
     moved = payload(tool(empty, "get_state", {"detail": "section", "section": DECOMPOSED}))
     assert (moved["section"], moved["chords"], moved["clips"]["Flute"]["notes"]) == (COMPOSED, "C | G", 1)
+
+
+def test_a_tag_is_called_by_its_name_typed_another_way(empty) -> None:
+    whole = multibyte("**")
+    apart = unicodedata.normalize("NFD", whole)  # the syllables as their letters, as names may come from macOS
+    assert apart != whole
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    made = payload(tool(empty, "create_tag", {"tag": apart, "text": "a lasting direction"}))
+    assert made["tag"] == apart  # kept as given
+    assert [t["tag"] for t in payload(tool(empty, "get_tags", {"tag": f" {whole} "}))["tags"]] == [apart]
+    written = payload(tool(empty, "write_memo", {"tag": whole, "text": f"see #{whole} and #{apart}"}))
+    assert written["tag"] == apart and empty["store"].events()[-1].payload["tag"] == apart  # answered and recorded by its name
+    # A memo may name the tag either way: the mention says which tag, and how the memo spelled it when otherwise.
+    assert written["memos"][1]["mentions"] == [{"tag": apart, "at": [4], "written_as": whole}, {"tag": apart, "at": [12]}]
+    for change in ("delete_memo", "restore_memo"):  # every call on the tag answers by its name
+        assert payload(tool(empty, change, {"tag": f"{whole}\u3000", "memo": 1}))["tag"] == apart
+    moved = payload(tool(empty, "set_tag", {"tag": whole, "from_bar": 2}))
+    assert (moved["tag"], moved["location"]["bars"]) == (apart, "2")
+
+    # No second tag may be called by that name, deleted or not; the tag itself may take it in another form.
+    refused = error(tool(empty, "create_tag", {"tag": whole, "text": "another"}))
+    assert refused["code"] == "TAG_EXISTS" and "white space at either end" in refused["hint"]
+    payload(tool(empty, "create_tag", {"tag": "other", "text": f"after #{apart}"}))
+    assert error(tool(empty, "set_tag", {"tag": "other", "new_name": whole}))["code"] == "TAG_EXISTS"
+    assert payload(tool(empty, "set_tag", {"tag": f"{whole} ", "new_name": whole}))["tag"] == whole
+    payload(tool(empty, "delete_tag", {"tag": apart}))
+    assert error(tool(empty, "create_tag", {"tag": whole, "text": "again"}))["code"] == "TAG_EXISTS"
+    again = error(tool(empty, "create_tag", {"tag": apart, "text": "again"}))
+    assert again["code"] == "TAG_EXISTS" and "white space at either end" in again["hint"] and "restore_tag" in again["hint"]
+    other = payload(tool(empty, "get_tags", {"tag": "other"}))["tags"][0]
+    assert other["memos"][0]["mentions"] == [{"tag": whole, "at": [6], "written_as": apart, "deleted": True}]  # by the name it has now
+    assert payload(tool(empty, "restore_tag", {"tag": apart}))["tag"] == whole
+
+
+def test_a_tag_name_keeps_letters_written_with_combining_marks(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "create_track", {"track": f"{DECOMPOSED} Bar", "instrument": "Flute"}))
+    named = payload(tool(empty, "create_tag", {"tag": DECOMPOSED, "text": "a tag name may hold the accent as it came"}))
+    assert named["tag"] == DECOMPOSED
+    assert error(tool(empty, "create_tag", {"tag": "\u0301e", "text": "a mark goes after a letter"}))["code"] == "BAD_TAG"
+    # A name made from a track holds the same: a mark with no letter before it, like a variation selector after a
+    # symbol, is no part of it.
+    for track, made in (("\u0301e", "_e_A"), ("\u2b50\ufe0f Pad", "_Pad_A")):
+        payload(tool(empty, "create_track", {"track": track, "instrument": "Flute"}))
+        assert payload(tool(empty, "create_tag", {"tracks": [track], "from_bar": 1, "text": "here"}))["tag"] == made
+    # A name made from the track keeps its letters whole, and is numbered past a tag of that name in any spelling.
+    payload(tool(empty, "create_tag", {"tag": f"{COMPOSED}_Bar_A", "text": "spelled with the accent as one letter"}))
+    auto = payload(tool(empty, "create_tag", {"tracks": [f"{COMPOSED} Bar"], "from_bar": 1, "text": "lighter here"}))
+    assert auto["tag"] == f"{DECOMPOSED}_Bar_A_2"
+    memo = payload(tool(empty, "write_memo", {"tag": auto["tag"], "text": f"as #{DECOMPOSED} says"}))
+    assert memo["memos"][1]["mentions"] == [{"tag": DECOMPOSED, "at": [3]}]

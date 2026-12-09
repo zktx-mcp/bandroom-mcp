@@ -33,8 +33,9 @@ _SYLLABLES = itertools.count()
 
 
 def multibyte(template: str) -> str:
-    """Text shaped like ``template`` with each '*' a syllable not used before: letters three bytes long in UTF-8,
-    chosen by number, not by meaning (11172 syllables from U+AC00, stepped by 97 so that each is new)."""
+    """Text shaped like ``template`` with each '*' a syllable not used before: letters three bytes long in UTF-8
+    that decompose under NFD, chosen by number, not by meaning (11172 syllables from U+AC00, stepped by 97 so that
+    each is new)."""
     return "".join(chr(0xAC00 + next(_SYLLABLES) * 97 % 11172) if c == "*" else c for c in template)
 
 
@@ -287,12 +288,13 @@ def reference_clips(drums: bool, in_multibyte: bool = False) -> list[dict]:
     return clips
 
 
-# The reference song's track and section names in multibyte letters, as a person would give them.
+# The reference song's track and section names in multibyte letters, as long as a person would give them.
 REFERENCE_NAMES_IN_MULTIBYTE = {
-    "Drums": multibyte("**"), "Bass": multibyte("***"), "Piano": multibyte("***"), "Guitar": multibyte("**"),
-    "Strings": multibyte("**"), "Lead": multibyte("**"), "Pad": multibyte("**"), "Organ": multibyte("***"),
-    "Intro": multibyte("**"), "Verse": multibyte("**"), "Pre-Chorus": multibyte("*****"), "Chorus": multibyte("**"),
-    "Bridge": multibyte("***"), "Outro": multibyte("**"),
+    name: multibyte(shape)
+    for name, shape in {
+        "Drums": "**", "Bass": "***", "Piano": "***", "Guitar": "**", "Strings": "**", "Lead": "**", "Pad": "**", "Organ": "***",
+        "Intro": "**", "Verse": "**", "Pre-Chorus": "*****", "Chorus": "**", "Bridge": "***", "Outro": "**",
+    }.items()
 }
 
 
@@ -303,14 +305,17 @@ def reference_name(name: str, in_multibyte: bool = False) -> str:
 
 # The reference song's other words in multibyte letters: title, copyright, tag names and memos.
 REFERENCE_IN_MULTIBYTE = {
-    "Late Train Home": multibyte("** ** ** ** *"),
-    "(c) 2026 The Band": multibyte("(c) 2026 ** **"),
-    "keep the bass simple everywhere": multibyte("**** * ** ****"),
-    "the turn into the chorus: let the strings swell here": multibyte("**** **** *: *** *** *** ***"),
-    "lead too busy here, thin it out": multibyte("** *** ** *** ** **"),
-    "song": multibyte("***_***"),
-    "Strings_Pre-Chorus": multibyte("****_**"),
-    "Lead_Chorus": multibyte("**_**"),
+    text: multibyte(shape)
+    for text, shape in {
+        "Late Train Home": "** ** ** ** *",
+        "(c) 2026 The Band": "(c) 2026 ** **",
+        "keep the bass simple everywhere": "**** * ** ****",
+        "the turn into the chorus: let the strings swell here": "**** **** *: *** *** *** ***",
+        "lead too busy here, thin it out": "** *** ** *** ** **",
+        "song": "***_***",
+        "Strings_Pre-Chorus": "****_**",
+        "Lead_Chorus": "**_**",
+    }.items()
 }
 
 

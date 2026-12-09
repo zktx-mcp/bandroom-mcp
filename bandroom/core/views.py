@@ -70,7 +70,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "key_changes": song.get("key_changes") or [],
         "seconds": song_seconds(state, layout),
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
-        "agents": [{"agent_id": agent_id, "role": body["role"], "app": body["app"]} for agent_id, body in agents(state).items()],
+        "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
         "tag_count": sum(not tag["deleted"] for tag in state.get("tags", {}).values()),
         "read_more": READ_MORE,
     }
