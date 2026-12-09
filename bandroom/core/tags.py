@@ -31,11 +31,6 @@ MENTION_RE = re.compile(r"#([\w-]{1,40})")
 AGENT_MENTION_RE = re.compile(r"@([\w.-]+)")
 
 
-def first_line(text: str) -> str:
-    """A memo in brief: its first line, at most 120 characters."""
-    return text.splitlines()[0][:120] if text.strip() else ""
-
-
 # --- checks shared by the rules -------------------------------------------
 
 
@@ -47,6 +42,12 @@ def tag_of(state: dict[str, Any], name: Any, *, deleted_ok: bool = False) -> tup
     if not deleted_ok:
         require(not tag["deleted"], "TAG_DELETED", f"Tag {name!r} was deleted", where="tag", hint=f"restore_tag(tag='{name}') brings it back with its memos.")
     return name, tag
+
+
+def _recorded(name: str, tag: dict[str, Any]) -> dict[str, Any]:
+    """How a change to a tag names it: by its name then, and by what stays when it is renamed (``created_at_revision``),
+    so the change can say later where that tag is now."""
+    return {"tag": name, "created_at_revision": tag["revision"]}
 
 
 def _tag_hint(state: dict[str, Any]) -> str:
@@ -185,28 +186,28 @@ def tag_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[
 def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     name, tag = tag_of(state, p.get("tag"))
     _may_change(author, tag["author"], "tag")
-    out: dict[str, Any] = {"tag": name}
+    out: dict[str, Any] = _recorded(name, tag)
     if "location" in p:
         location = _location(state, p)
         if location != tag["location"]:
             out["location"] = location
     if p.get("new_name") is not None and p["new_name"] != name:
         out["new_name"] = _name(state, p["new_name"], where="new_name")
-    require(len(out) > 1, "NO_CHANGE", f"Nothing to change on tag {name!r}", where="tag", hint="Give a different location or new_name.")
+    require("location" in out or "new_name" in out, "NO_CHANGE", f"Nothing to change on tag {name!r}", where="tag", hint="Give a different location or new_name.")
     return name, out
 
 
 def tag_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     name, tag = tag_of(state, p.get("tag"))
     _may_change(author, tag["author"], "tag")
-    return name, {"tag": name}
+    return name, _recorded(name, tag)
 
 
 def tag_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     name, tag = tag_of(state, p.get("tag"), deleted_ok=True)
     require(tag["deleted"], "NO_CHANGE", f"Tag {name!r} is not deleted", where="tag")
     _may_change(author, tag["author"], "tag")
-    return name, {"tag": name}
+    return name, _recorded(name, tag)
 
 
 def _memo(tag: dict[str, Any], name: str, number: Any, *, deleted_ok: bool = False) -> dict[str, Any]:
@@ -218,11 +219,11 @@ def _memo(tag: dict[str, Any], name: str, number: Any, *, deleted_ok: bool = Fal
 
 
 def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """A new memo under a tag (a reply when the tag has memos already), or a change to one."""
+    """A new memo under a tag (a reply when the tag has memos already), numbered here, or a change to one."""
     name, tag = tag_of(state, p.get("tag"))
     text = _text(p, "text", where="text")
     status = _status(p)
-    out: dict[str, Any] = {"tag": name, "text": text}
+    out: dict[str, Any] = {**_recorded(name, tag), "text": text}
     if p.get("memo") is not None:
         memo = _memo(tag, name, p["memo"])
         _may_change(author, memo["author"], "memo")
@@ -230,8 +231,10 @@ def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
         if "status" in p and status != memo["status"]:
             out["status"] = status
         require(text != memo["text"] or "status" in out, "NO_CHANGE", f"Memo {memo['memo']} of {name!r} already says this", where="text")
-    elif status:
-        out["status"] = status
+    else:
+        out["memo"] = max((m["memo"] for m in tag["memos"]), default=0) + 1
+        if status:
+            out["status"] = status
     return name, out
 
 
@@ -239,7 +242,7 @@ def memo_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
     name, tag = tag_of(state, p.get("tag"))
     memo = _memo(tag, name, p.get("memo"))
     _may_change(author, memo["author"], "memo")
-    return name, {"tag": name, "memo": memo["memo"]}
+    return name, {**_recorded(name, tag), "memo": memo["memo"]}
 
 
 def memo_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
@@ -247,7 +250,7 @@ def memo_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tupl
     memo = _memo(tag, name, p.get("memo"), deleted_ok=True)
     require(memo["deleted"], "NO_CHANGE", f"Memo {memo['memo']} of {name!r} is not deleted", where="memo")
     _may_change(author, memo["author"], "memo")
-    return name, {"tag": name, "memo": memo["memo"]}
+    return name, {**_recorded(name, tag), "memo": memo["memo"]}
 
 
 PREPARERS = {

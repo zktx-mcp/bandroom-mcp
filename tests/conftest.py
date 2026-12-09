@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import http.client
 import io
+import itertools
 import json
 import struct
 import threading
@@ -28,6 +29,13 @@ from bandroom.workspace import MAIN_AGENT_ID, Workspace, load_config
 
 GOLDEN = Path(__file__).parent / "golden"
 REAL_DOWNLOADS = (soundfont.DEFAULT, soundfont.fetch)  # the module's own downloads, before the stand-in below replaces them
+_SYLLABLES = itertools.count()
+
+
+def multibyte(template: str) -> str:
+    """Text shaped like ``template`` with each '*' a syllable not used before: letters three bytes long in UTF-8,
+    chosen by number, not by meaning (11172 syllables from U+AC00, stepped by 97 so that each is new)."""
+    return "".join(chr(0xAC00 + next(_SYLLABLES) * 97 % 11172) if c == "*" else c for c in template)
 
 
 # --- the machine ---------------------------------------------------------------------------------------------------
@@ -269,15 +277,31 @@ def reference_clips(drums: bool) -> list[dict]:
     return clips
 
 
-def reference_song(session: Session) -> None:
-    """Make the reference song through the tools, as an agent would."""
-    payload(tool(session, "set_song_info", {"title": "Late Train Home", "copyright": "(c) 2026 The Band"}))
+# The reference song's words in multibyte letters, where the rules take any script: title, copyright, tag names and memos (track
+# and section names are letters, digits and underscores).
+REFERENCE_IN_MULTIBYTE = {
+    "Late Train Home": multibyte("** ** ** ** *"),
+    "(c) 2026 The Band": multibyte("(c) 2026 ** **"),
+    "keep the bass simple everywhere": multibyte("**** * ** ****"),
+    "the turn into the chorus: let the strings swell here": multibyte("**** **** *: *** *** *** ***"),
+    "lead too busy here, thin it out": multibyte("** *** ** *** ** **"),
+    "song": multibyte("***_***"),
+    "Strings_Verse": multibyte("****_**"),
+    "Lead_Chorus": multibyte("**_**"),
+}
+
+
+def reference_song(session: Session, in_multibyte: bool = False) -> None:
+    """Make the reference song through the tools, as an agent would (its words in multibyte letters when asked)."""
+    word = (lambda text: REFERENCE_IN_MULTIBYTE[text]) if in_multibyte else (lambda text: text)
+    tag = (lambda name: {"tag": REFERENCE_IN_MULTIBYTE[name]}) if in_multibyte else (lambda name: {})
+    payload(tool(session, "set_song_info", {"title": word("Late Train Home"), "copyright": word("(c) 2026 The Band")}))
     payload(tool(session, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in REFERENCE_FORM], "chords": REFERENCE_CHORDS}))
     for track, instrument, style in REFERENCE_TRACKS:
         payload(tool(session, "create_track", {"track": track, "instrument": instrument, "style": style}))
         payload(tool(session, "write_clips", {"track": track, "clips": reference_clips(instrument == "drums")}))
     payload(tool(session, "set_track", {"track": "Lead", "mix": {"volume": 90, "pan": 20, "reverb": 50}}))
-    payload(tool(session, "create_tag", {"text": "keep the bass simple everywhere"}))
-    payload(tool(session, "create_tag", {"text": "the turn into the chorus: let the strings swell here", "tracks": ["Strings"], "from_bar": 11, "to_bar": 12}))
-    payload(tool(session, "create_tag", {"text": "lead too busy here, thin it out", "tracks": ["Lead"], "from_bar": 13, "to_bar": 20}))
+    payload(tool(session, "create_tag", {**tag("song"), "text": word("keep the bass simple everywhere")}))
+    payload(tool(session, "create_tag", {**tag("Strings_Verse"), "text": word("the turn into the chorus: let the strings swell here"), "tracks": ["Strings"], "from_bar": 11, "to_bar": 12}))
+    payload(tool(session, "create_tag", {**tag("Lead_Chorus"), "text": word("lead too busy here, thin it out"), "tracks": ["Lead"], "from_bar": 13, "to_bar": 20}))
 

@@ -35,7 +35,7 @@ Every tag and memo tool returns `revision`, the change it recorded, and the tag 
 
 - `get_state` (summary) says how many live tags there are (`tag_count`); `get_tags` lists them.
 - `get_tags()` lists every tag, those on the whole song too; `get_tags(tag)`, `get_tags(track)` (tags that include that track; not those on the whole song), `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
-- New memos by others come in any tool's `changes_by_others`, with their `first_line` and `mentions_you`; those that call you are chosen first. Read the whole memo with `get_tags` before acting on it.
+- New memos by others come in any tool's `changes_by_others` by their tag (`target`) and `mentions_you`, not their text; those that call you are chosen first. Read the memo with `get_tags(tag)` before acting on it.
 
 ## Changing and deleting
 

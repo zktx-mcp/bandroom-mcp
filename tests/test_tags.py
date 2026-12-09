@@ -263,7 +263,8 @@ def test_a_memo_calling_the_agent_reaches_it_with_its_next_call(studio, song) ->
     status, _ = post(studio, "/api/tags/create", {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "text": "@ai.main softer here\nand slower"})
     assert status == 200
     told = payload(tool(song, "get_tags"))["changes_by_others"]["changes"]
-    assert [(c["author"], c["type"], c["first_line"], c.get("mentions_you")) for c in told] == [("human", "tag_created", "@ai.main softer here", True)]
+    assert [(c["author"], c["type"], c.get("mentions_you")) for c in told] == [("human", "tag_created", True)]
+    assert "first_line" not in told[0] and "text" not in told[0]  # the text is read with get_tags, never carried in the news
     post(studio, "/api/memos/write", {"tag": told[0]["target"], "text": "no one called"})
     told = payload(tool(song, "get_tags"))["changes_by_others"]["changes"]
-    assert [(c["first_line"], c.get("mentions_you")) for c in told] == [("no one called", None)]
+    assert [(c["type"], c.get("mentions_you")) for c in told] == [("memo_written", None)]

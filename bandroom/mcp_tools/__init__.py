@@ -388,7 +388,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "List the latest changes to the song, newest first: revision, author (your agent id, 'human' for the person, 'system' for the main agent's registration when the project was created), type and target. "
         f"in_effect says whether a change is part of the song as it is now or was undone. Use it to find the revision for revert. limit: how many to list (default {song_history.HISTORY_PAGE}; 0 lists all). "
         "before: list only changes before that revision, to read on from where a page or changes_by_others left off. "
-        "A memo by someone else that calls you has mentions_you."
+        "A memo by someone else that calls you has mentions_you. A change to a tag or memo has tag (its name now) when renamed since, and deleted when deleted since."
     )
     def get_history(limit: int = song_history.HISTORY_PAGE, before: int | None = None) -> dict[str, Any]:
         return song_history.history(store, limit, before, reader=caller())

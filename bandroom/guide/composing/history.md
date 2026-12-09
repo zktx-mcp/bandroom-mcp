@@ -6,7 +6,7 @@ Every change to the song is recorded in order and numbered: its `revision`. Ever
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
 - `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, structure, tracks, notes, mix, effects and tempo; tags and memos stay as they are.
-- `get_history()` lists the latest 10 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
+- `get_history()` lists the latest 6 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
 
 A revert applies to the whole song, not to one track. To change one clip back, read it (or remember it) and write it again.
 
@@ -27,6 +27,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 
 - on an ordinary change, `in_effect`: `false` means it was undone and is not part of the song now;
 - on a revert, `reverted_to` and `step` (`undo`, `redo`, or none when a `to_revision` was named);
+- on a change to a tag or memo, `tag` (the tag's name now, when it was renamed since) and `deleted` (the tag or memo was deleted since); on a memo by someone else that calls you, `mentions_you`;
 - for the whole list: `revision` (the latest), `can_undo`, `can_redo`, `redo_to` (only right after an undo), `created_at_revision` (the earliest revision `to_revision` accepts) and, when some are not listed, `older` (how many) and `read_more`.
 
 `author` is who made the change: your agent id, `human` for the person, or `system` for the main agent's registration when the project was created.
@@ -48,7 +49,7 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 
 ## What others changed
 
-Any tool's result may carry `changes_by_others`: the changes the person or another agent made since your last call, each with `revision`, `author`, `type` and `target`. It holds two, oldest first: memos that call you (`mentions_you`) are chosen before anything else, then the latest. `not_shown` counts the rest, `not_shown_mentions_you` the memos among them that call you, and `read_more` says where `get_history` reads them. Each change is told once. Read the song again before building on a part they changed.
+Any tool's result may carry `changes_by_others`: the changes the person or another agent made since your last call, each with `revision`, `author`, `type` and `target`. It holds two, oldest first: memos that call you (`mentions_you`) are chosen before anything else, then the latest. A memo is told by its tag (`target`), not its text; in the news and in `get_history`, a change to a tag or memo says `tag` when the tag was renamed since and `deleted: true` when the tag or memo was deleted since (read it with `deleted=true`). A memo written again is told once, by its latest writing; `get_history` lists every writing as it was (`mentions_you` on each that called you). `not_shown` counts the rest, `not_shown_mentions_you` the memos among them that call you, and `read_more` says where to read a memo's text (`get_tags`) and the rest (`get_history`). Each change is told once. Read the song again before building on a part they changed.
 
 ## Rules
 

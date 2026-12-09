@@ -11,11 +11,12 @@ import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
+from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
 from bandroom.errors import BandroomError
 from bandroom.server import resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
-from .conftest import REFERENCE_TRACKS, call, error, payload, reference_song, registered_tools, tool
+from .conftest import REFERENCE_TRACKS, call, error, multibyte, payload, reference_song, registered_tools, tool
 
 
 def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
@@ -186,38 +187,159 @@ def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     assert first["older"] > 0 and "limit=0" in first["read_more"]
     cursor = int(first["read_more"].split("before=")[1].split(",")[0])
     second = payload(tool(empty, "get_history", {"before": cursor}))  # the next page, as read_more says
-    assert [r["revision"] for r in second["changes"]] == list(range(cursor - 1, cursor - 11, -1))
-    assert second["older"] == first["older"] - 10 and f"before={cursor - 10}," in second["read_more"]
+    assert [r["revision"] for r in second["changes"]] == list(range(cursor - 1, cursor - 1 - HISTORY_PAGE, -1))
+    assert second["older"] == first["older"] - HISTORY_PAGE and f"before={cursor - HISTORY_PAGE}," in second["read_more"]
     last = payload(tool(empty, "get_history", {"before": 4}))  # the last page: nothing older, nowhere further
     assert [r["revision"] for r in last["changes"]] == [3, 2, 1] and "older" not in last and "read_more" not in last
     assert len(payload(tool(empty, "get_history", {"limit": 0}))["changes"]) == empty["store"].latest_revision()
 
 
-LONG_MEMO = "the chorus needs more air between the phrases, and the strings should come in later than they do now, " * 2
+# A memo in multibyte letters, and tag names in them as long as a person would give; RENAMED is what a renamed tag's name gains.
+LONG_MEMO = multibyte("*** * ** ** * ** *** * ** **** ") * 6
+MULTIBYTE_TAG = multibyte("**_**_***")
+RENAMED = multibyte("_*")
 
 
-def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, lock_all: bool = False) -> None:
-    """The person works for a while: mix moves on every track, locks Lead (or every track), writes in Lead, then
-    leaves memos that call the agent."""
+def edits_in_the_studio(store, memos: int = 1, volumes: int = 16, tag: str = "Lead_air") -> None:
+    """The person works for a while: mix moves on every track, locks Lead and writes in it, then leaves memos that
+    call the agent."""
     for i in range(volumes):
         store.append("human", "track_updated", {"track": REFERENCE_TRACKS[i % len(REFERENCE_TRACKS)][0], "mix": {"volume": 50 + i}})
-    for track, _, _ in REFERENCE_TRACKS[: len(REFERENCE_TRACKS) if lock_all else 0] or [("Lead", None, None)]:
-        store.append("human", "track_updated", {"track": track, "owner": "human"})
+    store.append("human", "track_updated", {"track": "Lead", "owner": "human"})
     store.append("human", "clips_written", {"track": "Lead", "clips": [{"section": "Verse", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "E5", "duration": "2n"}]}]})
     for n in range(memos):
-        store.append("human", "tag_created", {"tag": f"Lead_air_{n}", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
+        store.append("human", "tag_created", {"tag": f"{tag}_{n}", "location": {"tracks": ["Lead"], "from_bar": 13, "to_bar": 20}, "text": f"@ai.main {LONG_MEMO}"})
 
 
 def test_what_others_changed_rides_on_an_answer_within_2_kb(empty):
-    """The largest default answer, the summary of the reference song with every track locked (so each says its
-    owner), with memos in English at their longest first line, and many more of them not shown."""
-    reference_song(empty)
-    edits_in_the_studio(empty["store"], memos=12, lock_all=True)
+    """The largest default answer as the person and agents would make it: the summary of the reference song in
+    multibyte letters, with a second agent owning every track (so each says its owner), and memos in multibyte letters on tag names in multibyte letters,
+    most of them not shown, each renamed and deleted since, after a thousand changes. A memo is told by its tag,
+    never its text. Names have no byte bound (a title has no length limit at all), so this is measured on realistic
+    names on the reference song."""
+    reference_song(empty, in_multibyte=True)
+    store = empty["store"]
+    for i in range(1000):  # a long session, so revisions take four digits
+        store.append("ai.main", "track_updated", {"track": "Bass", "mix": {"volume": i % 100}})
+    payload(tool(empty, "get_state"))
+    store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    edits_in_the_studio(store, memos=12, tag=MULTIBYTE_TAG)
+    for track, _, _ in REFERENCE_TRACKS:
+        store.append("human", "track_updated", {"track": track, "owner": "ai.second"})
+    for n in range(12):  # each memo row at its largest: renamed since (in multibyte letters) and deleted since
+        store.append("human", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
+        store.append("human", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
     answer = tool(empty, "get_state")
     assert len(answer.content[0].text.encode()) <= 2048
-    told = payload(answer)["changes_by_others"]
-    assert [len(c["first_line"]) for c in told["changes"]] == [120] * 2  # each memo by its first line, at its longest
-    assert (told["not_shown"], told["not_shown_mentions_you"]) == (16 + 8 + 1 + 10, 10)  # the rest only counted
+    summary = payload(answer)
+    assert len(summary["agents"]) == 2 and all(t["owner"] == "ai.second" for t in summary["tracks"])
+    told = summary["changes_by_others"]
+    assert all(c["tag"].endswith(RENAMED) and c["deleted"] for c in told["changes"])  # the news says where they are now
+    assert all(set(c) == {"revision", "author", "type", "target", "tag", "deleted", "mentions_you"} for c in told["changes"])  # no text
+    assert (told["not_shown"], told["not_shown_mentions_you"]) == (1 + 16 + 2 + 12 + len(REFERENCE_TRACKS) + 24 - CHANGES_SHOWN, 12 - CHANGES_SHOWN)
+    assert MEMO_TEXT in told["read_more"]
+
+
+def test_a_page_of_history_stays_within_2_kb(empty):
+    """Its largest rows: memos in multibyte letters by a second agent calling this one, on tag names in multibyte letters, each renamed and
+    deleted since, after a thousand changes and with a redo waiting; read first, so the news of those changes rides
+    on it. Measured on realistic names, as the news is."""
+    reference_song(empty, in_multibyte=True)
+    store = empty["store"]
+    store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    for i in range(1000):
+        store.append("ai.main", "track_updated", {"track": "Bass", "mix": {"volume": i % 100}})
+    payload(tool(empty, "revert"))  # an undo: the history says where to redo
+    first = store.latest_revision() + 1
+    for n in range(HISTORY_PAGE):
+        store.append("ai.second", "tag_created", {"tag": f"{MULTIBYTE_TAG}_{n}", "location": None, "text": f"@ai.main {LONG_MEMO}"})
+    for n in range(HISTORY_PAGE):
+        store.append("ai.second", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
+        store.append("ai.second", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
+    page = tool(empty, "get_history", {"before": first + HISTORY_PAGE})  # the page of those memos
+    assert len(page.content[0].text.encode()) <= 2048 and "changes_by_others" in payload(page) and "redo_to" in payload(page)
+    rows = payload(page)["changes"]
+    assert all(set(r) >= {"tag", "deleted", "mentions_you"} for r in rows) and len(rows) == HISTORY_PAGE
+
+
+def test_the_news_says_where_a_memo_is_read_now(empty):
+    reference_song(empty)
+    store = empty["store"]
+    payload(tool(empty, "get_state"))
+    store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": 40}})
+    assert "read_more" not in payload(tool(empty, "get_state"))["changes_by_others"]  # no memo, nothing more to read
+    store.append("human", "memo_written", {"tag": "song", "text": "a thought for no one"})
+    for volume in (41, 42):
+        store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": volume}})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert [c["type"] for c in told["changes"]] == ["track_updated"] * 2 and told["read_more"].startswith(MEMO_TEXT)  # a memo not shown too
+    store.append("human", "tag_created", {"tag": "old_name", "location": None, "text": "@ai.main do this"})
+    store.append("human", "tag_updated", {"tag": "old_name", "new_name": "new_name"})
+    store.append("human", "memo_written", {"tag": "new_name", "memo": 1, "text": "@ai.main do this, and that"})  # edited since
+    store.append("human", "tag_updated", {"tag": "new_name", "new_name": "newest"})
+    store.append("human", "tag_created", {"tag": "old_name", "location": None, "text": "another tag of the old name"})
+    store.append("human", "memo_written", {"tag": "newest", "text": "and this, then forget it"})
+    store.append("human", "memo_deleted", {"tag": "newest", "memo": 2})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert told["read_more"].startswith(MEMO_TEXT)  # memos among the news, shown or not, say where their text is
+    rows = payload(tool(empty, "get_history", {"limit": 8}))["changes"]
+    created = next(c for c in rows if c["type"] == "tag_created" and c.get("mentions_you"))
+    edited, written = reversed([c for c in rows if c["type"] == "memo_written"])  # oldest first
+    assert (created["target"], created["tag"], created.get("deleted")) == ("old_name", "newest", None)  # renamed since
+    assert (edited["target"], edited["tag"]) == ("new_name", "newest")  # an edit says it as well
+    assert (written.get("tag"), written["deleted"]) == (None, True)  # deleted since: read with deleted=true
+    memo = payload(tool(empty, "get_tags", {"tag": created["tag"], "deleted": True}))["tags"][0]["memos"]
+    assert [m["text"] for m in memo] == ["@ai.main do this, and that", "and this, then forget it"]  # not the other old_name
+    # the calling memo once (by its edit, under its name now), then the latest change
+    assert [(c["type"], c.get("tag"), c.get("deleted")) for c in told["changes"]] == [("memo_written", "newest", None), ("memo_deleted", None, True)]
+
+
+def test_every_change_to_a_tag_says_where_that_tag_is_now(empty):
+    """Changes to the tag itself too, after renames and a name taken by another tag."""
+    reference_song(empty)
+    store = empty["store"]
+    store.append("human", "tag_created", {"tag": "bare", "location": None})
+    store.append("human", "tag_created", {"tag": "noted", "location": None, "text": "first"})
+    store.append("human", "memo_written", {"tag": "noted", "text": "second"})
+    store.append("human", "memo_deleted", {"tag": "noted", "memo": 2})
+    store.append("human", "memo_restored", {"tag": "noted", "memo": 2})
+    store.append("human", "tag_deleted", {"tag": "bare"})
+    store.append("human", "tag_restored", {"tag": "bare"})
+    store.append("human", "tag_updated", {"tag": "bare", "new_name": "bare2"})
+    store.append("human", "tag_updated", {"tag": "noted", "new_name": "noted2"})
+    store.append("human", "tag_created", {"tag": "bare", "location": None})
+    store.append("human", "tag_created", {"tag": "noted", "location": None, "text": "someone else"})
+    rows = payload(tool(empty, "get_history", {"limit": 11}))["changes"][2:]  # all but the two new tags
+    tags = {t["tag"]: t["created_at_revision"] for t in payload(tool(empty, "get_tags", {"deleted": True}))["tags"]}
+    assert {c["type"] for c in rows} == {"tag_created", "memo_written", "memo_deleted", "memo_restored", "tag_deleted", "tag_restored", "tag_updated"}
+    for change in rows:  # each reads the tag it changed, under its name now
+        assert tags[change.get("tag", change["target"])] == (rows[-1] if change["target"] == "bare" else rows[-2])["revision"]
+        assert "deleted" not in change  # all restored
+
+
+def test_a_memo_written_more_than_once_is_one_change_told_by_its_latest_writing(empty):
+    reference_song(empty)
+    store = empty["store"]
+    payload(tool(empty, "get_state"))
+    store.append("human", "tag_created", {"tag": "first", "location": None, "text": "@ai.main one"})
+    store.append("human", "tag_updated", {"tag": "first", "new_name": "renamed"})  # the same memo, under another name
+    store.append("human", "memo_written", {"tag": "renamed", "memo": 1, "text": "@ai.main one, again"})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert [(c["type"], c.get("mentions_you")) for c in told["changes"]] == [("tag_updated", None), ("memo_written", True)]
+    assert "not_shown" not in told  # nothing left to read
+    store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": 40}})
+    payload(tool(empty, "get_state"))
+    store.append("human", "tag_created", {"tag": "second", "location": None, "text": "@ai.main two"})
+    store.append("human", "memo_written", {"tag": "second", "memo": 1, "text": "@ai.main two, again"})
+    store.append("human", "memo_written", {"tag": "second", "memo": 1, "text": "never mind"})  # calls no one now
+    store.append("human", "tag_created", {"tag": "third", "location": None, "text": "@ai.main three"})
+    store.append("human", "track_updated", {"track": "Bass", "mix": {"volume": 41}})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]
+    assert [(c["target"], c.get("mentions_you")) for c in told["changes"]] == [("third", True), ("Bass", None)]
+    assert told["not_shown"] == 1 and "not_shown_mentions_you" not in told  # "second", by its latest writing
+    store.append("human", "memo_deleted", {"tag": "third", "memo": 1})
+    told = payload(tool(empty, "get_state"))["changes_by_others"]  # a memo deleted is read where its text is
+    assert [(c["type"], c["deleted"]) for c in told["changes"]] == [("memo_deleted", True)] and told["read_more"] == MEMO_TEXT
 
 
 def test_a_memo_calling_the_agent_is_told_before_later_changes(empty):
@@ -238,7 +360,8 @@ def test_a_memo_calling_the_agent_is_told_before_later_changes(empty):
     assert (told["not_shown"], told["not_shown_mentions_you"]) == (6, 2)
     # The ones only counted are found where read_more says, marked the same way, and read whole with get_tags.
     before = int(told["read_more"].split("before=")[1].split(",")[0])
-    rows = payload(tool(empty, "get_history", {"before": before}))["changes"]
+    back_to = int(told["read_more"].split("back to revision ")[1].split(" ")[0])
+    rows = payload(tool(empty, "get_history", {"before": before, "limit": before - back_to}))["changes"]
     shown = {c["revision"] for c in told["changes"]}
     calling = [(row["target"], row["type"]) for row in rows if row.get("mentions_you") and row["revision"] > seen and row["revision"] not in shown]
     assert calling == [("call_1", "tag_created"), ("call_0", "tag_created")]  # newest first; the memos calling no one are not marked

@@ -271,14 +271,13 @@ def _tag_restored(state: dict[str, Any], revision: int, author: str, p: dict[str
 
 def _memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     memos = state["tags"][p["tag"]]["memos"]
-    if "memo" in p:
-        memo = next(m for m in memos if m["memo"] == p["memo"])
+    memo = next((m for m in memos if m["memo"] == p["memo"]), None)  # the rule numbered a new one
+    if memo is not None:
         memo.update({"text": p["text"], "revision": revision})
         if "status" in p:
             memo["status"] = p["status"]
     else:
-        number = max((m["memo"] for m in memos), default=0) + 1
-        memos.append({"memo": number, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
+        memos.append({"memo": p["memo"], "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
 
 
 def _memo_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:

@@ -38,7 +38,7 @@ def test_several_undos_can_be_redone_one_by_one(empty) -> None:
         assert len(back["redone"]) == 1
         pans.append(payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"])
     assert pans == [10, 20, 30]
-    after = payload(tool(empty, "get_history"))
+    after = payload(tool(empty, "get_history", {"limit": 0}))
     assert after["can_redo"] is False and "redo_to" not in after
     assert {c["revision"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
 
