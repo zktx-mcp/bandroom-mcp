@@ -20,7 +20,8 @@ from bandroom.core.tracks import PATCH_FIELDS
 from bandroom.core.state import EVENT_TYPES
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.dsl.compile_notes import CLIP_FIELDS, NOTE_FIELDS
-from bandroom.export.effects import CHORUS_SETTINGS, CHORUS_TYPES, REVERB_SETTINGS, REVERB_TYPES
+from bandroom.export.effects import EFFECTS, SETTINGS
+from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, PART_SETTINGS, RESET_MESSAGES
 from bandroom.mcp_tools import guide, guide_topics
 
 from .conftest import payload, registered_tools, tool, use_soundfonts
@@ -93,9 +94,11 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("note and clip fields", [*NOTE_FIELDS, *sorted(CLIP_FIELDS), "nrpn", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
         ("controller names", list(CONTROLLER_NAMES)),
-        ("reverb types and settings", [*REVERB_TYPES, *REVERB_SETTINGS]),
-        ("chorus types and settings", [*CHORUS_TYPES, *CHORUS_SETTINGS]),
-        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "mode_messages", "channels", "bank_lsb"]),
+        *((f"{effect} types and settings", [effect, *(SETTINGS[effect]["type"].choices if "type" in SETTINGS[effect] else ()), *SETTINGS[effect]]) for effect in EFFECTS),
+        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "mode_messages", "channels", "bank_lsb"]),
+        # The controller settings are named by the rule <source>_to_<destination>, from its sources and destinations.
+        ("GS part settings", [*(name for name in PART_SETTINGS if "_to_" not in name), *CONTROL_SOURCES, *CONTROL_DESTINATIONS]),
+        ("system exclusive", [*RESET_MESSAGES, "system_exclusive", "sequencer_specific"]),
         ("mode messages", list(MODE_MESSAGES)),
         ("an instrument by its numbers", list(PATCH_FIELDS)),
         ("song info fields", list(SONG_INFO_FIELDS)),

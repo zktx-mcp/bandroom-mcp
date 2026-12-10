@@ -41,6 +41,7 @@ from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import whole_range
 from bandroom.core.sounds import Sound
 from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
 from bandroom.export.smf import export_bytes, soundfont_patch
@@ -230,7 +231,7 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _soundfont(self, name: str | None, bank_lsb: str) -> None:
         """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
         if not bank_lsb.isdigit() or int(bank_lsb) > 127:
-            raise BandroomError("BAD_ARGUMENT", "bank_lsb must be 0-127", where="bank_lsb")
+            raise BandroomError("BAD_ARGUMENT", f"bank_lsb must be {whole_range(0, 127)}, got {bank_lsb!r}", where="bank_lsb")
         try:
             font, data = soundfont_bytes(self.server.ws, name, int(bank_lsb))
         except BandroomError as exc:  # no such soundfont, or not one that can be played: not found

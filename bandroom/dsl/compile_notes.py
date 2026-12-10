@@ -23,8 +23,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, parse_position
-from bandroom.errors import BandroomError
-from bandroom.jsonutil import is_whole
+from bandroom.errors import BandroomError, require_whole
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
@@ -75,10 +74,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
             raise BandroomError("COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint=f"Notes take {', '.join(NOTE_FIELDS)}.")
         if "release_velocity" in note:
             off = note["release_velocity"]
-            if not is_whole(off, 0, 127):
-                raise BandroomError(
-                    "COMPILE_ERROR", f"release_velocity must be an integer 0-127, got {off!r}", where=f"{at}.release_velocity", hint="Use a whole number, or leave release_velocity out."
-                )
+            require_whole(off, 0, 127, "COMPILE_ERROR", "release_velocity", where=f"{at}.release_velocity", hint="Leave release_velocity out for the usual release.")
         if "lyric" in note:
             _check_lyric(note["lyric"], where=f"{at}.lyric")
         for key in ("position", "pitch", "duration"):
@@ -88,10 +84,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
         duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
-        if not is_whole(velocity, 1, 127):
-            raise BandroomError(
-                "COMPILE_ERROR", f"Velocity must be an integer 1-127, got {velocity!r}", where=f"{at}.velocity", hint="Round to a whole number from 1 to 127."
-            )
+        require_whole(velocity, 1, 127, "COMPILE_ERROR", "velocity", where=f"{at}.velocity")
         if start >= section_ticks:
             bars = grid.bars_in(section_ticks)
             raise BandroomError(

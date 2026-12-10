@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bandroom.jsonutil import is_whole, whole_range
+
 
 class BandroomError(Exception):
     def __init__(self, code: str, message: str, *, where: str | None = None, hint: str | None = None):
@@ -23,6 +25,12 @@ class BandroomError(Exception):
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message}"
+
+
+def require_whole(value: Any, low: int, high: int | None, code: str, name: str, *, where: str, hint: str | None = None) -> None:
+    """Raise a BandroomError unless ``value`` is a whole number from ``low`` to ``high`` (no top when None), with the
+    message every such check gives: "<name> must be a whole number from <low> to <high>, got <value>"."""
+    require(is_whole(value, low, high), code, f"{name} must be {whole_range(low, high)}, got {value!r}", where=where, hint=hint)
 
 
 def require(cond: bool, code: str, message: str, *, where: str | None = None, hint: str | None = None) -> None:

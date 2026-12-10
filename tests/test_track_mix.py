@@ -28,15 +28,15 @@ def test_a_track_plays_with_its_own_mix(empty) -> None:
     made = payload(tool(empty, "create_track", {"track": "Strings", "instrument": "String Ensemble 1", "mix": {"volume": 78, "pan": 40}}))
     # What it plays with: its own volume and pan, the instrument's reverb, no chorus.
     strings = mix_for({"program": 48})
-    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": strings.reverb, "chorus": 0} and made["own_mix"] == ["pan", "volume"]
+    assert made["mix"] == {"volume": 78, "pan": 40, "reverb": strings.reverb, "chorus": 0, "delay": 0} and made["own_mix"] == ["pan", "volume"]
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: strings.reverb}
     changed = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"reverb": 90, "chorus": 24}}))
-    assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24}
+    assert changed["mix"] == {"volume": 78, "pan": 40, "reverb": 90, "chorus": 24, "delay": 0}
     assert at_start(empty) == {VOLUME: 78, PAN: 40, REVERB: 90, CHORUS: 24}
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Strings"}))["mix"] == changed["mix"]
     # null gives a setting back to the instrument's default; the others stay.
     back = payload(tool(empty, "set_track", {"track": "Strings", "mix": {"pan": None, "chorus": None}}))
-    assert back["mix"] == {"volume": 78, "pan": strings.pan, "reverb": 90, "chorus": 0} and back["own_mix"] == ["reverb", "volume"]
+    assert back["mix"] == {"volume": 78, "pan": strings.pan, "reverb": 90, "chorus": 0, "delay": 0} and back["own_mix"] == ["reverb", "volume"]
     assert at_start(empty) == {VOLUME: 78, PAN: strings.pan, REVERB: 90}
 
 

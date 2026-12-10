@@ -11,12 +11,12 @@ Read `words` first if a term here is new to you.
 | `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here"; see `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Set the song's structure: sections with bar counts and the chords of each section. Replaces the whole structure each time. |
-| `set_song_info` | Change the title, key, time signature and their changes, copyright, markers, cue points and texts. See `song_info`. |
+| `set_song_info` | Change the title, key, time signature and their changes, copyright, markers, cue points, texts, system exclusive and sequencer-specific events. See `song_info`. |
 | `set_tempo` | Set the tempo changes: instant or gradual. See `tempo`. |
-| `set_effects` | Choose the reverb and chorus the whole song uses. See `mix`. |
+| `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
 | `get_sounds` | The soundfonts, and the sounds of one beyond General MIDI: variations and drum kits. See `instruments`. |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
-| `set_track` | Change a track's instrument, style, mix, bend range, tuning and mode messages (`channel`), name (`new_name`), `program_name`, `device_name` or `texts`. The notes stay. |
+| `set_track` | Change a track's instrument, style, mix, bend range, tuning, `gs` and mode messages (`channel`), `new_name`, `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`. The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
@@ -36,7 +36,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects` and the `library`. |
-| `detail="track"`, `track` | One track whole: instrument, `owner`, `style`, `mix`, `bend_range`, tuning, mode messages, instrument changes, texts, the sections it plays. |
+| `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` as it plays, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: all of them. On a drum track the pitch is the drum number. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
@@ -112,7 +112,7 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
-- **15 tracks besides the first drum track** at most can play in the MIDI file. When a song has more, the tracks that play nothing (no notes, no automation) are left out of the file; if more than 15 still play, the export fails with `TOO_MANY_TRACKS` until a track is deleted (`delete_track`) or emptied, or tracks are combined.
+- **15 tracks besides the first drum track** can play in the MIDI file. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`) until one is deleted or emptied, or tracks are combined.
 
 ## What the export adds by itself
 

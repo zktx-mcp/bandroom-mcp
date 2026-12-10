@@ -10,6 +10,7 @@ from pathlib import Path
 import bandroom
 from bandroom.core.project import guide_text
 from bandroom.export import mix
+from bandroom.export.system_exclusive import PART_SETTINGS
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import INSTRUCTIONS
 
@@ -61,7 +62,7 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
     tools = registered_tools(song)
     assert {t.name for t in tools} & code_words() == {"set_tempo"}
     known = {t.name for t in tools} | {a for t in tools for a in t.input_schema.get("properties") or {}}
-    known |= {"index", *guide_topics(), "true", "false", "null"} | code_words()
+    known |= {"index", *guide_topics(), "true", "false", "null"} | code_words() | set(PART_SETTINGS)  # GS part settings: some names are composed
     texts = {
         "the server instructions": INSTRUCTIONS,
         "AGENTS.md": guide_text(),

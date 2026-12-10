@@ -26,6 +26,11 @@ def is_number(value: Any, low: float | None = None, high: float | None = None) -
     return (low is None or value >= low) and (high is None or value <= high)
 
 
+def whole_range(low: int, high: int | None = None) -> str:
+    """How every message names the whole numbers ``is_whole`` takes: "a whole number from 0 to 127"."""
+    return f"a whole number from {low}" + ("" if high is None else f" to {high}")
+
+
 def is_whole(value: Any, low: int | None = None, high: int | None = None) -> bool:
     """A whole number (JSON's true and false are not), within ``low``-``high`` when they are given."""
     if not isinstance(value, int) or isinstance(value, bool):

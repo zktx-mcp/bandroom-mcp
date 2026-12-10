@@ -19,7 +19,7 @@ from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
     ANNOTATION_KEYS,
     SONG_PLACED,
-    SONG_RESETTABLE,
+    SONG_UNSETTABLE,
     EVENT_TYPES,
     REVERTED,
     apply_event,
@@ -38,10 +38,11 @@ from bandroom.core.state import (
 from bandroom.dsl.automation import Curve
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.parse import Grid, chord_bars, chord_lengths, format_position, parse_pitch, parse_time_sig, pitch_name
-from bandroom.errors import BandroomError, require
-from bandroom.jsonutil import canonical_json, is_number, is_whole
+from bandroom.errors import BandroomError, require, require_whole
+from bandroom.jsonutil import canonical_json, is_number, is_whole, whole_range
 from bandroom.core.inputs import find_name, name_key, require_new_track_name, require_owner, track_of
-from bandroom.export.effects import EFFECTS, SETTINGS, types_of
+from bandroom.export.effects import EFFECTS, SETTINGS
+from bandroom.export.system_exclusive import RESET_MESSAGES, PART_SETTINGS, TRACK_SETTING_OF, Parameter
 from bandroom.export.smf import MODE_CONTROLLERS
 from bandroom.export.tempo import fits_midi
 
@@ -173,10 +174,10 @@ def _project_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> t
 
 SONG_INFO_FIELDS = (
     "title", "key", "time_sig", "time_sig_changes", "key_changes",
-    "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "reset",
+    "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "unset",
 )
-# Track fields with no default value: `reset` takes them away (the song's: state.SONG_RESETTABLE). Lists are emptied with [].
-TRACK_RESETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range")
+# Track fields with no default value: `unset` takes them away (the song's: state.SONG_UNSETTABLE). Lists are emptied with [].
+TRACK_UNSETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range", "gs")
 # A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): (lowest, highest, whole numbers only).
 TUNING_SETTINGS = {"fine_tuning": (-100, 100, False), "coarse_tuning": (-64, 63, True), "modulation_depth_range": (0, 127, False)}
 # Channel mode messages a track may send (CC120-127 but local control, which sets up a device rather than playing music).
@@ -209,7 +210,7 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         out["copyright"] = _meta_text(p["copyright"], "copyright")
     if p.get("sequence_number") is not None:
         number = p["sequence_number"]
-        require(is_whole(number, 0, 65535), "BAD_META", "'sequence_number' must be a whole number 0-65535", where="sequence_number")
+        require_whole(number, 0, 65535, "BAD_META", "sequence_number", where="sequence_number")
         out["sequence_number"] = number
     if p.get("smpte_offset") is not None:
         out["smpte_offset"] = _smpte_offset(p["smpte_offset"])
@@ -218,10 +219,11 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
             out[field] = _timed_texts(layout, p[field], field)
+    out.update(_placed_exclusive(layout, p))
     out = {k: v for k, v in out.items() if song.get(k, [] if k in SONG_PLACED else None) != v}
-    reset = _reset(p.get("reset"), SONG_RESETTABLE, given=p)
-    if [name for name in reset if name in song]:
-        out["reset"] = [name for name in reset if name in song]
+    unset = _unset(p.get("unset"), SONG_UNSETTABLE, code="BAD_PAYLOAD", given=p, hint="A list (markers, cue points, texts, system_exclusive, sequencer_specific) is emptied with [].")
+    if [name for name in unset if name in song]:
+        out["unset"] = [name for name in unset if name in song]
     if structure and {"time_sig", "time_sig_changes"} & set(out):
         compiled = _refit_time_sigs(state, layout_of({**song, **out}, structure["sections"]))
         if compiled:
@@ -237,7 +239,7 @@ def _meta_text(value: Any, where: str) -> str:
         "BAD_META",
         f"'{where}' must be text",
         where=where,
-        hint="Use reset to take a name or copyright away, or an empty list to remove markers, cue points or texts.",
+        hint="Use unset to take a name or copyright away, or an empty list to remove markers, cue points or texts.",
     )
     return value
 
@@ -252,7 +254,7 @@ def _smpte_offset(value: Any) -> dict[str, Any]:
     out: dict[str, Any] = {"frame_rate": rate}
     for key, top in (("hours", 23), ("minutes", 59), ("seconds", 59), ("frames", -int(-rate // 1) - 1), ("fractional_frames", 99)):
         number = value.get(key, 0)
-        require(is_whole(number, 0, top), "BAD_META", f"'{key}' must be a whole number 0-{top}", where=f"smpte_offset.{key}")
+        require_whole(number, 0, top, "BAD_META", f"smpte_offset.{key}", where=f"smpte_offset.{key}")
         out[key] = number
     return out
 
@@ -260,6 +262,70 @@ def _smpte_offset(value: Any) -> dict[str, Any]:
 def _timed_texts(layout: Layout, value: Any, field: str) -> list[dict[str, Any]]:
     """Markers, cue points or texts at positions on the song's bars, in time order: [{bar, beat?, tick?, text}]."""
     return [{**at, "text": _meta_text(item.get("text"), f"{where}.text")} for where, item, at in _positioned(layout, value, field, code="BAD_META", takes=("text",))]
+
+
+def _placed_exclusive(layout: Layout, p: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The song's or a track's system exclusive and sequencer-specific events, where given."""
+    out = {}
+    if p.get("system_exclusive") is not None:
+        out["system_exclusive"] = _system_exclusive(layout, p["system_exclusive"])
+    if p.get("sequencer_specific") is not None:
+        out["sequencer_specific"] = _sequencer_specific(layout, p["sequencer_specific"])
+    return out
+
+
+def _system_exclusive(layout: Layout, value: Any) -> list[dict[str, Any]]:
+    """System exclusive messages at positions on the song's bars, in time order: [{bar, beat?, tick?, message}] for a
+    reset message by name, or [{bar, ..., data}] for the bytes between F0 and F7 (each 0-127), sent as given.
+    Bytes that are a named reset message are kept by its name, so each has one form.
+
+    MIDI and SMF let a file carry any system exclusive anywhere, reset messages included, so none is refused for
+    where it sits; the guide says what one does to what was sent before it."""
+    out: list[dict[str, Any]] = []
+    for where, item, at in _positioned(layout, value, "system_exclusive", code="BAD_SYSTEM_EXCLUSIVE", takes=("message", "data")):
+        require(
+            ("message" in item) != ("data" in item),
+            "BAD_SYSTEM_EXCLUSIVE",
+            "Each system exclusive entry takes either 'message' (a reset message by name) or 'data' (its bytes)",
+            where=where,
+            hint=f"Names: {', '.join(RESET_MESSAGES)}. Bytes go without F0 and F7, for example [65, 16, 66, 18, ...].",
+        )
+        if "message" in item:
+            require(_named(item["message"], RESET_MESSAGES), "BAD_SYSTEM_EXCLUSIVE", f"Unknown reset message {item['message']!r}", where=f"{where}.message", hint=f"Use one of: {', '.join(RESET_MESSAGES)}; send other messages as 'data'.")
+            entry = {**at, "message": item["message"]}
+        else:
+            data = _bytes(item["data"], 127, f"{where}.data", "BAD_SYSTEM_EXCLUSIVE", "Bytes between F0 and F7 are 0-127; leave F0 and F7 out.")
+            named = next((name for name, message in RESET_MESSAGES.items() if message == data), None)
+            entry = {**at, "message": named} if named else {**at, "data": data}
+        out.append(entry)
+    return out
+
+
+def _sequencer_specific(layout: Layout, value: Any) -> list[dict[str, Any]]:
+    """Sequencer-specific meta events (FF 7F) at positions on the song's bars, in time order: [{bar, ..., data}], the
+    bytes after the length (each 0-255, a manufacturer ID first), sent as given."""
+    return [
+        {**at, "data": _bytes(item.get("data"), 255, f"{where}.data", "BAD_META", "Give the bytes after the length, the manufacturer ID first, each 0-255.")}
+        for where, item, at in _positioned(layout, value, "sequencer_specific", code="BAD_META", takes=("data",))
+    ]
+
+
+def _bytes(value: Any, top: int, where: str, code: str, hint: str) -> list[int]:
+    """Bytes of a message kept as given, each 0-``top``, a whole manufacturer ID first: one byte, or three when the
+    first is 0 (SMF 1.0, sequencer-specific meta event; MIDI 1.0 for system exclusive)."""
+    require(
+        isinstance(value, list) and len(value) >= (3 if value and value[0] == 0 else 1) and all(is_whole(b, 0, top) for b in value),
+        code,
+        f"{where} must be a list of bytes, each {whole_range(0, top)}, a whole manufacturer ID first (three bytes when the first is 0)",
+        where=where,
+        hint=hint,
+    )
+    return value
+
+
+def _named(value: Any, names: Any) -> bool:
+    """One of these names (a list or an object given as the name is none of them)."""
+    return isinstance(value, str) and value in names
 
 
 def _positioned(
@@ -288,7 +354,14 @@ def _positioned(
     out: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for i, item in enumerate(value):
         where = f"{field}[{i}]"
-        require(isinstance(item, dict) and not set(item) - {"bar", "beat", "tick", *takes}, code, f"Each entry of '{field}' takes bar, beat, tick and {', '.join(takes)}", where=where)
+        extra = sorted(set(item) - {"bar", "beat", "tick", *takes}) if isinstance(item, dict) else []
+        require(
+            isinstance(item, dict) and not extra,
+            code,
+            f"Each entry of '{field}' takes bar, beat, tick and {', '.join(takes)}" + (f", not {', '.join(map(repr, extra))}" if extra else ""),
+            where=where,
+            hint=f"For example {example}.",
+        )
         position = _song_position(layout, item, where=where, code=code, end=end)
         if out:
             _, before, at = out[-1]
@@ -312,36 +385,30 @@ def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: st
     """A bar, beat and tick inside the song. ``end``: what may sit at bar total+1, beat 1, the end of the song (None: nothing may)."""
     total = layout.total_bars
     bar, beat, tick = item.get("bar"), item.get("beat", 1), item.get("tick", 0)
-    at_end = end is not None and bar == total + 1
-    require(
-        is_whole(bar) and (1 <= bar <= total or at_end),
-        code,
-        f"The bar must be within 1-{total}",
-        where=f"{where}.bar",
+    require_whole(
+        bar, 1, total + 1 if end else total, code, f"{where}.bar", where=f"{where}.bar",
         hint=f"Bars are counted over the whole song, which has {total}." + (f" {end} may sit on bar {total + 1}, beat 1: the end of the song." if end else ""),
-    )
-    if at_end:
+    )  # fmt: skip
+    if bar == total + 1:
         require(beat == 1 and tick == 0, code, f"Bar {total + 1} is the end of the song: only its beat 1, tick 0 is a position", where=f"{where}.bar", hint=f"{end} may sit on bar {total + 1}, beat 1.")
         return bar, beat, tick
     row = layout.bars[bar - 1]
-    require(is_whole(beat, 1, row.numerator), code, f"The beat must be within 1-{row.numerator}", where=f"{where}.beat", hint="Leave beat out for the first beat.")
-    require(
-        is_whole(tick, 0, row.beat_ticks - 1),
-        code,
-        f"The tick must be within 0-{row.beat_ticks - 1}",
-        where=f"{where}.tick",
+    require_whole(beat, 1, row.numerator, code, f"{where}.beat", where=f"{where}.beat", hint="Leave beat out for the first beat.")
+    require_whole(
+        tick, 0, row.beat_ticks - 1, code, f"{where}.tick", where=f"{where}.tick",
         hint=f"tick places it between beats: 0-{row.beat_ticks - 1} ticks after the beat ({row.beat_ticks} to a beat here). Leave it out to be on the beat.",
     )
     return bar, beat, tick
 
 
-def _reset(value: Any, allowed: tuple[str, ...], *, given: dict[str, Any]) -> list[str]:
-    """The fields to take away: names from ``allowed``, not also given a new value in the same call."""
+def _unset(value: Any, allowed: tuple[str, ...], *, code: str, hint: str, given: dict[str, Any] | None = None) -> list[str]:
+    """What ``unset`` names, for every tool that takes it: names from ``allowed``. With ``given``, none may also be
+    given a new value in the same call."""
     if value is None:
         return []
-    require(isinstance(value, list) and all(name in allowed for name in value), "BAD_PAYLOAD", f"'reset' takes a list of: {', '.join(allowed)}", where="reset")
-    both = [name for name in value if given.get(name) is not None]
-    require(not both, "BAD_PAYLOAD", f"{', '.join(both)} cannot be set and reset at once", where="reset")
+    require(isinstance(value, list) and all(_named(name, allowed) for name in value), code, f"'unset' takes a list of: {', '.join(allowed)}", where="unset", hint=hint)
+    both = [name for name in value if given is not None and given.get(name) is not None]
+    require(not both, code, f"{', '.join(both)} cannot be set and unset at once", where="unset")
     return sorted(set(value))
 
 
@@ -496,7 +563,7 @@ def check_patch(numbers: dict[str, Any], *, code: str, where: str, hint: str | N
     for field in ("program", "bank", "bank_lsb"):
         if field == "program" or field in numbers:
             value = numbers.get(field)
-            require(is_whole(value, 0, 127), code, f"'{field}' must be a whole number 0-127, got {value!r}", where=f"{where}.{field}", hint=hint)
+            require_whole(value, 0, 127, code, f"{where}.{field}", where=f"{where}.{field}", hint=hint)
     drums = numbers.get("drums", False)
     require(isinstance(drums, bool), code, "'drums' must be true or false", where=f"{where}.drums", hint=hint)
     require(not (drums and numbers.get("bank")), code, "A drum kit is chosen by its program, not a bank", where=f"{where}.bank", hint=hint)
@@ -582,7 +649,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         given = _name(section.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
         name = spelling.setdefault(name_key(given), given)
         bars = section.get("bars")
-        require(is_whole(bars, 1), "BAD_SECTION", f"Section {name} needs 'bars', a whole number from 1", where=f"{where}.bars")
+        require_whole(bars, 1, None, "BAD_SECTION", f"{where}.bars", where=f"{where}.bars", hint=f"Every section needs its length in bars ({name}).")
         require(
             lengths.setdefault(name, bars) == bars,
             "BAD_SECTION",
@@ -780,40 +847,29 @@ def _reverted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[st
 
 
 def _effects_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Choose the song's reverb and chorus. ``reset`` takes an effect back to its default as a whole, before the settings
+    """Choose the song's reverb, chorus and delay, and set its equalizer. ``unset`` takes an effect back to its default as a whole, before the settings
     given in the same call; null takes one setting back to its default. Only what changes is recorded."""
     _require_role(state, author, ("human",), "change the song's effects")
-    unknown_effects = set(p) - {*EFFECTS, "reset"}
+    unknown_effects = set(p) - {*EFFECTS, "unset"}
     require(not unknown_effects, "BAD_EFFECT", f"Unknown effects: {sorted(unknown_effects)}", hint=f"The song has: {', '.join(EFFECTS)}.")
-    reset = p.get("reset") or []
-    require(isinstance(reset, list) and all(effect in EFFECTS for effect in reset), "BAD_EFFECT", f"'reset' takes a list of: {', '.join(EFFECTS)}", where="reset")
-    current = {effect: settings for effect, settings in (state.get("effects") or {}).items() if effect not in reset}
+    unset = _unset(p.get("unset"), EFFECTS, code="BAD_EFFECT", hint="Settings given for an effect in the same call are applied after it returns to its default.")
+    current = {effect: settings for effect, settings in (state.get("effects") or {}).items() if effect not in unset}
     out: dict[str, Any] = {}
-    taken = sorted(effect for effect in set(reset) if (state.get("effects") or {}).get(effect))
+    taken = sorted(effect for effect in set(unset) if (state.get("effects") or {}).get(effect))
     if taken:
-        out["reset"] = taken
+        out["unset"] = taken
     for effect in EFFECTS:
         if p.get(effect) is None:
             continue
         given = p[effect]
-        allowed = ("type", *SETTINGS[effect])
-        require(isinstance(given, dict), "BAD_EFFECT", f"'{effect}' must be an object", where=effect, hint=f"Give any of: {', '.join(allowed)}. reset: ['{effect}'] takes it back to its default.")
+        allowed = tuple(SETTINGS[effect])
+        require(isinstance(given, dict), "BAD_EFFECT", f"'{effect}' must be an object", where=effect, hint=f"Give any of: {', '.join(allowed)}. unset: ['{effect}'] takes it back to its default.")
         unknown = set(given) - set(allowed)
         require(not unknown, "BAD_EFFECT", f"Unknown {effect} settings: {sorted(unknown)}", where=effect, hint=f"A {effect} takes: {', '.join(allowed)}.")
         changed: dict[str, Any] = {}
         for name, value in given.items():
-            where = f"{effect}.{name}"
-            if value is not None and name == "type":
-                require(value in types_of(effect), "BAD_EFFECT", f"Unknown {effect} type {value!r}", where=where, hint=f"Use one of: {', '.join(types_of(effect))}.")
-            elif value is not None:
-                top = SETTINGS[effect][name][1]
-                require(
-                    is_whole(value, 0, top),
-                    "BAD_EFFECT",
-                    f"{where} must be a whole number 0-{top} (or null for the default), got {value!r}",
-                    where=where,
-                    hint=f"Round to a whole number from 0 to {top}.",
-                )
+            if value is not None:
+                _gs_value(SETTINGS[effect][name], value, f"{effect}.{name}", "BAD_EFFECT")
             if current.get(effect, {}).get(name) != value:
                 changed[name] = value
         if changed:
@@ -858,10 +914,14 @@ def _track_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     for setting in TUNING_SETTINGS:
         if p.get(setting) is not None:
             out[setting] = _tuning(setting, p[setting])
+    if p.get("gs") is not None:
+        gs = {k: v for k, v in _gs(p["gs"]).items() if v is not None}
+        if gs:
+            out["gs"] = gs
     return track_name, out
 
 
-MIX_KEYS = ("volume", "pan", "reverb", "chorus")
+MIX_KEYS = ("volume", "pan", "reverb", "chorus", "delay")
 
 
 def _mix(value: Any) -> dict[str, int | None]:
@@ -870,15 +930,39 @@ def _mix(value: Any) -> dict[str, int | None]:
     unknown = set(value) - set(MIX_KEYS)
     require(not unknown, "BAD_MIX", f"Unknown mix settings: {sorted(unknown)}", where="mix", hint=f"A track's mix takes: {', '.join(MIX_KEYS)}.")
     for key, level in value.items():
-        ok = level is None or is_whole(level, 0, 127)
-        require(
-            ok,
-            "BAD_MIX",
-            f"mix.{key} must be a whole number 0-127 (or null for the default), got {level!r}",
-            where=f"mix.{key}",
-            hint="Round to a whole number from 0 to 127. For pan, 0 is left, 64 center, 127 right.",
-        )
+        if level is not None:
+            require_whole(level, 0, 127, "BAD_MIX", f"mix.{key}", where=f"mix.{key}", hint="null returns it to the default. For pan, 0 is left, 64 center, 127 right.")
     return dict(value)
+
+
+def _gs(value: Any) -> dict[str, Any]:
+    """A track's GS part settings: settings a Roland GS synthesizer keeps for the part the track plays on. None for a
+    setting means: back to the synthesizer's own."""
+    require(isinstance(value, dict), "BAD_GS", "'gs' must be an object", where="gs", hint="Give the GS part settings to change, for example {\"scale_tuning\": [0, ...]} (see get_guide('channel')).")
+    for name in value:
+        require(
+            name not in TRACK_SETTING_OF,
+            "BAD_GS",
+            f"'{name}' is the track's own {TRACK_SETTING_OF.get(name)}",
+            where=f"gs.{name}",
+            hint=f"set_track(track, {TRACK_SETTING_OF.get(name)}=...) sets it for every synthesizer.",
+        )
+        require(
+            name in PART_SETTINGS,
+            "BAD_GS",
+            f"Unknown GS part setting {name!r}",
+            where="gs",
+            hint=f"GS part settings: {', '.join(n for n in PART_SETTINGS if '_to_' not in n)}, and <source>_to_<destination> (see get_guide('channel')).",
+        )
+        if value[name] is not None:
+            _gs_value(PART_SETTINGS[name], value[name], f"gs.{name}", "BAD_GS")
+    return dict(value)
+
+
+def _gs_value(parameter: Parameter, value: Any, where: str, code: str) -> None:
+    """A value for a GS parameter (a song effect's or a track's part setting)."""
+    takes = parameter.takes()
+    require(parameter.accepts(value), code, f"{where} must be {takes}, got {value!r}", where=where, hint="null returns it to the default.")
 
 
 def _bend_range(value: Any) -> int | float:
@@ -905,9 +989,9 @@ def _tuning(setting: str, value: Any) -> int | float:
         f"{setting} must be {'a whole number' if whole else 'a number'} of {unit} from {low} to {high}, got {value!r}",
         where=setting,
         hint={
-            "fine_tuning": "For example 7 for a little sharp, -12.5 for a little flat. reset: ['fine_tuning'] takes it away.",
-            "coarse_tuning": "For example -12 to play an octave lower. reset: ['coarse_tuning'] takes it away.",
-            "modulation_depth_range": "How far full modulation moves the pitch, for example 0.5 (a quarter tone) or 1. reset: ['modulation_depth_range'] takes it away.",
+            "fine_tuning": "For example 7 for a little sharp, -12.5 for a little flat. unset: ['fine_tuning'] takes it away.",
+            "coarse_tuning": "For example -12 to play an octave lower. unset: ['coarse_tuning'] takes it away.",
+            "modulation_depth_range": "How far full modulation moves the pitch, for example 0.5 (a quarter tone) or 1. unset: ['modulation_depth_range'] takes it away.",
         }[setting],
     )
     return int(value) if whole else value
@@ -918,11 +1002,11 @@ def _mode_messages(layout: Layout, value: Any) -> list[dict[str, Any]]:
     out = []
     for where, item, at in _positioned(layout, value, "mode_messages", code="BAD_MODE_MESSAGE", takes=("message", "channels")):
         message = item.get("message")
-        require(message in MODE_MESSAGES, "BAD_MODE_MESSAGE", f"Unknown mode message {message!r}", where=f"{where}.message", hint=f"Use one of: {', '.join(MODE_MESSAGES)}.")
+        require(_named(message, MODE_MESSAGES), "BAD_MODE_MESSAGE", f"Unknown mode message {message!r}", where=f"{where}.message", hint=f"Use one of: {', '.join(MODE_MESSAGES)}.")
         entry: dict[str, Any] = {**at, "message": message}
         if message == "mono_on":
             channels = item.get("channels", 1)
-            require(is_whole(channels, 0, 16), "BAD_MODE_MESSAGE", "'channels' must be 0-16 (0: as many as the synthesizer has voices)", where=f"{where}.channels")
+            require_whole(channels, 0, 16, "BAD_MODE_MESSAGE", f"{where}.channels", where=f"{where}.channels", hint="0 asks for as many as the synthesizer has voices.")
             entry["channels"] = channels
         else:
             require("channels" not in item, "BAD_MODE_MESSAGE", "Only mono_on takes 'channels'", where=f"{where}.channels")
@@ -994,13 +1078,24 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         messages = _mode_messages(layout, p["mode_messages"])
         if messages != track.get("mode_messages", []):
             out["mode_messages"] = messages
+    if p.get("gs") is not None:
+        current = track.get("gs", {})
+        changed = {k: v for k, v in _gs(p["gs"]).items() if current.get(k) != v}
+        if changed:
+            out["gs"] = changed
+    for field, entries in _placed_exclusive(layout, p).items():
+        if entries != track.get(field, []):
+            out[field] = entries
     if p.get("texts") is not None:
         texts = _timed_texts(layout, p["texts"], "texts")
         if texts != track.get("texts", []):
             out["texts"] = texts
-    reset = [name for name in _reset(p.get("reset"), TRACK_RESETTABLE, given=p) if name in track]
-    if reset:
-        out["reset"] = reset
+    unset = [
+        name for name in _unset(p.get("unset"), TRACK_UNSETTABLE, code="BAD_PAYLOAD", given=p, hint="A list (instrument_changes, mode_messages, texts, system_exclusive, sequencer_specific) is emptied with [].")
+        if name in track
+    ]  # fmt: skip
+    if unset:
+        out["unset"] = unset
     if p.get("owner") is not None:
         require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
         owner = _string(p, "owner", where="owner")

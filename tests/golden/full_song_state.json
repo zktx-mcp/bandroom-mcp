@@ -415,6 +415,15 @@
    "rate": 3,
    "type": "chorus2"
   },
+  "delay": {
+   "feedback": -10,
+   "time": 90,
+   "type": "pan_delay1"
+  },
+  "eq": {
+   "high_frequency": 6000,
+   "low_gain": 3
+  },
   "reverb": {
    "damping": 3,
    "pre_delay": 10,
@@ -639,6 +648,7 @@
    "instrument": "strings.violin@1",
    "mix": {
     "chorus": 30,
+    "delay": 25,
     "reverb": 70,
     "volume": 92
    },

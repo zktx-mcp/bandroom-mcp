@@ -38,7 +38,7 @@ Controller names:
 | `attack` (73), `release` (72), `decay` (75) | Envelope: below 64 faster, above 64 slower. A slower attack softens entries. |
 | `vibrato_rate` (76), `vibrato_depth` (77), `vibrato_delay` (78) | Vibrato character; 64 is the instrument's own. |
 | `portamento` (65), `portamento_time` (5), `legato` (68) | Glide between notes: switch on (127) and set the time. |
-| `volume` (7), `pan` (10), `reverb` (91), `chorus` (93) | Volume, pan and effect sends, when they must change during a section. |
+| `volume` (7), `pan` (10), `reverb` (91), `chorus` (93), `delay` (94) | Volume, pan and effect sends, when they must change during a section. |
 | `breath` (2) | Breath controller, for instruments that respond to it. |
 
 Any other controller number may be used, except the reserved ones, which the export writes from proper settings: bank select (0, 32) comes with the instrument (see `instruments`); data entry and parameter numbers (6, 38, 96–101) carry the track's tuning and bend range (see `channel`) and the clip's `parameters`; channel mode messages (120–127) are the track's `mode_messages` (see `channel`).

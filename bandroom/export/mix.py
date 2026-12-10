@@ -1,5 +1,6 @@
 """The mix each track starts with in the exported MIDI: channel volume, pan,
-reverb send and chorus send, plus the pianos' automatic sustain pedal.
+reverb send, chorus send and delay send (CC94, the GS delay), plus the pianos'
+automatic sustain pedal.
 
 The starting values come from the General MIDI instrument family, so a song
 does not come out dry, centered and all at one level; a track's own mix
@@ -16,7 +17,7 @@ from typing import Any
 
 from bandroom.dsl.parse import Grid, chord_bars, chord_lengths
 
-VOLUME, PAN, SUSTAIN, REVERB, CHORUS = 7, 10, 64, 91, 93
+VOLUME, PAN, SUSTAIN, REVERB, CHORUS, DELAY = 7, 10, 64, 91, 93, 94
 CENTER = 64
 # How long after a chord change the pedal goes back down, so the new chord is
 # caught and the old one is not.
@@ -30,10 +31,11 @@ class Mix:
     reverb: int
     pedal: bool = False
     chorus: int | None = None  # no chorus message unless the track sets one
+    delay: int | None = None  # no delay message unless the track sets one
 
     def settings(self) -> dict[str, int]:
-        """The levels as a track reports them; a chorus send never set is 0."""
-        return {"volume": self.volume, "pan": self.pan, "reverb": self.reverb, "chorus": self.chorus or 0}
+        """The levels as a track reports them; a chorus or delay send never set is 0."""
+        return {"volume": self.volume, "pan": self.pan, "reverb": self.reverb, "chorus": self.chorus or 0, "delay": self.delay or 0}
 
 
 DRUMS = Mix(volume=96, pan=CENTER, reverb=25)
@@ -93,6 +95,7 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
         reverb=own.get("reverb", base.reverb),
         pedal=base.pedal,
         chorus=own.get("chorus", base.chorus),
+        delay=own.get("delay", base.delay),
     )
 
 

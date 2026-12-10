@@ -31,7 +31,7 @@ def test_tuning_is_read_back_and_reset_takes_it_away(empty) -> None:
     state = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
     assert {k: state[k] for k in ("fine_tuning", "coarse_tuning", "modulation_depth_range")} == {"fine_tuning": 7, "coarse_tuning": -12, "modulation_depth_range": 0.5}
     assert error(tool(empty, "set_track", {"track": "Lead", "coarse_tuning": -12}))["code"] == "NO_CHANGE"
-    payload(tool(empty, "set_track", {"track": "Lead", "reset": ["fine_tuning", "coarse_tuning", "modulation_depth_range"]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "unset": ["fine_tuning", "coarse_tuning", "modulation_depth_range"]}))
     assert "fine_tuning" not in payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
     assert not [m for _, m in lead(empty) if m.type == "control_change" and m.control in (100, 101)]  # nothing set, nothing sent
 

@@ -10,13 +10,13 @@ from __future__ import annotations
 import pytest
 
 from bandroom.dsl.automation import CONTROLLER_NAMES
-from bandroom.export.effects import gs_patch_data
+from bandroom.export.system_exclusive import gs_data
 from bandroom.midi.read import MidiFile, paired_notes
 
 from .conftest import Session, new_project, opened, payload, tool, use_soundfonts
 from .midi_view import exported, tempos, track
 
-OTHER_CONTROLLERS = (4, 84, 94)  # controllers without a name, given by number
+OTHER_CONTROLLERS = (4, 84, 95)  # controllers without a name, given by number
 B_START = 3840  # section B starts at bar 3
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
@@ -28,7 +28,10 @@ SUPPORTED = (
     "meta.program_name", "meta.device_name", "meta.smpte_offset",
     "rpn.fine_tuning", "rpn.coarse_tuning", "rpn.modulation_depth", "nrpn", "note.poly_pressure", "bank.lsb",
     "mode.all_sound_off", "mode.reset_controllers", "mode.all_notes_off", "mode.omni_mono_poly",
+    "gs.delay", "gs.eq", "gs.part_settings", "system.gm_on", "system.gs_reset", "system.other_sysex", "meta.sequencer_specific",
 )  # fmt: skip
+EFX_TYPE = [0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B]  # GS insertion effect type 01 11, as the SC-8850 manual writes it
+SCALE = [0, -10, 4, -6, 8, -2, -12, 2, -8, 6, -4, 10]
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +45,11 @@ def midi(tmp_path_factory: pytest.TempPathFactory) -> MidiFile:
             return exported(empty)
 
 
+def patch(address: int, value: int) -> list[int]:
+    """A GS data set for patch parameter 40 01 <address> (reverb, chorus, delay)."""
+    return gs_data((0x40, 0x01, address), value)
+
+
 def write_song(empty: Session) -> None:
     use_soundfonts(empty["ws"])  # a variation of program 0 at bank 8, and the Brush kit
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
@@ -50,8 +58,18 @@ def write_song(empty: Session) -> None:
         "copyright": "(c) 2026 Test", "sequence_number": 3, "smpte_offset": {"frame_rate": 25, "minutes": 2, "frames": 12},
         "markers": [{"bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"bar": 3, "text": "door"}], "texts": [{"bar": 1, "beat": 2, "text": "count in"}],
     }))
-    payload(tool(empty, "set_effects", {"reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50}}))
-    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 12, "fine_tuning": -12.5, "coarse_tuning": -12, "modulation_depth_range": 0.75}))
+    payload(tool(empty, "set_song_info", {
+        "system_exclusive": [{"bar": 1, "message": "gm_on"}, {"bar": 1, "message": "gs_reset"}, {"bar": 2, "data": EFX_TYPE}],
+        "sequencer_specific": [{"bar": 1, "data": [0x00, 0x00, 0x41, 0x7F]}],
+    }))  # a GM System On then a GS Reset, as many GS files begin
+    payload(tool(empty, "set_effects", {
+        "reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50},
+        "delay": {"type": "pan_delay2", "time": 100, "feedback": -8}, "eq": {"high_frequency": 6000, "high_gain": 4},
+    }))  # fmt: skip
+    payload(tool(empty, "create_track", {
+        "track": "Lead", "instrument": "Violin", "bend_range": 12, "fine_tuning": -12.5, "coarse_tuning": -12, "modulation_depth_range": 0.75,
+        "mix": {"delay": 40}, "gs": {"scale_tuning": SCALE, "channel_pressure_to_lfo1_pitch": 30, "efx": True},
+    }))  # fmt: skip
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "Brush"}))
     payload(tool(empty, "create_track", {"track": "Perc", "instrument": "drums"}))
     payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Mellow Grand Piano"}]}))
@@ -90,7 +108,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "channel.drums_on_10":
         assert {m.channel for _, m in drums if not m.is_meta} == {9}
     elif feature == "channel.one_per_track":
-        assert {m.channel for m in msgs if not m.is_meta} == {0}
+        assert {m.channel for m in msgs if not m.is_meta and m.type != "sysex"} == {0}
     elif feature == "note.on_off":
         assert [(t, m.note) for t, m in lead if m.type == "note_on"] == [(7, 76), (1920, 79), (2400, 79)]
         assert [(t, m.note) for t, m in lead if m.type == "note_off"] == [(7 + 457, 76), (1920 + 960, 79), (2400 + 2400, 79)]
@@ -170,11 +188,30 @@ def check(feature: str, midi: MidiFile) -> None:
         if feature == "mode.reset_controllers":  # it leaves registered parameters as they are (RP-015): nothing goes out again
             assert not [m for t, m in lead if t == 3840 and m.type == "control_change" and m.control in (101, 100, 6, 38)]
     elif feature == "gs.reverb":
-        assert tuple(gs_patch_data(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
-        assert tuple(gs_patch_data(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(patch(0x30, 3)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(patch(0x34, 90)) in [m.data for _, m in conductor if m.type == "sysex"]
     elif feature == "gs.chorus":
-        assert tuple(gs_patch_data(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
-        assert tuple(gs_patch_data(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(patch(0x38, 1)) in [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(patch(0x3A, 50)) in [m.data for _, m in conductor if m.type == "sysex"]
+    elif feature == "gs.delay":
+        sent = [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(patch(0x50, 5)) in sent and tuple(patch(0x52, 100)) in sent and tuple(patch(0x59, 56)) in sent
+        assert (B_START, 40) in [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == 94]  # back to the track's send after A's curve
+    elif feature == "gs.eq":
+        sent = [m.data for _, m in conductor if m.type == "sysex"]
+        assert tuple(gs_data((0x40, 0x02, 0x02), 1)) in sent and tuple(gs_data((0x40, 0x02, 0x03), 68)) in sent
+    elif feature == "gs.part_settings":  # Lead plays on channel 1: part block 1
+        assert [m.data for _, m in lead if m.type == "sysex"] == [
+            tuple(gs_data((0x40, 0x11, 0x40), [cents + 64 for cents in SCALE])), tuple(gs_data((0x40, 0x21, 0x24), 30)), tuple(gs_data((0x40, 0x41, 0x22), 1)),
+        ]  # fmt: skip
+    elif feature in ("system.gm_on", "system.gs_reset"):
+        first = [(t, m.data) for t, m in conductor if m.type == "sysex"][:3]
+        assert first[:2] == [(0, (0x7E, 0x7F, 0x09, 0x01)), (0, (0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41))]
+        assert first[2][1][4:6] == (0x40, 0x01)  # then the effects
+    elif feature == "system.other_sysex":
+        assert (1920, tuple(EFX_TYPE)) in [(t, m.data) for t, m in conductor if m.type == "sysex"]
+    elif feature == "meta.sequencer_specific":
+        assert [(t, m.data) for t, m in conductor if m.type == "sequencer_specific"] == [(0, (0x00, 0x00, 0x41, 0x7F))]
     elif feature == "meta.sequence_number":
         assert conductor[0][1].type == "sequence_number" and conductor[0][1].number == 3
     elif feature == "meta.copyright":

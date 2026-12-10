@@ -143,7 +143,7 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {curve.get("shape", "linear") for curve in automation} == {"linear", "step", "smooth"}
     assert any(isinstance(curve["controller"], int) for curve in automation) and any(isinstance(curve["controller"], str) for curve in automation)
     effects = [row["payload"] for row in ROWS if row["type"] == "effects_set"]
-    assert any(e.get("reset") == ["reverb"] for e in effects)  # a whole effect back to its default
+    assert any(e.get("unset") == ["reverb"] for e in effects)  # a whole effect back to its default
     assert any(None in (e.get("reverb") or {}).values() for e in effects)  # one setting back to its default
     # Clips compiled again on new bars record what they compile to now, after a new meter or a moved section.
     assert any("compiled" in row["payload"] for row in expected_rows("time_sig_key") if row["type"] == "song_info_set")

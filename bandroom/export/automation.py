@@ -20,7 +20,7 @@ from typing import Any
 from bandroom.core.layout import Layout
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, controller_rest, sample
-from bandroom.export.mix import CHORUS, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
+from bandroom.export.mix import CHORUS, DELAY, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
 
 
 @dataclass
@@ -41,6 +41,8 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
         defaults[CHORUS] = mix.chorus
+    if mix.delay is not None:
+        defaults[DELAY] = mix.delay
     out = Automation(bend_range=track.get("bend_range", DEFAULT_BEND_RANGE))
     out.controllers = {(0, number): value for number, value in defaults.items()}
 

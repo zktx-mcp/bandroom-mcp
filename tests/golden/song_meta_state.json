@@ -77,6 +77,16 @@
     "text": "late"
    }
   ],
+  "sequencer_specific": [
+   {
+    "bar": 2,
+    "data": [
+     125,
+     1,
+     2
+    ]
+   }
+  ],
   "smpte_offset": {
    "fractional_frames": 40,
    "frame_rate": 29.97,
@@ -85,6 +95,28 @@
    "minutes": 0,
    "seconds": 2
   },
+  "system_exclusive": [
+   {
+    "bar": 1,
+    "message": "gs_reset"
+   },
+   {
+    "bar": 3,
+    "beat": 2,
+    "data": [
+     65,
+     16,
+     66,
+     18,
+     64,
+     3,
+     0,
+     1,
+     17,
+     43
+    ]
+   }
+  ],
   "template": null,
   "texts": [
    {
@@ -124,7 +156,26 @@
    "instrument": "gm.flute@1",
    "owner": "ai.main",
    "program_name": "Airy Flute",
+   "sequencer_specific": [
+    {
+     "bar": 1,
+     "data": [
+      0,
+      0,
+      65
+     ]
+    }
+   ],
    "style": "airy",
+   "system_exclusive": [
+    {
+     "bar": 2,
+     "data": [
+      125,
+      16
+     ]
+    }
+   ],
    "texts": [
     {
      "bar": 3,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bandroom.core.gm import close_programs
+from bandroom.core.views import timeline
 from bandroom.export.smf import export_bytes, track_channels
 
 from .conftest import error, payload, tool
@@ -179,9 +180,18 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
     state = empty["store"].state
     assert [name for name, channel in track_channels(state).items() if channel is None] == [f"T{i}" for i in range(15)]
     assert export_bytes(state).tracks == 2  # the conductor and Lead
+    # One that plays nothing but carries what needs no channel is still in the file, with just that.
+    payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [{"bar": 1, "data": [125, 1]}], "texts": [{"bar": 1, "text": "x"}]}))
+    row = next(t for t in timeline(empty["store"].state)["tracks"] if t["track"] == "T0")
+    assert (row["channel"], row["plays"]) == (None, False)
+    t0 = named(exported(empty), "T0")
+    assert [m.type for _, m in t0 if m.type not in ("track_name", "end_of_track")] == ["text", "sysex"]
+    payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [], "texts": []}))
     for i in range(15):
         written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
     assert written["export_warning"]["code"] == "TOO_MANY_TRACKS" and "automation" in written["export_warning"]["hint"]
+    # The studio is told why a track has no channel: here it plays and none is left.
+    assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state)["tracks"] if t["track"] == "T14"} == {(None, True)}
     assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
     # Emptying one track is the way out the guide gives.
     emptied = payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
@@ -209,7 +219,7 @@ def test_a_drum_clip_reports_its_range_in_drum_numbers(empty) -> None:
 def test_reset_and_a_setting_in_one_call(empty) -> None:
     build(empty)
     payload(tool(empty, "set_effects", {"reverb": {"type": "plate", "time": 100, "level": 90}}))
-    out = payload(tool(empty, "set_effects", {"reset": ["reverb"], "reverb": {"type": "room1"}}))
+    out = payload(tool(empty, "set_effects", {"unset": ["reverb"], "reverb": {"type": "room1"}}))
     assert out["effects"]["reverb"] == {"type": "room1"}  # time and level went back, the new type stayed
 
 
@@ -266,3 +276,16 @@ def test_results_tell_what_others_changed_since_the_last_call(empty) -> None:
     assert "changes_by_others" not in payload(tool(empty, "get_state"))  # told once
     err = error(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
     assert err["code"] == "NO_CHANGE"
+
+
+def test_a_number_outside_its_range_is_answered_with_the_range_and_what_was_given(song) -> None:
+    # One wording for every whole-number check, whichever tool and field it is.
+    for name, args, where, message in (
+        ("set_song_info", {"markers": [{"bar": "2", "text": "x"}]}, "markers[0].bar", "markers[0].bar must be a whole number from 1 to 5, got '2'"),
+        ("set_song_info", {"markers": [{"bar": 2, "beat": 9, "text": "x"}]}, "markers[0].beat", "markers[0].beat must be a whole number from 1 to 4, got 9"),
+        ("set_song_info", {"markers": [{"bar": 2, "tick": 1.5, "text": "x"}]}, "markers[0].tick", "markers[0].tick must be a whole number from 0 to 479, got 1.5"),
+        ("set_track", {"track": "Piano", "mix": {"volume": 200}}, "mix.volume", "mix.volume must be a whole number from 0 to 127, got 200"),
+        ("set_track", {"track": "Piano", "gs": {"velocity_sense_depth": 128}}, "gs.velocity_sense_depth", "gs.velocity_sense_depth must be a whole number from 0 to 127, got 128"),
+    ):  # fmt: skip
+        out = error(tool(song, name, args))
+        assert (out["where"], out["message"]) == (where, message), out

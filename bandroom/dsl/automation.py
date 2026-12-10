@@ -22,7 +22,7 @@ from typing import Any
 
 from bandroom.dsl.parse import Grid, parse_pitch, parse_position, pitch_name
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import is_number, is_whole
+from bandroom.jsonutil import is_number, is_whole, whole_range
 
 # Names a clip may use instead of controller numbers.
 CONTROLLER_NAMES = {
@@ -47,6 +47,7 @@ CONTROLLER_NAMES = {
     "vibrato_delay": 78,
     "reverb": 91,
     "chorus": 93,
+    "delay": 94,
 }
 _NAME_OF_CONTROLLER = {number: name for name, number in CONTROLLER_NAMES.items()}
 # Controllers a clip may not write: bank select, data entry and parameter numbers, channel mode messages. The export writes
@@ -88,7 +89,7 @@ def parameter_description(number: int) -> str | None:
 
 # Where a controller rests when nothing sets it: balance in the centre, expression full, and the sound controllers
 # 71-78 (resonance to vibrato delay) at 64, where they change nothing. One not listed rests at 0. Each section starts
-# with its controllers back here (see the export); volume, pan, reverb and chorus go back to the track's mix instead.
+# with its controllers back here (see the export); volume, pan and the reverb, chorus and delay sends go back to the track's mix instead.
 CONTROLLER_RESTS = {8: 64, 11: 127, **{number: 64 for number in range(71, 79)}}
 
 
@@ -135,7 +136,7 @@ def controller_number(value: Any, *, where: str) -> int:
         "COMPILE_ERROR",
         f"Unknown controller {value!r}",
         where=where,
-        hint=f"Use a controller number 0-127 or one of: {', '.join(CONTROLLER_NAMES)}.",
+        hint=f"Use a controller number, {whole_range(0, 127)}, or one of: {', '.join(CONTROLLER_NAMES)}.",
     )
 
 
@@ -182,7 +183,7 @@ def _nrpn_number(value: Any, *, where: str) -> int:
     if not ok or tuple(value) == NULL_PARAMETER:
         raise BandroomError(
             "COMPILE_ERROR",
-            f"An NRPN is [MSB, LSB], each 0-127, and not [127, 127] (which selects none), got {value!r}",
+            f"An NRPN is [MSB, LSB], each {whole_range(0, 127)}, and not [127, 127] (which selects none), got {value!r}",
             where=where,
             hint="For example [1, 32] for the GS filter cutoff, or [26, 38] for the level of drum note 38.",
         )
@@ -226,8 +227,8 @@ def _points(
         value = point[1]
         whole, hint = values
         if not (is_whole if whole else is_number)(value, low, high):
-            kind = "a whole number" if whole else "a number"
-            raise BandroomError("COMPILE_ERROR", f"The value must be {kind} from {low} to {high}, got {value!r}", where=at, hint=hint)
+            takes = whole_range(low, high) if whole else f"a number from {low} to {high}"
+            raise BandroomError("COMPILE_ERROR", f"The value must be {takes}, got {value!r}", where=at, hint=hint)
         if tick >= section_ticks:
             raise BandroomError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")
         if out and tick <= out[-1][0]:

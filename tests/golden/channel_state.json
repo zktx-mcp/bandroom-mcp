@@ -285,6 +285,9 @@
  },
  "tracks": {
   "Kit": {
+   "gs": {
+    "eq": false
+   },
    "id": 5,
    "instrument": "gm.drum_kit@1",
    "mode_messages": [
@@ -300,6 +303,24 @@
    "bend_range": 7,
    "coarse_tuning": -12,
    "fine_tuning": -6.5,
+   "gs": {
+    "assign_mode": "single",
+    "bend_to_filter_cutoff": 16,
+    "scale_tuning": [
+     0,
+     0,
+     0,
+     0,
+     -14,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     -12
+    ]
+   },
    "id": 4,
    "instrument": "sound.program_81_bank_lsb_2@1",
    "instrument_changes": [

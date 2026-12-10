@@ -22,10 +22,10 @@ SPECIAL_AUTHORS = ("human", "system")
 # Track fields held only when the track has them, shown only then.
 # Lists of things placed on the song's bars: the song's own and each track's. They stay on their bars when the song
 # changes, so a shortened song may keep some on bars or beats it no longer has; those are kept but not played.
-SONG_PLACED = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts")
-SONG_RESETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `reset` takes it away
-TRACK_PLACED = ("instrument_changes", "mode_messages", "texts")
-TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "instrument_changes", "mode_messages", "program_name", "device_name", "texts")
+SONG_PLACED = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
+SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `unset` takes it away
+TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusive", "sequencer_specific")
+TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "gs", "instrument_changes", "mode_messages", "system_exclusive", "sequencer_specific", "program_name", "device_name", "texts")
 
 
 def empty_state() -> dict[str, Any]:
@@ -99,7 +99,7 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("title", "key", "time_sig"):
         if key in p:
             song[key] = p[key]
-    for key in SONG_RESETTABLE:
+    for key in SONG_UNSETTABLE:
         if key in p:
             song[key] = p[key]
     for key in SONG_PLACED:  # held only while there are some
@@ -108,7 +108,7 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
                 song[key] = p[key]
             else:
                 song.pop(key, None)
-    for key in p.get("reset", []):
+    for key in p.get("unset", []):
         song.pop(key, None)
     _restate_compiled(state, p)
 
@@ -160,9 +160,9 @@ def _tempo_set(state: dict[str, Any], revision: int, author: str, p: dict[str, A
 
 
 def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items() if name not in p.get("reset", [])}
+    effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items() if name not in p.get("unset", [])}
     for effect, changed in p.items():
-        if effect == "reset":
+        if effect == "unset":
             continue
         merged = {**effects.get(effect, {}), **changed}
         merged = {k: v for k, v in merged.items() if v is not None}  # null takes a setting back to its default
@@ -185,7 +185,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "owner": p["owner"],
         "id": revision,
     }
-    for key in ("mix", "bend_range", "fine_tuning", "coarse_tuning", "modulation_depth_range"):  # held only when given
+    for key in ("mix", "bend_range", "fine_tuning", "coarse_tuning", "modulation_depth_range", "gs"):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
@@ -197,21 +197,21 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range"):
         if key in p:
             track[key] = p[key]
-    for key in ("instrument_changes", "texts", "mode_messages"):  # held only while there are some
+    for key in TRACK_PLACED:  # held only while there are some
         if key in p:
             if p[key]:
                 track[key] = p[key]
             else:
                 track.pop(key, None)
-    for key in p.get("reset", []):
+    for key in p.get("unset", []):
         track.pop(key, None)
-    if "mix" in p:
-        mix = {**track.get("mix", {}), **p["mix"]}
-        mix = {k: v for k, v in mix.items() if v is not None}  # null takes a level back to the instrument's default
-        if mix:
-            track["mix"] = mix
-        else:
-            track.pop("mix", None)
+    for key in ("mix", "gs"):  # null takes a mix level back to the instrument's default, a GS setting to the synthesizer's
+        if key in p:
+            merged = {k: v for k, v in {**track.get(key, {}), **p[key]}.items() if v is not None}
+            if merged:
+                track[key] = merged
+            else:
+                track.pop(key, None)
     if "new_name" in p:  # the track keeps its id, so its order among the tracks and its tags
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
@@ -380,6 +380,7 @@ def clip_is_empty(clip: dict[str, Any]) -> bool:
 
 
 def track_is_empty(state: dict[str, Any], track_name: str) -> bool:
+    """Whether the track plays nothing: no notes and no automation in any clip."""
     return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_name, {}).values())
 
 

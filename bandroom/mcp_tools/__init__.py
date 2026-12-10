@@ -142,7 +142,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "Also written into the MIDI file: copyright (text), sequence_number (0-65535), smpte_offset (where the song starts on an SMPTE clock: "
         "{'frame_rate': 24|25|29.97|30, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}), and the whole lists of "
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
-        "an empty list removes them; section names are already markers). reset: names of copyright, sequence_number or smpte_offset to take away. Main agent only."
+        "an empty list removes them; section names are already markers). "
+        "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each 0-127), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-255). "
+        "unset: names of copyright, sequence_number or smpte_offset to take away. Main agent only."
     )
     def set_song_info(
         title: str | None = None,
@@ -156,12 +158,15 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         markers: list[dict[str, Any]] | None = None,
         cue_points: list[dict[str, Any]] | None = None,
         texts: list[dict[str, Any]] | None = None,
-        reset: list[str] | None = None,
+        system_exclusive: list[dict[str, Any]] | None = None,
+        sequencer_specific: list[dict[str, Any]] | None = None,
+        unset: list[str] | None = None,
     ) -> dict[str, Any]:
         given = {
             "title": title, "key": key, "time_sig": time_sig, "time_sig_changes": time_sig_changes, "key_changes": key_changes,
             "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
-            "markers": markers, "cue_points": cue_points, "texts": texts, "reset": reset,
+            "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
+            "sequencer_specific": sequencer_specific, "unset": unset,
         }
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
         state = store.state
@@ -184,16 +189,28 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"revision": appended.revision, "bpm": song["bpm"], "tempo_map": song["tempo_map"], "seconds": song["seconds"]}
 
     @tool(
-        "Choose the reverb and chorus the whole song uses; tracks send into them with their mix settings. Give only what should change. "
+        "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
+        "these are Roland GS effects. Give only what should change. "
         "reverb: {'type': room1|room2|room3|hall1|hall2|plate|delay|panning_delay, 'time': 0-127 (length), 'level': 0-127, "
-        "'damping': 0-7 (higher is darker), 'pre_delay': 0-127}. "
+        "'character': 0-7, 'damping': 0-7 (higher is darker), 'pre_delay', 'delay_feedback': 0-127}. "
         "chorus: {'type': chorus1|chorus2|chorus3|chorus4|feedback_chorus|flanger|short_delay|short_delay_feedback, "
-        "'level', 'rate', 'depth', 'feedback', 'delay': 0-127}. A type brings its own values for every setting you have not set yourself; "
-        "settings you set stay when the type changes. null for a setting returns it to the type's own value. reset: ['reverb'] and/or ['chorus'] returns the whole effect to the default (hall2, chorus3); "
-        "settings given for it in the same call are applied after the reset. Main agent only."
+        "'level', 'rate', 'depth', 'feedback', 'delay', 'to_reverb', 'to_delay': 0-127, 'damping': 0-7}. "
+        "delay: {'type': delay1-delay4|pan_delay1-pan_delay4|delay_to_reverb|pan_repeat, 'time': 1-115 (0.1 ms to 1 s), "
+        "'left_ratio', 'right_ratio': 1-120 (24ths of time), 'center_level', 'left_level', 'right_level', 'level', 'to_reverb': 0-127, "
+        "'feedback': -64 to 63, 'damping': 0-7}. eq: {'low_frequency': 200|400, 'low_gain': -12 to 12 (dB), 'high_frequency': 3000|6000, "
+        "'high_gain': -12 to 12}; it shapes the tracks whose gs.eq is on (the default). "
+        "A type brings its own values for every setting you have not set yourself; settings you set stay when the type changes. "
+        "null for a setting returns it to the type's own value. unset: names of effects to return whole to the default (hall2, chorus3, delay1, a flat eq); "
+        "settings given for it in the same call are applied after it is unset. Main agent only."
     )
-    def set_effects(reverb: dict[str, Any] | None = None, chorus: dict[str, Any] | None = None, reset: list[str] | None = None) -> dict[str, Any]:
-        payload = {"reverb": reverb, "chorus": chorus, "reset": reset}
+    def set_effects(
+        reverb: dict[str, Any] | None = None,
+        chorus: dict[str, Any] | None = None,
+        delay: dict[str, Any] | None = None,
+        eq: dict[str, Any] | None = None,
+        unset: list[str] | None = None,
+    ) -> dict[str, Any]:
+        payload = {"reverb": reverb, "chorus": chorus, "delay": delay, "eq": eq, "unset": unset}
         appended = store.append(caller(), "effects_set", payload)
         return {"revision": appended.revision, "effects": views.effects_view(store.state)}
 
@@ -203,10 +220,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
         "style: free text on how the track should be played, kept with the track (it does not change the sound). "
-        "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); "
+        "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus','delay'}, each 0-127 (pan 0 left, 64 center, 127 right; "
+        "reverb, chorus and delay are how much it sends into the song's effects); "
         "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, 0 to 127.99; a fraction is sent as cents). "
         "fine_tuning (cents, -100 to 100), coarse_tuning (semitones, -64 to 63) and modulation_depth_range (semitones, how far full "
         "modulation moves the pitch) tune the track's channel. "
+        "gs: settings a Roland GS synthesizer keeps for the track's part (get_guide('channel')), e.g. {'scale_tuning': [0, -10, ...], 'eq': false}. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
         "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only."
     )
@@ -219,11 +238,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         fine_tuning: int | float | None = None,
         coarse_tuning: int | float | None = None,
         modulation_depth_range: int | float | None = None,
+        gs: dict[str, Any] | None = None,
         soundfont: str | None = None,
     ) -> dict[str, Any]:
         made = add_track(
             store, caller(), track, instrument, style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
-            modulation_depth_range=modulation_depth_range, soundfont=soundfont, sounds=sounds,
+            modulation_depth_range=modulation_depth_range, gs=gs, soundfont=soundfont, sounds=sounds,
         )
         return made
 
@@ -246,9 +266,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     @tool(
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
-        "mix: any of {'volume','pan','reverb','chorus'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a setting returns it to the instrument's default. "
+        "mix: any of {'volume','pan','reverb','chorus','delay'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a setting returns it to the instrument's default. "
         "bend_range: how far pitch bends reach, in semitones (0 to 127.99). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
-        "the channel's tuning. new_name: a new name for the track (any text but empty). "
+        "the channel's tuning. gs: GS part settings, as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
         "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
         "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
@@ -257,7 +277,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "(all_sound_off, reset_all_controllers, all_notes_off, omni_off, omni_on, mono_on with optional channels, poly_on). "
         "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
         "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
-        "reset: names of program_name, device_name, fine_tuning, coarse_tuning or modulation_depth_range to take away. "
+        "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track. "
+        "unset: names of program_name, device_name, fine_tuning, coarse_tuning, modulation_depth_range or gs to take away. "
         "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
     )
     def set_track(
@@ -269,6 +290,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         fine_tuning: int | float | None = None,
         coarse_tuning: int | float | None = None,
         modulation_depth_range: int | float | None = None,
+        gs: dict[str, Any] | None = None,
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
         mode_messages: list[dict[str, Any]] | None = None,
@@ -276,13 +298,15 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         program_name: str | None = None,
         device_name: str | None = None,
         texts: list[dict[str, Any]] | None = None,
-        reset: list[str] | None = None,
+        system_exclusive: list[dict[str, Any]] | None = None,
+        sequencer_specific: list[dict[str, Any]] | None = None,
+        unset: list[str] | None = None,
     ) -> dict[str, Any]:
         result = change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
-            coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, new_name=new_name,
+            coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, new_name=new_name,
             instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
-            device_name=device_name, texts=texts, reset=reset, sounds=sounds,
+            device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset, sounds=sounds,
         )
         return result
 

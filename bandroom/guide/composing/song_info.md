@@ -20,11 +20,35 @@
 | `markers` | The whole list of markers: `bar` (over the whole song), `beat` and `tick` (optional) and `text`, in time order. Each section's name is already a marker; these are added. An empty list removes them. |
 | `cue_points` | The whole list of cue points (where something happens: a sound effect, a scene), the same shape as `markers`. |
 | `texts` | The whole list of text events on the song, the same shape as `markers`. |
-| `reset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away. |
+| `system_exclusive` | The whole list of system exclusive messages, each at a position, with a `message` by name or its `data` (below). An empty list removes them. |
+| `sequencer_specific` | The whole list of sequencer-specific meta events: a position and `data`, the bytes after the length (a manufacturer ID first, one byte or three starting with 0; each 0–255), for a program that reads them. An empty list removes them. |
+| `unset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away. |
 
 The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count`, the length in `seconds`, and the other fields that are set. `get_state` with `detail="song"` shows the same.
 
-A track carries its own `program_name`, `device_name` and `texts`: see `set_track` in `tools`.
+A track carries its own `program_name`, `device_name`, `texts`, `system_exclusive` and `sequencer_specific`: see `set_track` in `tools`.
+
+## System exclusive
+
+A system exclusive message talks to the synthesizer itself rather than to one channel. Send a reset message by name, or give a message's bytes:
+
+```json set_song_info system_exclusive
+[{"bar": 1, "message": "gs_reset"}, {"bar": 9, "data": [65, 16, 66, 18, 64, 3, 0, 1, 17, 43]}]
+```
+
+| `message` | What it does |
+|---|---|
+| `gs_reset` | Roland GS reset: the synthesizer starts from GS's defaults, with GS's sounds and effects. The studio plays this way without one. |
+| `gm_on` | General MIDI 1 System On: the synthesizer starts from General MIDI's defaults and plays only what General MIDI has (below). |
+
+- A reset message sets the whole synthesizer to a format's basic settings, undoing everything sent before it: Bandroom sends the instruments, tuning, `gs` settings and effects once, at the start. Put one first in the song's list at bar 1 (no beat or tick), where it goes out before all of them; one anywhere else, or on a track, undoes them for the rest of the song. A song should hold only one.
+- Others go as `data`: General MIDI 2 System On, GM System Off, Yamaha XG System On. What a synthesizer then makes of Bandroom's GS messages and bank selects is up to it; this guide describes only the two above. The studio's synthesizer resets to General MIDI 2 or XG on those, and to GS on GM System Off. Bytes that are one of the two are kept by its name.
+- A GS device wants 50 ms after GS Reset or GM System On before the next message (General MIDI 2 gives a device 100 ms after GM2 System On), but the file sends the song's settings right after it, at the same moment. On such a device they may be lost, and the song can sound worse than with none; the studio is not affected. Leave it out unless the file is for a synthesizer that needs one. The studio shows beside the revision which systems the song resets to.
+- After `gm_on` a GS synthesizer ignores bank selects and NRPNs, and the studio's also ignores GS messages: instrument variations, sounds from other soundfonts, a second drum track, the song's effects, the tracks' `gs` settings and clips' `parameters` may not be heard as written.
+- `data` is the bytes between F0 and F7, the manufacturer ID first (one byte, or three starting with 0), each 0–127; the file gets them as given, so a Roland message needs its own checksum.
+- Bandroom picks each track's channel when it writes the file, and it can change as tracks come and go, so a message that addresses a part (`40 1x ...`) cannot be aimed at a track. For a track's own part use `gs` (see `channel`).
+- A track takes the same entries as the song. At a position they go out in list order, before the channel messages there; a track's go out after the song's. At bar 1 the song's go out before Bandroom's own effect messages, and a track's before its instrument, mix and `gs` settings; those win where they set the same thing.
+- The song's effects and a track's `gs` settings are already GS messages (see `mix` and `channel`); write `data` for anything else.
 
 ## How positions follow the time signature
 
@@ -43,11 +67,12 @@ A section that plays more than once shares one clip, so it must have the same ti
 - `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
 - `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
 - `BAD_TIME_SIG`, `BAD_KEY`: a change is not `{bar, time_sig}` or `{bar, key}`; its bar is 1, past the end or out of order; an unknown key; a time signature outside what `time_sig` above takes.
-- `BAD_META`: copyright, names or texts that are not text; a sequence number outside 0-65535; an SMPTE value out of range; markers, cue points or texts out of time order or at a bar or beat the song does not have.
+- `BAD_META`: copyright, names or texts that are not text; a sequence number outside 0-65535; an SMPTE value out of range; no sequencer-specific bytes or bytes outside 0–255; markers, cue points, texts or sequencer-specific events out of time order or at a bar or beat the song does not have.
+- `BAD_SYSTEM_EXCLUSIVE`: an entry without exactly one of `message` and `data`, an unknown `message`, no bytes or bytes outside 0–127.
 - `NO_CHANGE`: everything given is already so.
 
 ## In the MIDI file
 
 The conductor track carries a time signature event wherever the time signature changes and a key signature event at each key change. The key is information for people and notation programs; it does not change any note.
 
-At its start it carries the sequence number, the title, the copyright and the SMPTE offset, in that order; then the markers, cue points and texts at their positions. A marker, cue point or text whose position is no longer in the song (the song got shorter, or its bar fewer beats) is kept and played again when the position comes back.
+At its start it carries the sequence number, the title, the copyright and the SMPTE offset, in that order; then the markers, cue points, texts, sequencer-specific events and system exclusive messages at their positions. Anything placed on bars whose position is no longer in the song (the song got shorter, or its bar fewer beats) is kept and sent again when the position comes back.

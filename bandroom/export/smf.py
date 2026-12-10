@@ -6,11 +6,15 @@ wrote it (a text meta event), a program change and its notes, on a channel of
 its own (see ``track_channels``). Sung syllables are written as lyric meta
 events on their notes. The first drum track plays on channel 10; another drum
 track is made a drum part on its own channel with a GS message. Each
-track also starts with its mix (volume, pan, reverb send, chorus send: the
+track also starts with its mix (volume, pan, reverb, chorus and delay sends: the
 instrument family's defaults unless the track sets its own), and piano
 tracks get sustain pedal changes that follow the chords (see ``mix.py``).
-The song's reverb and chorus settings, when set, are system exclusive
-messages at the start of the conductor track (see ``effects.py``).
+The song's effects (reverb, chorus, delay, equalizer), when set, are system
+exclusive messages at the start of the conductor track (see ``effects.py``); a
+track's GS part settings are system exclusive messages addressed to its channel
+at its start (see ``system_exclusive.py``). System exclusive and
+sequencer-specific events the song or a track places on its bars go out as
+given.
 
 A track's tuning, modulation depth range and bend range are registered
 parameters at its start; its channel mode messages sit on the song's bars.
@@ -42,14 +46,20 @@ from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
 from bandroom.export.automation import track_automation
-from bandroom.export.effects import effect_messages, gs_data
+from bandroom.export.effects import effect_messages
+from bandroom.export.system_exclusive import drum_part_data, entry_data, part_messages
 from bandroom.export.tempo import microseconds_per_quarter, tempo_points
 
 DRUM_CHANNEL = 9
 OTHER_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
 
-# Order of simultaneous events: meta, program change, channel setup, controller, note off, lyric, note on.
-_META, _PROGRAM, _SETUP, _AUTOMATION, _OFF, _LYRIC, _ON = range(7)
+# The order of events on one tick, the one place it is decided: meta (a sequence number must be first);
+# sequencer-specific meta events; the system exclusive placed on the song's bars (a reset before what it would undo);
+# the song's effects; a second drum track's drum part message (it sets the part's bank and program to its own, so
+# before the program change); bank select and program change; channel mode messages (a reset of all controllers before
+# the setup it would undo); registered parameters; GS part settings (none of the registered parameters undoes them);
+# controllers; note off; lyric; note on.
+_META, _SEQUENCER_SPECIFIC, _EXCLUSIVE, _EFFECT, _DRUM_PART, _PROGRAM, _MODE, _REGISTERED, _PART_SETTING, _AUTOMATION, _OFF, _LYRIC, _ON = range(13)
 
 
 @dataclass
@@ -94,9 +104,10 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     """The MIDI channel (0-15) each track plays on: the first drum track on 10 (index 9), the rest in track order.
 
     Every other channel is free for the other tracks, a second drum track among
-    them (it is made a drum part there, see ``drum_part_message``). When a song
-    has more such tracks than channels, the ones that play nothing give way: they
-    get None and are left out of the file. A track that plays and still finds no
+    them (it is made a drum part there, see ``system_exclusive.drum_part_data``). When a song
+    has more such tracks than channels, the ones that play nothing give way
+    (``track_is_empty``): they get None, and the file carries only what of theirs
+    needs no channel. A track that plays and still finds no
     channel gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
@@ -168,10 +179,17 @@ def mode_message(channel: int, entry: dict[str, Any]) -> mido.Message:
     return mido.Message("control_change", channel=channel, control=MODE_CONTROLLERS[entry["message"]], value=entry.get("channels", 0))
 
 
-def drum_part_message(channel: int) -> mido.Message:
-    """Roland GS: play this channel as a drum part (Use for Rhythm Part, map 1), for a drum track off channel 10."""
-    part = 0x10 | (0 if channel == DRUM_CHANNEL else channel + 1 if channel < DRUM_CHANNEL else channel)
-    return mido.Message("sysex", data=gs_data((0x40, part, 0x15), 0x01))
+def placed_exclusive(layout: Layout, owner: dict[str, Any]) -> list[tuple[int, int, int, mido.Message | mido.MetaMessage]]:
+    """The system exclusive and sequencer-specific events the song or a track places on the song's bars, in the order
+    given; one whose position is no longer in the song is kept but not sent."""
+    out: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = []
+    for n, entry in enumerate(owner.get("system_exclusive", [])):
+        if (at := layout.played_tick(entry)) is not None:
+            out.append((at, _EXCLUSIVE, n, mido.Message("sysex", data=entry_data(entry))))
+    for n, entry in enumerate(owner.get("sequencer_specific", [])):
+        if (at := layout.played_tick(entry)) is not None:
+            out.append((at, _SEQUENCER_SPECIFIC, n, mido.MetaMessage("sequencer_specific", data=entry["data"])))
+    return out
 
 
 def midi_instrument_name(body: dict[str, Any]) -> str:
@@ -200,29 +218,32 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
     for track_name, track in ordered_tracks(state):
         instrument = library_body(state, track["instrument"])
         channel = channels[track_name]
-        if channel is None:
-            if track_is_empty(state, track_name):
-                continue  # nothing to play and no channel left: not in the file
+        if channel is None and not track_is_empty(state, track_name):
             raise BandroomError(
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 16 channels: the first drum track and 15 others; this song has more tracks that play",
                 where=track_name,
                 hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or move the notes of several tracks onto fewer tracks.",
             )
-        events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [
-            (0, _META, 0, mido.MetaMessage("track_name", name=track_name)),
-        ]
         clips = state["clips"].get(track_name, {})
+        # What the track carries on no channel: its names, texts, system exclusive and sequencer-specific events.
+        own: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = []
+        if "device_name" in track:
+            own.append((0, _META, 0, mido.MetaMessage("device_name", name=track["device_name"])))
+        if "program_name" in track:
+            own.append((0, _META, 3, program_name_message(track["program_name"])))
+        own += _timed_texts(layout, track.get("texts"), "text", 4)
+        own += placed_exclusive(layout, track)
+        events: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = [(0, _META, 0, mido.MetaMessage("track_name", name=track_name)), *own]
         authors = sorted({entry["author"] for entry in clips.values()})
         if authors:
             events.append((0, _META, 1, mido.MetaMessage("text", text=f"bandroom:author={','.join(authors)}")))
-        if "device_name" in track:
-            events.append((0, _META, 0, mido.MetaMessage("device_name", name=track["device_name"])))
-        if "program_name" in track:
-            events.append((0, _META, 3, program_name_message(track["program_name"])))
-        events += _timed_texts(layout, track.get("texts"), "text", 4)
+        if channel is None:  # it plays nothing and gave its channel way: only what needs none, if anything
+            if own:
+                midi.tracks.append(_to_track(events, layout.end))
+            continue
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
-            events.append((0, _PROGRAM, -1, drum_part_message(channel)))
+            events.append((0, _DRUM_PART, 0, mido.Message("sysex", data=drum_part_data(channel))))
         events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(instrument))))
         events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, patch))]
         for change in track.get("instrument_changes", []):  # a change whose position is no longer in the song is kept but not played
@@ -231,14 +252,15 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
                 body = library_body(state, change["instrument"])
                 events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
                 events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
-        events += [(0, _SETUP, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
+        events += [(0, _REGISTERED, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
+        events += [(0, _PART_SETTING, n, mido.Message("sysex", data=data)) for n, data in enumerate(part_messages(channel, track.get("gs")))]
         for n, entry in enumerate(track.get("mode_messages", [])):  # one whose position is no longer in the song is kept but not sent
             at = layout.played_tick(entry)
             if at is None:
                 continue
-            # Before the track's setup on the same tick. A reset of all controllers leaves registered parameters as
-            # they are (RP-015), so the tuning and bend range need not go out again.
-            events.append((at, _SETUP, -10000 + n, mode_message(channel, entry)))
+            # A reset of all controllers leaves registered parameters as they are (RP-015), so the tuning and bend
+            # range need not go out again.
+            events.append((at, _MODE, n, mode_message(channel, entry)))
 
         compiled = layout.compile_track(track_name, clips)
         for section, clip in compiled.items():
@@ -309,9 +331,10 @@ def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
         events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.name)))
     for field, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):
         events += _timed_texts(layout, song.get(field), kind, rank)
-    # The song's reverb and chorus, in the order they must arrive.
+    # The song's own system exclusive first, then its effects in the order they must arrive.
+    events += placed_exclusive(layout, song)
     for n, data in enumerate(effect_messages(state.get("effects"))):
-        events.append((0, _SETUP, n, mido.Message("sysex", data=data)))
+        events.append((0, _EFFECT, n, mido.Message("sysex", data=data)))
     return _to_track(events, layout.end)
 
 

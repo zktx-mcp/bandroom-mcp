@@ -8,7 +8,7 @@ from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.core.state import ANNOTATION_EVENTS
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, require_whole
 from bandroom.export.smf import ExportResult, export_bytes
 from bandroom.workspace import Workspace, atomic_write_bytes
 
@@ -45,10 +45,9 @@ def with_common_mid(store: EventStore, ws: Workspace, act: Callable[[], dict[str
 
 def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Path | None = None) -> dict[str, Any]:
     latest = store.latest_revision()
-    if at_revision is not None and not 1 <= at_revision <= latest:
-        raise BandroomError(
-            "BAD_REVISION",
-            f"at_revision must be between 1 and {latest}, got {at_revision}",
+    if at_revision is not None:
+        require_whole(
+            at_revision, 1, latest, "BAD_REVISION", "at_revision",
             where="at_revision",
             hint="Leave it out to export the latest state.",
         )

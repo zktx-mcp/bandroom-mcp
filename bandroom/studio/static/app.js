@@ -270,7 +270,14 @@ function formatPosition(tick) {
 function render() {
   const p = song.info;
   $("title").textContent = $("title").title = p.title; // shortened on screen, whole on hover
-  $("revision").textContent = `revision ${song.revision}`;
+  // The song's reset messages as [tick, system], in the order they go out: they change what every track plays.
+  const resets = p.reset_messages ?? [];
+  const named = { gm: "General MIDI 1", gm2: "General MIDI 2", gs: "GS", xg: "XG" };
+  $("revision").textContent = `revision ${song.revision}${resets.length ? ` · resets to ${resets.map(([, s]) => named[s]).join(", ")}` : ""}`;
+  // General MIDI 1 is heard when a reset to it is not followed by another at the same tick.
+  $("revision").title = resets.some(([tick, system], i) => system === "gm" && (resets[i + 1]?.[0] ?? Infinity) > tick)
+    ? "After a reset to General MIDI 1 the studio plays only what General MIDI has: no instrument variations, sounds from other soundfonts, second drum track, effects or GS part settings."
+    : "";
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
   drawArrange();
@@ -315,13 +322,24 @@ function renderHeads() {
   if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
 }
 
-// What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range.
+// What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range,
+// GS part settings, and its system exclusive and sequencer-specific events.
 function channelNote(t) {
   const parts = [];
+  if (t.channel == null)
+    parts.push(
+      t.plays
+        ? "finds no channel: the song has more playing tracks than a MIDI file carries, so the file is not rewritten until tracks are emptied, deleted or combined"
+        : "plays nothing, so it gave its channel up: its sound settings are not sent",
+    );
   if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank ?? 0}, bank LSB ${t.bank_lsb ?? 0}`);
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
+  if (t.gs) parts.push(`GS part settings: ${Object.keys(t.gs).join(", ")}`);
+  const count = (n, what) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
+  const sent = (type) => (t.exclusive_played ?? []).filter(([, sentType]) => sentType === type).length; // what the file sends, not what is kept past the end
+  parts.push(...count(sent("system_exclusive"), "system exclusive message"), ...count(sent("sequencer_specific"), "sequencer-specific event"));
   return parts.length ? `\n${parts.join("\n")}` : "";
 }
 

@@ -21,6 +21,7 @@ from itertools import accumulate
 from fractions import Fraction
 
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import whole_range
 
 PPQ = 480
 
@@ -179,7 +180,7 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
         letter, accidental, octave = m.group(1).upper(), m.group(2), int(m.group(3))
         number = (octave + 1) * 12 + _STEP[letter] + (1 if accidental == "#" else -1 if accidental == "b" else 0)
     if not 0 <= number <= 127:
-        raise BandroomError("BAD_PITCH", f"Pitch {value!r} is outside MIDI range 0-127", where=where)
+        raise BandroomError("BAD_PITCH", f"A pitch must be {whole_range(0, 127)} (C-1 to G9), got {value!r}", where=where)
     return number
 
 

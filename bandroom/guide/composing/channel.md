@@ -1,6 +1,6 @@
-# Channel settings: tuning and mode messages
+# Channel settings: tuning, GS part settings and mode messages
 
-Each track plays on its own MIDI channel. Besides the instrument, the mix and the bend range (see `mix`), a track can tune its channel and send channel mode messages. Both are `set_track` settings; the tuning settings can also be given to `create_track`.
+Each track plays on its own MIDI channel. Besides the instrument, the mix and the bend range (see `mix`), a track can tune its channel, change the GS settings of the part it plays on, and send channel mode messages. All are `set_track` settings; the tuning and GS settings can also be given to `create_track`.
 
 ## Tuning
 
@@ -14,11 +14,38 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 | `coarse_tuning` | −64 to 63 semitones, whole | Plays every note that many semitones higher or lower: −12 is an octave down. The notes you write stay as they are. |
 | `modulation_depth_range` | 0 to 127 semitones, decimals allowed | How far the pitch wavers when `modulation` (vibrato) is at 127. 0.5 is a quarter tone up and down. |
 
-- A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `reset: ["fine_tuning"]` (or the others) takes a setting away again.
+- A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.
 - In the MIDI file they are registered parameters at the start of the track: fine tuning (RPN 1), coarse tuning (RPN 2) and modulation depth range (RPN 5), next to the bend range (RPN 0). Fine tuning is a 14-bit number, so 100 cents comes out a hair under (99.99).
 - They hold for the whole song.
 - Drum channels commonly ignore channel tuning, the studio's synthesizer among them. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
+
+## GS part settings
+
+A Roland GS synthesizer keeps settings for each part (channel) that no channel message reaches. `gs` sets them for the track's part; Bandroom addresses them to whichever channel the track plays on. `unset: ["gs"]` takes them all away.
+
+What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`, mode messages). Random pan, key range, key shift, pitch offset, the receive switches, tone map and output assign are not offered: the studio's synthesizer ignores most of them, and the mix's pan would undo random pan.
+
+```json set_track
+{"track": "Keys", "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12], "velocity_sense_depth": 80, "eq": false}}
+```
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `scale_tuning` | twelve numbers, −64 to 63 cents | Each note name C, C#, ... B tuned in every octave: just intonation, maqam and other scales. All 0 is equal temperament. |
+| `velocity_sense_depth` | 0–127 | How much velocity changes the loudness; 64 is the sound's own. |
+| `velocity_sense_offset` | 0–127 | Moves every velocity up or down; 64 is none. |
+| `assign_mode` | `single`, `limited_multi`, `full_multi` | What a repeated note does to the one still sounding: cut it, let it ring a little, or let it ring fully. A GS synthesizer starts with `limited_multi`, `single` on a drum part; the studio's acts only on `single`. |
+| `cc1_controller`, `cc2_controller` | 0–95 | Which controller numbers act as the part's two free controllers (default 16 and 17). |
+| `<source>_to_<destination>` | see below | How far a controller moves a part of the sound. |
+| `eq` | `true`, `false` | Whether the song's equalizer (see `mix`) works on this track; on by default. |
+| `efx` | `true`, `false` | Whether the track goes through the GS insertion effect; off by default. The effect itself is chosen with a `system_exclusive` message (see `song_info`). |
+
+Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure`, `cc1` or `cc2`; a destination is `pitch` (semitones, −24 to 24), `filter_cutoff`, `amplitude`, `lfo1_rate`, `lfo2_rate` (−64 to 63, 0 is no change) or `lfo1_pitch`, `lfo1_filter`, `lfo1_amplitude`, `lfo2_pitch`, `lfo2_filter`, `lfo2_amplitude` (vibrato, wah and tremolo depth: 0–127, 0 is none). For example `channel_pressure_to_lfo1_pitch: 40` brings in vibrato as the player presses harder, and `cc1_to_filter_cutoff: 36` opens the filter with controller 16. Bend to pitch is the track's own `bend_range` instead. `modulation_to_lfo1_pitch` is GS's own vibrato depth for the modulation wheel, beside the track's `modulation_depth_range`; set one of them.
+
+- A setting you never set is not sent; the synthesizer keeps its own. `null` returns one to it.
+- In the MIDI file they are GS messages at the start of the track, after its instrument and registered parameters; they hold for the whole song.
+- A synthesizer that does not follow GS ignores them.
 
 ## Mode messages
 

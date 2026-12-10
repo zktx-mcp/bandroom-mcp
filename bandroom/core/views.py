@@ -9,14 +9,15 @@ from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
 from bandroom.core.inputs import track_of
-from bandroom.core.state import SONG_PLACED, SONG_RESETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
+from bandroom.core.state import SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks, track_is_empty
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, format_position, pitch_name
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, Curve, curve_name, parameter_description
 from bandroom.export.effects import DEFAULT_TYPES, EFFECTS
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
-from bandroom.export.smf import track_channels
+from bandroom.export.smf import placed_exclusive, track_channels
+from bandroom.export.system_exclusive import reset_system
 from bandroom.export.tempo import microseconds_per_quarter, tempo_points
 
 def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
@@ -98,7 +99,7 @@ def song_view(state: dict[str, Any]) -> dict[str, Any]:
         **song_heading(state, layout),
         "time_sig_changes": [],  # the two the bars are read by are always shown; the other fields when set
         "key_changes": [],
-        **{field: song[field] for field in (*SONG_PLACED, *SONG_RESETTABLE) if field in song},
+        **{field: song[field] for field in (*SONG_PLACED, *SONG_UNSETTABLE) if field in song},
         "tempo_map": structure.get("tempo_map") or [],
         "chords": structure.get("chords") or {},
         "seconds": song_seconds(state, layout),
@@ -123,9 +124,10 @@ def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
 
 
 def effects_view(state: dict[str, Any]) -> dict[str, Any]:
-    """The song's reverb and chorus: the type in use (the default when none is chosen) and the settings made."""
+    """The song's effects: for reverb, chorus and delay the type in use (the default when none is chosen), and the
+    settings made, the equalizer's included."""
     chosen = state.get("effects") or {}
-    return {effect: {"type": DEFAULT_TYPES[effect], **chosen.get(effect, {})} for effect in EFFECTS}
+    return {effect: {**({"type": DEFAULT_TYPES[effect]} if effect in DEFAULT_TYPES else {}), **chosen.get(effect, {})} for effect in EFFECTS}
 
 
 def describe_track(state: dict[str, Any], track_name: str) -> dict[str, Any]:
@@ -147,6 +149,19 @@ def describe_track(state: dict[str, Any], track_name: str) -> dict[str, Any]:
         "bend_range": current.get("bend_range", DEFAULT_BEND_RANGE),
         **{field: current[field] for field in TRACK_EXTRAS if field in current},
     }
+
+
+def _reset_messages(state: dict[str, Any], layout: Layout) -> list[list[Any]]:
+    """The reset messages the file sends, song's and tracks', in the order they go out: [tick, the system the studio's
+    synthesizer resets to]. They change what every track plays."""
+    owners = (state["song"] or {}, *(track for _, track in ordered_tracks(state)))  # in the file's order: the conductor first
+    sent = sorted(((tick, message) for owner in owners for tick, _, _, message in placed_exclusive(layout, owner) if message.type == "sysex"), key=lambda sent: sent[0])
+    resets, now = [], "gs"  # the studio's synthesizer starts in GS
+    for tick, message in sent:
+        if system := reset_system(list(message.data), now):
+            resets.append([tick, system])
+            now = system
+    return resets
 
 
 def timeline(state: dict[str, Any]) -> dict[str, Any]:
@@ -177,8 +192,12 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
                     key=lambda f: f or "",
                 ),
                 "channel": channels.get(track_name),
-                # channel mode messages where they are sent, as [tick, message]
-                "mode_messages_played": [[at, m["message"]] for m in track.get("mode_messages", []) if (at := layout.played_tick(m)) is not None],
+                # whether it plays (notes or automation): without a channel, one that plays has none left, one that does not gave its channel up
+                "plays": not track_is_empty(state, track_name),
+                # channel mode messages where they are sent, as [tick, message]: none without a channel
+                "mode_messages_played": [[at, m["message"]] for m in track.get("mode_messages", []) if (at := layout.played_tick(m)) is not None and channels.get(track_name) is not None],
+                # its system exclusive and sequencer-specific events where the file sends them, as [tick, the field they are in]
+                "exclusive_played": [[at, "sequencer_specific" if message.is_meta else "system_exclusive"] for at, _, _, message in placed_exclusive(layout, track)],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 "lyrics": sorted(lyrics),
@@ -187,7 +206,11 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "revision": state["revision"],
-        "info": {**{k: song.get(k) for k in ("title", "key", "time_sig")}, "bpm": tempo_points(state, layout)[0][1] if state["song"] else None},
+        "info": {
+            **{k: song.get(k) for k in ("title", "key", "time_sig")},
+            "bpm": tempo_points(state, layout)[0][1] if state["song"] else None,
+            "reset_messages": _reset_messages(state, layout),
+        },
         # Where the tempo changes, as [tick, microseconds per quarter note]: what the MIDI carries, so the studio keeps time with it.
         "tempo_points": [[tick, microseconds_per_quarter(bpm)] for tick, bpm in tempo_points(state, layout)] if state["song"] else [],
         "ppq": PPQ,

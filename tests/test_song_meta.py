@@ -50,13 +50,13 @@ def test_reset_and_empty_lists_take_them_away(empty) -> None:
     payload(tool(empty, "set_song_info", {"copyright": "c", "markers": [{"bar": 2, "text": "x"}]}))
     song = payload(tool(empty, "get_state", {"detail": "song"}))
     assert (song["copyright"], song["markers"]) == ("c", [{"bar": 2, "text": "x"}])
-    payload(tool(empty, "set_song_info", {"reset": ["copyright"], "markers": []}))
+    payload(tool(empty, "set_song_info", {"unset": ["copyright"], "markers": []}))
     song = payload(tool(empty, "get_state", {"detail": "song"}))
     assert not {"copyright", "markers", "cue_points", "texts", "sequence_number", "smpte_offset"} & song.keys()  # shown only when set
     assert (song["time_sig_changes"], song["key_changes"]) == ([], [])  # the bars are read by these, so they are always shown
-    assert error(tool(empty, "set_song_info", {"reset": ["copyright"]}))["code"] == "NO_CHANGE"  # nothing left to take away
-    assert error(tool(empty, "set_song_info", {"copyright": "c", "reset": ["copyright"]}))["code"] == "BAD_PAYLOAD"
-    assert error(tool(empty, "set_song_info", {"reset": ["title"]}))["code"] == "BAD_PAYLOAD"
+    assert error(tool(empty, "set_song_info", {"unset": ["copyright"]}))["code"] == "NO_CHANGE"  # nothing left to take away
+    assert error(tool(empty, "set_song_info", {"copyright": "c", "unset": ["copyright"]}))["code"] == "BAD_PAYLOAD"
+    assert error(tool(empty, "set_song_info", {"unset": ["title"]}))["code"] == "BAD_PAYLOAD"
 
 
 def test_song_meta_is_checked(empty) -> None:
@@ -88,9 +88,9 @@ def test_a_track_carries_program_and_device_names_and_texts(empty) -> None:
     done = payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Soft Flute", "device_name": "Synth A", "texts": [{"bar": 3, "text": "brighter"}]}))
     assert done["program_name"] == "Soft Flute" and done["texts"] == [{"bar": 3, "text": "brighter"}]
     assert metas(empty, 1) == [(0, "device_name", "Synth A"), (0, "text", "bandroom:author=ai.main"), (0, "program_name", "Soft Flute"), (2 * BAR, "text", "brighter")]
-    payload(tool(empty, "set_track", {"track": "Lead", "reset": ["device_name"], "texts": []}))
+    payload(tool(empty, "set_track", {"track": "Lead", "unset": ["device_name"], "texts": []}))
     assert [kind for _, kind, _ in metas(empty, 1)] == ["text", "program_name"]
-    assert error(tool(empty, "set_track", {"track": "Lead", "reset": ["style"]}))["code"] == "BAD_PAYLOAD"
+    assert error(tool(empty, "set_track", {"track": "Lead", "unset": ["style"]}))["code"] == "BAD_PAYLOAD"
 
 
 def test_a_place_no_longer_in_the_song_is_kept_but_not_played(empty) -> None:

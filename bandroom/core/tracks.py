@@ -205,6 +205,7 @@ def create_track(
     fine_tuning: int | float | None = None,
     coarse_tuning: int | float | None = None,
     modulation_depth_range: int | float | None = None,
+    gs: dict[str, Any] | None = None,
     soundfont: str | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
@@ -214,7 +215,9 @@ def create_track(
     payload: dict[str, Any] = {"track": track, "instrument": item_id, "style": style}
     if mix is not None:
         payload["mix"] = mix
-    for field, value in (("bend_range", bend_range), ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range)):
+    for field, value in (
+        ("bend_range", bend_range), ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range), ("gs", gs),
+    ):  # fmt: skip
         if value is not None:
             payload[field] = value
     if library is not None:
@@ -235,6 +238,7 @@ def set_track(
     fine_tuning: int | float | None = None,
     coarse_tuning: int | float | None = None,
     modulation_depth_range: int | float | None = None,
+    gs: dict[str, Any] | None = None,
     new_name: str | None = None,
     owner: str | None = None,
     instrument_changes: list[dict[str, Any]] | None = None,
@@ -242,12 +246,15 @@ def set_track(
     program_name: str | None = None,
     device_name: str | None = None,
     texts: list[dict[str, Any]] | None = None,
-    reset: list[str] | None = None,
+    system_exclusive: list[dict[str, Any]] | None = None,
+    sequencer_specific: list[dict[str, Any]] | None = None,
+    unset: list[str] | None = None,
     soundfont: str | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
     """Change a track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes instrument
-    during the song, its style, mix settings, bend range, tuning, mode messages, meta events or name, or its owner
+    during the song, its style, mix settings, bend range, tuning, GS part settings, mode messages, system exclusive and
+    meta events or name, or its owner
     (the person only).
 
     An instrument the song's library does not have yet is added to it with the change, in the same event, as when
@@ -278,8 +285,9 @@ def set_track(
     if style is not None:
         payload["style"] = style
     for field, value in (
-        ("program_name", program_name), ("device_name", device_name), ("texts", texts), ("reset", reset), ("mode_messages", mode_messages),
-        ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range),
+        ("program_name", program_name), ("device_name", device_name), ("texts", texts), ("unset", unset), ("mode_messages", mode_messages),
+        ("fine_tuning", fine_tuning), ("coarse_tuning", coarse_tuning), ("modulation_depth_range", modulation_depth_range), ("gs", gs),
+        ("system_exclusive", system_exclusive), ("sequencer_specific", sequencer_specific),
     ):  # fmt: skip
         if value is not None:
             payload[field] = value

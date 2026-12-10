@@ -90,10 +90,10 @@ Then:
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played by people |
 | `get_selection` | The tracks and bars selected in the studio |
 | `set_structure` | The sections and their chords |
-| `set_song_info` | Title, key and time signature, and bars where the time signature or key changes |
+| `set_song_info` | Title, key and time signature, bars where the time signature or key changes, the song's other MIDI file information, system exclusive (such as GS Reset) and sequencer-specific events |
 | `set_tempo` | Tempo changes, instant or gradual |
-| `set_effects` | The song's reverb and chorus |
-| `create_track`, `set_track`, `delete_track` | Tracks: instrument (by name or by program and bank numbers, and the soundfont it comes from), style, mix, pitch-bend range, tuning, channel mode messages |
+| `set_effects` | The song's reverb, chorus, delay and equalizer (Roland GS) |
+| `create_track`, `set_track`, `delete_track` | Tracks: instrument (by name or by program and bank numbers, and the soundfont it comes from), style, mix, pitch-bend range, tuning, GS part settings, channel mode messages, system exclusive and sequencer-specific events |
 | `get_sounds` | The soundfonts in `soundfonts/` and the sounds each offers |
 | `write_clips` | Notes and automation, one clip per section |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |

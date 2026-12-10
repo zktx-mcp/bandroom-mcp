@@ -8,9 +8,9 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `tools` | Before you write anything: what each tool does, how to read and build a song, the structure, how notes are written, the limits. |
 | `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
 | `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone, pressure on one key, NRPN parameters. |
-| `channel` | You tune a track (a little sharp, an octave down, its vibrato depth) or make it play one note at a time, or send all notes off. |
-| `mix` | You set how loud each track is, where it sits between left and right, how much reverb and chorus it gets, and which reverb and chorus the song uses. |
-| `song_info` | You change the title, key or time signature, or the time signature or key changes in the middle of the song. |
+| `channel` | You tune a track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
+| `mix` | You set how loud each track is, where it sits between left and right, how much reverb, chorus and delay it gets, and which reverb, chorus, delay and equalizer the song uses. |
+| `song_info` | You change the title, key or time signature, or the time signature or key changes in the middle of the song; the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
