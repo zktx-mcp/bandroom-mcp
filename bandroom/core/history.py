@@ -165,7 +165,7 @@ def _brief(event: Any) -> dict[str, Any]:
     return {"revision": event.revision, "author": event.author, "type": event.type, "target": event.target}
 
 
-HISTORY_PAGE = 6  # changes in one answer unless more are asked for (the largest rows take about 1.4 KB of the 2 KB; tests/test_server.py checks the page)
+HISTORY_PAGE = 9  # changes in one answer unless more are asked for: a page of the largest rows fits in 2 KB (tests/test_server.py checks it)
 
 
 def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = None, reader: str | None = None) -> dict[str, Any]:

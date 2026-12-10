@@ -6,7 +6,7 @@ Every change to the song is recorded in order and numbered: its `revision`. Ever
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
 - `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, structure, tracks, notes, mix, effects and tempo; tags and memos stay as they are.
-- `get_history()` lists the latest 6 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
+- `get_history()` lists the latest 9 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
 
 A revert applies to the whole song, not to one track. To change one clip back, read it (or remember it) and write it again.
 
