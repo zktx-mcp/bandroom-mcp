@@ -225,6 +225,27 @@ def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> N
     assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]
 
 
+def test_the_rmidi_file_carries_only_the_sounds_the_song_plays(studio: StudioServer) -> None:
+    from bandroom.core.tracks import create_track, set_track
+
+    sounds = _fonts(studio)
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+    create_track(studio.store, "ai.main", "Keys", "Grand Piano", sounds=sounds)
+    set_track(studio.store, "ai.main", "Keys", instrument_changes=[{"bar": 2, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}], sounds=sounds)
+    studio.store.append("ai.main", "clips_written", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]})
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}]})  # the change at bar 2 is kept, not played
+    # 17 tracks with Keys are more than the 15 channels left beside the drums: those that play nothing give theirs up.
+    for i in range(16):
+        create_track(studio.store, "ai.main", f"T{i}", "Grand Piano", sounds=sounds)
+    create_track(studio.store, "ai.main", "Spare", "Concert Grand", soundfont="piano/Concert.sf2", sounds=sounds)
+    (studio.ws.soundfonts_dir / "piano" / "Concert.sf2").unlink()
+    plan = json.loads(get(studio, "/api/rmidi")[1])
+    assert "Concert Grand" not in [s["name"] for s in plan["sounds"]]
+    tracks = {t["track"]: t for t in json.loads(get(studio, "/api/song")[1])["tracks"]}
+    assert tracks["Keys"]["channel"] is not None and tracks["Keys"]["soundfonts"] == [None]
+    assert tracks["Spare"]["channel"] is None and tracks["Spare"]["soundfonts"] == []
+
+
 def test_a_soundfont_with_any_name_is_served(studio: StudioServer) -> None:
     from urllib.parse import quote, unquote
 

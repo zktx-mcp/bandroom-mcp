@@ -15,6 +15,22 @@ def canonical_json(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def same_value(obj: Any) -> str:
+    """A JSON value as text that is the same for the same value: 1 and 1.0 are one number, as JSON reads them (a client
+    may send back either), and key order does not count. A part kept but not played is known by it when it comes back."""
+    return canonical_json(_numbers(obj))
+
+
+def _numbers(obj: Any) -> Any:
+    if isinstance(obj, float) and obj.is_integer():
+        return int(obj)
+    if isinstance(obj, dict):
+        return {key: _numbers(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_numbers(value) for value in obj]
+    return obj
+
+
 def sha256_hex(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 

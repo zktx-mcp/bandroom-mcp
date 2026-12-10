@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.dsl.parse import Grid, chord_bars, chord_lengths
+from bandroom.dsl.parse import Grid, chord_bars, chord_offsets
 
 VOLUME, PAN, SUSTAIN, REVERB, CHORUS, DELAY = 7, 10, 64, 91, 93, 94
 CENTER = 64
@@ -104,19 +104,17 @@ def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
 
     Bars are separated by ``|``. Chords in a bar share it evenly unless every
     one gives its beats (``Dm7:3 G7:1``). A bar without chords changes once,
-    at its start.
+    at its start. Chords on bars or beats the section does not have now are
+    kept but not played (``chord_offsets``).
     """
     written = chord_bars(text)
     out: list[int] = []
     for bar in range(bars):
         start = grid.bar_start(bar + 1)
         time_sig = grid.time_sig(bar + 1)
-        lengths = chord_lengths(written[bar] if bar < len(written) else [], time_sig.numerator)
-        assert lengths is not None, "the rules keep only chords whose beats fill their bar"
-        at = Fraction(0)
-        for length in lengths:
+        offsets = chord_offsets(written[bar], time_sig.numerator) if bar < len(written) else []
+        for at in [Fraction(0), *(at for at in offsets if at is not None)]:
             out.append(start + math.floor(at * time_sig.ticks_per_beat + Fraction(1, 2)))  # the nearest tick, halves up
-            at += length
     return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
 
 

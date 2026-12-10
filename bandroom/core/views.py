@@ -2,33 +2,246 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any
 
-from bandroom.core.tags import listing as tag_listing
+from bandroom.core.tags import describe_location, listing as tag_listing
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
-from bandroom.core.inputs import track_of
-from bandroom.core.state import SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks, track_is_empty
-from bandroom.dsl.compile import Compiled
-from bandroom.dsl.parse import PPQ, format_position, pitch_name
+from bandroom.core.inputs import find_name, track_of
+from bandroom.core.state import SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, is_drums, latest_version, library_body, main_agent, ordered_tracks
+from bandroom.dsl.compile import Compiled, part_of
+from bandroom.dsl.compile_notes import Place
+from bandroom.dsl.parse import PPQ, chord_bars, chord_offsets, chord_places, format_position, pitch_name
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, Curve, curve_name, parameter_description
 from bandroom.export.effects import DEFAULT_TYPES, EFFECTS
 from bandroom.export.automation import track_automation
 from bandroom.export.mix import SUSTAIN, track_mix
-from bandroom.export.smf import placed_exclusive, track_channels
+from bandroom.export.smf import instruments_played, placed_exclusive, track_channels
 from bandroom.export.system_exclusive import reset_system
 from bandroom.export.tempo import microseconds_per_quarter, tempo_points
+from bandroom.jsonutil import same_value
 
-def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
-    """What the song and its tracks keep on bars or beats the song no longer has, and so do not play: "markers[1] at
-    bar 9", "Lead.mode_messages[0] at bar 5". A whole list written leaves these be; ``unset`` takes the list away."""
-    return _kept_by(state["song"] or {}, SONG_PLACED, layout) + [line for name, track in ordered_tracks(state) for line in _kept_by(track, TRACK_PLACED, layout, f"{name}.")]
+def not_played(state: dict[str, Any], layout: Layout, *, owner: str | None = "") -> list[str]:
+    """What the song keeps on bars or beats it no longer has, or in sections taken out of it, and so does not play, one
+    line per list entry, tempo change, section's chords or clip: "markers[1] at bar 9", "Lead.mode_messages[0] at bar 5",
+    "tempo_map[2] at bar 9", "chords.A: bars 5-8", "Piano@A: notes[4-9], bend.points[2]", "Piano@B: all (section B is out
+    of the song)". It plays again when the song has that place again. ``owner``: all of it (""), the song's own (None)
+    or a track's (its name)."""
+    return _lines([item for item in not_played_items(state, layout) if owner == "" or item.owner == owner], prefixed=owner == "")
 
 
-def _kept_by(owner: dict[str, Any], fields: tuple[str, ...], layout: Layout, prefix: str = "") -> list[str]:
-    """What the song or a track (``owner``) keeps but does not play, in its lists ``fields``."""
-    return [f"{prefix}{field}[{i}] at bar {item['bar']}" for field in fields for i, item in enumerate(owner.get(field) or []) if layout.kept(item)]
+def returned(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """What a change brought back: each thing the song kept but did not play before it that plays, the same thing, after
+    it, listed as ``not_played`` lists it under the names it has now (a tag whose music is in the song again: "tag
+    bridge")."""
+    layout = song_layout(after)
+    playing = _Playing(after, layout)
+    return _lines([found for item in not_played_items(before, song_layout(before)) if (found := playing.find(item.key)) is not None], prefixed=True)
+
+
+@dataclass(frozen=True)
+class NotPlayed:
+    """One thing kept but not played: whose it is (None: the song's; or a track's name), the line it is listed on ("":
+    a line of its own), what it is there (text, or a numbered entry such as ("notes", 4) that joins its neighbours),
+    and what it is however names and lists around it change (``key``)."""
+
+    owner: str | None
+    line: str
+    what: str | tuple[str, int]
+    key: tuple[Any, ...]
+
+
+def not_played_answer(state: dict[str, Any], before: dict[str, Any] | None = None) -> dict[str, Any]:
+    """For the answer to a change to the song's bars or what is placed on them: what is kept on bars or beats the song
+    does not have now, or in sections out of it, when there is any; and, after a change to the bars (from the song
+    ``before``), what it brought back."""
+    off, back = not_played(state, song_layout(state)), returned(before, state) if before else []
+    return {**({"not_played": off} if off else {}), **({"returned": back} if back else {})}
+
+
+def not_played_items(state: dict[str, Any], layout: Layout) -> list[NotPlayed]:
+    """Each thing the song keeps but does not play: list entries and tempo changes on bars or beats the song does not
+    have, chords and clip notes and points on bars or beats their section does not have, the chords and clips of
+    sections out of the song, and the tags on music out of it ("tag bridge"; not those of a deleted track, which does
+    not come back)."""
+    out: list[NotPlayed] = []
+    if not layout.bars:
+        return out
+    song = state["song"] or {}
+    structure = state.get("structure") or {}
+    ids = structure.get("section_ids", {})
+    for field in SONG_PLACED:
+        out += [NotPlayed(None, "", f"{field}[{i}] at bar {item['bar']}", ("song", field, _same(item))) for i, item in enumerate(song.get(field) or []) if layout.not_played(item)]
+    for i, change in enumerate(structure.get("tempo_map") or []):
+        if layout.not_played(change, at_end=bool(change.get("ramp"))):
+            out.append(NotPlayed(None, "", f"tempo_map[{i}] at bar {change['bar']}", ("tempo", _same(change))))
+    lengths = layout.lengths()
+    for section, text in sorted((structure.get("chords") or {}).items()):
+        line, out_of_song = f"chords.{section}", f"all (section {section} is out of the song)"
+        for n, chords in enumerate(chord_bars(text), start=1):
+            offsets = chord_offsets(chords, layout.grids[section].time_sig(n).numerator) if section in lengths and n <= lengths[section] else [None] * len(chords)
+            for chord, at, start in zip(chords, offsets, chord_places(chords)):
+                if at is None:
+                    what = out_of_song if section not in lengths else ("bar", n) if n > lengths[section] else f"{chord} in bar {n}"
+                    out.append(NotPlayed(None, line, what, ("chord", ids.get(section), n, start, chord)))
+    for track_name, track in ordered_tracks(state):
+        for field in TRACK_PLACED:
+            out += [
+                NotPlayed(track_name, "", f"{field}[{i}] at bar {item['bar']}", ("track", track["id"], field, _same(item)))
+                for i, item in enumerate(track.get(field) or [])
+                if layout.not_played(item)
+            ]
+        compiled = layout.compile_track(track_name, state["clips"].get(track_name, {}))
+        for section, entry in sorted(state["clips"].get(track_name, {}).items()):
+            where = f"{track_name}@{section}"
+            if section in lengths:
+                places = [place for place, _ in compiled[section].not_played]
+                out += [NotPlayed(track_name, where, _numbered(place), ("clip", track["id"], ids.get(section), part_of(entry["clip"], place))) for place in places]
+            else:
+                out_of_song = f"all (section {section} is out of the song)"
+                out += [NotPlayed(track_name, where, out_of_song, ("clip", track["id"], ids.get(section), part_of(entry["clip"], place))) for place in _places(entry["clip"])]
+    for name, tag in sorted(state.get("tags", {}).items()):
+        found = None if tag["deleted"] else describe_location(state, layout, tag["location"])
+        if found and found.get("missing") and not found.get("missing_tracks"):
+            out.append(NotPlayed(None, "", f"tag {name}", ("tag", name)))
+    return out
+
+
+def _same(item: dict[str, Any]) -> str:
+    """A list entry as itself, whatever its index."""
+    return same_value(item)
+
+
+def _numbered(place: Place) -> tuple[str, int]:
+    """A note or point as a numbered entry: ("notes", 4), ("controllers[0].points", 2)."""
+    return (place.field, place.index or 0) if place.point is None else (f"{place._replace(point=None).path}.points", place.point)
+
+
+def _places(clip: dict[str, Any]) -> list[Place]:
+    """Every note and point a clip holds."""
+    out = [Place("notes", i) for i in range(len(clip.get("notes") or []))]
+    for field in ("controllers", "key_pressure", "parameters"):
+        out += [Place(field, i, j) for i, curve in enumerate(clip.get(field) or []) for j in range(len(curve["points"]))]
+    for field in ("bend", "pressure"):
+        out += [Place(field, None, j) for j in range(len((clip.get(field) or {}).get("points", [])))]
+    return out
+
+
+class _Playing:
+    """Finds, in a song as a change left it, a thing by its ``NotPlayed.key``: where it is listed when it plays there,
+    else None (it is kept still, or is gone)."""
+
+    def __init__(self, state: dict[str, Any], layout: Layout) -> None:
+        self.state, self.layout = state, layout
+        structure = state.get("structure") or {}
+        self.sections = {section_id: name for name, section_id in structure.get("section_ids", {}).items()}
+        self.tracks = {track["id"]: name for name, track in state["tracks"].items()}
+        self.played: dict[tuple[Any, ...], dict[Any, list[Any]]] = {}  # a list's or a clip's played things by what each is
+
+    def find(self, key: tuple[Any, ...]) -> tuple[str | None, str, str | tuple[str, int]] | None:
+        kind, *rest = key
+        if kind == "song":
+            return self._entry(None, self.state["song"], *rest)
+        if kind == "track":
+            track_id, field, same = rest
+            name = self.tracks.get(track_id)
+            return self._entry(name, self.state["tracks"][name], field, same) if name else None
+        if kind == "tempo":
+            return self._entry(None, self.state.get("structure") or {}, "tempo_map", *rest)
+        if kind == "tag":
+            tag = self.state.get("tags", {}).get(rest[0])
+            found = None if tag is None or tag["deleted"] else describe_location(self.state, self.layout, tag["location"])
+            return (None, "", f"tag {rest[0]}") if found and not found.get("missing") else None
+        section = self.sections.get(rest[1] if kind == "clip" else rest[0])
+        if section is None or section not in self.layout.grids:
+            return None
+        if kind == "chord":
+            _, n, start, chord = rest  # the same chord: on the same beat of the same bar
+            chords = chord_bars((self.state["structure"].get("chords") or {}).get(section))
+            if n > self.layout.lengths()[section] or n > len(chords):
+                return None
+            bar = chords[n - 1]
+            found = [at for name, at, begins in zip(bar, chord_offsets(bar, self.layout.grids[section].time_sig(n).numerator), chord_places(bar)) if (name, begins) == (chord, start)]
+            return (None, f"chords.{section}", ("bar", n)) if found and found[0] is not None else None
+        track_id, _, part = rest  # the same note or point (``part_of``), wherever it is in the clip now
+        track = self.tracks.get(track_id)
+        entry = self.state["clips"].get(track, {}).get(section) if track else None
+        if entry is None:
+            return None
+        where = f"{track}@{section}"
+        clip = entry["clip"]
+
+        def played() -> Iterable[tuple[Any, Any]]:
+            kept = {found for found, _ in self.layout.compile_clip(clip, where=where).not_played}
+            return ((part_of(clip, place), (track, where, _numbered(place))) for place in _places(clip) if place not in kept)
+
+        return self._take(("clip", track, section), part, played)
+
+    def _entry(self, owner: str | None, holder: dict[str, Any], field: str, same: str) -> tuple[str | None, str, str] | None:
+        def played() -> Iterable[tuple[Any, Any]]:
+            items = enumerate(holder.get(field) or [])
+            return ((_same(item), (owner, "", f"{field}[{i}] at bar {item['bar']}")) for i, item in items if not self.layout.not_played(item, at_end=field == "tempo_map" and bool(item.get("ramp"))))
+
+        return self._take(("list", owner, field), same, played)
+
+    def _take(self, holder: tuple[Any, ...], thing: Any, played: Callable[[], Iterable[tuple[Any, Any]]]) -> Any:
+        """Where a thing that was kept plays now, among the played things of one list or clip (``played``: what each is,
+        and where it is listed, in order): the first that is the same, each taken once, so twins are found as two."""
+        if holder not in self.played:
+            index: dict[Any, list[Any]] = {}
+            for same, found in reversed(list(played())):  # each list ends with the first
+                index.setdefault(same, []).append(found)
+            self.played[holder] = index
+        found = self.played[holder].get(thing)
+        return found.pop() if found else None
+
+
+def _lines(items: Iterable[NotPlayed | tuple[str | None, str, str | tuple[str, int]]], *, prefixed: bool) -> list[str]:
+    """Things kept but not played as lines: those of one line joined, with runs of neighbouring entries ("notes[4]",
+    "notes[5]"; bar 5, bar 6) written as one ("notes[4-5]", "bars 5-6"), and the same text once. ``prefixed``: a track's
+    entries on lines of their own carry its name ("Lead.mode_messages[0] at bar 5")."""
+    groups: list[tuple[str, list[str | tuple[str, int]]]] = []
+    by_line: dict[str, list[str | tuple[str, int]]] = {}
+    for item in items:
+        owner, line, what = (item.owner, item.line, item.what) if isinstance(item, NotPlayed) else item
+        if not line:
+            groups.append(("", [f"{owner}.{what}" if prefixed and owner else what]))
+        elif line in by_line:
+            by_line[line].append(what)
+        else:
+            groups.append((line, by_line.setdefault(line, [what])))
+    out = []
+    for line, whats in groups:
+        if not line:
+            out.append(str(whats[0]))
+            continue
+        out.append(f"{line}: {_joined(whats)}")
+    return out
+
+
+def _joined(whats: list[str | tuple[str, int]]) -> str:
+    """The things of one line joined, with runs of neighbouring entries written as one: "notes[4-5], bend.points[2]"."""
+    runs: list[list[Any]] = []  # [prefix, first, last] or [text]
+    for what in whats:
+        if isinstance(what, tuple) and runs and len(runs[-1]) == 3 and runs[-1][0] == what[0] and runs[-1][2] in (what[1] - 1, what[1]):
+            runs[-1][2] = what[1]
+        elif isinstance(what, tuple):
+            runs.append([what[0], what[1], what[1]])
+        elif not runs or runs[-1] != [what]:
+            runs.append([what])
+    return ", ".join(_run(run) for run in runs)
+
+
+def _run(run: list[Any]) -> str:
+    if len(run) == 1:
+        return run[0]
+    prefix, first, last = run
+    if prefix == "bar":
+        return f"bars {first}-{last}" if last > first else f"bar {first}"
+    return f"{prefix}[{first}-{last}]" if last > first else f"{prefix}[{first}]"
 
 
 def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
@@ -76,7 +289,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
         "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
         "tag_count": sum(not tag["deleted"] for tag in state.get("tags", {}).values()),
-        **({"not_played_count": len(off)} if (off := not_played(state, layout)) else {}),
+        **({"not_played_count": len(off)} if (off := not_played_items(state, layout)) else {}),
         "read_more": READ_MORE,
     }
 
@@ -110,7 +323,7 @@ def song_view(state: dict[str, Any]) -> dict[str, Any]:
         "seconds": song_seconds(state, layout),
         "effects": effects_view(state),
         "library": library,
-        **({"not_played": off} if (off := _kept_by(song, SONG_PLACED, layout)) else {}),
+        **({"not_played": off} if (off := not_played(state, layout, owner=None)) else {}),
     }
 
 
@@ -118,8 +331,9 @@ def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     """One track whole: its instrument, the mix it plays with, its settings, the sections it plays and what it keeps but
     does not play."""
     track, _ = track_of(state, track)
-    off = _kept_by(state["tracks"][track], TRACK_PLACED, song_layout(state))
-    return {**describe_track(state, track), "sections": sorted(state["clips"].get(track, {})), **({"not_played": off} if off else {})}
+    layout = song_layout(state)
+    off = not_played(state, layout, owner=track)
+    return {**describe_track(state, track), "sections": sorted(s for s in state["clips"].get(track, {}) if s in layout.grids), **({"not_played": off} if off else {})}
 
 
 def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
@@ -194,14 +408,11 @@ def timeline(state: dict[str, Any]) -> dict[str, Any]:
             {
                 **describe_track(state, track_name),
                 "program": body["program"],
-                # every soundfont the track plays from, its instrument changes included; null is the default one
-                "soundfonts": sorted(
-                    {library_body(state, i).get("soundfont") for i in [track["instrument"], *(c["instrument"] for c in track.get("instrument_changes", []))]},
-                    key=lambda f: f or "",
-                ),
+                # every soundfont the track's channel plays from (none without one); null is the default one
+                "soundfonts": sorted({body.get("soundfont") for _, body in instruments_played(state, layout, track, channels.get(track_name))}, key=lambda f: f or ""),
                 "channel": channels.get(track_name),
                 # whether it plays (notes or automation): without a channel, one that plays has none left, one that does not gave its channel up
-                "plays": not track_is_empty(state, track_name),
+                "plays": layout.plays(track_name, clips),
                 # channel mode messages where they are sent, as [tick, message]: none without a channel
                 "mode_messages_played": [[at, m["message"]] for m in track.get("mode_messages", []) if (at := layout.played_tick(m)) is not None and channels.get(track_name) is not None],
                 # its system exclusive and sequencer-specific events where the file sends them, as [tick, the field they are in]
@@ -326,13 +537,17 @@ def curve_names(curves: tuple[Curve, ...], *, drums: bool) -> list[str]:
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
-    """The clip exactly as it was written: the thing to edit and send back to rewrite it."""
-    section = song_layout(state).section(section, where="section")
+    """The clip exactly as it was written: the thing to edit and send back to rewrite it, with what it keeps but does not
+    play, which a rewrite leaves as it is. A section taken out of the song keeps its clips, and they can be read too."""
+    layout = song_layout(state)
     track, _ = track_of(state, track)
+    out_of_song = [name for name in (state.get("structure") or {}).get("section_ids", {}) if name not in layout.grids]
+    section = find_name(out_of_song, section) or layout.section(section, where="section")
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
         return {"track": track, "section": section, "clip": None, "hint": f"{track} has no clip in {section} yet."}
-    return {"track": track, "section": section, "clip": entry["clip"], "author": entry["author"], "revision": entry["revision"]}
+    off = [item.what for item in not_played_items(state, layout) if item.owner == track and item.line == f"{track}@{section}"]
+    return {"track": track, "section": section, "clip": entry["clip"], "author": entry["author"], "revision": entry["revision"], **({"not_played": _joined(off)} if off else {})}
 
 
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:

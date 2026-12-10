@@ -27,6 +27,13 @@ class BandroomError(Exception):
         return f"{self.code}: {self.message}"
 
 
+class NotPlayedError(BandroomError):
+    """Something written for a place its section does not have now: past the section's end, or on a beat or tick its
+    bar no longer has. A write refuses it like any error; once stored, it is kept but not played (rule: shortening
+    deletes nothing), and plays again when the section has that place again. A point fallen out of time order by such a
+    change is kept too, though its place is there."""
+
+
 def require_whole(value: Any, low: int, high: int | None, code: str, name: str, *, where: str, hint: str | None = None) -> None:
     """Raise a BandroomError unless ``value`` is a whole number from ``low`` to ``high`` (no top when None), with the
     message every such check gives: "<name> must be a whole number from <low> to <high>, got <value>"."""

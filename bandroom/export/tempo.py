@@ -31,12 +31,15 @@ def fits_midi(bpm: object) -> bool:
 
 
 def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float]]:
-    """(tick, bpm) wherever the tempo changes, in time order, starting at tick 0. Gradual changes are already stepped."""
+    """(tick, bpm) wherever the tempo changes, in time order, starting at tick 0. Gradual changes are already stepped.
+    A change whose position the song does not have now is kept but not played."""
     song = state["song"]
     changes = (state.get("structure") or {}).get("tempo_map") or []
     out: list[tuple[int, float]] = [(0, song["bpm"])]
     for change in changes:
-        tick = layout.tick(change["bar"], change.get("beat", 1), change.get("tick", 0))
+        tick = layout.played_tick(change, at_end=bool(change.get("ramp")))
+        if tick is None:
+            continue
         before_tick, before_bpm = out[-1]
         if change.get("ramp") and tick > before_tick:
             for step in range(before_tick + RAMP_STEP, tick, RAMP_STEP):

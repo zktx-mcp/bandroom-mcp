@@ -25,6 +25,8 @@ class Appended:
     revision: int
     target: str | None
     payload: dict[str, Any]
+    before: dict[str, Any]  # the state the event was applied to, and the state it made: an answer about the change
+    after: dict[str, Any]  # reads these, since another process may record more right after it
 
 
 @dataclass(frozen=True)
@@ -107,8 +109,9 @@ class EventStore:
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
-            self._state = prepared.after
-            return Appended(revision, prepared.target, prepared.payload)
+            # ``prepare`` made the new state from its own copy, so the one replaced belongs to no one else now
+            before, self._state = self._state, prepared.after
+            return Appended(revision, prepared.target, prepared.payload, before, clone(prepared.after))
 
     def _catch_up(self) -> None:
         """Apply events another process recorded since our cached state."""

@@ -10,7 +10,7 @@ from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import close_programs, find_program, gm_item_id
 from bandroom.core.rules import check_patch
 from bandroom.core.state import latest_version, library_body, ordered_tracks, split_ref
-from bandroom.core.views import describe_track
+from bandroom.core.views import describe_track, not_played_answer
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import is_whole
 
@@ -222,8 +222,8 @@ def create_track(
             payload[field] = value
     if library is not None:
         payload["library"] = [library]
-    revision = store.append(author, "track_created", payload).revision
-    return {"revision": revision, **describe_track(store.state, track)}
+    appended = store.append(author, "track_created", payload)
+    return {"revision": appended.revision, **describe_track(appended.after, appended.payload["track"])}
 
 
 def set_track(
@@ -302,11 +302,12 @@ def set_track(
     if library:
         payload["library"] = library
     appended = store.append(author, "track_updated", payload)
-    return {"revision": appended.revision, **describe_track(store.state, appended.payload.get("new_name", appended.payload["track"]))}
+    # the track as the change left it, and what the song keeps on its bars without playing it
+    return {"revision": appended.revision, **describe_track(appended.after, appended.payload.get("new_name", appended.payload["track"])), **not_played_answer(appended.after)}
 
 
 def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:
     """Remove a track and its clips. A revert brings them back."""
     appended = store.append(author, "track_deleted", {"track": track})
-    return {"revision": appended.revision, "deleted": appended.payload["track"], "tracks": [name for name, _ in ordered_tracks(store.state)]}
+    return {"revision": appended.revision, "deleted": appended.payload["track"], "tracks": [name for name, _ in ordered_tracks(appended.after)]}
 

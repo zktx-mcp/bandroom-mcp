@@ -20,8 +20,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import Grid, parse_pitch, parse_position, pitch_name
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import is_number, is_whole, whole_range
 
 # Names a clip may use instead of controller numbers.
@@ -140,14 +141,18 @@ def controller_number(value: Any, *, where: str) -> int:
     )
 
 
-def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> list[Curve]:
-    """Validate and return the clip's automation. Raises COMPILE_ERROR pointing at the wrong part."""
+def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Curve], list[tuple[Place, NotPlayedError]]]:
+    """Validate the clip's automation and give its curves, and the points kept but not played: each by its place in the
+    clip with the error a write of it gives. A curve whose points are all kept is not played.
+    Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
-    for field, key, number_of, low, high, values, example in (
-        ("controllers", "controller", controller_number, 0, 127, WHOLE, '{"controller": "expression", "points": [["1:1:0", 60]]}'),
-        ("key_pressure", "pitch", parse_pitch, 0, 127, WHOLE, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
-        ("parameters", "nrpn", _nrpn_number, 0, 127, DATA_ENTRY, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
+    kept: list[tuple[Place, NotPlayedError]] = []
+    for field, low, high, values, example in (
+        ("controllers", 0, 127, WHOLE, '{"controller": "expression", "points": [["1:1:0", 60]]}'),
+        ("key_pressure", 0, 127, WHOLE, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
+        ("parameters", 0, 127, DATA_ENTRY, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
     ):
+        key = CURVE_KEYS[field]
         curves = clip.get(field, [])
         if not isinstance(curves, list):
             raise BandroomError("COMPILE_ERROR", f"'{field}' must be a list of curves", where=f"{where}.{field}", hint=f"For example [{example}].")
@@ -158,12 +163,13 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
             if not isinstance(item, dict):
                 raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {example}.")
             _no_unknown(item, {key, "points", "shape"}, where=at)
-            number = number_of(item.get(key), where=f"{at}.{key}")
+            number = curve_number(field, item, where=f"{at}.{key}")
             if number in seen:
                 raise BandroomError("COMPILE_ERROR", f"{key} {item.get(key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
             seen.add(number)
-            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
-            out.append(Curve(kind, number, points, shapes))
+            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=Place(field, i))
+            if points:
+                out.append(Curve(kind, number, points, shapes))
     for kind, low, high, values in (("bend", -MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES), ("pressure", 0, 127, WHOLE)):
         item = clip.get(kind)
         if item is None:
@@ -172,9 +178,23 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
         if not isinstance(item, dict):
             raise BandroomError("COMPILE_ERROR", f"'{kind}' must be an object with 'points'", where=at)
         _no_unknown(item, {"points", "shape"}, where=at)
-        points, shapes = _points(item, grid, section_ticks, low, high, values, where=at)
-        out.append(Curve(kind, None, points, shapes))
-    return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind))
+        points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=Place(kind, None))
+        if points:
+            out.append(Curve(kind, None, points, shapes))
+    return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind)), kept
+
+
+# The key that names what a curve of each list moves: a controller, a pitch (key pressure), an NRPN.
+CURVE_KEYS = {"controllers": "controller", "key_pressure": "pitch", "parameters": "nrpn"}
+
+
+def curve_number(field: str, curve: dict[str, Any], *, where: str) -> int | None:
+    """What a curve of a clip's ``field`` moves, as a number: the controller, the pitch, the NRPN (MSB * 128 + LSB); None
+    for ``bend`` and ``pressure``, of which a clip has one curve each."""
+    if field not in CURVE_KEYS:
+        return None
+    number_of = {"controllers": controller_number, "key_pressure": parse_pitch, "parameters": _nrpn_number}[field]
+    return number_of(curve.get(CURVE_KEYS[field]), where=where)
 
 
 def _nrpn_number(value: Any, *, where: str) -> int:
@@ -209,9 +229,10 @@ DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LS
 
 
 def _points(
-    item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str
+    item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str, kept: list[tuple[Place, NotPlayedError]], place: Place
 ) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
-    """The curve's points and the shape of the move from each one to the next."""
+    """The curve's points that the section has a place for, and the shape of the move from each one to the next. The
+    others are added to ``kept``, by their place in the clip (the curve's ``place`` and the point's index)."""
     default = _shape(item.get("shape", "linear"), where=f"{where}.shape")
     points = item.get("points")
     if not isinstance(points, list) or not points:
@@ -222,17 +243,23 @@ def _points(
         at = f"{where}.points[{i}]"
         if not isinstance(point, (list, tuple)) or len(point) not in (2, 3):
             raise BandroomError("COMPILE_ERROR", "Each point must be [position, value] or [position, value, shape]", where=at, hint='For example ["2:1:0", 90] or ["2:1:0", 90, "smooth"].')
-        shapes.append(_shape(point[2], where=f"{at}[2]") if len(point) == 3 else default)
-        tick = parse_position(point[0], grid, where=at)
+        shape = _shape(point[2], where=f"{at}[2]") if len(point) == 3 else default
         value = point[1]
         whole, hint = values
         if not (is_whole if whole else is_number)(value, low, high):
             takes = whole_range(low, high) if whole else f"a number from {low} to {high}"
             raise BandroomError("COMPILE_ERROR", f"The value must be {takes}, got {value!r}", where=at, hint=hint)
-        if tick >= section_ticks:
-            raise BandroomError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")
-        if out and tick <= out[-1][0]:
-            raise BandroomError("COMPILE_ERROR", f"The point at {point[0]} is not after the one before it", where=at, hint="List points in time order, one per position.")
+        try:
+            tick = parse_position(point[0], grid, where=at)
+            if tick >= section_ticks:
+                raise NotPlayedError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")
+            if out and tick <= out[-1][0]:
+                # in time order as written; on bars whose beats changed since, it may no longer be
+                raise NotPlayedError("COMPILE_ERROR", f"The point at {point[0]} is not after the one before it", where=at, hint="List points in time order, one per position.")
+        except NotPlayedError as exc:
+            kept.append((place._replace(point=i), exc))
+            continue
+        shapes.append(shape)
         out.append((tick, value))
     return tuple(out), tuple(shapes)
 

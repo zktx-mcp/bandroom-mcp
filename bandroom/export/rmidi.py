@@ -14,9 +14,10 @@ from __future__ import annotations
 from typing import Any
 
 from bandroom.core.gm import instrument_name
-from bandroom.core.state import library_body, ordered_tracks
+from bandroom.core.layout import song_layout
+from bandroom.core.state import ordered_tracks
 from bandroom.errors import BandroomError
-from bandroom.export.smf import PatchOf
+from bandroom.export.smf import PatchOf, instruments_played, track_channels
 
 Key = tuple[str, int, int, bool]  # soundfont ("" for the default one), program, bank, drum kit
 
@@ -26,11 +27,9 @@ def _key(body: dict[str, Any]) -> Key:
 
 
 def rmidi_sounds(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """Each sound the song's tracks use, once, in track order: where it comes from and where it goes."""
-    bodies: list[dict[str, Any]] = []
-    for _, track in ordered_tracks(state):
-        bodies.append(library_body(state, track["instrument"]))
-        bodies += [library_body(state, change["instrument"]) for change in track.get("instrument_changes", [])]
+    """Each sound the file selects, once, in track order: where it comes from and where it goes."""
+    layout, channels = song_layout(state), track_channels(state)
+    bodies = [body for track_name, track in ordered_tracks(state) for _, body in instruments_played(state, layout, track, channels[track_name])]
     out: list[dict[str, Any]] = []
     seen: set[Key] = set()
     taken: set[tuple[int, int, bool]] = set()

@@ -14,7 +14,7 @@ The song starts at the tempo it was created with. `set_tempo` takes the whole li
 | `bpm` | Quarter notes per minute, any a MIDI file can hold (about 3.58 to 60,000,000). Decimals allowed. |
 | `ramp` | Optional. `true`: the tempo moves here gradually from the change before it. Without it the tempo jumps here. |
 
-- `set_tempo` replaces the whole list; an empty list removes every change. Read the current `tempo_map` with `get_state` (`detail="song"`) first and send back everything you want to keep.
+- `set_tempo` replaces the changes on the song's bars; an empty list removes them. Changes kept on bars or beats the song no longer has stay (see `song_info`). Read the current `tempo_map` with `get_state` (`detail="song"`) first and send back everything you want to keep.
 - A change on bar 1 replaces the starting tempo.
 - **Tempo changes stay on their bars.** When `set_structure` adds, removes or resizes sections, they do not move with the music; its result says so in `tempo_warning`. Send the tempo changes again for the new bar numbers (with `set_tempo`, or as `tempo_map` in the same `set_structure` call).
 - `get_state` shows the starting `bpm` and the song's length in `seconds`; with `detail="song"`, also `tempo_map`.

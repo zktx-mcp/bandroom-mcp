@@ -64,15 +64,16 @@ def test_a_wrong_note_writes_nothing_and_says_where(empty) -> None:
     assert empty["store"].latest_revision() == revision  # the good clip in the same call was not written either
 
 
-def test_structure_changes_that_break_clips_are_refused(empty) -> None:
+def test_structure_changes_keep_the_notes_a_shorter_or_missing_section_has_no_place_for(empty) -> None:
     build(empty)
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": NOTES_A}]}))
-    shorter = error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
-    assert (shorter["code"], shorter["where"]) == ("STRUCTURE_CONFLICT", "Lead@A.notes[2]")  # the note in bar 2
-    gone = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 4}]}))
-    assert (gone["code"], gone["where"]) == ("STRUCTURE_CONFLICT", "Lead@A")
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
+    assert shorter["not_played"] == ["chords.A: bar 2", "Lead@A: notes[2]"]  # the note in bar 2
+    gone = payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 4}]}))
+    assert gone["not_played"] == ["chords.A: all (section A is out of the song)", "Lead@A: all (section A is out of the song)"]
     longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}, {"name": "B", "bars": 2}], "tempo_map": [{"bar": 5, "bpm": 80}]}))
-    assert [(s["name"], s["bars"]) for s in longer["sections"]] == [("A", 4), ("B", 2)]
+    assert [(s["name"], s["bars"]) for s in longer["sections"]] == [("A", 4), ("B", 2)] and "not_played" not in longer
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["notes"] == NOTES_A
 
 
 def test_only_the_main_ai_builds(empty) -> None:

@@ -79,6 +79,6 @@ The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 
 
 ## Reading and changing automation
 
-`get_state` with `detail="clip"` returns the clip exactly as written, curves included. Change it and send the whole clip back with `write_clips`; a clip written without its curves loses them.
+`get_state` with `detail="clip"` returns the clip exactly as written, curves included. Change it and send the whole clip back with `write_clips`; a clip written without its curves loses the points it plays (those kept but not played stay).
 
 The person sees a track's curves under its piano roll in the studio, with the automatic pedal, key pressure by pitch and NRPNs (GS ones by name) among them, so you can point at them ("the expression line in bars 5-8").

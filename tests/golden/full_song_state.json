@@ -122,6 +122,17 @@
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
     "revision": 21
+   },
+   "Gap": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [],
+     "section": "Gap"
+    },
+    "compiled_hash": "7f5d41ec3718f3a2f935cf7dfdaf750e9c2d3921935d67598809ecd114ac537c",
+    "compiler": "notes/1",
+    "revision": 12
    }
   },
   "Lead": {
@@ -581,6 +592,7 @@
    "A": "7.1",
    "A2": "21.3",
    "B": "7.3",
+   "Gap": "7.2",
    "Intro": "7.0"
   },
   "sections": [
@@ -621,6 +633,11 @@
    },
    {
     "bar": 9,
+    "bpm": 70,
+    "ramp": true
+   },
+   {
+    "bar": 10,
     "bpm": 70,
     "ramp": true
    }

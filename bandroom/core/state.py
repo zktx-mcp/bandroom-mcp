@@ -14,7 +14,6 @@ import copy
 from collections.abc import Callable
 from typing import Any
 
-from bandroom.dsl.compile_notes import CLIP_FIELDS
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
@@ -130,17 +129,20 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     old_ids = (state.get("structure") or {}).get("section_ids", {})
     names = list(dict.fromkeys(section["name"] for section in p["sections"]))
     copies = p.get("copy_of") or {}
-    # A section keeps its id under its name. A copy whose source leaves the song is that section renamed: it takes the
-    # source's id, and with it the tags on it. Any other new section gets a new id.
+    # A section keeps its id under its name, in the song or out of it (taken out, its clips, chords and tags are kept, and
+    # come back when it is given again). A section renamed (``renamed``: each source to its new name, decided by
+    # ``rules._renamed``) keeps its id under the new name, and with it the tags on it. Any other new section gets a new id.
+    renamed = p.get("renamed") or {}
+    by_new_name = {name: source for source, name in renamed.items()}
     ids = {}
     for i, name in enumerate(names):
-        source = copies.get(name)
         if name in old_ids:
             ids[name] = old_ids[name]
-        elif source is not None and source not in names and old_ids[source] not in ids.values():
-            ids[name] = old_ids[source]
+        elif name in by_new_name:
+            ids[name] = old_ids[by_new_name[name]]
         else:
             ids[name] = f"{revision}.{i}"
+    ids.update({name: section_id for name, section_id in old_ids.items() if name not in ids and name not in renamed})
     state["structure"] = {"sections": p["sections"], "section_ids": ids, "chords": p["chords"], "tempo_map": p["tempo_map"]}
     # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
     for target, source in copies.items():
@@ -148,9 +150,9 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
             if source in by_section and target not in by_section:
                 entry = by_section[source]
                 by_section[target] = {**entry, "clip": {**entry["clip"], "section": target}, "revision": revision}
-    # Clips of sections that left the song go with them (the rules only let a section leave when it is empty or copied).
+    # A renamed section's clips went along with it; the clips of other sections out of the song are kept.
     for by_section in state["clips"].values():
-        for gone in [name for name in by_section if name not in names]:
+        for gone in renamed.keys() & set(by_section):
             del by_section[gone]
     _restate_compiled(state, p)
 
@@ -372,16 +374,6 @@ def main_agent(state: dict[str, Any]) -> str | None:
         if body.get("role") == "main":
             return agent_id
     return None
-
-
-def clip_is_empty(clip: dict[str, Any]) -> bool:
-    """A clip that plays nothing: none of its fields but where it is and what kind holds anything."""
-    return not any(clip.get(field) for field in CLIP_FIELDS - {"section", "kind"})
-
-
-def track_is_empty(state: dict[str, Any], track_name: str) -> bool:
-    """Whether the track plays nothing: no notes and no automation in any clip."""
-    return all(clip_is_empty(entry["clip"]) for entry in state["clips"].get(track_name, {}).values())
 
 
 def created_at_revision(state: dict[str, Any]) -> int:

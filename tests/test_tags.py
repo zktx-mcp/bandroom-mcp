@@ -121,15 +121,14 @@ def test_a_copy_beside_its_source_is_new_music(two_agents: EventStore) -> None:
     assert tags.view(two_agents.state, "second_a")["location"]["missing"] is True  # A plays once now; its second occurrence is gone
 
 
-def test_a_tag_whose_section_left_the_song_is_kept_as_missing(two_agents: EventStore) -> None:
+def test_a_tag_whose_section_left_the_song_is_missing_until_the_section_comes_back(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="bridge", text="x", from_bar=3)  # B, all tracks
-    for track in ("Piano", "Drums"):
-        two_agents.append("ai.main", "clips_written", {"track": track, "clips": [{"section": "B", "kind": "notes", "notes": []}]})
     two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
     assert tags.view(two_agents.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
-    assert tags.view(two_agents.state, "bridge")["location"]["missing"] is True  # a new B is not the B the tag was on
-    assert tags.listing(two_agents.state, song_layout(two_agents.state))[0]["location"]["missing"] is True
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": " B ", "bars": 1}]})  # B again, by its name
+    location = tags.view(two_agents.state, "bridge")["location"]
+    assert "missing" not in location and location["bars"] == "3"
+    assert tags.listing(two_agents.state, song_layout(two_agents.state))[0]["location"]["bars"] == "3"
 
 
 def test_bad_input_is_refused_with_where_it_is(two_agents: EventStore) -> None:
@@ -216,6 +215,22 @@ def test_of_two_copies_of_a_section_that_leaves_only_the_first_is_it_renamed(two
     ids = two_agents.state["structure"]["section_ids"]
     assert ids["Verse"] != ids["Chorus"]
     assert tags.view(two_agents.state, "first_a")["location"]["sections"][0]["section"] == "Verse"
+
+
+def test_a_section_respelled_beside_another_copy_of_it_is_the_one_renamed(two_agents: EventStore) -> None:
+    # The respelling is that section, wherever the other copy stands in the list, and whether the section is in the song
+    # or left out of it.
+    tagging.create_tag(two_agents, "human", tag="on_b", text="x", from_bar=3, to_bar=3)
+    for copy, left_out in (("X", False), ("Y", True)):
+        b = two_agents.state["structure"]["section_ids"]["B"]
+        if left_out:
+            two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+        sections = [{"name": "A", "bars": 2}, {"name": copy, "bars": 1, "copy_of": "B"}, {"name": "B ", "bars": 1, "copy_of": "B"}]
+        two_agents.append("ai.main", "structure_set", {"sections": sections})
+        ids = two_agents.state["structure"]["section_ids"]
+        assert ids["B "] == b and ids[copy] != b and "B" not in ids
+        assert tags.view(two_agents.state, "on_b")["location"]["sections"][0]["section"] == "B "
+        two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1, "copy_of": "B "}]})
 
 
 def test_a_revert_across_a_section_rename_finds_the_tag_under_each_name(two_agents: EventStore) -> None:

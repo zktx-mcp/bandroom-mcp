@@ -13,9 +13,10 @@ A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``,
 ``key_pressure``, ``parameters``); see ``automation.py``.
 
 A note starts inside its section but may run on into the sections after it;
-it must end by the end of the song wherever the section plays (``room``).
-Notes of the same pitch may overlap; the MIDI file keeps their starts and ends
-in time order.
+what runs past the end of the song is cut there when it plays (``placed.py``).
+A note whose position the section does not have now (it was shortened, or a bar
+got fewer beats) is kept but not played (``NotPlayedError``).
+Notes of the same pitch may overlap or start together; each plays as stored.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, parse_position
-from bandroom.errors import BandroomError, require_whole
+from bandroom.errors import BandroomError, NotPlayedError, require_whole
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
@@ -31,6 +32,21 @@ DEFAULT_VELOCITY = 90
 DEFAULT_RELEASE_VELOCITY = 64
 CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
 NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric")
+
+
+class Place(NamedTuple):
+    """Where something is in a clip: a note (``field`` "notes", its index), or a point of a curve (the curve's field,
+    its index in that list, or None for ``bend`` and ``pressure``, and the point's index)."""
+
+    field: str
+    index: int | None
+    point: int | None = None
+
+    @property
+    def path(self) -> str:
+        """As the clip's JSON reads it: "notes[3]", "controllers[0].points[2]", "bend.points[1]"."""
+        at = self.field if self.index is None else f"{self.field}[{self.index}]"
+        return at if self.point is None else f"{at}.points[{self.point}]"
 
 
 class Note(NamedTuple):
@@ -44,8 +60,9 @@ class Note(NamedTuple):
     lyric: str | None = None  # the syllable sung on it
 
 
-def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room: int, where: str) -> list[Note]:
-    """``section_ticks`` bounds where notes and curve points may sit; ``room`` bounds where notes may end."""
+def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Note], list[tuple[Place, NotPlayedError]]]:
+    """The notes that start inside the section (``section_ticks`` long), and the ones kept but not played: each by its
+    place in the clip with the error a write of it gives."""
     unknown = set(clip) - CLIP_FIELDS
     if unknown:
         raise BandroomError(
@@ -60,6 +77,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
             "COMPILE_ERROR", "A notes clip needs a 'notes' list", where=where, hint='Add "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}].'
         )
     out: list[Note] = []
+    kept: list[tuple[Place, NotPlayedError]] = []
     for i, note in enumerate(notes):
         at = f"{where}.notes[{i}]"
         if not isinstance(note, dict):
@@ -80,28 +98,24 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, room:
         for key in ("position", "pitch", "duration"):
             if key not in note:
                 raise BandroomError("COMPILE_ERROR", f"Note is missing '{key}'", where=at)
-        start = parse_position(note["position"], grid, where=f"{at}.position")
         duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
         require_whole(velocity, 1, 127, "COMPILE_ERROR", "velocity", where=f"{at}.velocity")
-        if start >= section_ticks:
-            bars = grid.bars_in(section_ticks)
-            raise BandroomError(
-                "COMPILE_ERROR",
-                f"Note at {note['position']} starts after the end of the {bars}-bar section",
-                where=at,
-                hint="A note starts inside its section. Write a later note in the clip of the section where it starts.",
-            )
-        if start + duration > room:
-            raise BandroomError(
-                "COMPILE_ERROR",
-                f"Note at {note['position']} lasting {note['duration']} runs past the end of the song",
-                where=at,
-                hint="A note may run on into the next sections, but it must end by the end of the song wherever this section plays. Shorten the note.",
-            )
+        try:
+            start = parse_position(note["position"], grid, where=f"{at}.position")
+            if start >= section_ticks:
+                raise NotPlayedError(
+                    "COMPILE_ERROR",
+                    f"Note at {note['position']} starts after the end of the {grid.bars_in(section_ticks)}-bar section",
+                    where=at,
+                    hint="A note starts inside its section. Write a later note in the clip of the section where it starts.",
+                )
+        except NotPlayedError as exc:
+            kept.append((Place("notes", i), exc))
+            continue
         out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", DEFAULT_RELEASE_VELOCITY), note.get("lyric")))
-    return sorted(out, key=lambda n: n[:4])  # identical notes keep their clip order
+    return sorted(out, key=lambda n: n[:3]), kept  # notes of one start, length and pitch keep their clip order
 
 
 def _check_lyric(text: Any, *, where: str) -> None:

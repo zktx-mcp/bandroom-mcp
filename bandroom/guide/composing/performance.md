@@ -53,7 +53,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 - **Staccato and detached notes:** 40–60% of the written value, varied a little.
 - **Bass:** end long notes slightly early (about 94% of the value) so the line breathes.
 - **Piano chords:** vary short chord lengths by about ±10%; the sustain pedal the export adds carries the sound between them.
-- **Same-pitch overlap:** after moving notes, check where two notes of the same pitch on one track overlap. The file keeps both, but many synths end the sound at the first note's end, cutting the later one. Unless the overlap is meant, shorten the earlier note so it ends just before the later one.
+- **Same-pitch overlap:** after moving notes, check where two notes of the same pitch on one track overlap. The file keeps both as written, but a synthesizer may end the sound at the first note's end, or restart it at the later one. Unless the overlap is meant, shorten the earlier note so it ends just before the later one.
 
 ## 5. Habits of each instrument
 
@@ -112,7 +112,7 @@ Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swel
 4. Apply the instrument's offset and the random timing; set lengths by articulation.
 5. Add velocity variation and the four-bar swell.
 6. Add the automation for sustained instruments: expression over each phrase, delayed vibrato on long notes.
-7. Fix unintended same-pitch overlaps; start every note inside its section and end it by the end of the song (see the limits in `tools`).
+7. Fix unintended same-pitch overlaps; start every note inside its section (see the limits in `tools`).
 
 ## 8. Check
 

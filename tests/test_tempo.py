@@ -51,6 +51,14 @@ def test_tempo_changes_leave_the_structure_alone(empty) -> None:
     assert payload(tool(empty, "set_tempo", {"tempo_map": []}))["bpm"] == 96
 
 
+def test_set_tempo_tells_what_it_keeps_but_does_not_play(empty) -> None:
+    build(empty, bars=4)
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 4, "bpm": 96}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))  # bar 4 is gone; its change is kept
+    done = payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 1, "bpm": 72}]}))
+    assert done["not_played"] == ["tempo_map[1] at bar 4"]
+
+
 def test_the_studio_gets_the_same_tempo_points_as_the_midi(empty) -> None:
     build(empty)
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 48, "ramp": True}]}))

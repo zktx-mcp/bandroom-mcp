@@ -18,7 +18,7 @@ When the person says "remember this" or gives a direction meant to last, write i
 
 A tag is kept by track and section: which section, which occurrence of it (`occurrence`), and which bars inside it. So it stays on the same music when sections are added, moved or renamed (a new section with `copy_of` that replaces its source is that section renamed), and when its tracks are renamed. A new track or section that only takes an old name does not take its tags.
 
-`get_tags` says where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12` (`location` is null for a tag on the whole song). When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it.
+`get_tags` says where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12` (`location` is null for a tag on the whole song). When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it. A section left out and given again under its name is the same section, and its tags find it again.
 
 Every tag and memo tool returns `revision`, the change it recorded, and the tag as `get_tags` shows it, with `created_at_revision`: the change that made the tag, which stays when the tag is renamed.
 

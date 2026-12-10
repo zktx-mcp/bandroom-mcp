@@ -81,8 +81,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "detail='song': all song info, chords, tempo changes, effects and the library, and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play (needs track). "
         "detail='section': chords and clips in one section (needs section). "
-        "detail='notes': the notes as played, of one track in one section (needs section and track). "
-        "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
+        "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
+        "detail='clip': that clip exactly as written, with lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
+        "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here."
     )
     def get_state(
         detail: Literal[tuple(_GET_STATE)] = "summary",  # type: ignore[valid-type]
@@ -113,18 +114,19 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "{'name':'B','bars':8},{'name':'A','bars':8}]; a name used twice is the same section and shares its clips. "
         "A new section may start as a copy of an existing one, clips and chords included: {'name':'A2','bars':8,'copy_of':'A'} "
         "(use this to change one repeat only, or to rename a section). "
-        "chords: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces all chords, "
-        "left out it is kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
-        "sections is always the whole list. A section whose clips still hold notes or automation cannot be dropped. "
-        "Tempo changes stay on their bars when the song gets longer or shorter. Main agent only."
+        "chords: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces the chords on "
+        "the bars each section has, left out they are kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
+        "sections is always the whole list. Shortening or leaving out a section deletes nothing: notes, automation, chords and tempo changes "
+        "it has no place for are kept but not played (not_played), and play again when there is room or the section is given again by name "
+        "(returned). What is sent back as read, kept entries included, is taken as it is. Tempo changes stay on their bars when the song gets longer or shorter. Main agent only."
     )
     def set_structure(sections: list[dict[str, Any]], chords: dict[str, str] | None = None, tempo_map: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        bars_before = song_layout(store.state).total_bars
         appended = store.append(caller(), "structure_set", {"sections": sections, "chords": chords, "tempo_map": tempo_map})
-        state = store.state
+        before, state = appended.before, appended.after
+        bars_before = song_layout(before).total_bars
         layout = song_layout(state)
         brief = views.song_brief(state, layout)
-        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **_not_played_answer(state, layout)}
+        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **views.not_played_answer(state, before)}
         if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
             out["tempo_warning"] = (
                 f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
@@ -138,7 +140,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "time_sig_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
         "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar is counted over the whole song, from 2; an empty list removes them. "
         "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
-        "Refused if a written clip, chords or tempo change would no longer fit. "
+        "Notes, chords and changes on beats a time signature takes away are kept but not played (not_played). "
         "Also written into the MIDI file: copyright (text), sequence_number (0-65535), smpte_offset (where the song starts on an SMPTE clock: "
         "{'frame_rate': 24|25|29.97|30, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}), and the whole lists of "
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
@@ -170,10 +172,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "sequencer_specific": sequencer_specific, "unset": unset,
         }
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
-        state = store.state
+        state = appended.after
         song = views.song_view(state)
         shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "bar_count", "seconds") if k in song}
-        return {"revision": appended.revision, **shown, **_not_played_answer(state, song_layout(state))}
+        return {"revision": appended.revision, **shown, **views.not_played_answer(state)}
 
     @tool(
         "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
@@ -182,12 +184,13 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, any a MIDI file can hold (about 3.58 to 60,000,000). "
         "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
         "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
-        "An empty list removes all changes. Main agent only."
+        "The list replaces the changes on the song's bars (an empty list removes them); changes kept on bars or beats the song does not have now "
+        "stay (not_played). Main agent only."
     )
     def set_tempo(tempo_map: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "tempo_set", {"tempo_map": tempo_map})
-        song = views.song_view(store.state)
-        return {"revision": appended.revision, "bpm": song["bpm"], "tempo_map": song["tempo_map"], "seconds": song["seconds"]}
+        song = views.song_view(appended.after)
+        return {"revision": appended.revision, "bpm": song["bpm"], "tempo_map": song["tempo_map"], "seconds": song["seconds"], **views.not_played_answer(appended.after)}
 
     @tool(
         "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
@@ -213,7 +216,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     ) -> dict[str, Any]:
         payload = {"reverb": reverb, "chorus": chorus, "delay": delay, "eq": eq, "unset": unset}
         appended = store.append(caller(), "effects_set", payload)
-        return {"revision": appended.revision, "effects": views.effects_view(store.state)}
+        return {"revision": appended.revision, "effects": views.effects_view(appended.after)}
 
     @tool(
         "Add a track. track: its name, any text but empty; a short one such as Piano or Drums is easiest to call it by. "
@@ -249,7 +252,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return made
 
     @tool(
-        "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section. "
+        "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section, except the notes and points it "
+        "keeps on bars or beats the section does not have now (not_played), which stay. "
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
         "position is bar:beat:tick from the section start (480 ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
         "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
@@ -258,7 +262,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
-        state = store.state
+        state = appended.after
         layout = song_layout(state)
         track_name = appended.payload["track"]  # as the song keeps it
         written = [{"section": entry["clip"]["section"], **views.clip_brief(state, layout, track_name, entry["clip"])} for entry in appended.payload["clips"]]
@@ -304,13 +308,12 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         sequencer_specific: list[dict[str, Any]] | None = None,
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
-        result = change_track(
+        return change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
             coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, new_name=new_name,
             instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
             device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset, sounds=sounds,
         )
-        return {**result, **_not_played_answer(store.state, song_layout(store.state))}
 
     @tool(
         "Delete a track and all its clips. A revert brings them back. "
@@ -500,12 +503,6 @@ def _answer(body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
     the agent the same thing once (the size of an answer is the size of this text)."""
     text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
-
-
-def _not_played_answer(state: dict[str, Any], layout: Any) -> dict[str, Any]:
-    """After a change to the song's bars or what is placed on them: what is kept on bars or beats the song no longer has, when there is any."""
-    off = views.not_played(state, layout)
-    return {"not_played": off} if off else {}
 
 
 class BandroomServer(MCPServer):

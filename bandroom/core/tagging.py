@@ -35,7 +35,7 @@ def create_tag(
     if status is not None:
         payload["status"] = status
     appended = store.append(author, "tag_created", payload)
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"])}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"])}
 
 
 def set_tag(
@@ -57,17 +57,17 @@ def set_tag(
     if new_name is not None:
         payload["new_name"] = new_name
     appended = store.append(author, "tag_updated", payload)
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload.get("new_name", appended.payload["tag"]))}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload.get("new_name", appended.payload["tag"]))}
 
 
 def delete_tag(store: EventStore, author: str, tag: str) -> dict[str, Any]:
     appended = store.append(author, "tag_deleted", {"tag": tag})
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"], with_deleted=True)}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"], with_deleted=True)}
 
 
 def restore_tag(store: EventStore, author: str, tag: str) -> dict[str, Any]:
     appended = store.append(author, "tag_restored", {"tag": tag})
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"])}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"])}
 
 
 def write_memo(store: EventStore, author: str, tag: str, text: str, *, memo: int | None = None, status: str | None = None) -> dict[str, Any]:
@@ -77,14 +77,14 @@ def write_memo(store: EventStore, author: str, tag: str, text: str, *, memo: int
     if status is not None:
         payload["status"] = status
     appended = store.append(author, "memo_written", payload)
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"])}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"])}
 
 
 def delete_memo(store: EventStore, author: str, tag: str, memo: int) -> dict[str, Any]:
     appended = store.append(author, "memo_deleted", {"tag": tag, "memo": memo})
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"], with_deleted=True)}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"], with_deleted=True)}
 
 
 def restore_memo(store: EventStore, author: str, tag: str, memo: int) -> dict[str, Any]:
     appended = store.append(author, "memo_restored", {"tag": tag, "memo": memo})
-    return {"revision": appended.revision, **tags.view(store.state, appended.payload["tag"])}
+    return {"revision": appended.revision, **tags.view(appended.after, appended.payload["tag"])}

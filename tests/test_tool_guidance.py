@@ -63,11 +63,12 @@ def test_copy_of_rules(empty) -> None:
     for last, code, named in (
         ({"name": "B", "bars": 2, "copy_of": "Verse"}, "BAD_SECTION", "Verse"),  # no such section
         ({"name": "A", "bars": 2, "copy_of": "Intro"}, "BAD_SECTION", "A"),  # A is already in the song
-        ({"name": "A2", "bars": 1, "copy_of": "A"}, "STRUCTURE_CONFLICT", "Cello"),  # too short for the clip it copies
     ):
         err = error(tool(empty, "set_structure", {"sections": [*base, last]}))
         assert (err["code"], err["where"]) == (code, f"sections.{last['name']}.copy_of") and named in err["message"] and err["hint"], err
     assert "copy_of" in error(tool(empty, "set_structure", {"sections": [*base, {"name": "A", "bars": 2, "copy_of": "Intro"}]}))["hint"]  # to keep A, leave it out
+    short = payload(tool(empty, "set_structure", {"sections": [*base, {"name": "A2", "bars": 1, "copy_of": "A"}]}))  # shorter than the clip it copies
+    assert short["not_played"] == ["chords.A2: bar 2", "Cello@A2: notes[1]"]
 
 
 def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) -> None:
@@ -78,15 +79,13 @@ def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) 
     assert all(sections == ["Verse"] for sections in played(empty))
 
 
-def test_a_section_leaves_once_its_clips_are_emptied(empty) -> None:
+def test_a_section_out_of_the_song_is_off_the_tracks_until_it_comes_back(empty) -> None:
     build(empty)
-    gone = {"sections": [{"name": "Intro", "bars": 2}]}
-    err = error(tool(empty, "set_structure", gone))
-    assert err["code"] == "STRUCTURE_CONFLICT" and "notes" in err["hint"] and "copy_of" in err["hint"]
-    for track in ("Piano", "Cello"):
-        payload(tool(empty, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    payload(tool(empty, "set_structure", gone))
+    gone = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}]}))
+    assert gone["not_played"] == ["chords.A: all (section A is out of the song)", "Piano@A: all (section A is out of the song)", "Cello@A: all (section A is out of the song)"]
     assert all(sections == [] for sections in played(empty))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}]}))
+    assert all(sections == ["A"] for sections in played(empty))
 
 
 def test_a_misspelled_clip_field_is_refused(empty) -> None:

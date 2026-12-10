@@ -55,21 +55,25 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:
     assert notes["notes"][0][0] == "2:3:0"
 
 
-def test_changes_that_would_break_the_song_are_refused(empty) -> None:
+def test_beats_a_time_signature_takes_away_keep_what_sat_on_them(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "tempo_map": [{"bar": 3, "beat": 4, "bpm": 90}]}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:4:0"}]}]}))
+    # In 3/4 the note on beat 4 of A and the tempo change on beat 4 of bar 3 have nowhere to be: kept, not played.
+    three = payload(tool(empty, "set_song_info", {"time_sig": "3/4"}))
+    assert three["not_played"] == ["tempo_map[0] at bar 3", "Lead@A: notes[0]"]
+    assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"] == []
+    four = payload(tool(empty, "set_song_info", {"time_sig": "4/4"}))
+    assert "not_played" not in four
+    assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"][0][0] == "2:4:0"
+
+
+def test_changes_that_would_break_the_song_are_refused(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}]}))
     revision = empty["store"].latest_revision()
     # A repeats at bars 1 and 4; changing the time_sig in only one of them would split one clip two ways.
     repeat = error(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 4, "time_sig": "3/4"}]}))
     assert repeat["code"] == "TIME_SIG_CONFLICT" and "copy_of" in repeat["hint"]
-    # In 3/4 the note on beat 4 of A has nowhere to be.
-    clip = error(tool(empty, "set_song_info", {"time_sig": "3/4"}))
-    assert clip["code"] == "TIME_SIG_CONFLICT" and "Lead" in clip["message"]
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}]}]}))
-    revision = empty["store"].latest_revision()
-    tempo = error(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}, {"bar": 4, "time_sig": "4/4"}]}))  # B in 3/4: the tempo change on its beat 4
-    assert tempo["code"] == "BAD_TEMPO" and "set_tempo" in tempo["hint"]
     for wrong, code in (({"time_sig_changes": [{"bar": 1, "time_sig": "3/4"}]}, "BAD_TIME_SIG"), ({"time_sig_changes": [{"bar": 9, "time_sig": "3/4"}]}, "BAD_TIME_SIG"),
                         ({"time_sig_changes": [{"bar": 3, "time_sig": "3/5"}]}, "BAD_TIME_SIG"), ({"key_changes": [{"bar": 3, "key": "H"}]}, "BAD_KEY"),
                         ({"key_changes": [{"bar": 3}]}, "BAD_KEY")):  # fmt: skip

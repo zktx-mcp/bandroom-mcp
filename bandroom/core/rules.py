@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 from bandroom.core.layout import Layout, layout_of, song_layout
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS
-from bandroom.core.placed import nested_overlap, placed_notes
 from bandroom.core.state import (
     ANNOTATION_KEYS,
     SONG_PLACED,
@@ -26,7 +27,6 @@ from bandroom.core.state import (
     apply_event,
     clone,
     SPECIAL_AUTHORS,
-    clip_is_empty,
     latest_version,
     main_agent,
     is_drums,
@@ -36,11 +36,11 @@ from bandroom.core.state import (
     role_of,
     created_at_revision,
 )
-from bandroom.dsl.automation import Curve
-from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
-from bandroom.dsl.parse import Grid, chord_bars, chord_lengths, format_position, parse_pitch, parse_time_sig, pitch_name
+from bandroom.dsl.automation import CURVE_KEYS, DEFAULT_BEND_RANGE, MAX_BEND_RANGE, curve_number
+from bandroom.dsl.compile import curve_at, part_at, part_of
+from bandroom.dsl.parse import Grid, chord_bars, chord_beats, chord_lengths, chord_offsets, chord_places, chord_text, parse_pitch, parse_time_sig, position_ticks
 from bandroom.errors import BandroomError, require, require_whole
-from bandroom.jsonutil import canonical_json, is_number, is_whole, whole_range
+from bandroom.jsonutil import canonical_json, is_number, is_whole, same_value, whole_range
 from bandroom.core.inputs import find_name, name_key, require_new_track_name, require_owner, track_of
 from bandroom.export.effects import EFFECTS, SETTINGS
 from bandroom.export.system_exclusive import RESET_MESSAGES, PART_SETTINGS, TRACK_SETTING_OF, Parameter
@@ -99,13 +99,9 @@ def prepare(
             "This would change nothing in the song",
             hint="The song already is this way; get_state shows it. Nothing was recorded.",
         )
-        if type_ in _MOVES_NOTES:
-            _check_no_nested_notes(after)
     return Prepared(target, normalized, recorded, after)
 
 
-# Events after which notes may sit differently against each other: new clips, a new structure or new time signatures.
-_MOVES_NOTES = ("clips_written", "structure_set", "song_info_set")
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
 _CHANGES_SONG = ("clips_written", "structure_set", "tempo_set", "song_info_set", "effects_set", "track_updated", REVERTED)
 
@@ -117,28 +113,6 @@ def _song_content(state: dict[str, Any]) -> dict[str, Any]:
         for track, sections in state["clips"].items()
     }
     return {**{k: v for k, v in state.items() if k not in ("revision", "clips", *ANNOTATION_KEYS)}, "clips": clips}
-
-
-def _check_no_nested_notes(state: dict[str, Any]) -> None:
-    """No note may lie inside a longer note of the same pitch on its track: a MIDI file cannot keep the two apart."""
-    layout = song_layout(state)
-    for track_name in sorted(state["clips"]):
-        found = nested_overlap(placed_notes(layout, layout.compile_track(track_name, state["clips"][track_name])))
-        if found is None:
-            continue
-        outer, inner = found
-        name = pitch_name(inner.pitch)
-        inside, around = inner.occurrence.name, outer.occurrence.name
-        raise BandroomError(
-            "NESTED_NOTES",
-            f"On {track_name}, the {name} at {inside} {format_position(inner.note.start, layout.grids[inside])} "
-            f"starts and ends inside a longer {name} from {around} {format_position(outer.note.start, layout.grids[around])}",
-            where=f"{track_name}@{inside}",
-            hint=(
-                "In MIDI a note's end stops the earliest note of that pitch still sounding, so the shorter note would cut the longer one. "
-                "End the longer note before the shorter one starts, or let the shorter one end at or after the longer one."
-            ),
-        )
 
 
 def _require_role(state: dict[str, Any], author: str, allowed: tuple[str, ...], action: str) -> None:
@@ -196,6 +170,8 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     song = state["song"]
     structure = state.get("structure")
     total_bars = sum(section["bars"] for section in structure["sections"]) if structure else None
+    # Changes on bars alone are kept by the song's length, which this call does not change.
+    p = _sent_back(song_layout(state), song, p, ("time_sig_changes", "key_changes"))
     out: dict[str, Any] = {}
     if p.get("title") is not None:
         out["title"] = _title(p)
@@ -221,11 +197,12 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     # Markers, cue points and texts sit on the bars of the song as it will be.
     will_be = {k: v for k, v in {**song, **out}.items() if k not in unset}
     layout = layout_of(will_be, structure["sections"]) if structure else Layout()
+    p = _sent_back(layout, song, p, SONG_PLACED)
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
             out[field] = _timed_texts(layout, p[field], field)
     out.update(_placed_exclusive(layout, p))
-    out.update(_with_kept(layout, song, {k: v for k, v in out.items() if k in SONG_PLACED}))
+    out.update(_with_not_played(layout, song, {k: v for k, v in out.items() if k in SONG_PLACED}))
     out = {k: v for k, v in out.items() if song.get(k, [] if k in SONG_PLACED else None) != v}
     if unset:
         out["unset"] = unset
@@ -386,17 +363,55 @@ def _positioned(
     return out
 
 
-def _with_kept(layout: Layout, owner: dict[str, Any], written: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
-    """Whole lists of things placed on the song's bars, written for the song or a track (``owner``), as they will be kept.
+def _with_not_played(
+    layout: Layout, owner: dict[str, Any], written: dict[str, list[dict[str, Any]]], *, at_end: Callable[[dict[str, Any]], bool] = lambda item: False
+) -> dict[str, list[dict[str, Any]]]:
+    """Whole lists of things placed on the song's bars, written for the song, a track or the structure (``owner``), as
+    they will be kept.
 
     A written list replaces what the owner has on the song's bars as this call leaves them. What it keeps but does not
-    play (``Layout.kept``) was out of the write's reach, so it stays, in time order, until the song has that place again
-    or ``unset`` takes the list away.
+    play (``Layout.not_played``) was out of the write's reach, so it stays, in time order, until the song has that place again
+    or the list is taken away whole. ``at_end``: which items may also sit at the end of the song.
     """
     return {
-        field: sorted([*entries, *(item for item in owner.get(field, []) if layout.kept(item))], key=lambda item: (item["bar"], item.get("beat", 1), item.get("tick", 0)))
+        field: sorted(
+            [*entries, *(item for item in owner.get(field, []) if layout.not_played(item, at_end=at_end(item)))], key=lambda item: (item["bar"], item.get("beat", 1), item.get("tick", 0))
+        )
         for field, entries in written.items()
     }
+
+
+def _taken_back(given: list[Any], kept: list[Any]) -> tuple[list[bool], list[int]]:
+    """The one rule of a whole write over what is kept but not played, for lists and clips alike: a part given (each by
+    what it is) that is a kept part is that part sent back as read, one for one; the kept parts not sent back stay.
+    Gives, for each part given, whether it is a kept one sent back, and which kept parts (their indexes) were not."""
+    unsent = Counter(kept)
+    sent = []
+    for part in given:
+        sent.append(unsent[part] > 0)
+        unsent[part] -= sent[-1]
+    left_out = []
+    for n, part in enumerate(kept):
+        if unsent[part] > 0:
+            unsent[part] -= 1
+            left_out.append(n)
+    return sent, left_out
+
+
+def _sent_back(
+    layout: Layout, owner: dict[str, Any], given: dict[str, Any], fields: tuple[str, ...], *, at_end: Callable[[dict[str, Any]], bool] = lambda item: False
+) -> dict[str, Any]:
+    """What a call gives, its whole lists ``fields`` without the entries that are, as they stand, what the song, a track or
+    the structure (``owner``) keeps but does not play (``_taken_back``): a list sent back as read keeps them, as
+    ``_with_not_played`` does. A kept entry is on a place the song does not have, so an entry equal to it is too; the rest
+    are checked as written, and one on such a place is refused."""
+    out = dict(given)
+    for field in fields:
+        kept = [item for item in owner.get(field) or [] if layout.not_played(item, at_end=at_end(item))]
+        if kept and isinstance(given.get(field), list):
+            sent, _ = _taken_back([same_value(item) for item in given[field]], [same_value(item) for item in kept])
+            out[field] = [item for item, back in zip(given[field], sent) if not back]
+    return out
 
 
 def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: str, end: str | None = None) -> tuple[int, int, int]:
@@ -484,59 +499,24 @@ def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, chec
 
 
 def _refit_time_sigs(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    """With new time signatures, repeated sections, clips, chords and tempo changes must all still fit. Returns the clips' new compiled hashes."""
-
-    def conflict(track_name: str, section: str, exc: BandroomError) -> BandroomError:
-        return BandroomError(
-            "TIME_SIG_CONFLICT",
-            f"With these time signatures the clip on {track_name} in {section} no longer fits: {exc.message}",
-            where=exc.where,
-            hint="Rewrite that clip for the new time signatures first, or keep the time signature there.",
-        )
-
-    structure = state["structure"]
+    """With new time signatures, repeated sections must keep theirs. Clips, chords and tempo changes on beats the bars no
+    longer have are kept but not played. Returns the clips' new compiled hashes."""
     _check_repeats_keep_their_time_sigs(layout)
-    compiled = _refit_clips(state, layout, {}, conflict)
-    _kept(lambda: _chords(None, structure["chords"], layout, {}), "chords", "With these time signatures a section's chords no longer fit", "Change those chords with set_structure first.")
-    _kept(lambda: _tempo_changes(layout, structure["tempo_map"]), "tempo_map", "With these time signatures a tempo change no longer fits", "Move that tempo change with set_tempo first.")
-    return compiled
+    return _refit_clips(state, layout, {})
 
 
-def _kept(check: Callable[[], Any], where: str, message: str, hint: str) -> Any:
-    """Check something the call keeps as it is (``where``); when it no longer fits, say so, since the caller did not give it."""
-    try:
-        return check()
-    except BandroomError as exc:
-        raise BandroomError(exc.code, f"{message}: {exc.message}", where=where, hint=hint) from exc
-
-
-def _refit_clips(state: dict[str, Any], layout: Layout, copies: dict[str, str], conflict: Callable[[str, str, BandroomError], BandroomError]) -> dict[str, Any]:
-    """Compile every clip again on the song's new bars, new copies included.
-
-    A section that leaves the song must hold nothing, unless its clips move on as a copy under a new name.
+def _refit_clips(state: dict[str, Any], layout: Layout, copies: dict[str, str]) -> dict[str, Any]:
+    """Compile every clip of a section in the song again on the song's new bars, new copies included. Notes and points
+    the bars have no place for now, and the clips of sections out of the song, are kept but not played.
     Returns what each clip compiles to now where that changed: {track: {section: {compiled_hash, compiler}}}.
     """
-    moved = set(copies.values())
     out: dict[str, Any] = {}
     for track_name, by_section in sorted(state["clips"].items()):
         placed = {**by_section, **{name: by_section[source] for name, source in copies.items() if source in by_section}}
         for section, entry in sorted(placed.items()):
             if section not in layout.grids:
-                if section in moved or clip_is_empty(entry["clip"]):
-                    continue
-                raise BandroomError(
-                    "STRUCTURE_CONFLICT",
-                    f"Section {section} still has notes or automation on {track_name}",
-                    where=f"{track_name}@{section}",
-                    hint=(
-                        f"Keep {section}; or empty its clips first (write_clips with \"notes\": [] and no automation on each track that plays it); "
-                        f"or rename it by adding a section with \"copy_of\": \"{section}\"."
-                    ),
-                )
-            try:
-                compiled = layout.compile_clip({**entry["clip"], "section": section}, where=f"{track_name}@{section}")
-            except BandroomError as exc:
-                raise conflict(track_name, section, exc) from exc
+                continue
+            compiled = layout.compile_clip({**entry["clip"], "section": section}, where=f"{track_name}@{section}")
             if (compiled.hash, compiled.compiler) != (entry["compiled_hash"], entry["compiler"]):
                 out.setdefault(track_name, {})[section] = {"compiled_hash": compiled.hash, "compiler": compiled.compiler}
     return out
@@ -646,7 +626,9 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     sections = p.get("sections")
     require(isinstance(sections, list) and sections, "BAD_PAYLOAD", "'sections' must be a non-empty list", where="sections")
     current = state.get("structure") or {"sections": [], "chords": {}, "tempo_map": []}
-    current_names = list(dict.fromkeys(s["name"] for s in current["sections"]))
+    # The sections the song has had: those in it now, then those taken out, whose clips, chords and tags are kept.
+    # A section given again under its name is that same section, and what it kept plays again.
+    current_names = list(dict.fromkeys([*(s["name"] for s in current["sections"]), *current.get("section_ids", {})]))
     normalized: list[dict[str, Any]] = []
     lengths: dict[str, int] = {}
     copies: dict[str, str] = {}  # new section name -> the existing section whose clips and chords it starts with
@@ -705,84 +687,176 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         )
     layout = layout_of(state["song"], normalized)
     _check_repeats_keep_their_time_sigs(layout)
-
-    def conflict(track_name: str, section: str, exc: BandroomError) -> BandroomError:
-        if section in copies:
-            return BandroomError(
-                "STRUCTURE_CONFLICT",
-                f"Section {section} is too short for {track_name}'s clip from {copies[section]}: {exc.message}",
-                where=f"sections.{section}.copy_of",
-                hint=f"Give {section} at least as many bars as {copies[section]} has, and room after it for notes that run on.",
-            )
-        return BandroomError(
-            "STRUCTURE_CONFLICT",
-            f"The new structure breaks the clip on {track_name} in {section}: {exc.message}",
-            where=exc.where,
-            hint="Keep the section long enough and leave room after it for notes that run on, or rewrite the clip first.",
-        )
-
-    compiled = _refit_clips(state, layout, copies, conflict)
-    # Chords and tempo changes left out are kept: the chords as far as the new lengths reach, the tempo changes on their bars.
-    if p.get("chords") is None:
-        chords = _kept(lambda: _chords(None, current["chords"], layout, copies), "chords", "A section's chords were kept and no longer fit", "Pass chords in this call; get_state with detail='song' shows the current ones.")
-    else:
-        chords = _chords(p["chords"], current["chords"], layout, copies)
-    if p.get("tempo_map") is None:
-        tempos = _kept(
-            lambda: _tempo_changes(layout, current["tempo_map"]),
-            "tempo_map",
-            "The song's tempo changes were kept, and one of them no longer fits the new length",
-            "Tempo changes stay on their bars. Pass tempo_map in this call with bars that fit the new structure (an empty list removes them); get_state with detail='song' shows the current ones.",
-        )
-    else:
-        tempos = _tempo_changes(layout, p["tempo_map"])
+    compiled = _refit_clips(state, layout, copies)
+    renamed = _renamed(copies, current["sections"], normalized)
+    chords = _chords(p.get("chords"), current["chords"], layout, copies, set(renamed))
+    # Tempo changes left out stay on their bars; given ones replace those on the song's bars, as for any whole list.
+    tempos = current["tempo_map"] if p.get("tempo_map") is None else _tempo_map(layout, current, p["tempo_map"])
     payload: dict[str, Any] = {"sections": normalized, "chords": chords, "tempo_map": tempos}
     if copies:  # recorded only when used
         payload["copy_of"] = {k: copies[k] for k in sorted(copies)}
+    if renamed:
+        payload["renamed"] = {source: renamed[source] for source in sorted(renamed)}
     if compiled:
         payload["compiled"] = compiled
     return "structure", payload
 
 
-def _chords(given: Any, current: dict[str, str], layout: Layout, copies: dict[str, str]) -> dict[str, str]:
-    """The song's chords by section. Given chords replace them all; otherwise the current ones stay for the sections that
-    stay. A new copy starts with its source's chords unless given its own. Kept and copied chords are cut to the bars
-    their section has now; given ones must fit as they are."""
+def _renamed(copies: dict[str, str], before: list[dict[str, Any]], after: list[dict[str, Any]]) -> dict[str, str]:
+    """The sections a structure change renames, each to its new name: the one rule for their ids, tags, clips and
+    chords. A section is renamed by a copy that is the section respelled (the same ``name_key``), in the song or out of
+    it; otherwise, when it is in the song before (``before``) and leaves it with this change (``after``), by its first
+    copy in the song's order. A copy of another section already out of the song is a copy: that section keeps its name,
+    its clips, chords and tags, and comes back with them when it is given again."""
+    was, now = {section["name"] for section in before}, {section["name"] for section in after}
+    order = [name for name in dict.fromkeys(section["name"] for section in after) if name in copies]
+    renamed = {copies[name]: name for name in order if name_key(name) == name_key(copies[name])}
+    for name in order:
+        if copies[name] in was and copies[name] not in now:
+            renamed.setdefault(copies[name], name)
+    return renamed
+
+
+def _chords(given: Any, current: dict[str, str], layout: Layout, copies: dict[str, str], moved: set[str]) -> dict[str, str]:
+    """The song's chords by section. A new copy starts with its source's chords; a rename (``moved``, ``_renamed``) takes
+    them along. Given chords are the whole chords of the song's sections: each replaces, for its section,
+    the bars the section has now, and a section of the song left out has none there (a new copy left out keeps the
+    chords it starts with). Left out, the chords stay. Either way, chords on bars a section does not have now, and the
+    chords of sections out of the song, are kept; those of a section out of the song may be given back as read."""
     lengths = layout.lengths()
+    before = {name: text for name, text in {**current, **{name: current[source] for name, source in copies.items() if source in current}}.items() if name not in moved}
     if given is None:
-        chords = {name: chord_bars(text)[: lengths[name]] for name, text in current.items() if name in lengths}
-    else:
-        require(isinstance(given, dict), "BAD_PAYLOAD", "'chords' must map section names to chord strings", where="chords")
-        chords = {}
-        for called, text in given.items():
-            name = find_name(lengths, called)
-            require(name is not None, "BAD_SECTION", f"Chords given for unknown section {called!r}", where=f"chords.{called}")
-            require(name not in chords, "BAD_SECTION", f"Chords given twice for section {name}", where=f"chords.{called}")
-            require(isinstance(text, str), "BAD_PAYLOAD", "Chords must be a string", where=f"chords.{called}")
-            chords[name] = chord_bars(text)
-    for name, source in copies.items():
-        if name not in chords and source in current:
-            chords[name] = chord_bars(current[source])[: lengths[name]]
-    return {name: _chords_text(name, chords[name], layout.grids[name], lengths[name]) for name in sorted(chords)}
+        return before
+    require(isinstance(given, dict), "BAD_PAYLOAD", "'chords' must map section names to chord strings", where="chords")
+    written: dict[str, list[list[str]]] = {}
+    for called, text in given.items():
+        name = find_name(lengths, called)
+        if name is None and (kept := find_name(current, called)) is not None:
+            # chords as read (get_state) of a section out of the song as this call leaves it: those it keeps, or those a
+            # rename takes to the new name, stay as they are
+            require(
+                isinstance(text, str) and chord_bars(text) == chord_bars(current[kept]),
+                "BAD_SECTION",
+                f"Chords given for a section not in the song, {called!r}",
+                where=f"chords.{called}",
+                hint=f"Sections: {', '.join(sorted(lengths))}.",
+            )
+            continue
+        require(name is not None, "BAD_SECTION", f"Chords given for a section not in the song, {called!r}", where=f"chords.{called}", hint=f"Sections: {', '.join(sorted(lengths))}.")
+        require(name not in written, "BAD_SECTION", f"Chords given twice for section {name}", where=f"chords.{called}")
+        require(isinstance(text, str), "BAD_PAYLOAD", "Chords must be a string", where=f"chords.{called}")
+        written[name] = _chords_bars(name, chord_bars(text), layout.grids[name], lengths[name], chord_bars(before.get(name)))
+    out: dict[str, str] = {}
+    for name in sorted({*before, *written}):
+        if name not in lengths or name in copies and name not in written:
+            out[name] = before[name]
+            continue
+        was, grid = chord_bars(before.get(name)), layout.grids[name]
+        bars = [
+            _with_lost_beats(name, n, written[name][n - 1] if n <= len(written.get(name, [])) else [], was[n - 1] if n <= len(was) else [], grid.time_sig(n).numerator)
+            for n in range(1, lengths[name] + 1)
+        ]
+        bars += was[lengths[name] :]  # bars the section does not have now
+        while bars and not bars[-1]:
+            bars.pop()
+        if bars:
+            out[name] = chord_text(bars)
+    return out
 
 
-def _chords_text(section: str, written: list[list[str]], grid: Grid, bars: int) -> str:
-    """Check one section's chords, bar by bar, and give them in their recorded form: bars separated by ' | '.
+def _with_lost_beats(section: str, n: int, bar: list[str], was: list[str], beats: int) -> list[str]:
+    """Bar ``n`` of a section's chords as written (``bar``, on the beats the bar has), with the chords the bar it replaces
+    (``was``) keeps on beats it does not have now after it, on the beats they had. Written chords whose beats reach the
+    first kept one, as read, stay as written; otherwise they give their beats in the bar (one written chord, or none,
+    "N.C.", no chord, lasts the bar), and "N.C." fills the gap up to the kept ones."""
+    lost = _lost_beats(was, beats)
+    if not lost or bar == was:
+        return bar
+    if _reaches(bar, lost):
+        return [*bar, *(chord for chord, _ in lost)]
+    lengths = chord_lengths(bar, beats) if bar else [Fraction(beats)]
+    assert lengths is not None, "written bars are checked first"
+    head = [f"{_chord_name(chord)}:{_beats_text(section, n, length)}" for chord, length in zip(bar or ["N.C."], lengths)]
+    gap = lost[0][1] - beats
+    return [*head, *([f"N.C.:{_beats_text(section, n, Fraction(gap))}"] if gap else []), *(chord for chord, _ in lost)]
+
+
+def _reaches(bar: list[str], lost: list[tuple[str, Fraction]]) -> bool:
+    """Whether chords written for a bar give their beats and end where the first chord it keeps on a lost beat starts."""
+    given = [chord_beats(chord) for chord in bar]
+    return bool(bar) and all(b is not None and b > 0 for b in given) and sum(given) == lost[0][1]  # type: ignore[arg-type]
+
+
+def _lost_beats(was: list[str], beats: int) -> list[tuple[str, Fraction]]:
+    """The chords of a bar on beats it does not have (``beats`` now), the last ones, each with the beat it starts on."""
+    return [(chord, start) for chord, at, start in zip(was, chord_offsets(was, beats), chord_places(was)) if at is None]
+
+
+def _on_beats(chords: list[tuple[str, Fraction]]) -> str:
+    """Chords with the beats they start on, for a message: "'G:1' on beat 4"."""
+    return ", ".join(f"{chord!r} on beat {float(start) + 1:g}" for chord, start in chords) if chords else "nothing"
+
+
+def _chord_name(chord: str) -> str:
+    """A chord without the beats it gives: "Dm7:3" -> "Dm7"."""
+    return chord.rpartition(":")[0] if chord_beats(chord) is not None else chord
+
+
+def _beats_text(section: str, n: int, beats: Fraction) -> str:
+    """A number of beats as a chord gives it after ':', a whole or decimal number."""
+    text = f"{float(beats):g}"
+    require(
+        Fraction(text) == beats,
+        "BAD_CHORDS",
+        f"Bar {n} of section {section} keeps chords on beats it does not have now, and its written chords share the bar in beats no decimal gives",
+        where=f"chords.{section}.bar{n}",
+        hint="Give the beats of each chord in that bar, for example 'Dm7:2 G7:1'; the kept chords follow them.",
+    )
+    return text
+
+
+def _tempo_map(layout: Layout, current: dict[str, Any], tempo_map: Any) -> list[dict[str, Any]]:
+    """A whole tempo map written for a song laid out on these bars: it replaces the changes on the song's bars, and those
+    kept on bars or beats the song does not have now stay. A gradual change may also sit at the end of the song."""
+    at_end = lambda change: bool(change.get("ramp"))  # noqa: E731
+    given = _sent_back(layout, current, {"tempo_map": tempo_map}, ("tempo_map",), at_end=at_end)["tempo_map"]
+    return _with_not_played(layout, current, {"tempo_map": _tempo_changes(layout, given)}, at_end=at_end)["tempo_map"]
+
+
+def _chords_bars(section: str, written: list[list[str]], grid: Grid, bars: int, was: list[list[str]]) -> list[list[str]]:
+    """Check one section's chords as written, bar by bar, for the bars it has, and give them without what the song keeps
+    (``was``): bars written as kept past the section's end, and a bar's chords written on beats it no longer has, which
+    must be the ones it keeps there. A bar written as it is kept is taken as it is.
 
     The chord names themselves are free text. What is checked is what the bars
     and beats mean, because the automatic pedal follows them.
     """
     where = f"chords.{section}"
     require(
-        len(written) <= bars,
+        len(written) <= bars or written[bars:] == was[bars : len(written)],
         "BAD_CHORDS",
         f"Section {section} has {bars} bars, but its chords cover {len(written)}",
         where=where,
         hint="'|' separates bars. Give at most one group of chords per bar; several chords in one bar go between the same two bar lines.",
     )
-    for i, bar in enumerate(written, start=1):
+    out = []
+    for i, bar in enumerate(written[:bars], start=1):
+        beats = grid.time_sig(i).numerator
+        lost = _lost_beats(was[i - 1], beats) if i <= len(was) else []
+        if lost and bar != was[i - 1]:
+            # chords written on beats the bar does not have: the ones it keeps there, sent back
+            past = [(chord, start) for chord, at, start in zip(bar, chord_offsets(bar, beats), chord_places(bar)) if at is None]
+            require(
+                not past or past == lost,
+                "BAD_CHORDS",
+                f"Bar {i} of section {section} has {beats} beats; after them it keeps {_on_beats(lost)}, got {_on_beats(past)}",
+                where=f"{where}.bar{i}",
+                hint="Write the bar's chords for its beats; the chords it keeps on beats it does not have stay after them, sent back or not.",
+            )
+            bar = bar[: len(bar) - len(past)]
+        out.append(bar)
         require(
-            chord_lengths(bar, grid.time_sig(i).numerator) is not None,
+            chord_lengths(bar, beats) is not None or i <= len(was) and bar == was[i - 1] or bool(lost) and _reaches(bar, lost),
             "BAD_CHORDS",
             f"Bar {i} of section {section}: the chords' beats must be given for every chord and add up to {grid.time_sig(i).numerator}, got '{' '.join(bar)}'",
             where=f"{where}.bar{i}",
@@ -791,7 +865,7 @@ def _chords_text(section: str, written: list[list[str]], grid: Grid, bars: int) 
                 "A number after ':' is read as beats, so write G7, not G:7."
             ),
         )
-    return " | ".join(" ".join(bar) for bar in written)
+    return out
 
 
 def _tempo_changes(layout: Layout, tempo_map: Any) -> list[dict[str, Any]]:
@@ -823,7 +897,7 @@ def _tempo_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[s
     _require_role(state, author, ("human",), "change the song's tempo")
     structure = state.get("structure")
     require(structure is not None, "NO_STRUCTURE", "Set the song structure before its tempo changes", hint="Call set_structure first.")
-    return "tempo", {"tempo_map": _tempo_changes(song_layout(state), p.get("tempo_map") or [])}
+    return "tempo", {"tempo_map": _tempo_map(song_layout(state), structure, p.get("tempo_map") or [])}
 
 
 def _check_repeats_keep_their_time_sigs(layout: Layout) -> None:
@@ -1067,10 +1141,10 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         if changed:
             out["mix"] = changed
     layout = song_layout(state)
+    p = _sent_back(layout, track, p, TRACK_PLACED)
     if p.get("bend_range") is not None:
         bend_range = _bend_range(p["bend_range"])
-        written = sorted(state["clips"].get(track_name, {}).items())
-        _check_bends(track_name, [(section, layout.compile_clip(entry["clip"], where=f"{track_name}@{section}").curves) for section, entry in written], bend_range, where="bend_range")
+        _check_bends(track_name, [entry["clip"] for _, entry in sorted(state["clips"].get(track_name, {}).items())], bend_range, where="bend_range")
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
     placed: dict[str, list[dict[str, Any]]] = {}  # whole lists of things placed on the song's bars, as written
@@ -1101,7 +1175,7 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     placed.update(_placed_exclusive(layout, p))
     if p.get("texts") is not None:
         placed["texts"] = _timed_texts(layout, p["texts"], "texts")
-    out.update({field: entries for field, entries in _with_kept(layout, track, placed).items() if entries != track.get(field, [])})
+    out.update({field: entries for field, entries in _with_not_played(layout, track, placed).items() if entries != track.get(field, [])})
     unset = [name for name in _unset(p.get("unset"), (*TRACK_UNSETTABLE, *TRACK_PLACED), code="BAD_PAYLOAD", given=p, hint=UNSET_LISTS) if name in track]
     if unset:
         out["unset"] = unset
@@ -1118,7 +1192,6 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         if owner != track["owner"]:
             out["owner"] = owner
     return track_name, out
-
 
 
 def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, Any], changes: Any) -> list[dict[str, Any]]:
@@ -1139,18 +1212,20 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
     return out
 
 
-def _check_bends(track_name: str, curves_by_section: list[tuple[str, tuple[Curve, ...]]], bend_range: int | float, *, where: str) -> None:
-    """Every bend in these clips of a track (their compiled curves, by section) must stay within the track's bend range."""
-    for section, curves in curves_by_section:
-        for curve in curves:
-            widest = max(abs(value) for _, value in curve.points) if curve.kind == "bend" else 0
-            require(
-                widest <= bend_range,
-                "BEND_TOO_WIDE",
-                f"{track_name}@{section} bends by {widest} semitones, more than {track_name}'s bend range of {bend_range}",
-                where=where,
-                hint=f"Keep bends within ±{bend_range} semitones, or widen the track's range first: set_track(track, bend_range=N), up to {MAX_BEND_RANGE}.",
-            )
+def _check_bends(track_name: str, clips: list[dict[str, Any]], bend_range: int | float, *, where: str) -> None:
+    """Every bend in these clips of a track, kept ones included, must stay within the track's bend range."""
+    for clip in clips:
+        widest = max((abs(point[1]) for point in (clip.get("bend") or {}).get("points", [])), default=0)
+        require(
+            widest <= bend_range,
+            "BEND_TOO_WIDE",
+            f"{track_name}@{clip['section']} bends by {widest} semitones, more than {track_name}'s bend range of {bend_range}",
+            where=where,
+            hint=(
+                f"Keep bends within ±{bend_range} semitones, or widen the track's range first: set_track(track, bend_range=N), up to {MAX_BEND_RANGE}. "
+                "Bends a clip keeps but does not play count too, since they play again."
+            ),
+        )
 
 
 # --- track_deleted --------------------------------------------------------
@@ -1183,11 +1258,56 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
         clip = {**clip, "section": section}  # recorded by the section's name as the song keeps it
+        before = state["clips"].get(track_name, {}).get(section)
+        clip = _with_not_played_parts(layout, clip, before["clip"] if before else {}, where=f"{track_name}@{section}")
         compiled = layout.compile_clip(clip, where=f"{track_name}@{section}")
-        _check_bends(track_name, [(section, compiled.curves)], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
+        _check_bends(track_name, [clip], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
         out.append({"clip": clip, "compiled_hash": compiled.hash, "compiler": compiled.compiler})
     target = f"{track_name}@{','.join(c['clip']['section'] for c in out)}"
     return target, {"track": track_name, "clips": out}
+
+
+def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[str, Any], *, where: str) -> dict[str, Any]:
+    """A clip written whole (checked first), with what the clip it replaces (``before``) keeps but does not play: the
+    write reached only the places the section has now, so the notes and points kept elsewhere stay. One sent back as read
+    stays where it was sent; one left out joins the clip. A note or point the section has no place for that is not kept
+    is refused.
+
+    A kept note left out goes after the written ones; a kept point joins the curve of its controller, pitch or
+    parameter, or a curve of its own, moving on with the shape it had."""
+    given = layout.compile_clip(clip, where=where)
+    kept = [place for place, _ in layout.compile_clip(before, where=where).not_played] if before else []
+    sent, unsent = _taken_back([part_of(clip, place) for place, _ in given.not_played], [part_of(before, place) for place in kept])
+    for (_, error), back in zip(given.not_played, sent):
+        if not back:  # a place the section does not have
+            raise error
+    left_out = [kept[n] for n in unsent]
+    if not left_out:
+        return clip
+    grid = layout.grids[clip["section"]]
+    out = {**clip, "notes": list(clip.get("notes", []))}
+    for place in left_out:
+        if place.field == "notes":
+            out["notes"].append(part_at(before, place))
+            continue
+        source = curve_at(before, place)
+        value = list(part_at(before, place))
+        if place.index is None:
+            target = out[place.field] = {**out[place.field]} if out.get(place.field) is not None else {"points": [], **({"shape": source["shape"]} if "shape" in source else {})}
+        else:
+            curves = out[place.field] = [dict(curve) for curve in out.get(place.field, [])]
+            number = curve_number(place.field, source, where=place.path)
+            target = next((curve for curve in curves if curve_number(place.field, curve, where=place.path) == number), None)
+            if target is None:
+                key = CURVE_KEYS[place.field]
+                target = {key: source[key], "points": [], **({"shape": source["shape"]} if "shape" in source else {})}
+                curves.append(target)
+        if len(value) == 2 and source.get("shape", "linear") != target.get("shape", "linear"):
+            value.append(source.get("shape", "linear"))
+        points = target["points"] = list(target["points"])
+        at = position_ticks(value[0], grid)
+        points.insert(next((n for n, written in enumerate(points) if position_ticks(written[0], grid) > at), len(points)), value)
+    return out
 
 
 _PREPARERS = {

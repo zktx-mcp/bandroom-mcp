@@ -38,8 +38,8 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 | `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects`, the `library`, `not_played`. |
 | `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` as it plays, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
-| `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: all of them. On a drum track the pitch is the drum number. |
-| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation. |
+| `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: those it plays. On a drum track the pitch is the drum number. |
+| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.
 - To send the structure again, take `sections` from the summary as they are (`start_bar` is ignored) and `chords` from `detail="song"`, or leave `chords` out to keep them.
@@ -65,8 +65,9 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 - **Names**: any text but empty (`Verse 1`). **Bars**: 1 or more.
 - A name used twice is the same section: its clips and chords are shared, and it must have the same length each time.
 - **Chords** are one text per section name. `|` separates bars (one at the very start or end is ignored). Several chords in a bar share it evenly; `Dm7:3 G7:1` gives each chord its beats: then give them for every chord in that bar, adding up to the bar. A number after `:` (whole or decimal, as `G7:1.5`) is read as beats, so write `G7`, not `G:7`; a chord starts on the tick nearest its beat. Chords may cover fewer bars than the section has, not more (`BAD_CHORDS`). The chord names themselves are not checked; they are read by you, the person and the automatic piano pedal (see `mix`).
-- **`sections` is always the whole list.** `chords`, when you pass it, replaces all chords: a section missing from it loses its chords. Leave `chords` out to keep it (a section made shorter keeps its first bars). `tempo_map` likewise: left out, the tempo changes are kept.
-- **Tempo changes stay on their bars.** They do not move with the music when sections are added, removed or resized: an ending ritardando stays where the old ending was. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call. If a kept change no longer fits a shorter song, the call is refused (`BAD_TEMPO`) until you pass `tempo_map`.
+- **`sections` is always the whole list.** `chords`, when given, replaces the chords on each section's bars: a section missing from it loses those. Leave `chords` out to keep them; `tempo_map` likewise.
+- **Shortening deletes nothing.** What a shorter or dropped section has no place for is kept but not played (`not_played`); it plays again once there is room or the section is given again by name (`returned`); see `song_info`.
+- **Tempo changes stay on their bars.** They do not follow the music when sections change: an ending ritardando stays at the old ending. The result then carries a `tempo_warning`; move them with `set_tempo`, or pass `tempo_map` in the same call.
 
 **Changing one occurrence only.** Give that occurrence a new name that starts as a copy:
 
@@ -74,9 +75,9 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 8}, {"name": "A2", "bars": 8, "copy_of": "A"}]}
 ```
 
-`copy_of` names a section the song has now. The new section starts with every track's clip and the chords of the old one; then rewrite only what should differ. Without `copy_of` a new section is empty on every track. To rename a section, add the new name with `copy_of` and leave the old name out. `copy_of` is for the call that creates the section: when you send the list again later, leave it out.
+`copy_of` names a section the song has, or one left out of it. The new section starts with every track's clip and the chords of the old one; then rewrite only what should differ. Without `copy_of` a new section is empty on every track. To rename a section of the song, add the new name with `copy_of` and leave the old name out; a copy of another section already left out leaves it kept under its name. `copy_of` is for the call that creates the section: when you send the list again later, leave it out.
 
-**Removing a section.** A section whose clips still hold notes or automation cannot leave the song. Empty them first (`write_clips` with `"notes": []` and no automation on each track that plays it), or rename it as above. A section cannot be made shorter than where its notes start, nor leave a running note past the song's end.
+**Removing a section.** Leave it out of `sections`: its clips and chords are kept, and come back with its name (see above).
 
 ## Writing notes
 
@@ -106,8 +107,8 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 ## Limits that matter
 
 - **No note before a section starts.** The earliest position is `1:1:0`.
-- **A note may run past its section's end** into what follows, written in the clip where it starts. It must end by the end of the song wherever that section plays. Controllers reset at every section start (see `automation`), under a ringing note too.
-- **Same-pitch notes may overlap** on one track when they end in the order they start (otherwise `NESTED_NOTES`); the file keeps them all.
+- **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Controllers reset at every section start (see `automation`), under a ringing note too.
+- **Same-pitch notes may overlap**, nest or start together on one track; the file keeps each note as written, from its start to its end.
 - **Every occurrence of a section is the same.** A section that plays twice plays the same clip, timing and dynamics included. To vary one, use `copy_of` (above).
 - **Tempo belongs to the song, not to a clip** (see `tempo`). A repeated section can play at a different tempo each time.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
@@ -122,7 +123,7 @@ A starting mix per instrument, an automatic sustain pedal on pianos, program cha
 
 After writing, read back with `get_state` and check:
 
-- same-pitch notes overlap only where meant (many synths cut the later one at the first one's end);
+- same-pitch notes overlap only where meant (a synth may end the sound at the first one's end);
 - notes are not all on tick 0 and not all the same velocity;
 - nothing is outside the instrument's sensible range;
 - the clip's `automation` lists the curves you meant.

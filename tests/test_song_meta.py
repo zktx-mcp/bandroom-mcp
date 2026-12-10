@@ -118,11 +118,21 @@ def test_writing_a_whole_list_keeps_what_the_song_does_not_play_until_unset_name
     done = payload(tool(empty, "set_song_info", {"markers": [{"bar": 2, "text": "new"}], "key_changes": []}))
     assert done["markers"] == [{"bar": 2, "text": "new"}, {"bar": 4, "text": "out"}] and done["key_changes"] == [{"bar": 4, "key": "D"}]
     changes = payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Clarinet"}]}))["instrument_changes"]
-    assert [change["bar"] for change in changes] == [2, 4]
+    assert [(change["bar"], change["instrument"]) for change in changes] == [(2, "gm.clarinet@1"), (4, "gm.oboe@1")]
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))  # the song reaches bar 4 again
     assert (BAR * 3, "marker", "out") in metas(empty, 0)
+    # General MIDI programs, counted from 0: flute 73, clarinet 71, oboe 68.
+    assert [(t, m.program) for t, m in track(written(empty["ws"].common_mid), 1) if m.type == "program_change"] == [(0, 73), (BAR, 71), (BAR * 3, 68)]
     # unset names a list and takes it away whole, what is kept included.
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    # A kept entry given back changed is a place the song does not have, refused; an empty list over kept entries only changes nothing.
+    changed = error(tool(empty, "set_song_info", {"markers": [{"bar": 2, "text": "new"}, {"bar": 4, "text": "changed"}]}))
+    assert changed["code"] == "BAD_META" and changed["where"] == "markers[1].bar"
+    assert error(tool(empty, "set_song_info", {"key_changes": [{"bar": 4, "key": "E"}]}))["code"] == "BAD_KEY"
+    # Sent back as read, a kept entry is that entry, one for one, as a clip's kept notes are: a second copy is not kept.
+    twice = error(tool(empty, "set_song_info", {"markers": [{"bar": 2, "text": "new"}, {"bar": 4, "text": "out"}, {"bar": 4, "text": "out"}]}))
+    assert twice["code"] == "BAD_META"
+    assert error(tool(empty, "set_song_info", {"key_changes": []}))["code"] == "NO_CHANGE"
     gone = payload(tool(empty, "set_song_info", {"unset": ["markers"]}))
     assert "markers" not in gone and gone["not_played"] == ["key_changes[0] at bar 4", "Lead.instrument_changes[1] at bar 4"]
     track_gone = payload(tool(empty, "set_track", {"track": "Lead", "unset": ["instrument_changes"]}))

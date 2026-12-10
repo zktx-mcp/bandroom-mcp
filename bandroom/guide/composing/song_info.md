@@ -58,17 +58,34 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 - Positions in a clip (`bar:beat:tick`) count bars from the start of the section, each bar in its own time signature. In a section whose second bar is `3/4`, `2:3:0` is that bar's last beat and `2:4:0` is refused.
 - Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar. Tempo changes (`set_tempo`) take a `beat` within their bar.
 - The changes stay on their bars when sections are added, removed or resized, as tempo changes do. Move them with `set_song_info`.
-- Anything placed on bars or beats the song no longer has (a change, marker, text or message here, or a track's instrument change, mode message, text or message) is kept but not played, and plays again when the song reaches that place again. The results of `set_structure`, `set_song_info` and `set_track` list it in `not_played`, as `markers[1] at bar 9` or `Lead.mode_messages[0] at bar 5`; the `get_state` summary counts it (`not_played_count`), and `detail="song"` or `detail="track"` lists it.
-- A whole list you write replaces only what is on the song's bars, as the call leaves them (a call that also changes the time signature brings back, or puts out of reach, the beats it adds or takes): what is kept but not played stays in the list, because you cannot write a position the song does not have. To remove it, name the list in `unset` (it takes the whole list away), or lengthen the song first.
+
+## Shortening deletes nothing
+
+A shorter song or section, a section left out of `sections`, or a time signature with fewer beats deletes nothing. What it has no place for is kept but not played:
+
+- anything placed on bars or beats the song no longer has: a change, marker, text or message here, a track's instrument change, mode message, text or message, a tempo change;
+- notes and automation points of a clip on bars or beats its section no longer has, and chords on such bars or beats;
+- the clips and chords of a section left out of the song, and the tags on it (they show as `missing`).
+
+It plays again when the song reaches that place again, or when a section left out is given again under its name: that is the same section, with its clips, chords and tags. A note that would ring past the end of the song is cut there when it plays; the clip keeps its length. A point or tempo change that is not played is left out of its curve or the tempo: the ones played move from one to the next as written, skipping it, and after the last one played its value holds (a curve's until its section ends). Look at the curves and ramps of the bars and beats a change cuts.
+
+The results of `set_structure`, `set_song_info`, `set_tempo` and `set_track` list what is kept in `not_played`, as `markers[1] at bar 9`, `Lead.mode_messages[0] at bar 5`, `tempo_map[2] at bar 9`, `chords.A: bars 5-8`, `Piano@A: notes[4-9], bend.points[2]`, `Piano@B: all (section B is out of the song)` or `tag bridge`. That of `set_structure` lists in `returned` what plays again, under the names it has now, and the tags found again (`tag bridge`). The `get_state` summary counts what is kept (`not_played_count`); `detail="song"` or `detail="track"` lists it, and `detail="clip"` shows a clip whole with its `not_played` part, a clip of a section left out too.
+
+What you write replaces only what the song plays, as the call leaves it (a call that also changes the time signature brings back, or puts out of reach, the beats it adds or takes); what is kept stays, because you cannot write a position the song does not have. What you send back as you read it, kept entries included, is taken as it is:
+
+- a whole list here or in `set_track`, or a whole `tempo_map`; `unset` takes a list here or in `set_track` away whole, what it keeps included;
+- `chords` for a section: bars past its end stay; a bar you write keeps after its chords those on beats it has lost, on their beats. Its chords fill the bar (`N.C.`, no chord, then fills the gap; a bar written empty becomes `N.C.`), or, giving their beats, reach the first kept one, as read;
+- a clip in `write_clips`: notes and points kept in it stay, sent back or left out; a new one at a place the section does not have is refused (`BAD_POSITION`, `COMPILE_ERROR`).
+
+To remove kept tempo changes, chords, notes or points, give the song that place again, then write without them.
 
 ## Repeated sections
 
-A section that plays more than once shares one clip, so it must have the same time signatures at every occurrence. A change that would give one occurrence a different time signature is refused (`TIME_SIG_CONFLICT`): give that occurrence its own name first, with `copy_of` in `set_structure` (see `tools`).
+A section that plays more than once shares one clip, so it must have the same time signatures at every occurrence. A change that would give one occurrence a different time signature is refused (`TIME_SIG_CONFLICT`), a structure change too, when an occurrence moves onto bars with another time signature (time signature changes stay on their bars): give that occurrence its own name first, with `copy_of` in `set_structure` (see `tools`).
 
 ## What is refused
 
-- `TIME_SIG_CONFLICT`: a repeated section would differ, or a written clip no longer fits (a note on beat 4 of a bar that becomes `3/4`). Rewrite the clip first.
-- `BAD_CHORDS`, `BAD_TEMPO`: chord beats already written or a tempo change's beat would no longer fit their bar. Fix them first.
+- `TIME_SIG_CONFLICT`: a repeated section would differ, after a time signature or structure change.
 - `BAD_TIME_SIG`, `BAD_KEY`: a change is not `{bar, time_sig}` or `{bar, key}`; its bar is 1, past the end or out of order; an unknown key; a time signature outside what `time_sig` above takes.
 - `BAD_META`: copyright, names or texts that are not text; a sequence number outside 0-65535; an SMPTE value out of range; no sequencer-specific bytes or bytes outside 0–255; markers, cue points, texts or sequencer-specific events out of time order or at a bar or beat the song does not have.
 - `BAD_SYSTEM_EXCLUSIVE`: an entry without exactly one of `message` and `data`, an unknown `message`, no bytes or bytes outside 0–127.

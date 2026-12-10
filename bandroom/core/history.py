@@ -86,30 +86,31 @@ def undo(store: EventStore, author: str) -> dict[str, Any]:
     floor = created_at_revision(store.state)
     if here <= floor:
         raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
-    return _go(store, author, here - 1, "undo", events)
+    return _go(store, author, here - 1, "undo")
 
 
 def redo(store: EventStore, author: str) -> dict[str, Any]:
-    events, _, stack = _trace(store.outline())
+    _, _, stack = _trace(store.outline())
     if not stack:
         raise BandroomError("NOTHING_TO_REDO", "There is no undo to redo", hint="A redo is possible only right after an undo, before anything else changes.")
-    return _go(store, author, stack[-1], "redo", events)
+    return _go(store, author, stack[-1], "redo")
 
 
 def revert_to(store: EventStore, author: str, to_revision: int) -> dict[str, Any]:
-    events, _, stack = _trace(store.outline())
+    _, _, stack = _trace(store.outline())
     # Going to where the last undo came from is a redo: the undos before it can still be undone one by one.
     step = "redo" if stack and to_revision == stack[-1] else None
-    return _go(store, author, to_revision, step, events)
+    return _go(store, author, to_revision, step)
 
 
-def _go(store: EventStore, author: str, to_revision: int, step: str | None, events: list[Any]) -> dict[str, Any]:
-    before = in_effect(events)
+def _go(store: EventStore, author: str, to_revision: int, step: str | None) -> dict[str, Any]:
     payload: dict[str, Any] = {"to_revision": to_revision}
     if step:
         payload["step"] = step
     appended = store.append(author, "reverted", payload)
-    after_events = store.outline()
+    # what the revert changed: the log up to it, without what another process recorded around it
+    after_events = [event for event in store.outline() if event.revision <= appended.revision]
+    before = in_effect(after_events[:-1])
     after = in_effect(after_events)
     by_revision = {event.revision: event for event in after_events}
     return {
@@ -118,7 +119,7 @@ def _go(store: EventStore, author: str, to_revision: int, step: str | None, even
         "was_at": appended.revision - 1,  # revert(to_revision=was_at) takes this step back
         "undone": [_brief(by_revision[revision]) for revision in sorted(before - after)],
         "redone": [_brief(by_revision[revision]) for revision in sorted(after - before)],
-        **_status(after_events, store.state),
+        **_status(after_events, appended.after),
     }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bandroom.core.events import EventStore
 from bandroom.core.gm import close_programs
 from bandroom.core.views import timeline
 from bandroom.export.smf import export_bytes, track_channels
@@ -142,10 +143,16 @@ def test_chords_is_checked_where_the_pedal_reads_it(empty) -> None:
     assert "G7" in hint and "G:7" in hint  # the spelling it takes, next to the one given
 
 
-def test_a_shorter_section_keeps_the_start_of_its_chords(empty) -> None:
+def test_a_shorter_section_keeps_all_its_chords_and_plays_those_it_reaches(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}], "chords": {"A": "C | Am | F | G"}}))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
-    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C | Am"}
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert shorter["not_played"] == ["chords.A: bars 3-4"]
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C | Am | F | G"}
+    # Chords written for the shorter section replace the bars it has; the rest stay.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "Dm"}}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "Dm |  | F | G"}
+    longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}]}))
+    assert "not_played" not in longer and longer["returned"] == ["chords.A: bars 3-4"]
 
 
 def test_tempo_changes_stay_on_their_bars_and_say_so(empty) -> None:
@@ -153,20 +160,305 @@ def test_tempo_changes_stay_on_their_bars_and_say_so(empty) -> None:
     payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 60, "ramp": True}]}))
     longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "A", "bars": 2}]}))
     assert "4 to 6 bars" in longer["tempo_warning"] and "set_tempo" in longer["tempo_warning"]
-    shorter = error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
-    assert shorter["code"] == "BAD_TEMPO" and shorter["where"] == "tempo_map" and "tempo_map" in shorter["hint"]
-    fixed = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "tempo_map": []}))
-    assert "tempo_warning" not in fixed
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert "2 bars" in shorter["tempo_warning"] and shorter["not_played"][:2] == ["tempo_map[0] at bar 3", "tempo_map[1] at bar 5"]
+    # A whole tempo map replaces the changes on the song's bars; those past its end stay.
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 2, "bpm": 100}]}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["tempo_map"] == [{"bar": 2, "bpm": 100}, {"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 60, "ramp": True}]
 
 
-def test_a_clip_with_only_automation_keeps_its_section_and_the_error_says_why(empty) -> None:
+def test_a_section_with_notes_or_automation_may_leave_and_comes_back_with_them(empty) -> None:
     build(empty)
     curve = {"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 90]]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "controllers": [curve]}]}))
-    err = error(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))
-    assert err["code"] == "STRUCTURE_CONFLICT" and "automation" in err["message"] and "automation" in err["hint"]
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    assert payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))["sections"] == [{"name": "B", "bars": 2, "start_bar": 1}]
+    out = payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 2}]}))
+    assert out["sections"] == [{"name": "B", "bars": 2, "start_bar": 1}] and "Lead@A: all (section A is out of the song)" in out["not_played"]
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["controllers"] == [curve]
+    back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    assert back["returned"] == ["chords.A: bars 1-2", "Lead@A: controllers[0].points[0-1]"] and "not_played" not in back
+    assert payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))["clips"]["Lead"]["automation"] == ["expression"]
+
+
+def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) -> None:
+    build(empty)  # A and B, 2 bars each
+    clip = {
+        "section": "A", "kind": "notes",
+        "notes": [NOTE, {**NOTE, "position": "2:1:0", "pitch": "G4"}],
+        "bend": {"points": [["1:1:0", 0], ["2:1:0", 1]]},
+        "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 100]]}],
+    }  # fmt: skip
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    assert "Lead@A: notes[1], controllers[0].points[1], bend.points[1]" in shorter["not_played"]
+    read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
+    # Sent back as read, with the first note changed and the expression curve now in steps: taken as it is sent.
+    sent = {**read, "notes": [{**read["notes"][0], "velocity": 40}, read["notes"][1]], "controllers": [{**read["controllers"][0], "shape": "step"}]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [sent]}))
+    # Left out, they stay too.
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "velocity": 50}]}]}))
+    now = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))
+    assert now["clip"]["notes"] == [{**NOTE, "velocity": 50}, {**NOTE, "position": "2:1:0", "pitch": "G4"}]
+    assert now["clip"]["bend"] == {"points": [["2:1:0", 1]]}
+    # the kept point stays in the curve it was sent back in, in steps
+    assert now["clip"]["controllers"] == [{"controller": "expression", "shape": "step", "points": [["2:1:0", 100]]}]
+    assert now["not_played"] == "notes[1], controllers[0].points[0], bend.points[0]"
+    # A new note where the section has no place is still refused.
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:2:0"}]}]}))["code"] == "COMPILE_ERROR"
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    assert [n[0] for n in payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]] == ["1:1:0", "2:1:0"]
+
+
+def test_a_clip_with_kept_parts_is_checked_as_any_other(empty) -> None:
+    build(empty)
+    clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}, NOTE], "parameters": [{"nrpn": [1, 32], "points": [["2:1:0", 64]]}], "pressure": {"points": [["2:1:0", 9]]}}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    # Sent back exactly as read, a kept note first, it is no change.
+    read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [read]}))["code"] == "NO_CHANGE"
+    for bad in ({"parameters": [{"nrpn": 5, "points": [["1:1:0", 1]]}]}, {"parameters": [{"points": [["1:1:0", 1]]}]}, {"pressure": [["1:1:0", 1]]}):
+        assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], **bad}]}))["code"] == "COMPILE_ERROR"
+    # No pressure curve written: the kept point stays in one of its own.
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "pressure": None}]}))
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == {"points": [["2:1:0", 9]]}
+
+
+def test_chords_read_with_a_section_out_of_the_song_can_be_sent_back(empty) -> None:
+    build(empty)
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))  # B is out of the song
+    song = payload(tool(empty, "get_state", {"detail": "song"}))
+    assert song["chords"] == {"A": "C | G", "B": "F | G"}
+    sections = [{"name": "A", "bars": 2}]
+    assert error(tool(empty, "set_structure", {"sections": sections, "chords": song["chords"]}))["code"] == "NO_CHANGE"
+    # Another section's chords changed, the kept ones sent back as read: the change is made and they stay.
+    done = payload(tool(empty, "set_structure", {"sections": sections, "chords": {**song["chords"], "A": "Am | G"}}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "Am | G", "B": "F | G"} and "returned" not in done
+    # Changed, they are refused: they can change once the section is in the song again.
+    refused = error(tool(empty, "set_structure", {"sections": sections, "chords": {"A": "Am | G", "B": "D | G"}}))
+    assert refused["code"] == "BAD_SECTION" and refused["where"] == "chords.B" and "not in the song" in refused["message"]
+    assert error(tool(empty, "set_structure", {"sections": sections, "chords": {"C": "D"}}))["code"] == "BAD_SECTION"
+    # Chords as read in a call that copies the section out of the song: the copy starts with them, and the section keeps
+    # its own. In a call that renames a section of the song, they go with the new name.
+    read = payload(tool(empty, "get_state", {"detail": "song"}))["chords"]
+    payload(tool(empty, "set_structure", {"sections": [*sections, {"name": "C", "bars": 2, "copy_of": "B"}], "chords": read}))
+    read = payload(tool(empty, "get_state", {"detail": "song"}))["chords"]
+    assert read == {"A": "Am | G", "B": "F | G", "C": "F | G"}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "D", "bars": 2, "copy_of": "A"}, {"name": "C", "bars": 2}], "chords": read}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"B": "F | G", "C": "F | G", "D": "Am | G"}
+
+
+def test_kept_twins_are_sent_back_one_for_one(empty) -> None:
+    build(empty)
+    e4 = lambda position: {**NOTE, "position": position}  # noqa: E731
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [e4("1:1:0"), e4("2:1:0"), e4("2:1:0")]}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    # One of the two sent back as read: it is that one, and the other stays; the clip still has both.
+    assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [e4("1:1:0"), e4("2:1:0")]}]}))["code"] == "NO_CHANGE"
+    assert [n["position"] for n in payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["notes"]] == ["1:1:0", "2:1:0", "2:1:0"]
+    longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    assert longer["returned"] == ["chords.A: bar 2", "Lead@A: notes[1-2]"]
+
+
+def test_what_is_still_past_the_end_is_not_returned(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}]}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
+    notes = [{**NOTE, "position": f"{bar}:1:0"} for bar in (1, 2, 3, 4)]
+    marks = [{"bar": bar, "text": "mark"} for bar in (2, 3, 3)]  # twins on bar 3
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": notes}]}))
+    payload(tool(empty, "set_song_info", {"markers": marks}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    two = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert two["returned"] == ["markers[0] at bar 2", "Lead@A: notes[1]"] and two["not_played"] == ["markers[1] at bar 3", "markers[2] at bar 3", "Lead@A: notes[2-3]"]
+    three = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
+    assert three["returned"] == ["markers[1] at bar 3", "markers[2] at bar 3", "Lead@A: notes[2]"]
+
+
+def test_the_same_thing_kept_in_two_places_returns_to_each(empty) -> None:
+    """Two tracks, two sections, the song's and a track's lists, and two lists of the song, each holding the same thing."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    note, text = {**NOTE, "position": "2:1:0"}, [{"bar": 4, "text": "same"}]
+    for track in ("Lead", "Double"):
+        payload(tool(empty, "create_track", {"track": track, "instrument": "Flute"}))
+        payload(tool(empty, "write_clips", {"track": track, "clips": [{"section": section, "kind": "notes", "notes": [note]} for section in ("A", "B")]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "texts": text}))
+    payload(tool(empty, "set_song_info", {"texts": text, "markers": text}))
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
+    longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    each = ["markers[0] at bar 4", "texts[0] at bar 4", "Lead.texts[0] at bar 4", *(f"{track}@{section}: notes[0]" for track in ("Lead", "Double") for section in ("A", "B"))]
+    assert sorted(longer["returned"]) == sorted(shorter["not_played"]) == sorted(each)
+
+
+def test_a_clips_kept_part_is_given_whatever_its_track_is_called(empty) -> None:
+    build(empty)
+    payload(tool(empty, "set_track", {"track": "Lead", "new_name": "Lead: solo"}))
+    payload(tool(empty, "write_clips", {"track": "Lead: solo", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}]}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead: solo"}))["not_played"] == "notes[0]"
+
+
+def test_a_kept_point_keeps_the_shape_it_moves_on_with(empty) -> None:
+    build(empty)
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [
+        {"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 100], ["2:3:0", 80]]}]}]}))  # fmt: skip
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [
+        {"controller": "expression", "points": [["1:1:0", 60]], "shape": "step"}]}]}))  # fmt: skip
+    curve = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["controllers"][0]
+    assert curve == {"controller": "expression", "shape": "step", "points": [["1:1:0", 60], ["2:1:0", 100, "linear"], ["2:3:0", 80, "linear"]]}
+
+
+def test_a_kept_part_sent_back_is_known_by_its_value_however_its_numbers_are_written(empty) -> None:
+    build(empty)  # A and B, 2 bars each
+    clip = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": {"points": [["1:1:0", 0], ["2:1:0", 1.0]]}}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
+    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 4, "bpm": 90.0}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))  # bar 2 of A and bar 4 are gone
+    # A client may send 1.0 back as 1, and 90.0 as 90: the same numbers.
+    read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
+    sent = {**read, "notes": [{**NOTE, "velocity": 40}], "bend": {"points": [["1:1:0", 0], ["2:1:0", 1]]}}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [sent]}))
+    done = payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 1, "bpm": 72}, {"bar": 4, "bpm": 90}]}))
+    assert done["not_played"] == ["tempo_map[1] at bar 4", "chords.A: bar 2", "chords.B: bar 2", "Lead@A: bend.points[1]"]
+
+
+def test_kept_points_go_back_in_time_order_however_their_positions_are_written(empty) -> None:
+    build(empty)
+    points = [["1:1:0", 30], ["2:2:-120", 60], ["2:1:420", 90]]  # 2:2:-120 is 60 ticks before 2:1:420
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "pressure": {"points": points}}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "velocity": 40}]}]}))
+    back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    assert back["returned"] == ["chords.A: bar 2", "Lead@A: pressure.points[0-1]"] and "not_played" not in back
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == {"points": points[1:]}
+
+
+def test_a_section_may_leave_when_a_note_after_it_is_written_before_a_beat(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 1}, {"name": "A", "bars": 1}]}))
+    payload(tool(empty, "set_song_info", {"time_sig": "6/8", "time_sig_changes": [{"bar": 2, "time_sig": "4/4"}]}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "1:2:-360"}]}]}))
+    # A moves onto the 6/8 bar, where its note would start before the section: it is kept, not refused.
+    left = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    assert left["not_played"] == ["time_sig_changes[0] at bar 2", "Lead@A: notes[0]"]
+
+
+def test_a_chord_returns_only_on_the_place_in_its_bar_it_had(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C | Dm G"}}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    moved = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C | F G Am C"}}))
+    assert "returned" not in moved  # G is on beat 2 now, Dm is gone
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C | Dm G"}}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    same = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C | F Am G C"}}))
+    assert same["returned"] == ["chords.A: bar 2"]  # G on beat 3, as it was
+
+
+def test_get_state_counts_and_lists_each_thing_kept_a_tag_too(empty) -> None:
+    build(empty)
+    notes = [NOTE, {**NOTE, "position": "2:1:0"}, {**NOTE, "position": "2:3:0"}]
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": notes}]}))
+    payload(tool(empty, "create_tag", {"tag": "cue", "text": "cue here", "from_bar": 3, "to_bar": 4}))  # on B
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    assert payload(tool(empty, "get_state"))["not_played_count"] == 6  # two notes, G of A's bar 2, F and G of B, the tag
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["not_played"] == ["chords.A: bar 2", "chords.B: all (section B is out of the song)", "tag cue"]
+
+
+def test_returned_lists_only_what_plays_again(empty) -> None:
+    build(empty)
+    payload(tool(empty, "set_song_info", {"markers": [{"bar": 1, "text": "in"}, {"bar": 4, "text": "end"}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}))  # bar 4 is gone
+    # A list sent back as read, the kept marker included, keeps it; nothing came back.
+    rewrite = payload(tool(empty, "set_song_info", {"markers": [{"bar": 1, "text": "start"}, {"bar": 4, "text": "end"}]}))
+    assert rewrite["not_played"][0] == "markers[1] at bar 4" and "returned" not in rewrite
+    gone = payload(tool(empty, "set_song_info", {"unset": ["markers"]}))
+    assert "returned" not in gone
+    # A copy of a section out of the song is a new section: nothing comes back, and the section stays kept under its
+    # name, coming back with it when it is given again.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE]}]}))
+    payload(tool(empty, "create_tag", {"tag": "lift", "text": "lift here", "tracks": ["Lead"], "from_bar": 3, "to_bar": 4}))  # on B
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    copied = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "Bridge", "bars": 2, "copy_of": "B"}]}))
+    kept_b = ["chords.B: all (section B is out of the song)", "Lead@B: all (section B is out of the song)", "tag lift"]
+    assert "returned" not in copied and copied["not_played"] == kept_b
+    back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "Bridge", "bars": 2}, {"name": "B", "bars": 2}]}))
+    assert back["returned"] == ["chords.B: bars 1-2", "Lead@B: notes[0]", "tag lift"] and "not_played" not in back
+    assert payload(tool(empty, "get_state", {"detail": "notes", "section": "Bridge", "track": "Lead"}))["notes"] == payload(tool(empty, "get_state", {"detail": "notes", "section": "B", "track": "Lead"}))["notes"]
+    # A section out of the song respelled (copy_of naming it, under its name typed another way) is that section: it comes
+    # back whole under the new spelling, and the old one is gone.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "Bridge", "bars": 2}]}))
+    respelled = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "Bridge", "bars": 2}, {"name": "B ", "bars": 2, "copy_of": "B"}]}))
+    assert respelled["returned"] == ["chords.B : bars 1-2", "Lead@B : notes[0]", "tag lift"] and "not_played" not in respelled
+    assert set(payload(tool(empty, "get_state", {"detail": "song"}))["chords"]) == {"A", "B ", "Bridge"}
+
+
+def test_chords_written_for_a_bar_keep_those_on_beats_it_has_lost(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C:3 G:1 | F"}}))
+    three = payload(tool(empty, "set_song_info", {"time_sig": "3/4"}))
+    assert three["not_played"] == ["chords.A: G:1 in bar 1"]
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "C:3 G:1 | Dm"}}))  # bar 1 sent back as read
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C:3 G:1 | Dm"}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "Am | Dm"}}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "Am:3 G:1 | Dm"}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "Em:3 G:1 | Dm"}}))  # an edited bar sent back with its kept chord
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "Em:3 G:1 | Dm"}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "chords": {"A": "| | Em"}}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "N.C.:3 G:1 | Em"}
+    four = payload(tool(empty, "set_song_info", {"time_sig": "4/4"}))
+    assert "not_played" not in four and payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "N.C.:3 G:1 | Em"}
+
+
+def test_kept_chords_keep_their_beats_whatever_the_bar_is_written_as(empty) -> None:
+    def chords_after(text: str) -> str:
+        payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "chords": {"A": text}}))
+        return payload(tool(empty, "get_state", {"detail": "song"}))["chords"]["A"]
+
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "chords": {"A": "C:2 D:1 G:1"}}))
+    payload(tool(empty, "set_song_info", {"time_sig": "3/4"}))  # G on beat 4 is kept
+    assert chords_after("C:2 G:1") == "C:2 G:1 G:1"  # a G of its own on beat 3, the kept one still on beat 4
+    assert chords_after("Am:2") == "Am:3 G:1"  # one chord lasts the bar
+    assert chords_after("G") == "G:3 G:1"
+    # A G of its own on beat 3: the kept G on beat 4 is still kept, and nothing came back.
+    written = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "chords": {"A": "Am:2 G:1"}}))
+    assert written["not_played"] == ["chords.A: G:1 in bar 1"] and "returned" not in written
+    assert error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "chords": {"A": "Am:2 G:1 G:1"}}))["code"] == "NO_CHANGE"  # sent back as read
+    assert chords_after("Em:2 G:1 G:1") == "Em:2 G:1 G:1"  # an edited bar sent back with the kept G
+    for wrong in ("Am:1 G:1", "C:3 E:1", "Dm:4 G:1"):  # short of the bar; a new chord on beat 4; the kept G on beat 5, not 4
+        assert error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "chords": {"A": wrong}}))["code"] == "BAD_CHORDS"
+    payload(tool(empty, "set_song_info", {"time_sig": "5/4"}))
+    assert chords_after("C:2 D:2 G:1") == "C:2 D:2 G:1"
+    payload(tool(empty, "set_song_info", {"time_sig": "3/4"}))  # G on beat 5 is kept, D rings past the bar
+    assert chords_after("Em:2 D:2 G:1") == "Em:2 D:2 G:1"  # read back with one chord changed: D still rings up to G
+    assert chords_after("Dm:4 G:1") == "Dm:4 G:1"
+    assert chords_after("Am") == "Am:3 N.C.:1 G:1"  # one chord lasts the bar; G stays on beat 5
+
+
+def test_an_answer_tells_of_its_own_change_whatever_another_writer_records_next(song, project, monkeypatch) -> None:
+    store = song["store"]
+    payload(tool(song, "set_song_info", {"markers": [{"bar": 2, "beat": 4, "text": "turn"}]}))
+    other = EventStore.open(project.workspace.db_path)
+    record = store.append
+
+    def then_another_writer(*args, **kwargs):
+        appended = record(*args, **kwargs)
+        other.append("ai.main", "song_info_set", {"time_sig": "3/4"})  # bar 2 loses beat 4, where the marker is
+        return appended
+
+    monkeypatch.setattr(store, "append", then_another_writer)
+    try:
+        answer = payload(tool(song, "set_track", {"track": "Piano", "style": "soft"}))
+    finally:
+        other.close()
+    assert "not_played" not in answer and answer["style"] == "soft"  # the marker played in the song this change made
+
+
+def test_a_track_whose_clips_are_all_out_of_the_song_plays_nothing(empty) -> None:
+    build(empty)
+    payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 1 (new age)"}))
+    payload(tool(empty, "write_clips", {"track": "Pad", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE]}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    plays = {track["track"]: track["plays"] for track in timeline(empty["store"].state)["tracks"]}
+    assert plays == {"Lead": True, "Pad": False}
 
 
 # --- tracks and export ------------------------------------------------------

@@ -1,4 +1,4 @@
-"""The song laid out on its bars: every bar, every section occurrence, and each section's grid and room.
+"""The song laid out on its bars: every bar, every section occurrence, and each section's grid.
 
 Everything that counts bars, beats or ticks over the whole song goes through
 one ``Layout``. It is built once from the song (its time signatures) and the
@@ -74,7 +74,6 @@ class Layout:
     bars: tuple[Bar, ...] = ()
     occurrences: tuple[Occurrence, ...] = ()
     grids: dict[str, Grid] = field(default_factory=dict)  # each section's bars as its clips count them
-    rooms: dict[str, int] = field(default_factory=dict)  # how far a section's notes may run, in ticks from its start
 
     @property
     def total_bars(self) -> int:
@@ -100,11 +99,17 @@ class Layout:
     def compile_clip(self, clip: dict[str, Any], *, where: str) -> Compiled:
         """A clip compiled on the bars of its section (``clip["section"]``, a section of the song)."""
         section = clip["section"]
-        return compile_clip(clip, self.grids[section], self.section_ticks(section), room=self.rooms[section], where=where)
+        return compile_clip(clip, self.grids[section], self.section_ticks(section), where=where)
 
     def compile_track(self, track_name: str, clips: dict[str, Any]) -> dict[str, Compiled]:
-        """Every clip of a track (``state["clips"][track_name]``) compiled, by section."""
-        return {section: self.compile_clip(entry["clip"], where=f"{track_name}@{section}") for section, entry in sorted(clips.items())}
+        """Every clip of a track (``state["clips"][track_name]``) whose section is in the song, compiled, by section.
+        The clips of a section taken out of the song are kept but not played."""
+        return {section: self.compile_clip(entry["clip"], where=f"{track_name}@{section}") for section, entry in sorted(clips.items()) if section in self.grids}
+
+    def plays(self, track_name: str, clips: dict[str, Any]) -> bool:
+        """Whether a track (its clips, ``state["clips"][track_name]``) plays anything: a note or automation on bars and
+        beats a section of the song has."""
+        return any(compiled.notes or compiled.curves for compiled in self.compile_track(track_name, clips).values())
 
     def first(self, name: str) -> Occurrence | None:
         return next((o for o in self.occurrences if o.name == name), None)
@@ -126,18 +131,21 @@ class Layout:
         row = self.bars[bar - 1]
         return row.start + (beat - 1) * row.beat_ticks + tick
 
-    def played_tick(self, item: dict[str, Any]) -> int | None:
+    def played_tick(self, item: dict[str, Any], *, at_end: bool = False) -> int | None:
         """The tick of something placed on the song's bars ({bar, beat?, tick?}), or None when that position is no longer in
-        the song (the song was shortened, or its bar got fewer beats): such things are kept but not played."""
+        the song (the song was shortened, or its bar got fewer beats): such things are kept but not played.
+        ``at_end``: the end of the song (bar total_bars+1, beat 1) is a position too, as it is for a gradual tempo change."""
         bar, beat, tick = item["bar"], item.get("beat", 1), item.get("tick", 0)
+        if at_end and self.bars and (bar, beat, tick) == (len(self.bars) + 1, 1, 0):
+            return self.end
         if bar > len(self.bars) or beat > self.bars[bar - 1].numerator or tick >= self.bars[bar - 1].beat_ticks:
             return None
         return self.tick(bar, beat, tick)
 
-    def kept(self, item: dict[str, Any]) -> bool:
+    def not_played(self, item: dict[str, Any], *, at_end: bool = False) -> bool:
         """Whether something placed on the song's bars is kept but not played: the song has bars, and not its position.
         Before the song has bars, changes sit on bars alone and none is kept back."""
-        return bool(self.bars) and self.played_tick(item) is None
+        return bool(self.bars) and self.played_tick(item, at_end=at_end) is None
 
     def split(self, from_bar: int, to_bar: int) -> list[Span]:
         """Song bars ``from_bar``-``to_bar``, cut into the occurrences they cross."""
@@ -187,10 +195,8 @@ def layout_of(song: dict[str, Any], sections: list[dict[str, Any]]) -> Layout:
     for n, time_sig in enumerate(bar_time_sigs(song, sum(section["bars"] for section in sections)), start=1):
         bars.append(Bar(n, start, time_sig.numerator, time_sig.denominator))
         start += time_sig.ticks_per_bar
-    end = start
     occurrences: list[Occurrence] = []
     grids: dict[str, Grid] = {}
-    rooms: dict[str, int] = {}
     seen: dict[str, int] = {}
     bar = 1
     for i, section in enumerate(sections):
@@ -199,10 +205,8 @@ def layout_of(song: dict[str, Any], sections: list[dict[str, Any]]) -> Layout:
         seen[name] = seen.get(name, 0) + 1
         occurrences.append(Occurrence(i, name, seen[name], length, bar, first.start, last.end - first.start))
         grids.setdefault(name, Grid(tuple(b.time_sig for b in bars[bar - 1 : bar - 1 + length])))
-        # A note may run past its section, but must end by the end of the song wherever the section plays.
-        rooms[name] = min(rooms.get(name, end - first.start), end - first.start)
         bar += length
-    return Layout(tuple(bars), tuple(occurrences), grids, rooms)
+    return Layout(tuple(bars), tuple(occurrences), grids)
 
 
 def song_layout(state: dict[str, Any]) -> Layout:

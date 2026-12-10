@@ -41,7 +41,7 @@ import mido
 from bandroom.core.gm import instrument_name
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
-from bandroom.core.state import ordered_tracks, library_body, track_is_empty, is_drums
+from bandroom.core.state import ordered_tracks, library_body, is_drums
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
 from bandroom.dsl.parse import PPQ, parse_time_sig
 from bandroom.errors import BandroomError
@@ -106,11 +106,12 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     Every other channel is free for the other tracks, a second drum track among
     them (it is made a drum part there, see ``system_exclusive.drum_part_data``). When a song
     has more such tracks than channels, the ones that play nothing give way
-    (``track_is_empty``): they get None, and the file carries only what of theirs
+    (``Layout.plays``): they get None, and the file carries only what of theirs
     needs no channel. A track that plays and still finds no
     channel gets None too; the export refuses such a song.
     """
     tracks = ordered_tracks(state)
+    layout = song_layout(state)
     drums = [track_name for track_name, track in tracks if is_drums(state, track["instrument"])]
     others = [track_name for track_name, _ in tracks if not drums or track_name != drums[0]]
     crowded = len(others) > len(OTHER_CHANNELS)
@@ -119,11 +120,21 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     for track_name, track in tracks:
         if drums and track_name == drums[0]:
             out[track_name] = DRUM_CHANNEL
-        elif crowded and track_is_empty(state, track_name):
+        elif crowded and not layout.plays(track_name, state["clips"].get(track_name, {})):
             out[track_name] = None
         else:
             out[track_name] = next(free_channels, None)
     return out
+
+
+def instruments_played(state: dict[str, Any], layout: Layout, track: dict[str, Any], channel: int | None) -> list[tuple[int, dict[str, Any]]]:
+    """The instruments a track's channel selects in the file, as (tick, instrument body): its own at the start, then the
+    changes the song plays (one whose position is no longer in the song is kept but not played); none without a channel
+    (``track_channels``). The export, the RMIDI sounds and the studio's soundfonts all go by these."""
+    if channel is None:
+        return []
+    changes = [(at, library_body(state, change["instrument"])) for change in track.get("instrument_changes", []) if (at := layout.played_tick(change)) is not None]
+    return [(0, library_body(state, track["instrument"])), *changes]
 
 
 # Registered parameters a track sets at its start: (RPN, track setting).
@@ -218,7 +229,7 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
     for track_name, track in ordered_tracks(state):
         instrument = library_body(state, track["instrument"])
         channel = channels[track_name]
-        if channel is None and not track_is_empty(state, track_name):
+        if channel is None and layout.plays(track_name, state["clips"].get(track_name, {})):
             raise BandroomError(
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 16 channels: the first drum track and 15 others; this song has more tracks that play",
@@ -244,14 +255,9 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             continue
         if instrument.get("drums", False) and channel != DRUM_CHANNEL:
             events.append((0, _DRUM_PART, 0, mido.Message("sysex", data=drum_part_data(channel))))
-        events.append((0, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(instrument))))
-        events += [(0, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, instrument, patch))]
-        for change in track.get("instrument_changes", []):  # a change whose position is no longer in the song is kept but not played
-            at = layout.played_tick(change)
-            if at is not None:
-                body = library_body(state, change["instrument"])
-                events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
-                events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
+        for at, body in instruments_played(state, layout, track, channel):
+            events.append((at, _META, 2, mido.MetaMessage("instrument_name", name=midi_instrument_name(body))))
+            events += [(at, _PROGRAM, n, message) for n, message in enumerate(program_messages(channel, body, patch))]
         events += [(0, _REGISTERED, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
         events += [(0, _PART_SETTING, n, mido.Message("sysex", data=data)) for n, data in enumerate(part_messages(channel, track.get("gs")))]
         for n, entry in enumerate(track.get("mode_messages", [])):  # one whose position is no longer in the song is kept but not sent
@@ -268,8 +274,9 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
             if clip.hash != entry["compiled_hash"]:
                 warnings.append(f"{track_name}@{section}: compiled notes differ from when the clip was written ({entry['compiler']} -> {clip.compiler})")
 
-        # Notes of one pitch may overlap. Starts and ends go out in time order (an end before a start on the
-        # same tick), so a reader that pairs each end with the earliest open start gets the notes back.
+        # Notes as stored, overlapping ones of a pitch and twins included: each start and each end at its own time (a
+        # note past the end of the song ends there, ``placed_notes``). They go out in time order: on one tick, ends
+        # before starts, and notes of one pitch starting together shortest first (``compile_notes``).
         for n, placed in enumerate(placed_notes(layout, compiled)):
             note = placed.note
             events.append((placed.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))

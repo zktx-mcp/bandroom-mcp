@@ -37,6 +37,8 @@ Each idea has one name, used the same way in the tools, their results, the error
 | memo | Free text under a tag. The first says what the tag is about; the rest are replies. `#name` points at a tag, `@agent_id` calls an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. |
 | position | A point on the song's bars: `bar`, counted over the whole song, with `beat` and `tick` when it is not the bar's start. A note's `position` (`bar:beat:tick`) counts within its section. |
+| not played | What the song keeps without playing it: what lies on bars or beats the song no longer has, and the clips and chords of a section left out of it. Shortening deletes nothing; results list it as `not_played`. |
+| returned | What plays again after a change of the song's bars, and the tags found again, listed as `returned` by `set_structure`. |
 | marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
 | unset | In `set_song_info`, `set_track` and `set_effects`: names of settings to take away or return to their default, or of whole lists to take away. |

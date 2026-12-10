@@ -20,7 +20,7 @@ from functools import cached_property
 from itertools import accumulate
 from fractions import Fraction
 
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import whole_range
 
 PPQ = 480
@@ -139,6 +139,13 @@ def chord_bars(text: str | None) -> list[list[str]]:
     return [bar.split() for bar in text.split("|")] if text.strip() else []
 
 
+def chord_text(bars: list[list[str]]) -> str:
+    """Chords bar by bar as recorded, read back by ``chord_bars`` as these same bars: bars separated by ' | ', with a bar
+    line before an empty first bar, so it is not read as the bar line a chart may start with."""
+    text = " | ".join(" ".join(bar) for bar in bars)
+    return f"|{text}" if bars and not bars[0] and len(bars) > 1 else text
+
+
 def chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None:
     """How many beats each chord of one bar lasts: a bar with one chord (or none) is one stretch; chords that all give
     their beats ("Dm7:3 G7:1") last that long, which must fill the bar; chords that give none share the bar evenly.
@@ -150,6 +157,34 @@ def chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None
         return [Fraction(beats_in_bar, len(chords))] * len(chords)
     lengths = [b for b in given if b is not None and b > 0]
     return lengths if len(lengths) == len(chords) and sum(lengths) == beats_in_bar else None
+
+
+def chord_offsets(chords: list[str], beats_in_bar: int) -> list[Fraction | None]:
+    """The beat, counted from 0, where each chord of one bar starts, as ``chord_lengths`` reads the bar; None for a chord
+    that starts past the beats the bar has now (it had more when the chords were written): kept but not played."""
+    given = [chord_beats(chord) for chord in chords]
+    if len(chords) < 2 or all(b is None for b in given):
+        return [Fraction(beats_in_bar * i, max(len(chords), 1)) for i in range(len(chords))]
+    out: list[Fraction | None] = []
+    at = Fraction(0)
+    for beats in given:
+        out.append(at if at < beats_in_bar else None)
+        at += beats or 0
+    return out
+
+
+def chord_places(chords: list[str]) -> list[Fraction]:
+    """Where each chord of one bar starts as written: the beat, counted from 0, when the chords give their beats
+    ("Dm7:3 G7:1"); otherwise the share of the bar before it, whatever its beats (they share the bar evenly: the second
+    of "Dm G" starts at 1/2, as the third of "F Am G C" does)."""
+    if len(chords) < 2 or any(chord_beats(chord) is None for chord in chords):
+        return [Fraction(i, len(chords)) for i in range(len(chords))]
+    out: list[Fraction] = []
+    at = Fraction(0)
+    for chord in chords:
+        out.append(at)
+        at += chord_beats(chord) or 0
+    return out
 
 
 _BEATS_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -202,9 +237,12 @@ def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
     bar, beat, tick = (int(g) for g in m.groups())
     time_sig = grid.time_sig(max(bar, 1))
     per_beat = time_sig.ticks_per_beat
-    total = grid.bar_start(max(bar, 1)) + (beat - 1) * per_beat + tick
+    total = _ticks(bar, beat, tick, grid)
     if bar < 1 or not 1 <= beat <= time_sig.numerator or not -per_beat < tick < per_beat or total < 0:
-        raise BandroomError(
+        # a beat or tick the bar does not have now, or a place before the section on its beats now, may be one it had
+        # when the position was written: that is kept
+        kept = bar >= 1 and beat >= 1
+        raise (NotPlayedError if kept else BandroomError)(
             "BAD_POSITION",
             f"Position {value!r} is out of range for {time_sig}" + (f" (bar {bar} is in {time_sig})" if len(grid.time_sigs) > 1 else ""),
             where=where,
@@ -214,6 +252,19 @@ def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
             ),
         )
     return total
+
+
+def position_ticks(value: str, grid: Grid) -> int:
+    """Where a position written in a clip falls on ``grid``, counted as ``parse_position`` counts it but unchecked: a
+    place the section does not have now (past its end, or a beat its bar has lost) still gets a tick, to keep it in
+    time order among the others."""
+    m = _POSITION_RE.fullmatch(str(value))
+    assert m, "positions in a clip are checked when written"
+    return _ticks(*(int(g) for g in m.groups()), grid)
+
+
+def _ticks(bar: int, beat: int, tick: int, grid: Grid) -> int:
+    return grid.bar_start(max(bar, 1)) + (beat - 1) * grid.time_sig(max(bar, 1)).ticks_per_beat + tick
 
 
 def format_position(ticks: int, grid: Grid) -> str:
