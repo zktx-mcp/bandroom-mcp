@@ -59,7 +59,8 @@ def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mode_messages"][1]["bar"] == 3
     assert [(t, m.control) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126)]
-    assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []})).get("mode_messages") is None
+    assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []}))["mode_messages"] == [{"bar": 3, "beat": 2, "message": "poly_on"}]  # kept: not on the song's bars
+    assert payload(tool(empty, "set_track", {"track": "Lead", "unset": ["mode_messages"]})).get("mode_messages") is None
 
 
 def test_bad_mode_messages_are_refused(empty) -> None:

@@ -134,6 +134,11 @@ class Layout:
             return None
         return self.tick(bar, beat, tick)
 
+    def kept(self, item: dict[str, Any]) -> bool:
+        """Whether something placed on the song's bars is kept but not played: the song has bars, and not its position.
+        Before the song has bars, changes sit on bars alone and none is kept back."""
+        return bool(self.bars) and self.played_tick(item) is None
+
     def split(self, from_bar: int, to_bar: int) -> list[Span]:
         """Song bars ``from_bar``-``to_bar``, cut into the occurrences they cross."""
         out = []

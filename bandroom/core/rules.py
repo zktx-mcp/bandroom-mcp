@@ -20,6 +20,7 @@ from bandroom.core.state import (
     ANNOTATION_KEYS,
     SONG_PLACED,
     SONG_UNSETTABLE,
+    TRACK_PLACED,
     EVENT_TYPES,
     REVERTED,
     apply_event,
@@ -176,8 +177,10 @@ SONG_INFO_FIELDS = (
     "title", "key", "time_sig", "time_sig_changes", "key_changes",
     "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "unset",
 )
-# Track fields with no default value: `unset` takes them away (the song's: state.SONG_UNSETTABLE). Lists are emptied with [].
+# Track fields with no default value: `unset` takes them away (the song's: state.SONG_UNSETTABLE).
 TRACK_UNSETTABLE = ("program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range", "gs")
+# `unset` also takes away whole lists of things placed on the song's bars (state.SONG_PLACED, TRACK_PLACED), what is kept but not played included.
+UNSET_LISTS = "A list given as [] is emptied on the song's bars; unset takes the whole list away, what is kept but not played included."
 # A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): (lowest, highest, whole numbers only).
 TUNING_SETTINGS = {"fine_tuning": (-100, 100, False), "coarse_tuning": (-64, 63, True), "modulation_depth_range": (0, 127, False)}
 # Channel mode messages a track may send (CC120-127 but local control, which sets up a device rather than playing music).
@@ -214,18 +217,20 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         out["sequence_number"] = number
     if p.get("smpte_offset") is not None:
         out["smpte_offset"] = _smpte_offset(p["smpte_offset"])
+    unset = [name for name in _unset(p.get("unset"), (*SONG_UNSETTABLE, *SONG_PLACED), code="BAD_PAYLOAD", given=p, hint=UNSET_LISTS) if name in song]
     # Markers, cue points and texts sit on the bars of the song as it will be.
-    layout = layout_of({**song, **out}, structure["sections"]) if structure else Layout()
+    will_be = {k: v for k, v in {**song, **out}.items() if k not in unset}
+    layout = layout_of(will_be, structure["sections"]) if structure else Layout()
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
             out[field] = _timed_texts(layout, p[field], field)
     out.update(_placed_exclusive(layout, p))
+    out.update(_with_kept(layout, song, {k: v for k, v in out.items() if k in SONG_PLACED}))
     out = {k: v for k, v in out.items() if song.get(k, [] if k in SONG_PLACED else None) != v}
-    unset = _unset(p.get("unset"), SONG_UNSETTABLE, code="BAD_PAYLOAD", given=p, hint="A list (markers, cue points, texts, system_exclusive, sequencer_specific) is emptied with [].")
-    if [name for name in unset if name in song]:
-        out["unset"] = [name for name in unset if name in song]
-    if structure and {"time_sig", "time_sig_changes"} & set(out):
-        compiled = _refit_time_sigs(state, layout_of({**song, **out}, structure["sections"]))
+    if unset:
+        out["unset"] = unset
+    if structure and ({"time_sig", "time_sig_changes"} & set(out) or "time_sig_changes" in unset):
+        compiled = _refit_time_sigs(state, layout)
         if compiled:
             out["compiled"] = compiled
     return "song_info", out
@@ -379,6 +384,19 @@ def _positioned(
         bar, beat, tick = position
         out.append((where, item, {"bar": bar, **({"beat": beat} if beat != 1 else {}), **({"tick": tick} if tick else {})}))
     return out
+
+
+def _with_kept(layout: Layout, owner: dict[str, Any], written: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    """Whole lists of things placed on the song's bars, written for the song or a track (``owner``), as they will be kept.
+
+    A written list replaces what the owner has on the song's bars as this call leaves them. What it keeps but does not
+    play (``Layout.kept``) was out of the write's reach, so it stays, in time order, until the song has that place again
+    or ``unset`` takes the list away.
+    """
+    return {
+        field: sorted([*entries, *(item for item in owner.get(field, []) if layout.kept(item))], key=lambda item: (item["bar"], item.get("beat", 1), item.get("tick", 0)))
+        for field, entries in written.items()
+    }
 
 
 def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: str, end: str | None = None) -> tuple[int, int, int]:
@@ -1055,10 +1073,9 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         _check_bends(track_name, [(section, layout.compile_clip(entry["clip"], where=f"{track_name}@{section}").curves) for section, entry in written], bend_range, where="bend_range")
         if bend_range != track.get("bend_range", DEFAULT_BEND_RANGE):
             out["bend_range"] = bend_range
+    placed: dict[str, list[dict[str, Any]]] = {}  # whole lists of things placed on the song's bars, as written
     if p.get("instrument_changes") is not None:
-        changes = _instrument_changes(state, layout, track, p["instrument_changes"])
-        if changes != track.get("instrument_changes", []):
-            out["instrument_changes"] = changes
+        placed["instrument_changes"] = _instrument_changes(state, layout, track, p["instrument_changes"])
     if p.get("new_name") is not None:
         new_name = _track_name(p, "new_name")
         if new_name != track_name:
@@ -1075,25 +1092,17 @@ def _track_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
             if number != track.get(setting):
                 out[setting] = number
     if p.get("mode_messages") is not None:
-        messages = _mode_messages(layout, p["mode_messages"])
-        if messages != track.get("mode_messages", []):
-            out["mode_messages"] = messages
+        placed["mode_messages"] = _mode_messages(layout, p["mode_messages"])
     if p.get("gs") is not None:
         current = track.get("gs", {})
         changed = {k: v for k, v in _gs(p["gs"]).items() if current.get(k) != v}
         if changed:
             out["gs"] = changed
-    for field, entries in _placed_exclusive(layout, p).items():
-        if entries != track.get(field, []):
-            out[field] = entries
+    placed.update(_placed_exclusive(layout, p))
     if p.get("texts") is not None:
-        texts = _timed_texts(layout, p["texts"], "texts")
-        if texts != track.get("texts", []):
-            out["texts"] = texts
-    unset = [
-        name for name in _unset(p.get("unset"), TRACK_UNSETTABLE, code="BAD_PAYLOAD", given=p, hint="A list (instrument_changes, mode_messages, texts, system_exclusive, sequencer_specific) is emptied with [].")
-        if name in track
-    ]  # fmt: skip
+        placed["texts"] = _timed_texts(layout, p["texts"], "texts")
+    out.update({field: entries for field, entries in _with_kept(layout, track, placed).items() if entries != track.get(field, [])})
+    unset = [name for name in _unset(p.get("unset"), (*TRACK_UNSETTABLE, *TRACK_PLACED), code="BAD_PAYLOAD", given=p, hint=UNSET_LISTS) if name in track]
     if unset:
         out["unset"] = unset
     if p.get("owner") is not None:

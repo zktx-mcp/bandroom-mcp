@@ -77,9 +77,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
-        "Read the song. detail='summary' (default): the song at a glance (sections, starting tempo, time signature and key changes, each track's instrument and its owner when not the main agent, agents, how many tags). "
-        "detail='song': all song info, chords, tempo changes, effects and the library. "
-        "detail='track': one track whole, with its style, mix, settings and the sections it plays (needs track). "
+        "Read the song. detail='summary' (default): the song at a glance (sections, starting tempo, time signature and key changes, each track's instrument and its owner when not the main agent, agents, how many tags, and how many things are kept but not played when any are). "
+        "detail='song': all song info, chords, tempo changes, effects and the library, and what the song keeps but does not play (not_played). "
+        "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play (needs track). "
         "detail='section': chords and clips in one section (needs section). "
         "detail='notes': the notes as played, of one track in one section (needs section and track). "
         "detail='clip': that clip exactly as written, with lyrics, release velocities and automation; edit it and send it back with write_clips."
@@ -124,7 +124,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         state = store.state
         layout = song_layout(state)
         brief = views.song_brief(state, layout)
-        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **_not_played(state, layout)}
+        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **_not_played_answer(state, layout)}
         if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
             out["tempo_warning"] = (
                 f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
@@ -144,7 +144,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
         "an empty list removes them; section names are already markers). "
         "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each 0-127), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-255). "
-        "unset: names of copyright, sequence_number or smpte_offset to take away. Main agent only."
+        "A whole list replaces what is on the song's bars; what is kept on bars the song no longer has (listed in not_played) stays. "
+        "unset: names of copyright, sequence_number or smpte_offset to take away, or of a list to take away whole, what is kept included. Main agent only."
     )
     def set_song_info(
         title: str | None = None,
@@ -172,7 +173,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         state = store.state
         song = views.song_view(state)
         shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "bar_count", "seconds") if k in song}
-        return {"revision": appended.revision, **shown, **_not_played(state, song_layout(state))}
+        return {"revision": appended.revision, **shown, **_not_played_answer(state, song_layout(state))}
 
     @tool(
         "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
@@ -278,7 +279,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
         "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
         "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track. "
-        "unset: names of program_name, device_name, fine_tuning, coarse_tuning, modulation_depth_range or gs to take away. "
+        "A whole list replaces what is on the song's bars; what is kept on bars the song no longer has (listed in not_played) stays. "
+        "unset: names of program_name, device_name, fine_tuning, coarse_tuning, modulation_depth_range or gs to take away, or of a list to take away whole, what is kept included. "
         "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
     )
     def set_track(
@@ -308,7 +310,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
             device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset, sounds=sounds,
         )
-        return result
+        return {**result, **_not_played_answer(store.state, song_layout(store.state))}
 
     @tool(
         "Delete a track and all its clips. A revert brings them back. "
@@ -500,8 +502,8 @@ def _answer(body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
 
 
-def _not_played(state: dict[str, Any], layout: Any) -> dict[str, Any]:
-    """After a change to the song's bars: what stayed on bars or beats the song no longer has, when there is any."""
+def _not_played_answer(state: dict[str, Any], layout: Any) -> dict[str, Any]:
+    """After a change to the song's bars or what is placed on them: what is kept on bars or beats the song no longer has, when there is any."""
     off = views.not_played(state, layout)
     return {"not_played": off} if off else {}
 

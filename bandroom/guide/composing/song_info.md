@@ -2,6 +2,8 @@
 
 `set_song_info` changes the song's title, its key and time signature at bar 1, where in the song the time signature or the key changes, and the song's other information carried in the MIDI file: copyright, markers, cue points and the like. Give only what should change.
 
+A list is always the whole list, and it replaces what is on the song's bars; an empty list removes them. What is kept but not played stays (see below).
+
 ```json set_song_info
 {"time_sig": "4/4", "time_sig_changes": [{"bar": 9, "time_sig": "3/4"}, {"bar": 13, "time_sig": "4/4"}],
  "key_changes": [{"bar": 17, "key": "D"}]}
@@ -22,7 +24,7 @@
 | `texts` | The whole list of text events on the song, the same shape as `markers`. |
 | `system_exclusive` | The whole list of system exclusive messages, each at a position, with a `message` by name or its `data` (below). An empty list removes them. |
 | `sequencer_specific` | The whole list of sequencer-specific meta events: a position and `data`, the bytes after the length (a manufacturer ID first, one byte or three starting with 0; each 0–255), for a program that reads them. An empty list removes them. |
-| `unset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away. |
+| `unset` | Names of `copyright`, `sequence_number` or `smpte_offset` to take away, or of a list above to take away whole, what is kept but not played included. |
 
 The result shows `title`, `key`, `time_sig`, `time_sig_changes`, `key_changes`, `bar_count`, the length in `seconds`, and the other fields that are set. `get_state` with `detail="song"` shows the same.
 
@@ -56,7 +58,8 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 - Positions in a clip (`bar:beat:tick`) count bars from the start of the section, each bar in its own time signature. In a section whose second bar is `3/4`, `2:3:0` is that bar's last beat and `2:4:0` is refused.
 - Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar. Tempo changes (`set_tempo`) take a `beat` within their bar.
 - The changes stay on their bars when sections are added, removed or resized, as tempo changes do. Move them with `set_song_info`.
-- Anything placed on bars or beats a shortened song no longer has (a change, marker or text here, or a track's instrument change, mode message or text) is kept but not played. The results of `set_structure` and `set_song_info` list it in `not_played`, as `markers[1] at bar 9` or `Lead.mode_messages[0] at bar 5`.
+- Anything placed on bars or beats the song no longer has (a change, marker, text or message here, or a track's instrument change, mode message, text or message) is kept but not played, and plays again when the song reaches that place again. The results of `set_structure`, `set_song_info` and `set_track` list it in `not_played`, as `markers[1] at bar 9` or `Lead.mode_messages[0] at bar 5`; the `get_state` summary counts it (`not_played_count`), and `detail="song"` or `detail="track"` lists it.
+- A whole list you write replaces only what is on the song's bars, as the call leaves them (a call that also changes the time signature brings back, or puts out of reach, the beats it adds or takes): what is kept but not played stays in the list, because you cannot write a position the song does not have. To remove it, name the list in `unset` (it takes the whole list away), or lengthen the song first.
 
 ## Repeated sections
 

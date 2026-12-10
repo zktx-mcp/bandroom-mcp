@@ -21,12 +21,14 @@ from bandroom.export.system_exclusive import reset_system
 from bandroom.export.tempo import microseconds_per_quarter, tempo_points
 
 def not_played(state: dict[str, Any], layout: Layout) -> list[str]:
-    """What is kept on bars or beats the song no longer has, and so is not played: "markers[1] at bar 9",
-    "Lead.mode_messages[0] at bar 5"."""
-    song = state["song"] or {}
-    placed = [(field, song.get(field) or []) for field in SONG_PLACED]
-    placed += [(f"{name}.{field}", track.get(field) or []) for name, track in ordered_tracks(state) for field in TRACK_PLACED]
-    return [f"{where}[{i}] at bar {item['bar']}" for where, items in placed for i, item in enumerate(items) if layout.played_tick(item) is None]
+    """What the song and its tracks keep on bars or beats the song no longer has, and so do not play: "markers[1] at
+    bar 9", "Lead.mode_messages[0] at bar 5". A whole list written leaves these be; ``unset`` takes the list away."""
+    return _kept_by(state["song"] or {}, SONG_PLACED, layout) + [line for name, track in ordered_tracks(state) for line in _kept_by(track, TRACK_PLACED, layout, f"{name}.")]
+
+
+def _kept_by(owner: dict[str, Any], fields: tuple[str, ...], layout: Layout, prefix: str = "") -> list[str]:
+    """What the song or a track (``owner``) keeps but does not play, in its lists ``fields``."""
+    return [f"{prefix}{field}[{i}] at bar {item['bar']}" for field in fields for i, item in enumerate(owner.get(field) or []) if layout.kept(item)]
 
 
 def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
@@ -59,7 +61,8 @@ READ_MORE = "More: get_state with detail='song' (chords, tempo changes), 'track'
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:
     """The song at a glance: where things are (its sections, and the time signature and key changes the bars and notes
-    are read by), each track's instrument (and its owner when not the main agent), agents, and how many tags there are.
+    are read by), each track's instrument (and its owner when not the main agent), agents, how many tags there are, and
+    how many things are kept but not played (listed by detail='song' and 'track').
     What grows with the song, chords and tempo changes, the sections each track plays and the tags, is read one level
     down (``READ_MORE``); names are never shortened."""
     song = state["song"] or {}
@@ -73,6 +76,7 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
         "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
         "tag_count": sum(not tag["deleted"] for tag in state.get("tags", {}).values()),
+        **({"not_played_count": len(off)} if (off := not_played(state, layout)) else {}),
         "read_more": READ_MORE,
     }
 
@@ -87,7 +91,8 @@ def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dic
 
 
 def song_view(state: dict[str, Any]) -> dict[str, Any]:
-    """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library."""
+    """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library, and what
+    it keeps but does not play."""
     song = state["song"] or {}
     structure = state.get("structure") or {}
     layout = song_layout(state)
@@ -105,13 +110,16 @@ def song_view(state: dict[str, Any]) -> dict[str, Any]:
         "seconds": song_seconds(state, layout),
         "effects": effects_view(state),
         "library": library,
+        **({"not_played": off} if (off := _kept_by(song, SONG_PLACED, layout)) else {}),
     }
 
 
 def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
-    """One track whole: its instrument, the mix it plays with, its settings and the sections it plays."""
+    """One track whole: its instrument, the mix it plays with, its settings, the sections it plays and what it keeps but
+    does not play."""
     track, _ = track_of(state, track)
-    return {**describe_track(state, track), "sections": sorted(state["clips"].get(track, {}))}
+    off = _kept_by(state["tracks"][track], TRACK_PLACED, song_layout(state))
+    return {**describe_track(state, track), "sections": sorted(state["clips"].get(track, {})), **({"not_played": off} if off else {})}
 
 
 def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:

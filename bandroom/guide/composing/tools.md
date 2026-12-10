@@ -35,7 +35,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 | `get_state` with | Returns |
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, starting `bpm`, `time_sig` and their changes, `bar_count`, `revision`, `sections` (name, bars, the bar each starts at), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
-| `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects` and the `library`. |
+| `detail="song"` | All song info (see `song_info`), `tempo_map`, `chords`, `effects`, the `library`, `not_played`. |
 | `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` as it plays, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's chords and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: all of them. On a drum track the pitch is the drum number. |
