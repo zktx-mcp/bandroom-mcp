@@ -15,7 +15,7 @@ import pytest
 PACKAGE = Path(__file__).parent.parent / "bandroom"
 COMPUTATION = sorted(
     [
-        *(PACKAGE / "core" / f"{name}.py" for name in ("state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs")),
+        *(PACKAGE / "core" / f"{name}.py" for name in ("state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs", "keys", "signature")),
         *(PACKAGE / "dsl").glob("*.py"),
         *(PACKAGE / "export").glob("*.py"),
         *(PACKAGE / "midi").glob("*.py"),
@@ -27,7 +27,7 @@ ALLOWED_STDLIB = {"__future__", "typing", "dataclasses", "collections", "copy", 
 ALLOWED_THIRD_PARTY = {"mido"}
 ALLOWED_OWN = {
     "bandroom.core.state", "bandroom.core.layout", "bandroom.core.fold", "bandroom.core.rules", "bandroom.core.views", "bandroom.core.gm", "bandroom.core.placed", "bandroom.core.tool_input", "bandroom.core.tags", "bandroom.core.inputs",
-    "bandroom.errors", "bandroom.jsonutil",
+    "bandroom.core.keys", "bandroom.core.signature", "bandroom.errors", "bandroom.jsonutil",
 }  # fmt: skip
 
 

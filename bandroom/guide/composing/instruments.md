@@ -66,7 +66,7 @@ A track may switch instrument at positions in the song: `set_track(track, instru
 [{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 
-- `bar` counts over the whole song, as in `tempo_map`; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
+- `bar` counts over the whole song; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
 - An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes on the song's bars; one kept past a shortened song stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.
 - In the MIDI file each change is a program change (with its bank select for a variation) at that position, on the track's channel.

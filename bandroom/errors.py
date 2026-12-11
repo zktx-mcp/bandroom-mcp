@@ -13,15 +13,16 @@ from bandroom.jsonutil import is_whole, whole_range
 
 
 class BandroomError(Exception):
-    def __init__(self, code: str, message: str, *, where: str | None = None, hint: str | None = None):
+    def __init__(self, code: str, message: str, *, where: str | None = None, hint: str | None = None, affected: list[dict[str, Any]] | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
         self.where = where
         self.hint = hint
+        self.affected = affected
 
     def to_dict(self) -> dict[str, Any]:
-        return {"code": self.code, "message": self.message, "where": self.where, "hint": self.hint}
+        return {"code": self.code, "message": self.message, "where": self.where, "hint": self.hint, **({"affected": self.affected} if self.affected is not None else {})}
 
     def __str__(self) -> str:
         return f"{self.code}: {self.message}"
@@ -30,8 +31,7 @@ class BandroomError(Exception):
 class NotPlayedError(BandroomError):
     """Something written for a place its section does not have now: past the section's end, or on a beat or tick its
     bar no longer has. A write refuses it like any error; once stored, it is kept but not played (rule: shortening
-    deletes nothing), and plays again when the section has that place again. A point fallen out of time order by such a
-    change is kept too, though its place is there."""
+    deletes nothing), and plays again when the section has that place again."""
 
 
 def require_whole(value: Any, low: int, high: int | None, code: str, name: str, *, where: str, hint: str | None = None) -> None:

@@ -13,7 +13,7 @@ from bandroom.export.tempo import tempo_points
 from bandroom.midi.read import paired_notes, read_midi
 from bandroom.core.tracks import create_track
 
-from .conftest import build_song
+from .conftest import new_occurrences, build_song
 
 
 BAR = 1920  # a 4/4 bar
@@ -39,7 +39,7 @@ def test_a_note_runs_on_into_the_next_section(store):
 
 def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 2}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 2}], "occurrences": new_occurrences("A", "B", "A", "C")})
     write(store, "A", [{"position": "2:1:0", "pitch": "G4", "duration": "1n."}])  # runs into B the first time, into C the second
     notes = [n for n in piano_notes(store) if n.pitch == 67]
     assert [(n.start, n.duration) for n in notes] == [(BAR, 2880), (4 * BAR, 2880)]
@@ -47,7 +47,7 @@ def test_a_repeated_section_rings_the_same_length_whatever_follows(store):
 
 def test_a_note_that_would_ring_past_the_end_of_the_song_is_cut_there_and_kept_as_written(store):
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1}], "occurrences": new_occurrences("A", "B", "A", "C")})
     write(store, "A", [{"position": "2:1:0", "pitch": "G4", "duration": 4800}])  # 2.5 bars: fits after the first A, not after the second
     notes = [n for n in piano_notes(store) if n.pitch == 67]
     assert [(n.start, n.duration) for n in notes] == [(BAR, 4800), (4 * BAR, 2 * BAR)]  # the second runs to the end of the 6-bar song
@@ -64,9 +64,9 @@ def test_a_note_must_start_inside_its_section(store):
 def test_a_shorter_song_cuts_a_running_note_at_its_end_and_a_longer_one_lets_it_ring_again(store):
     build_song(store)  # A(2) B(1) A(2)
     write(store, "B", [{"position": "1:3:0", "pitch": "E4", "duration": "1n."}])  # 2880 ticks from bar 3, beat 3
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})  # B is now last
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})  # B is now last
     assert [(n.start, n.duration) for n in piano_notes(store) if n.pitch == 64] == [(2 * BAR + 960, 960)]
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")})
     assert [(n.start, n.duration) for n in piano_notes(store) if n.pitch == 64] == [(2 * BAR + 960, 2880)]
 
 
@@ -135,17 +135,17 @@ def test_paired_notes_returns_what_has_no_partner():
 
 def test_a_tempo_change_may_sit_between_beats(store):
     build_song(store)
-    store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]})
-    assert store.state["structure"]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
-    assert tempo_points(store.state, song_layout(store.state))[1:] == [(BAR + 720, 100), (BAR + 840, 90)]
+    store.append("ai.main", "structure_set", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "beat": 2, "tick": 360, "bpm": 90}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 100}]}]})
+    assert store.state["structure"]["occurrence_settings"][0]["tempo_map"] == [{"bar": 2, "beat": 2, "tick": 240, "bpm": 100}, {"bar": 2, "beat": 2, "tick": 360, "bpm": 90}]
+    assert tempo_points(store.state, song_layout(store.state)) == [(0, 96), (2 * BAR, 96), (3 * BAR, 96), (4 * BAR + 720, 100), (4 * BAR + 840, 90)]
     midi = read_midi(export_bytes(store.state).data)
-    assert [e.tick for e in midi.track(0) if e.kind == "set_tempo"] == [0, BAR + 720, BAR + 840]
+    assert [e.tick for e in midi.track(0) if e.kind == "set_tempo"] == [0, 2 * BAR, 3 * BAR, 4 * BAR + 720, 4 * BAR + 840]
 
 
 def test_a_tick_on_the_beat_is_recorded_as_no_tick(store):
     build_song(store)
-    store.append("ai.main", "tempo_set", {"tempo_map": [{"bar": 2, "tick": 0, "bpm": 100}]})
-    assert store.state["structure"]["tempo_map"] == [{"bar": 2, "bpm": 100}]
+    store.append("ai.main", "structure_set", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "tick": 0, "bpm": 100}]}]})
+    assert store.state["structure"]["occurrence_settings"][0]["tempo_map"] == [{"bar": 2, "bpm": 100}]
 
 
 @pytest.mark.parametrize(
@@ -154,15 +154,14 @@ def test_a_tick_on_the_beat_is_recorded_as_no_tick(store):
         ([{"bar": 2, "tick": 480, "bpm": 100}], "tempo_map[0].tick"),  # a whole beat: use beat instead
         ([{"bar": 2, "tick": -1, "bpm": 100}], "tempo_map[0].tick"),
         ([{"bar": 2, "tick": 1.5, "bpm": 100}], "tempo_map[0].tick"),
-        ([{"bar": 6, "tick": 10, "bpm": 60, "ramp": True}], "tempo_map[0].bar"),  # only beat 1 after the last bar
-        ([{"bar": 2, "tick": 200, "bpm": 100}, {"bar": 2, "tick": 100, "bpm": 90}], "tempo_map[1]"),  # out of order
+        ([{"bar": 3, "tick": 10, "bpm": 60, "ramp": True}], "tempo_map[0].bar"),  # the end accepts only beat 1, tick 0
     ],
 )
 def test_tempo_ticks_are_checked(store, tempo_map, where):
     build_song(store)
     with pytest.raises(BandroomError) as exc:
-        store.append("ai.main", "tempo_set", {"tempo_map": tempo_map})
-    assert exc.value.code == "BAD_TEMPO" and exc.value.where == where and exc.value.hint
+        store.append("ai.main", "structure_set", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": tempo_map}]})
+    assert exc.value.code == "BAD_TEMPO" and exc.value.where.endswith(where) and exc.value.hint
 
 
 def note_events(store, pitch=60):
@@ -191,25 +190,25 @@ def test_a_note_ringing_into_the_next_section_over_a_note_of_its_pitch_goes_out_
 
 
 def test_a_change_of_bars_moves_notes_and_cuts_only_at_the_end_of_the_song(store):
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
     create_track(store, "ai.main", "Piano", "Acoustic Grand Piano")
     write(store, "A", [{"position": "1:1:0", "pitch": "C4", "duration": 2 * BAR}])
     write(store, "B", [{"position": "1:2:0", "pitch": "C4", "duration": "4n"}])
     # A made one bar long: B's C4 now starts inside A's, and both go out as stored.
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
     assert note_events(store) == [(0, "note_on"), (BAR + 480, "note_on"), (BAR + 960, "note_off"), (2 * BAR, "note_off")]
     assert not_played(store.state, song_layout(store.state)) == []
     # A one-bar song cuts both A's notes at its end; with B back, they ring as written again.
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")})
     write(store, "A", [{"position": "1:1:0", "pitch": "C4", "duration": 3 * BAR}, {"position": "1:2:0", "pitch": "C4", "duration": 2 * BAR}])
     assert note_events(store) == [(0, "note_on"), (480, "note_on"), (BAR, "note_off"), (BAR, "note_off")]
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
     assert note_events(store) == [(0, "note_on"), (480, "note_on"), (BAR + 480, "note_on"), (BAR + 960, "note_off"), (2 * BAR, "note_off"), (2 * BAR, "note_off")]
 
 
 def test_every_section_starts_clean_whatever_follows(store):
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "C", "bars": 1}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1}], "occurrences": new_occurrences("A", "B", "A", "C")})
     clip = {"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "2n."}], "controllers": [{"controller": "expression", "points": [["1:1:0", 40]]}]}
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [clip]})  # rings 2 beats into B, then into C; Piano has no clip in either
     midi = read_midi(export_bytes(store.state).data)

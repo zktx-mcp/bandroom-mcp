@@ -43,12 +43,12 @@ from bandroom.core.layout import Layout, song_layout
 from bandroom.core.placed import placed_notes
 from bandroom.core.state import ordered_tracks, library_body, is_drums
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE
-from bandroom.dsl.parse import PPQ, parse_time_sig
+from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError
 from bandroom.export.automation import track_automation
 from bandroom.export.effects import effect_messages
 from bandroom.export.system_exclusive import drum_part_data, entry_data, part_messages
-from bandroom.export.tempo import microseconds_per_quarter, tempo_points
+from bandroom.export.tempo import key_points, microseconds_per_quarter, signature_points, tempo_points
 
 DRUM_CHANNEL = 9
 OTHER_CHANNELS = [c for c in range(16) if c != DRUM_CHANNEL]
@@ -120,7 +120,7 @@ def track_channels(state: dict[str, Any]) -> dict[str, int | None]:
     for track_name, track in tracks:
         if drums and track_name == drums[0]:
             out[track_name] = DRUM_CHANNEL
-        elif crowded and not layout.plays(track_name, state["clips"].get(track_name, {})):
+        elif crowded and not layout.plays(track_name, state["clips"].get(track_name, {}), drums=track_name in drums):
             out[track_name] = None
         else:
             out[track_name] = next(free_channels, None)
@@ -229,7 +229,7 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
     for track_name, track in ordered_tracks(state):
         instrument = library_body(state, track["instrument"])
         channel = channels[track_name]
-        if channel is None and layout.plays(track_name, state["clips"].get(track_name, {})):
+        if channel is None and layout.plays(track_name, state["clips"].get(track_name, {}), drums=bool(instrument.get("drums"))):
             raise BandroomError(
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 16 channels: the first drum track and 15 others; this song has more tracks that play",
@@ -277,7 +277,7 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
         # Notes as stored, overlapping ones of a pitch and twins included: each start and each end at its own time (a
         # note past the end of the song ends there, ``placed_notes``). They go out in time order: on one tick, ends
         # before starts, and notes of one pitch starting together shortest first (``compile_notes``).
-        for n, placed in enumerate(placed_notes(layout, compiled)):
+        for n, placed in enumerate(placed_notes(layout, compiled, drums=bool(instrument.get("drums")))):
             note = placed.note
             events.append((placed.start, _ON, note.pitch, mido.Message("note_on", channel=channel, note=note.pitch, velocity=note.velocity)))
             events.append((placed.end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity)))
@@ -307,13 +307,10 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
 
 def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
     song = state["song"]
-    start = parse_time_sig(song["time_sig"])
     # At tick 0, in the order the SMF specification asks: sequence number first, then the name, copyright and the
     # SMPTE start, then time signature, key and tempo.
     events: list[tuple[int, int, int, mido.MetaMessage]] = [
         (0, _META, 1, mido.MetaMessage("track_name", name=song["title"])),
-        (0, _META, 4, mido.MetaMessage("time_signature", numerator=start.numerator, denominator=start.denominator)),
-        (0, _META, 5, mido.MetaMessage("key_signature", key=song["key"])),
     ]
     if "sequence_number" in song:
         events.append((0, _META, 0, mido.MetaMessage("sequence_number", number=song["sequence_number"])))
@@ -325,17 +322,14 @@ def _conductor(state: dict[str, Any], layout: Layout) -> mido.MidiTrack:
             "smpte_offset", frame_rate=offset["frame_rate"], hours=offset["hours"], minutes=offset["minutes"],
             seconds=offset["seconds"], frames=offset["frames"], sub_frames=offset["fractional_frames"],
         )))
-    # Time signature and key changes, where the bar they belong to starts.
-    for previous, bar in zip(layout.bars, layout.bars[1:]):
-        if (bar.numerator, bar.denominator) != (previous.numerator, previous.denominator):
-            events.append((bar.start, _META, 4, mido.MetaMessage("time_signature", numerator=bar.numerator, denominator=bar.denominator)))
-    for change in song.get("key_changes") or []:
-        if (at := layout.played_tick(change)) is not None:
-            events.append((at, _META, 5, mido.MetaMessage("key_signature", key=change["key"])))
+    for tick, signature in signature_points(state, layout):
+        events.append((tick, _META, 4, mido.MetaMessage("time_signature", numerator=signature.numerator, denominator=signature.denominator)))
+    for tick, key in key_points(state, layout):
+        events.append((tick, _META, 5, mido.MetaMessage("key_signature", key=key)))
     for tick, bpm in tempo_points(state, layout):
         events.append((tick, _META, 6, mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm))))
     for occurrence in layout.occurrences:  # each section's name, then the song's own markers
-        events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.name)))
+        events.append((occurrence.start_tick, _META, 7, mido.MetaMessage("marker", text=occurrence.section)))
     for field, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):
         events += _timed_texts(layout, song.get(field), kind, rank)
     # The song's own system exclusive first, then its effects in the order they must arrive.

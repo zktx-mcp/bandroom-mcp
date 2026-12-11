@@ -13,7 +13,7 @@ from typing import Any
 
 from bandroom.core.layout import Layout, bars_text, song_layout
 from bandroom.core.placed import placed_notes
-from bandroom.core.state import ordered_tracks
+from bandroom.core.state import is_drums, ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.inputs import song_bars, track_names
 from bandroom.core.events import utc_now
@@ -72,14 +72,15 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     spans = layout.split(first, last)
     sections = [
         {
-            "section": span.occurrence.name,
+            "section": span.occurrence.section,
             "occurrence": span.occurrence.number,
-            "bars_in_section": bars_text(span.from_bar, span.to_bar),
-            "whole_section": (span.from_bar, span.to_bar) == (1, span.occurrence.bars),
+            "occurrence_id": span.occurrence.id,
+            **({"bars_in_section": bars_text(span.from_bar, span.to_bar), "pass": span.pass_} if span.pass_ is not None else {}),
+            "whole_section": span.pass_ is not None and (span.from_bar, span.to_bar) == (1, layout.section_lengths[span.occurrence.section]),
         }
         for span in spans
     ]
-    shared = sorted({span.occurrence.name for span in spans if len(layout.of(span.occurrence.name)) > 1})
+    shared = sorted({span.occurrence.section for span in spans if len(layout.of(span.occurrence.section)) > 1})
     out: dict[str, Any] = {
         "tracks": tracks,
         "bars": bars,
@@ -95,8 +96,8 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
         out["ringing_in"] = ringing
     if shared:
         out["warning"] = (
-            f"Section {', '.join(shared)} repeats elsewhere in the song and its clips are shared, "
-            "so changing it changes every repeat. Ask whether the person means every repeat or only this one."
+            f"Section {', '.join(shared)} has multiple occurrences with shared clips. "
+            "Ask whether the person wants to edit every occurrence or only the selected one."
         )
     return out
 
@@ -106,10 +107,11 @@ def _ringing_in(state: dict[str, Any], layout: Layout, tracks: list[str], start:
     out: list[dict[str, Any]] = []
     for track_name in tracks:
         counts: dict[int, int] = {}
-        for note in placed_notes(layout, layout.compile_track(track_name, state["clips"].get(track_name, {}))):
+        for note in placed_notes(layout, layout.compile_track(track_name, state["clips"].get(track_name, {})),
+                                 drums=is_drums(state, state["tracks"][track_name]["instrument"])):
             if note.start < start < note.end:
                 counts[note.occurrence.index] = counts.get(note.occurrence.index, 0) + 1
         for index, count in sorted(counts.items()):
             occurrence = layout.occurrences[index]
-            out.append({"track": track_name, "section": occurrence.name, "occurrence": occurrence.number, "notes": count})
+            out.append({"track": track_name, "section": occurrence.section, "occurrence": occurrence.number, "occurrence_id": occurrence.id, "notes": count})
     return out

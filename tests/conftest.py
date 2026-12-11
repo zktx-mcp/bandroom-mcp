@@ -132,9 +132,13 @@ def song(empty: Session) -> Session:
     return empty
 
 
+def new_occurrences(*sections: str) -> list[dict]:
+    return [{"section": name, "id": None} for name in sections]
+
+
 def build_song(store: EventStore) -> None:
     """A small song on top of a fresh project, made as the tools make it: A2 B1 A2, a piano and drums, two clips."""
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")})
     create_track(store, "ai.main", "Piano", "Acoustic Grand Piano", "sparse")
     create_track(store, "ai.main", "Drums", "drums")
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]})
@@ -326,8 +330,11 @@ def reference_song(session: Session, in_multibyte: bool = False) -> None:
     tag = (lambda name: {"tag": REFERENCE_IN_MULTIBYTE[name]}) if in_multibyte else (lambda name: {})
     name = lambda english: reference_name(english, in_multibyte)  # noqa: E731
     payload(tool(session, "set_song_info", {"title": word("Late Train Home"), "copyright": word("(c) 2026 The Band")}))
-    sections = [{"name": name(section), "bars": bars} for section, bars in REFERENCE_FORM]
-    payload(tool(session, "set_structure", {"sections": sections, "chords": {name(section): chords for section, chords in REFERENCE_CHORDS.items()}}))
+    sections = [
+        {"name": name(section), "bars": bars, **({"chords": REFERENCE_CHORDS[section]} if section in REFERENCE_CHORDS else {})}
+        for section, bars in dict(REFERENCE_FORM).items()
+    ]
+    payload(tool(session, "set_structure", {"sections": sections, "occurrences": new_occurrences(*(name(section) for section, _ in REFERENCE_FORM))}))
     for track, instrument, style in REFERENCE_TRACKS:
         payload(tool(session, "create_track", {"track": name(track), "instrument": instrument, "style": style}))
         payload(tool(session, "write_clips", {"track": name(track), "clips": reference_clips(instrument == "drums", in_multibyte)}))

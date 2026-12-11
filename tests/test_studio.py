@@ -10,15 +10,17 @@ from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
 from bandroom.studio.server import StudioServer
 
-from .conftest import OTHER, PRESETS, get, post, request, soundfont_file, use_soundfonts
+from .conftest import new_occurrences, OTHER, PRESETS, get, post, request, soundfont_file, use_soundfonts
 
 
 def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "chords": "C | G"}]})
     status, body, _ = get(studio, "/api/song")
     assert status == 200
     song = json.loads(body)
-    assert [s["name"] for s in song["sections"]] == ["A", "B", "A"]
-    assert [s["start_tick"] for s in song["sections"]] == [0, 3840, 5760]
+    assert [s["section"] for s in song["occurrences"]] == ["A", "B", "A"]
+    assert [s["start_tick"] for s in song["occurrences"]] == [0, 3840, 5760]
+    assert song["chords"] == {"A": "C | G"}
     piano, drums = song["tracks"]
     assert piano["track"] == "Piano" and piano["instrument_name"] == "Acoustic Grand Piano"
     # The A clip plays in both A sections.
@@ -229,11 +231,11 @@ def test_the_rmidi_file_carries_only_the_sounds_the_song_plays(studio: StudioSer
     from bandroom.core.tracks import create_track, set_track
 
     sounds = _fonts(studio)
-    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")})
     create_track(studio.store, "ai.main", "Keys", "Grand Piano", sounds=sounds)
     set_track(studio.store, "ai.main", "Keys", instrument_changes=[{"bar": 2, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}], sounds=sounds)
     studio.store.append("ai.main", "clips_written", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]})
-    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}]})  # the change at bar 2 is kept, not played
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")})  # the change at bar 2 is kept, not played
     # 17 tracks with Keys are more than the 15 channels left beside the drums: those that play nothing give theirs up.
     for i in range(16):
         create_track(studio.store, "ai.main", f"T{i}", "Grand Piano", sounds=sounds)

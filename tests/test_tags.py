@@ -11,7 +11,7 @@ from bandroom.core.tracks import create_track, delete_track, set_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 
-from .conftest import error, payload, post, studio_song, tool
+from .conftest import new_occurrences, error, payload, post, studio_song, tool
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_tags_follow_renamed_tracks_and_renamed_sections(two_agents: EventStore)
     set_track(two_agents, "ai.main", "Piano", new_name="Keys")
     assert tags.view(two_agents.state, "second_a")["location"]["labels"] == ["Keys@4-5"]
     renamed = [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Verse", "bars": 2}]  # A leaves: Verse is A renamed
-    two_agents.append("ai.main", "structure_set", {"sections": renamed})
+    two_agents.append("ai.main", "structure_set", {"sections": renamed[:2], "occurrences": new_occurrences("Verse", "B", "Verse")})
     location = tags.view(two_agents.state, "second_a")["location"]
     assert location["sections"] == [{"section": "Verse", "occurrence": 2, "from_bar": 1, "to_bar": 2}] and location["bars"] == "4-5"
     delete_track(two_agents, "ai.main", "Keys")
@@ -117,15 +117,15 @@ def test_tags_follow_renamed_tracks_and_renamed_sections(two_agents: EventStore)
 
 def test_a_copy_beside_its_source_is_new_music(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="second_a", text="x", from_bar=4, to_bar=5)  # the second A
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A2", "bars": 2, "copy_of": "A"}]})
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A2", "bars": 2, "copy_of": "A"}], "occurrences": new_occurrences("A", "B", "A2")})
     assert tags.view(two_agents.state, "second_a")["location"]["missing"] is True  # A plays once now; its second occurrence is gone
 
 
 def test_a_tag_whose_section_left_the_song_is_missing_until_the_section_comes_back(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="bridge", text="x", from_bar=3)  # B, all tracks
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A", "A")})
     assert tags.view(two_agents.state, "bridge")["location"] == {"tracks": [], "sections": [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}], "missing": True}
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": " B ", "bars": 1}]})  # B again, by its name
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": " B ", "bars": 1}], "occurrences": new_occurrences("A", " B ")})  # B again, by its name
     location = tags.view(two_agents.state, "bridge")["location"]
     assert "missing" not in location and location["bars"] == "3"
     assert tags.listing(two_agents.state, song_layout(two_agents.state))[0]["location"]["bars"] == "3"
@@ -183,14 +183,14 @@ def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:
 
 def test_a_tag_stays_on_its_music_when_sections_are_reordered(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="bridge", text="x", tracks=["Drums"], from_bar=3)  # B
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "occurrences": new_occurrences("B", "A", "A")})
     location = tags.view(two_agents.state, "bridge")["location"]
     assert location["sections"] == [{"section": "B", "occurrence": 1, "from_bar": 1, "to_bar": 1}] and location["labels"] == ["Drums@1"]
 
 
 def test_a_tag_whose_sections_moved_apart_is_shown_as_each_stretch(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="turn", text="x", tracks=["Piano"], from_bar=2, to_bar=3)  # the end of the first A, and B
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}]})
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "occurrences": new_occurrences("B", "A", "A")})
     location = tags.view(two_agents.state, "turn")["location"]
     assert location["ranges"] == [[1, 1], [3, 3]] and location["bars"] == "1, 3" and location["labels"] == ["Piano@1", "Piano@3"]
 
@@ -211,8 +211,8 @@ def test_a_status_needs_a_memo_to_belong_to(two_agents: EventStore) -> None:
 def test_of_two_copies_of_a_section_that_leaves_only_the_first_is_it_renamed(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="first_a", text="x", from_bar=1, to_bar=2)
     sections = [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Chorus", "bars": 2, "copy_of": "A"}]
-    two_agents.append("ai.main", "structure_set", {"sections": sections})
-    ids = two_agents.state["structure"]["section_ids"]
+    two_agents.append("ai.main", "structure_set", {"sections": sections, "occurrences": new_occurrences(*(row["name"] for row in sections))})
+    ids = {name: section["id"] for name, section in two_agents.state["structure"]["sections"].items()}
     assert ids["Verse"] != ids["Chorus"]
     assert tags.view(two_agents.state, "first_a")["location"]["sections"][0]["section"] == "Verse"
 
@@ -222,20 +222,20 @@ def test_a_section_respelled_beside_another_copy_of_it_is_the_one_renamed(two_ag
     # or left out of it.
     tagging.create_tag(two_agents, "human", tag="on_b", text="x", from_bar=3, to_bar=3)
     for copy, left_out in (("X", False), ("Y", True)):
-        b = two_agents.state["structure"]["section_ids"]["B"]
+        b = two_agents.state["structure"]["sections"]["B"]["id"]
         if left_out:
-            two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+            two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")})
         sections = [{"name": "A", "bars": 2}, {"name": copy, "bars": 1, "copy_of": "B"}, {"name": "B ", "bars": 1, "copy_of": "B"}]
-        two_agents.append("ai.main", "structure_set", {"sections": sections})
-        ids = two_agents.state["structure"]["section_ids"]
+        two_agents.append("ai.main", "structure_set", {"sections": sections, "occurrences": new_occurrences(*(row["name"] for row in sections))})
+        ids = {name: section["id"] for name, section in two_agents.state["structure"]["sections"].items()}
         assert ids["B "] == b and ids[copy] != b and "B" not in ids
         assert tags.view(two_agents.state, "on_b")["location"]["sections"][0]["section"] == "B "
-        two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1, "copy_of": "B "}]})
+        two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1, "copy_of": "B "}], "occurrences": new_occurrences("A", "B")})
 
 
 def test_a_revert_across_a_section_rename_finds_the_tag_under_each_name(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="second_a", text="x", from_bar=4, to_bar=5)
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}, {"name": "Verse", "bars": 2}]})
+    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("Verse", "B", "Verse")})
     history.undo(two_agents, "human")
     location = tags.view(two_agents.state, "second_a")["location"]
     assert location["sections"][0]["section"] == "A" and location["bars"] == "4-5"

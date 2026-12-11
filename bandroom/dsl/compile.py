@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.automation import Curve, curve_number, parse_curves
+from bandroom.dsl.automation import CURVE_KEYS, Curve, curve_number, parse_curves
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
 from bandroom.dsl.parse import Grid
@@ -56,6 +56,20 @@ def compile_clip(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
         where=f"{where}.kind",
         hint="Use \"kind\": \"notes\".",
     )
+
+
+def clip_positions(clip: dict[str, Any]):
+    """Each written address, with the path to its note or curve point."""
+    for i, note in enumerate(clip.get("notes", [])):
+        yield Place("notes", i), note["position"]
+    for field in (*CURVE_KEYS, "bend", "pressure"):
+        if field not in clip:
+            continue
+        curves = enumerate(clip[field]) if field in CURVE_KEYS else [(None, clip[field])]
+        for i, curve in curves:
+            if curve is not None:
+                for point, value in enumerate(curve["points"]):
+                    yield Place(field, i, point), value[0]
 
 
 def part_at(clip: dict[str, Any], place: Place) -> Any:

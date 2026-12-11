@@ -96,7 +96,7 @@ Equalizer, for the whole song:
 You do not write these; the MIDI file and the studio's playback get them.
 
 - **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every mix setting the track does not set itself (above); the chorus and delay sends (CC93, CC94) only when set.
-- **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A clip with its own `sustain` curve gets no automatic pedal (see `automation`).
+- **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A playable `sustain` curve takes over (see `automation`). Rebar keeps automatic lifts in `pedal_lifts`, and the pedal releases at the performed occurrence end. Unset the section field to follow the chart and bars throughout.
 - **Instrument, bank and channel**: each track's instrument name (a meta event a DAW shows), its bank select (CC0, CC32) and program change, and its tuning and bend range as registered parameters; the first drum track on channel 10, other tracks on their own channels.
 
 These are ordinary MIDI data; the person can change or delete them in a DAW.

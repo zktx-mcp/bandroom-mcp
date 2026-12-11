@@ -178,7 +178,7 @@ export const trackColorOf = (name) => {
   return i < 0 ? "#8a909c" : trackColor(i);
 };
 const sectionColor = (name) => {
-  const names = [...new Set(song.sections.map((s) => s.name))];
+  const names = [...new Set(song.occurrences.map((s) => s.section))];
   return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
 };
 const pitchName = (p) => `${NAMES[p % 12]}${Math.floor(p / 12) - 1}`;
@@ -390,20 +390,20 @@ function drawArrange() {
   ctx.fillStyle = "#1a1d22";
   ctx.fillRect(0, 0, w, RULER_H + rows * ROW_H);
 
-  if (!song.sections.length) {
+  if (!song.occurrences.length) {
     ctx.fillStyle = "#8a909c";
     ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
     return;
   }
 
   // ruler: sections on top, bar numbers below
-  for (const s of song.sections) {
+  for (const s of song.occurrences) {
     const x0 = x(s.start_tick);
     const x1 = x(s.start_tick + s.ticks);
-    ctx.fillStyle = sectionColor(s.name);
+    ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(x0, 0, x1 - x0 - 1, 18);
     ctx.fillStyle = "#e8eaee";
-    ctx.fillText(fitText(ctx, `${s.name} · ${s.bars}`, x1 - x0 - 12), x0 + 6, 9);
+    ctx.fillText(fitText(ctx, `${s.section} · ${s.bars}`, x1 - x0 - 12), x0 + 6, 9);
   }
   const narrowest = Math.min(...song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
   const step = narrowest >= 22 ? 1 : narrowest >= 8 ? 4 : 8;
@@ -426,8 +426,8 @@ function drawArrange() {
     const pitches = t.notes.map((n) => n[2]);
     const lo = Math.min(...pitches);
     const span = Math.max(Math.max(...pitches) - lo, 1);
-    for (const s of song.sections) {
-      if (!t.clips[s.name]) continue;
+    for (const s of song.occurrences) {
+      if (!t.clips[s.section]) continue;
       const x0 = x(s.start_tick) + 1;
       const x1 = x(s.start_tick + s.ticks) - 2;
       ctx.fillStyle = color + "33";
@@ -446,7 +446,7 @@ function drawArrange() {
 
   // section boundaries over the lanes
   ctx.fillStyle = "#3a404b";
-  for (const s of song.sections) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
+  for (const s of song.occurrences) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
 
   // tags: a strip along the top of each tagged lane (or under the ruler for a tag on every track)
   tagMarks = [];
@@ -562,8 +562,8 @@ function drawRoll() {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#262a31";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of song.sections) {
-    ctx.fillStyle = sectionColor(s.name);
+  for (const s of song.occurrences) {
+    ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
 
@@ -665,8 +665,8 @@ function drawCurves(track, w, scale, total) {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of song.sections) {
-    ctx.fillStyle = sectionColor(s.name);
+  for (const s of song.occurrences) {
+    ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
   ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
@@ -841,7 +841,7 @@ function showSelection(described) {
   const bar = $("selection");
   bar.hidden = !described;
   if (described) {
-    const where = described.sections.map((s) => `${s.section}${s.whole_section ? "" : " " + s.bars_in_section}`).join(", ");
+    const where = described.sections.map((s) => `${s.section}${s.bars_in_section && !s.whole_section ? " " + s.bars_in_section : ""}`).join(", ");
     $("selection-text").textContent = $("selection-text").title = `bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
     $("selection-copy").dataset.text = described.labels.join(", ");
   }
@@ -923,7 +923,7 @@ let gesture = null; // {kind, view, ...} from press to release
 for (const view of Object.values(views)) {
   const canvas = view.canvas;
   canvas.addEventListener("pointerdown", (e) => {
-    if (!song?.sections.length || !barCount() || e.button !== 0) return;
+    if (!song?.occurrences.length || !barCount() || e.button !== 0) return;
     const started = gestureAt(view, e);
     if (!started) return;
     gesture = { ...started, view };
@@ -932,7 +932,7 @@ for (const view of Object.values(views)) {
     if (gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!song?.sections.length) return;
+    if (!song?.occurrences.length) return;
     if (gesture?.view !== view) {
       const hovered = gestureAt(view, e)?.kind;
       canvas.style.cursor = hovered === "head" || hovered === "ruler" ? "ew-resize" : "pointer";

@@ -10,7 +10,8 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone, pressure on one key, NRPN parameters. |
 | `channel` | You tune a track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
 | `mix` | You set how loud each track is, where it sits between left and right, how much reverb, chorus and delay it gets, and which reverb, chorus, delay and equalizer the song uses. |
-| `song_info` | You change the title, key or time signature, or the time signature or key changes in the middle of the song; the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
+| `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
+| `structure` | Edit section grids, occurrence order and settings, chords, or rebar. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
@@ -18,7 +19,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |
 | `errors` | A call was refused: what each error code means and what to do. |
 
-Call `get_guide` with one of these names to read it. Each example in the guide starts with the tool it is for (`json set_tempo`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
+Call `get_guide` with one of these names to read it. Each example in the guide starts with the tool it is for (`json set_structure`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
 
 ## Working without ears
 

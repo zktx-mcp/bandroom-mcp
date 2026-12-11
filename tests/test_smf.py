@@ -31,7 +31,7 @@ def test_midi_contents(tmp_path):
     meta = {(m.type, t): m for t, m in conductor}
     assert meta[("time_signature", 0)].numerator == 3 and meta[("time_signature", 0)].denominator == 4
     assert meta[("key_signature", 0)].key == "F#m"
-    assert tempos(midi) == [(0, 92.5), (2 * 1440, 100.0)]
+    assert tempos(midi) == [(0, 92.5), (2 * 1440, 100.0), (3 * 1440, 92.5)]
     markers = [(t, m.text) for t, m in conductor if m.type == "marker"]
     assert markers == [(0, "A"), (2 * 1440, "B"), (3 * 1440, "A")]
 

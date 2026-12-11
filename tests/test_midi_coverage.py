@@ -13,7 +13,7 @@ from bandroom.dsl.automation import CONTROLLER_NAMES
 from bandroom.export.system_exclusive import gs_data
 from bandroom.midi.read import MidiFile, paired_notes
 
-from .conftest import Session, new_project, opened, payload, tool, use_soundfonts
+from .conftest import new_occurrences, Session, new_project, opened, payload, tool, use_soundfonts
 from .midi_view import exported, tempos, track
 
 OTHER_CONTROLLERS = (4, 84, 95)  # controllers without a name, given by number
@@ -52,8 +52,8 @@ def patch(address: int, value: int) -> list[int]:
 
 def write_song(empty: Session) -> None:
     use_soundfonts(empty["ws"])  # a variation of program 0 at bank 8, and the Brush kit
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "chords": {"A": "C | G"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}))
-    payload(tool(empty, "set_song_info", {"time_sig_changes": [{"bar": 3, "time_sig": "3/4"}], "key_changes": [{"bar": 3, "key": "E"}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2, "chords": "C | G"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B"), "occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "time_sig": "3/4", "key": "E"}]}))
     payload(tool(empty, "set_song_info", {
         "copyright": "(c) 2026 Test", "sequence_number": 3, "smpte_offset": {"frame_rate": 25, "minutes": 2, "frames": 12},
         "markers": [{"bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"bar": 3, "text": "door"}], "texts": [{"bar": 1, "beat": 2, "text": "count in"}],
@@ -232,7 +232,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.marker":
         assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (1920 + 960, "turn"), (3840, "B")]  # sections and the song's own
     elif feature == "meta.tempo":
-        assert tempos(midi) == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats
+        assert tempos(midi) == [(0, 96.0), (1920, 80.0), (2640, 84.0), (3840, 96.0)]  # created at 96; the last change is between beats
     elif feature == "meta.time_signature":
         assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4)]
     elif feature == "meta.key_signature":

@@ -5,14 +5,14 @@ from __future__ import annotations
 from bandroom.core.state import state_hash
 from bandroom.export.mix import CHORUS, PAN, REVERB, VOLUME, mix_for
 
-from .conftest import error, payload, tool
+from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}]}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")}))
 
 
 def messages(song, index=1) -> list:

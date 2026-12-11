@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from .conftest import error, payload, tool
+from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, tempos
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
@@ -11,7 +11,7 @@ BAR = 1920
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A", "bars": 2}], "chords": {"A": "C | G"}}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2, "chords": "C | G"}], "occurrences": new_occurrences("Intro", "A", "A")}))
     for track, instrument in (("Piano", 0), ("Cello", "Cello")):
         payload(tool(song, "create_track", {"track": track, "instrument": instrument}))
         payload(tool(song, "write_clips", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
@@ -19,20 +19,20 @@ def build(song) -> None:
 
 def test_a_ritardando_may_arrive_as_the_song_ends(empty) -> None:
     build(empty)  # 6 bars
-    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 5, "bpm": 96}, {"bar": 7, "bpm": 60, "ramp": True}]}))
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 1, "bpm": 96}, {"bar": 3, "bpm": 60, "ramp": True}]}]}))
     points = tempos(exported(empty))
     assert points[-1] == (6 * BAR, 60.0) and points[-2][1] > 60  # slowing through the last two bars
     # Only a gradual change may sit there, and the hint says so.
-    err = error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 7, "bpm": 60}]}))
+    err = error(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 3, "bpm": 60}]}]}))
     assert err["code"] == "BAD_TEMPO" and "ramp" in err["hint"]
 
 
 def test_a_tempo_right_after_a_ritardando(empty) -> None:
     build(empty)
-    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 2, "bpm": 96}, {"bar": 3, "bpm": 70, "ramp": True}, {"bar": 3, "bpm": 96}]}))
-    at_bar_3 = [bpm for tick, bpm in tempos(exported(empty)) if tick == 2 * BAR]
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "Intro"}, "tempo_map": [{"bar": 1, "bpm": 96}, {"bar": 2, "bpm": 70, "ramp": True}, {"bar": 2, "bpm": 96}]}]}))
+    at_bar_3 = [bpm for tick, bpm in tempos(exported(empty)) if tick == BAR]
     assert at_bar_3 == [70.0, 96.0]  # arrive, then jump back
-    assert error(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 70}, {"bar": 3, "bpm": 96}]}))["hint"]
+    assert error(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "Intro"}, "tempo_map": [{"bar": 2, "bpm": 70}, {"bar": 2, "bpm": 96}]}]}))["hint"]
 
 
 def played(session) -> list[list[str]]:
@@ -43,10 +43,10 @@ def played(session) -> list[list[str]]:
 
 def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     build(empty)
-    made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}, {"name": "A2", "bars": 2, "copy_of": "A"}], "chords": {"A": "C | G"}}))
-    assert [(s["name"], s["bars"]) for s in made["sections"]] == [("Intro", 2), ("A", 2), ("A2", 2)]  # a name ending in a digit stays apart from its bars
+    made = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2, "chords": "C | G"}, {"name": "A2", "bars": 2, "copy_of": "A"}], "occurrences": new_occurrences("Intro", "A", "A2")}))
+    assert [(s["section"], s["bars"]) for s in made["occurrences"]] == [("Intro", 2), ("A", 2), ("A2", 2)]  # a name ending in a digit stays apart from its bars
     summary = payload(tool(empty, "get_state"))
-    assert [s["name"] for s in summary["sections"]] == ["Intro", "A", "A2"]
+    assert [s["section"] for s in summary["occurrences"]] == ["Intro", "A", "A2"]
     assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"A": "C | G", "A2": "C | G"}  # the chords came along
     assert all(sections == ["A", "A2"] for sections in played(empty))  # and every track's clip
     copied = payload(tool(empty, "get_state", {"detail": "clip", "section": "A2", "track": "Piano"}))["clip"]
@@ -67,24 +67,24 @@ def test_copy_of_rules(empty) -> None:
         err = error(tool(empty, "set_structure", {"sections": [*base, last]}))
         assert (err["code"], err["where"]) == (code, f"sections.{last['name']}.copy_of") and named in err["message"] and err["hint"], err
     assert "copy_of" in error(tool(empty, "set_structure", {"sections": [*base, {"name": "A", "bars": 2, "copy_of": "Intro"}]}))["hint"]  # to keep A, leave it out
-    short = payload(tool(empty, "set_structure", {"sections": [*base, {"name": "A2", "bars": 1, "copy_of": "A"}]}))  # shorter than the clip it copies
+    short = payload(tool(empty, "set_structure", {"sections": [*base, {"name": "A2", "bars": 1, "copy_of": "A"}], "occurrences": new_occurrences("Intro", "A", "A2")}))  # shorter than the clip it copies
     assert short["not_played"] == ["chords.A2: bar 2", "Cello@A2: notes[1]"]
 
 
 def test_a_section_is_renamed_by_copying_it_and_leaving_the_old_name_out(empty) -> None:
     build(empty)
-    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "Verse", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "Verse", "bars": 2, "copy_of": "A"}], "occurrences": new_occurrences("Intro", "Verse", "Verse")}))
     summary = payload(tool(empty, "get_state"))
-    assert [s["name"] for s in summary["sections"]] == ["Intro", "Verse", "Verse"] and payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Verse": "C | G"}
+    assert [s["section"] for s in summary["occurrences"]] == ["Intro", "Verse", "Verse"] and payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Verse": "C | G"}
     assert all(sections == ["Verse"] for sections in played(empty))
 
 
 def test_a_section_out_of_the_song_is_off_the_tracks_until_it_comes_back(empty) -> None:
     build(empty)
-    gone = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}]}))
+    gone = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}], "occurrences": new_occurrences("Intro")}))
     assert gone["not_played"] == ["chords.A: all (section A is out of the song)", "Piano@A: all (section A is out of the song)", "Cello@A: all (section A is out of the song)"]
     assert all(sections == [] for sections in played(empty))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 2}, {"name": "A", "bars": 2}], "occurrences": new_occurrences("Intro", "A")}))
     assert all(sections == ["A"] for sections in played(empty))
 
 
@@ -120,14 +120,15 @@ def test_drum_hits_read_back_as_drum_numbers(empty) -> None:
 
 def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:
     build(empty)
-    payload(tool(empty, "set_tempo", {"tempo_map": [{"bar": 3, "bpm": 80}]}))
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 1, "bpm": 80}]}]}))
     # Only the sections are sent: the chords of sections that stay and the tempo changes are kept.
-    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}], "occurrences": new_occurrences("Intro", "A")}))
     song = payload(tool(empty, "get_state", {"detail": "song"}))
-    assert song["chords"] == {"A": "C | G"} and song["tempo_map"] == [{"bar": 3, "bpm": 80}]
-    # Given, chords replaces all of it.
-    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}, {"name": "A", "bars": 2}], "chords": {"Intro": "F | G | F | G"}}))
-    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Intro": "F | G | F | G"}
+    assert song["chords"] == {"A": "C | G"}
+    assert payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))["occurrence_settings"][0]["tempo_map"] == [{"bar": 1, "bpm": 80}]
+    # Written fields replace the charts of their own sections.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4, "chords": "F | G | F | G"}, {"name": "A", "bars": 2}], "occurrences": new_occurrences("Intro", "A")}))
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"Intro": "F | G | F | G", "A": "C | G"}
 
 
 def test_the_guide_lists_every_instrument() -> None:

@@ -9,7 +9,7 @@ from pathlib import Path
 from bandroom.cli import main
 from bandroom.core.project import create_project
 
-from .conftest import get, opened, payload, post, serving, tool
+from .conftest import new_occurrences, get, opened, payload, post, serving, tool
 
 
 def tree(root: Path, skip: Path) -> dict[str, int]:
@@ -33,7 +33,7 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
     before = tree(tmp_path, folder)
     try:
         with opened(create_project(folder, title="Folder Song").workspace) as session:
-            payload(tool(session, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+            payload(tool(session, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
             payload(tool(session, "create_track", {"track": "Lead", "instrument": "Flute"}))
             payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "2n"}]}]}))
             payload(tool(session, "set_effects", {"reverb": {"type": "plate"}}))

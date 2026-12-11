@@ -2,7 +2,7 @@ from fractions import Fraction
 
 import pytest
 
-from bandroom.dsl.parse import Grid, TimeSig, chord_lengths, format_position, parse_duration, parse_pitch, parse_position, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, chord_intervals, format_position, parse_duration, parse_pitch, parse_position, parse_time_sig
 from bandroom.errors import BandroomError
 
 
@@ -77,15 +77,17 @@ def test_time_sigs_reach_what_a_midi_file_holds():
 def test_the_layout_places_every_bar_occurrence_and_the_song_end():
     from bandroom.core.layout import layout_of
 
-    song = {"time_sig": "6/8", "time_sig_changes": [{"bar": 4, "time_sig": "2/4"}]}
-    layout = layout_of(song, [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}])
-    assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in layout.bars[:4]] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 1440, 240), (4, 4320, 960, 480)]
+    layout = layout_of({
+        "sections": {"A": {"bars": 2, "time_sig": "6/8"}, "B": {"bars": 1, "time_sig": "2/4"}},
+        "occurrences": [{"section": name, "id": str(i)} for i, name in enumerate(("A", "B", "A"))],
+        "occurrence_settings": [],
+    })
+    assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in layout.bars[:4]] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 960, 480), (4, 3840, 1440, 240)]
     assert layout.tick(2, 4, 10) == 1440 + 3 * 240 + 10
-    assert layout.tick(6) == layout.end == 4320 + 2 * 960  # the bar after the last one is the end of the song
-    assert [(o.name, o.number, o.start_bar) for o in layout.occurrences] == [("A", 1, 1), ("B", 1, 3), ("A", 2, 4)]
-    assert layout.repeat_conflicts() == [("A", 1, 4)]  # A is in 6/8 at bar 1 and in 2/4 at bar 4
-    assert [(s.occurrence.name, s.occurrence.number, s.from_bar, s.to_bar) for s in layout.split(2, 4)] == [("A", 1, 2, 2), ("B", 1, 1, 1), ("A", 2, 1, 1)]
-    assert layout.played_tick({"bar": 4, "beat": 3}) is None  # 2/4 has no third beat: kept, not played
+    assert layout.tick(6) == layout.end == 3840 + 2 * 1440  # the bar after the last one is the end of the song
+    assert [(o.section, o.number, o.start_bar) for o in layout.occurrences] == [("A", 1, 1), ("B", 1, 3), ("A", 2, 4)]
+    assert [(s.occurrence.section, s.occurrence.number, s.from_bar, s.to_bar) for s in layout.split(2, 4)] == [("A", 1, 2, 2), ("B", 1, 1, 1), ("A", 2, 1, 1)]
+    assert layout.played_tick({"bar": 3, "beat": 3}) is None  # 2/4 has no third beat: kept, not played
 
 
 def test_positions_follow_each_bars_time_signature():
@@ -100,11 +102,11 @@ def test_positions_follow_each_bars_time_signature():
 
 
 def test_chord_beats_are_whole_or_decimal_numbers_that_fill_the_bar() -> None:
-    assert chord_lengths(["C:1.5", "G:2.5"], 4) == [Fraction(3, 2), Fraction(5, 2)]
-    assert chord_lengths(["C", "F", "G"], 4) == [Fraction(4, 3)] * 3  # shared evenly, exactly
-    assert chord_lengths(["C:7/3", "F"], 4) == [2, 2]  # not a number of beats: part of the chord's name
-    assert chord_lengths(["C:3", "G"], 4) is None  # beats for some chords only
-    assert chord_lengths(["C:1", "G:1"], 4) is None  # beats that do not fill the bar
+    assert chord_intervals(["C:1.5", "G:2.5"], 4) == [("C", 0, Fraction(3, 2)), ("G", Fraction(3, 2), 4)]
+    assert chord_intervals(["C", "F", "G"], 4) == [("C", 0, Fraction(4, 3)), ("F", Fraction(4, 3), Fraction(8, 3)), ("G", Fraction(8, 3), 4)]  # shared evenly, exactly
+    assert chord_intervals(["C:7/3", "F"], 4) == [("C:7/3", 0, 2), ("F", 2, 4)]
+    assert chord_intervals(["C:3", "G"], 4) is None  # beats for some chords only
+    assert chord_intervals(["C:1", "G:1"], 4) is None  # beats that do not fill the bar
 
 
 def test_bars_are_found_by_their_starts_in_any_mix_of_time_signatures() -> None:

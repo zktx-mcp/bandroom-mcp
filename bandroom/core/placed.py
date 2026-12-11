@@ -1,29 +1,19 @@
-"""A track's notes placed on the song's timeline, with the clip each comes from.
-
-A clip's notes start inside its section and may ring on into the sections
-after it, so the notes heard in a stretch of the song can come from an earlier
-section's clip. This is where that is worked out, and where a note that would
-ring past the end of the song is ended there. As written, the note keeps its length.
-"""
+"""Place compiled notes and their durations on the performed timeline."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from bandroom.core.layout import Layout, Occurrence
+from bandroom.core.layout import Layout, Occurrence, transposed_pitch
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.compile_notes import Note
 
 
 @dataclass(frozen=True)
 class PlacedNote:
-    note: Note  # as its clip compiles it, timed from the start of its section, ended by the end of the song
-    occurrence: Occurrence  # the occurrence of the section whose clip holds the note
-
-    @property
-    def start(self) -> int:
-        """Tick in the song."""
-        return self.occurrence.start_tick + self.note.start
+    note: Note
+    occurrence: Occurrence
+    start: int
 
     @property
     def end(self) -> int:
@@ -34,13 +24,20 @@ class PlacedNote:
         return self.note.pitch
 
 
-def placed_notes(layout: Layout, compiled: dict[str, Compiled]) -> list[PlacedNote]:
-    """A track's notes at every occurrence of its sections, from its clips compiled by section: occurrence by
-    occurrence, each clip's notes in its own order. A note plays as stored, from its start to its end, whatever other
-    notes of its pitch do; one that would ring past the end of the song ends there. As written, it keeps its length."""
-    return [
-        PlacedNote(note._replace(duration=min(note.duration, layout.end - occurrence.start_tick - note.start)), occurrence)
-        for occurrence in layout.occurrences
-        if occurrence.name in compiled
-        for note in compiled[occurrence.name].notes
-    ]
+def placed_notes(layout: Layout, compiled: dict[str, Compiled], *, drums: bool = False) -> list[PlacedNote]:
+    """Place each traversal of the written notes, clipping durations at song end."""
+    out = []
+    for occurrence in layout.occurrences:
+        if occurrence.section not in compiled:
+            continue
+        grid = layout.grids[occurrence.section]
+        for span in layout.spans(occurrence):
+            if span.pass_ is None:
+                continue
+            first, end = grid.bar_start(span.from_bar), grid.bar_start(span.to_bar + 1)
+            for note in compiled[occurrence.section].notes:
+                pitch = transposed_pitch(note.pitch, occurrence, drums=drums)
+                if first <= note.start < end and pitch is not None:
+                    start = span.start_tick + note.start - first
+                    out.append(PlacedNote(note._replace(pitch=pitch, duration=min(note.duration, layout.end - start)), occurrence, start))
+    return out

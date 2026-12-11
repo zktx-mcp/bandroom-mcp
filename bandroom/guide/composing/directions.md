@@ -7,10 +7,10 @@ The person makes a selection (see `get_selection`) and gives a direction, often 
 The person can drag over tracks and bars in the studio and then say "make this part …". `get_selection` returns:
 
 - `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
-- `sections`: for each section the bars fall in, its name, which `occurrence` of it this is (1 for the first time it plays), the `bars_in_section`, and `whole_section` (true when all of it is selected);
-- `ringing_in` when notes that start before the selection still sound in it: per track, the `section` and `occurrence` whose clip holds them and how many. To change them, change that section's clip;
+- `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
+- `ringing_in` when notes that start before the selection still sound in it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. To change them, change that section's clip;
 - `song_changed_since`: true if the song changed after the selection was made (`selected_at_revision` is the change it was made at); check that it still points at what they mean;
-- `warning` when a selected section repeats elsewhere: its clip is shared, so a change applies to every occurrence. Ask whether they mean every occurrence or only this one; for only this one, use `copy_of` (see `tools`).
+- `warning` when a selected section repeats elsewhere: its clip is shared, so a change applies to every occurrence. Ask whether they mean every occurrence or only this one; for only this one, use `copy_of` (see `structure`).
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
@@ -21,7 +21,7 @@ The tables below give the usual musical terms and a few plain ways of saying the
 ## Before changing anything
 
 1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
-2. If a selected section repeats elsewhere, its clip is shared. Ask whether the change is for every occurrence or only this one. For only this one, first give that occurrence its own name with `copy_of` in `set_structure` (see `tools`): the new section starts with every track's clip and the chords, so nothing goes silent.
+2. If a selected section repeats elsewhere, its clip is shared. Ask whether the change is for every occurrence or only this one. For only this one, first give that occurrence its own name with `copy_of` in `set_structure` (see `structure`): the new section starts with every track's clip and the chords, so nothing goes silent.
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 
 ## Loudness
@@ -54,7 +54,7 @@ Tips:
 | Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`; it replaces the automatic piano pedal in that clip. |
 | Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |
 | Marcato, sforzando | Strong accent | +25–35 velocity, short, and the next notes a little softer. |
-| Fermata | Hold, pause | Dip the tempo around the note with `set_tempo` (ramp down into it, back to tempo after it), so every track waits together. Lengthening one track's note alone leaves the others running on. |
+| Fermata | Hold, pause | Dip the tempo around the note with `set_structure` (ramp down into it, back to tempo after it), so every track waits together. Lengthening one track's note alone leaves the others running on. |
 
 ## Feel and time
 
@@ -63,7 +63,7 @@ Tips:
 | Looser, more human | Less stiff | Apply the performance pass from `performance` to the selection. |
 | Tighter | Cleaner, more together | Move the notes back towards the grid by half to two thirds of their offset; narrow the velocity spread. |
 | Laid back / ahead | Behind the beat, ahead of the beat | Move the whole selection later / earlier by 5–15 ms (more on the backbeat). |
-| Ritardando, accelerando | Slow down, speed up | Tempo changes with `ramp` (`set_tempo`, see `tempo`): a plain change where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. Read the current `tempo_map` first and send the whole list back. |
+| Ritardando, accelerando | Slow down, speed up | Tempo changes with `ramp` (`set_structure`, see `tempo`): a plain change where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. Read the current `tempo_map` first and send the whole list back. |
 
 ## Texture
 
@@ -76,6 +76,6 @@ Tips:
 
 ## Whole-track changes, and what to report
 
-Directions about the whole track rather than its notes go to other tools: a different instrument, volume, pan or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_tempo` (see `tempo`).
+Directions about the whole track rather than its notes go to other tools: a different instrument, volume, pan or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_structure` (see `tempo`).
 
 After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths), and that you have not heard it. Ask the person to listen to that part.

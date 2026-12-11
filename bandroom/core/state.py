@@ -19,12 +19,17 @@ from bandroom.jsonutil import sha256_hex
 
 SPECIAL_AUTHORS = ("human", "system")
 # Track fields held only when the track has them, shown only then.
-# Lists of things placed on the song's bars: the song's own and each track's. They stay on their bars when the song
-# changes, so a shortened song may keep some on bars or beats it no longer has; those are kept but not played.
-SONG_PLACED = ("time_sig_changes", "key_changes", "markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
+# Lists of things placed on the song's bars. A rebar records not_played on a kept entry so that its written address
+# can stay the same even when the new grid would play it.
+SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
 SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `unset` takes it away
 TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusive", "sequencer_specific")
-TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "gs", "instrument_changes", "mode_messages", "system_exclusive", "sequencer_specific", "program_name", "device_name", "texts")
+TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "gs", "program_name", "device_name")
+
+
+def written_entry(item: dict[str, Any]) -> dict[str, Any]:
+    """The entry as written, without its stored playback state."""
+    return {key: value for key, value in item.items() if key != "not_played"}
 
 
 def empty_state() -> dict[str, Any]:
@@ -95,7 +100,7 @@ def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[
 
 def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     song = state["song"]
-    for key in ("title", "key", "time_sig"):
+    for key in ("title", "key", "bpm", "time_sig"):
         if key in p:
             song[key] = p[key]
     for key in SONG_UNSETTABLE:
@@ -109,14 +114,6 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
                 song.pop(key, None)
     for key in p.get("unset", []):
         song.pop(key, None)
-    _restate_compiled(state, p)
-
-
-def _restate_compiled(state: dict[str, Any], p: dict[str, Any]) -> None:
-    """Clips compiled again for new bars (a new structure or new time signatures) record what they compile to now."""
-    for track, by_section in (p.get("compiled") or {}).items():
-        for section, compiled in by_section.items():
-            state["clips"][track][section].update(compiled)
 
 
 def add_to_library(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -126,39 +123,31 @@ def add_to_library(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    old_ids = (state.get("structure") or {}).get("section_ids", {})
-    names = list(dict.fromkeys(section["name"] for section in p["sections"]))
-    copies = p.get("copy_of") or {}
-    # A section keeps its id under its name, in the song or out of it (taken out, its clips, chords and tags are kept, and
-    # come back when it is given again). A section renamed (``renamed``: each source to its new name, decided by
-    # ``rules._renamed``) keeps its id under the new name, and with it the tags on it. Any other new section gets a new id.
-    renamed = p.get("renamed") or {}
-    by_new_name = {name: source for source, name in renamed.items()}
-    ids = {}
-    for i, name in enumerate(names):
-        if name in old_ids:
-            ids[name] = old_ids[name]
-        elif name in by_new_name:
-            ids[name] = old_ids[by_new_name[name]]
-        else:
-            ids[name] = f"{revision}.{i}"
-    ids.update({name: section_id for name, section_id in old_ids.items() if name not in ids and name not in renamed})
-    state["structure"] = {"sections": p["sections"], "section_ids": ids, "chords": p["chords"], "tempo_map": p["tempo_map"]}
-    # A new section may start as a copy of an existing one: every track's clip comes along under the new name.
-    for target, source in copies.items():
-        for by_section in state["clips"].values():
-            if source in by_section and target not in by_section:
-                entry = by_section[source]
-                by_section[target] = {**entry, "clip": {**entry["clip"], "section": target}, "revision": revision}
-    # A renamed section's clips went along with it; the clips of other sections out of the song are kept.
+    state["structure"] = {key: p[key] for key in ("sections", "occurrences", "occurrence_settings")}
+    copies = p.get("copy_of", {})
+    renamed = p.get("renamed", {})
     for by_section in state["clips"].values():
-        for gone in renamed.keys() & set(by_section):
-            del by_section[gone]
-    _restate_compiled(state, p)
-
-
-def _tempo_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["structure"] = {**state["structure"], "tempo_map": p["tempo_map"]}
+        copied = {
+            name: {**by_section[source], "clip": {**by_section[source]["clip"], "section": name}, "revision": revision}
+            for name, source in copies.items() if source in by_section
+        }
+        for source in renamed:
+            by_section.pop(source, None)
+        by_section.update(copied)
+    for track, by_section in p.get("clips", {}).items():
+        for section, update in by_section.items():
+            state["clips"][track][section].update(update)
+    for field, entries in p.get("song_positions", {}).items():
+        if entries:
+            state["song"][field] = entries
+        else:
+            state["song"].pop(field, None)
+    for track, fields in p.get("track_positions", {}).items():
+        for field, entries in fields.items():
+            if entries:
+                state["tracks"][track][field] = entries
+            else:
+                state["tracks"][track].pop(field, None)
 
 
 def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -295,7 +284,6 @@ _HANDLERS = {
     "song_info_set": _song_info_set,
     "library_added": add_to_library,
     "structure_set": _structure_set,
-    "tempo_set": _tempo_set,
     "effects_set": _effects_set,
     "track_created": _track_created,
     "track_updated": _track_updated,

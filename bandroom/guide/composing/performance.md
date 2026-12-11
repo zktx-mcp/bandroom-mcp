@@ -22,7 +22,7 @@ Starting values (standard deviation of the random amount, then the average offse
 | Snare or rim on the backbeat | 4–5 | +5 to +10 (late) for a laid-back feel, −3 to −5 (early) for a feel ahead of the beat | The backbeat sets the feel |
 | Music box, mallets, drum machine, arpeggiator | 0–3 | 0 | Mechanical by nature; leave them |
 
-Notes that start together (a chord, or a kick and hi-hat) move together: one shared offset per group, plus 1–3 ms each, so the chord stays a chord. A note on the first beat of a section cannot start early; start it at `1:1:0`. Round every result to whole ticks.
+Notes that start together (a chord, or a kick and hi-hat) move together: one shared offset per group, plus 1–3 ms each, so the chord stays a chord. Keep a note at `1:1:0` if it starts on the section entrance. Write before-the-beat offsets within the section grid. Round every result to whole ticks.
 
 Keep it repeatable: seed the random numbers from something fixed, such as the track and section names, so the same song always produces the same notes.
 

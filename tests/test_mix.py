@@ -6,7 +6,7 @@ from bandroom.export.mix import PAN, PEDAL_GAP_TICKS as GAP, REVERB, SUSTAIN, VO
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 
-from .conftest import build_song
+from .conftest import new_occurrences, build_song
 from .midi_view import track
 
 FOUR_FOUR = Grid((parse_time_sig("4/4"),))
@@ -56,7 +56,7 @@ def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:
 
 def test_piano_pedal_covers_only_the_sections_it_plays(store: EventStore) -> None:
     build_song(store)  # A2 B1 A2 in 4/4 at 1920 ticks a bar; the piano plays A only
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "chords": {"A": "C | F G"}})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2, "chords": "C | F G"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")})
     pedal = [(tick, value) for tick, control, value in controllers(track(read_midi(export_bytes(store.state).data), 1)) if control == SUSTAIN]
     first_a = [(0, 0), (GAP, 127), (1920, 0), (1920 + GAP, 127), (2880, 0), (2880 + GAP, 127), (3840, 0)]
     assert pedal == first_a + [(tick + 5760, value) for tick, value in first_a]

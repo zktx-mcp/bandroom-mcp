@@ -7,7 +7,7 @@ from bandroom.core.views import timeline
 from bandroom.export.smf import export_bytes, own_patch, soundfont_patch
 from bandroom.midi.read import read_midi
 
-from .conftest import error, payload, tool, use_soundfonts
+from .conftest import new_occurrences, error, payload, tool, use_soundfonts
 from .midi_view import exported, track, written
 
 BAR = 1920
@@ -15,7 +15,7 @@ BAR = 1920
 
 def lead_song(empty):
     use_soundfonts(empty["ws"])  # Grand Piano and Mellow Grand Piano (bank 8) at program 0, the Brush kit at 40
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}, {"name": "A", "bars": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
     return empty
 
@@ -56,7 +56,7 @@ def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
     assert done["mode_messages"] == [{"bar": 1, "message": "mono_on", "channels": 0}, {"bar": 3, "beat": 2, "message": "poly_on"}]
     assert [(t, m.control, m.value) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126, 0), (2 * BAR + 480, 127, 0)]
     # A message whose bar leaves the song is kept but not sent.
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")}))
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mode_messages"][1]["bar"] == 3
     assert [(t, m.control) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126)]
     assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []}))["mode_messages"] == [{"bar": 3, "beat": 2, "message": "poly_on"}]  # kept: not on the song's bars

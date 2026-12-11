@@ -113,6 +113,7 @@ class Curve:
     number: int | None  # the controller number, the pitch for key pressure, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
     shapes: tuple[str, ...]  # the shape of the move from each point to the next
+    place: Place | None = None
 
     @property
     def fine(self) -> bool:
@@ -169,7 +170,7 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
             seen.add(number)
             points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=Place(field, i))
             if points:
-                out.append(Curve(kind, number, points, shapes))
+                out.append(Curve(kind, number, points, shapes, Place(field, i)))
     for kind, low, high, values in (("bend", -MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES), ("pressure", 0, 127, WHOLE)):
         item = clip.get(kind)
         if item is None:
@@ -237,8 +238,7 @@ def _points(
     points = item.get("points")
     if not isinstance(points, list) or not points:
         raise BandroomError("COMPILE_ERROR", "A curve needs a non-empty 'points' list", where=f"{where}.points", hint='Give [position, value] pairs, like [["1:1:0", 60], ["2:1:0", 110]].')
-    out: list[tuple[int, float]] = []
-    shapes: list[str] = []
+    out: list[tuple[int, float, str]] = []
     for i, point in enumerate(points):
         at = f"{where}.points[{i}]"
         if not isinstance(point, (list, tuple)) or len(point) not in (2, 3):
@@ -253,15 +253,12 @@ def _points(
             tick = parse_position(point[0], grid, where=at)
             if tick >= section_ticks:
                 raise NotPlayedError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")
-            if out and tick <= out[-1][0]:
-                # in time order as written; on bars whose beats changed since, it may no longer be
-                raise NotPlayedError("COMPILE_ERROR", f"The point at {point[0]} is not after the one before it", where=at, hint="List points in time order, one per position.")
         except NotPlayedError as exc:
             kept.append((place._replace(point=i), exc))
             continue
-        shapes.append(shape)
-        out.append((tick, value))
-    return tuple(out), tuple(shapes)
+        out.append((tick, value, shape))
+    out.sort(key=lambda point: point[0])
+    return tuple((tick, value) for tick, value, _ in out), tuple(shape for _, _, shape in out)
 
 
 def sample(curve: Curve, step: int) -> list[tuple[int, float]]:

@@ -206,34 +206,47 @@
   "title": "Golden ゴールデン"
  },
  "structure": {
-  "chords": {
-   "A": "F#m7 | Bm7",
-   "B": "C#7"
-  },
-  "section_ids": {
-   "A": "6.0",
-   "B": "6.1"
-  },
-  "sections": [
+  "occurrence_settings": [
    {
-    "bars": 2,
-    "name": "A"
-   },
-   {
-    "bars": 1,
-    "name": "B"
-   },
-   {
-    "bars": 2,
-    "name": "A"
+    "occurrence": {
+     "last": "B"
+    },
+    "tempo_map": [
+     {
+      "bar": 1,
+      "bpm": 100
+     }
+    ]
    }
   ],
-  "tempo_map": [
+  "occurrences": [
    {
-    "bar": 3,
-    "bpm": 100
+    "id": "6.0/6:1",
+    "section": "A"
+   },
+   {
+    "id": "6.1/6:2",
+    "section": "B"
+   },
+   {
+    "id": "6.0/6:3",
+    "section": "A"
    }
-  ]
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "F#m7 | Bm7",
+    "id": "6.0",
+    "time_sig": "3/4"
+   },
+   "B": {
+    "bars": 1,
+    "chords": "C#7",
+    "id": "6.1",
+    "time_sig": "3/4"
+   }
+  }
  },
  "tracks": {
   "Bass": {

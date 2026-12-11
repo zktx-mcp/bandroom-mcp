@@ -21,7 +21,7 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 | `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it; the studio's synthesizer adds no effect of its own. |
 | `key_pressure` | Polyphonic key pressure, on one key: a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. Like channel pressure, it changes the sound only where the sound uses it. |
 | `parameters` | NRPN values (non-registered parameters): a list of curves, one per `nrpn` (see below). |
-| `points` | `[position, value]` pairs in time order, positions as for notes. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
+| `points` | `[position, value]` pairs in any input order, positions as for notes. Points play in time order. At a tied tick the first value defines the approach and the last defines the value and outgoing shape. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
 | `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). The curve's `shape` applies to every point that does not give its own. |
 
 A curve that rises smoothly, holds, then drops at once: `{"controller": "expression", "points": [["1:1:0", 40, "smooth"], ["1:3:0", 100, "step"], ["2:1:0", 100], ["2:1:240", 60]]}`.
@@ -45,7 +45,7 @@ Any other controller number may be used, except the reserved ones, which the exp
 
 How curves behave:
 
-- The last value holds until the section ends.
+- The last value holds until the occurrence ends. At a repeat jump, known values return to what they were at that point in the section during the first pass.
 - **Values move between every two neighbouring points.** To hold a value and change it later, repeat it just before the change. A scoop at bar 7 after two quiet bars is `[["5:4:80", 0], ["7:2:470", 0], ["7:3:0", -0.4], ["7:3:100", 0]]`; without the second point the pitch would drift flat across both bars. The same goes for vibrato that should stay at 0 between long notes.
 - Bend, pressure and controllers act on the whole track. When legato notes overlap, the tail of the first is bent with the second. Key pressure acts on the notes of its pitch only.
 - **Every section starts clean.** At the start of every section, whether or not the track plays in it, every controller the track uses anywhere goes back to its default (the track's mix level for volume, pan, reverb and chorus; 64, the centre, for balance; 127 for expression; 64 for controllers 71–78; 0 for the rest), bend returns to 0, pressure and every key pressure to 0. A clip that wants another starting value puts a point on `1:1:0`. So a clip sounds the same wherever and however often its section plays, and you can reason about one clip at a time.

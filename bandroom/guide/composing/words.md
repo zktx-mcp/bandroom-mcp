@@ -7,9 +7,25 @@ Each idea has one name, used the same way in the tools, their results, the error
 | project | The folder that holds one song and everything about it. |
 | song | The music in a project. |
 | the person | The human you work with. They listen and select in the studio. |
-| song info | The song's title, key and time signature, and the bars where the time signature or key changes. |
-| section | A named stretch of the song with a length in bars (`Intro`, `A`, `Chorus`). A section can come back later; each time it plays is an occurrence. |
-| structure | The order of the sections, their lengths and the chords of each. Answers list it as `sections`: each name, its bars and the bar it starts at. |
+| song info | Song-wide metadata and starting values. |
+| starting values | The stored `starting_values` of `time_sig`, `bpm` and `key`. |
+| section | Shared writing with a name, bar count, grid and optional chords, tempo and key. |
+| time signature | A section's `time_sig` at its first bar, and `time_sig_changes` at subsequent section bars. |
+| structure | Sections, occurrence order and occurrence settings. |
+| layout | The section grids and the performed bars that the order and settings produce. |
+| occurrence | One visit to a section, with a stable `id` and its ordinal within the section. |
+| occurrences | Visits in playing order, with `id`, `section`, `start_bar` and performed `bars`. |
+| id | Identity that survives moving an occurrence or renaming a track or section. Selection calls it `occurrence_id` when it identifies a visit. |
+| occurrence settings | `occurrence_settings` stored by selector. An `id` follows one visit, and `last` follows the final visit to its section. |
+| repeat bars | `repeat_bars` gives the inclusive range of section bars and total traversal count. A `pass` numbers a traversal from 1. |
+| appended bars | `appended_bars` extends an occurrence with bars in a stored signature. `appended_bar` addresses a bar in that extension. |
+| tempo map | `tempo_map` is the occurrence's tempo points, including ramp targets. |
+| key changes | `key_changes` sets key signatures within an occurrence. |
+| transpose | `transpose` shifts pitched notes, key pressure and key signatures by semitones. |
+| chords | A chart written bar by bar on the section grid. |
+| rebar | Redraw barlines with performance ticks fixed. |
+| time signature resolution | `time_sig_resolution` supplies choices after `TIME_SIG_RESOLUTION_REQUIRED`, which lists `affected` sections, items and `choices`. A deletion reports `deleted`. |
+| pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
 | track | One instrument, named such as `Piano`; the tools take the name as `track`. |
 | clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
@@ -28,19 +44,21 @@ Each idea has one name, used the same way in the tools, their results, the error
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
 | main agent | The agent the person talks to. It is the only one that changes the song. |
 | role | What an agent may do: `main` changes the song; `player` reads it. |
-| owner | Who may change a track: the main agent, or `human` when the person has locked it in the studio. |
+| owner | Who may edit a track’s content. `human` is a locked track. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the project was created). |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song and selects tracks and bars. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Free text under a tag. The first says what the tag is about; the rest are replies. `#name` points at a tag, `@agent_id` calls an agent. |
-| selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. |
-| position | A point on the song's bars: `bar`, counted over the whole song, with `beat` and `tick` when it is not the bar's start. A note's `position` (`bar:beat:tick`) counts within its section. |
-| not played | What the song keeps without playing it: what lies on bars or beats the song no longer has, and the clips and chords of a section left out of it. Shortening deletes nothing; results list it as `not_played`. |
-| returned | What plays again after a change of the song's bars, and the tags found again, listed as `returned` by `set_structure`. |
+| selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. It describes each performed span. |
+| position | Song metadata uses song `bar`, `beat` and `tick`. Notes and curves use section `position` (`bar:beat:tick`). Occurrence marks use section bars with optional pass or appended bars. |
+| location | A tag’s tracks and section identities, numeric occurrence and performed bar range. |
+| warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |
+| not played | What the song keeps without playing it, including silent entries preserved by rebar and pitched material outside MIDI range after transpose. Results list it as `not_played`. |
+| returned | What plays again after a structure edit, and the tags found again, listed as `returned` by `set_structure`. |
 | marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
-| unset | In `set_song_info`, `set_track` and `set_effects`: names of settings to take away or return to their default, or of whole lists to take away. |
+| unset | In song info, track, effects, section and occurrence settings, names of settings to take away or return to their default, or of whole lists to take away. |
 
 Track and section names, like the title and texts, have no length limit, and the tools never shorten them. Keep names short labels (`Piano`, `Chorus`): you and the person point at the music with them, and the studio shortens long ones on screen. A name is kept exactly as given; a call finds a track, section or tag by it without counting white space at either end or how its letters are composed (Unicode NFC), so `Piano ` calls `Piano`. For the same reason a song cannot have two tracks, two sections or two tags whose names differ only so: in `set_structure` such a name is the section that already has it. To respell a section's name, give it with `copy_of` naming that same section (`{"name": "Verse", "copy_of": "Verse "}`) and leave the old spelling out.

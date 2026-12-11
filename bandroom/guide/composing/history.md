@@ -5,7 +5,7 @@ Every change to the song is recorded in order and numbered: its `revision`. Ever
 ## The two tools
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
-- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, structure, tracks, notes, mix, effects and tempo; tags and memos stay as they are.
+- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, section grids, occurrence order and settings, tracks, notes, mix and effects; tags and memos stay as they are.
 - `get_history()` lists the latest 9 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
 
 A revert applies to the whole song, not to one track. To change one clip back, read it (or remember it) and write it again.
@@ -35,9 +35,8 @@ A revert applies to the whole song, not to one track. To change one clip back, r
 | `type` | The change | `target` |
 |---|---|---|
 | `project_created` | The project was created (`bandroom init`). | none |
-| `song_info_set` | Title, key, time signature and where they change (`set_song_info`). | `song_info` |
-| `structure_set` | Sections and chords (`set_structure`). | `structure` |
-| `tempo_set` | Tempo changes (`set_tempo`). | `tempo` |
+| `song_info_set` | Title, starting values and song metadata (`set_song_info`). | `song_info` |
+| `structure_set` | Sections, order, occurrence settings and signature resolutions (`set_structure`). | `structure` |
 | `effects_set` | The song's effects: reverb, chorus, delay, equalizer. | `effects` |
 | `track_created`, `track_updated` | A new track; a track's instrument, style, mix, bend range, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track and its clips removed. | the track |

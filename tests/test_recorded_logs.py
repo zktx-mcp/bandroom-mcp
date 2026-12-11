@@ -39,7 +39,7 @@ from bandroom.midi.read import read_midi
 from .conftest import GOLDEN, record
 
 NAMES = sorted(path.name.removesuffix("_input.json") for path in GOLDEN.glob("*_input.json"))
-FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "tempo_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
+FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
 SHOWN = 10  # differences listed per file
 
 
@@ -126,13 +126,12 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert keys("project_created") == {"title", "key", "bpm", "time_sig", "template"}
     assert keys("library_added") == {"item_id", "kind", "version", "body", "description"}
     assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
-    assert keys("structure_set") == {"sections", "chords", "tempo_map", "copy_of"}
-    assert keys("tempo_set") == {"tempo_map"}
+    assert keys("structure_set") == {"sections", "occurrences", "occurrence_settings", "copy_of"}
     assert keys("track_created") == {"track", "instrument", "library", "style", "owner", "mix", "bend_range"}
     assert keys("track_updated") == {"track", "instrument", "library", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
     assert keys("reverted") == {"to_revision", "step"}
-    tempos = [change for row in ROWS if row["type"] in ("structure_set", "tempo_set") for change in row["payload"]["tempo_map"]]
+    tempos = [change for row in ROWS if row["type"] == "structure_set" for item in row["payload"]["occurrence_settings"] for change in item.get("tempo_map", [])]
     assert set().union(*tempos) == {"bar", "beat", "bpm", "ramp"}
     clips = [entry for row in ROWS if row["type"] == "clips_written" for entry in row["payload"]["clips"]]
     assert set().union(*clips) == {"clip", "compiled_hash", "compiler"}
@@ -145,9 +144,8 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     effects = [row["payload"] for row in ROWS if row["type"] == "effects_set"]
     assert any(e.get("unset") == ["reverb"] for e in effects)  # a whole effect back to its default
     assert any(None in (e.get("reverb") or {}).values() for e in effects)  # one setting back to its default
-    # Clips compiled again on new bars record what they compile to now, after a new meter or a moved section.
-    assert any("compiled" in row["payload"] for row in expected_rows("time_sig_key") if row["type"] == "song_info_set")
-    assert any("compiled" in row["payload"] for row in expected_rows("time_sig_key") if row["type"] == "structure_set")
+    # Clips compiled again on new bars record what they compile to now, after a section signature changes.
+    assert any("clips" in row["payload"] for row in expected_rows("time_sig_key") if row["type"] == "structure_set")
     assert any("location" in row["payload"] for row in expected_rows("tags") if row["type"] == "tag_updated")  # a tag moved
 
 
@@ -164,7 +162,7 @@ def test_the_full_song_history_reads_back(tmp_path: Path) -> None:
 
 def test_the_note_tails_log_holds_what_it_is_for() -> None:
     rows = expected_rows("note_tails")
-    tempo = [change for row in rows if row["type"] == "structure_set" for change in row["payload"]["tempo_map"]]
+    tempo = [change for row in rows if row["type"] == "structure_set" for item in row["payload"]["occurrence_settings"] for change in item.get("tempo_map", [])]
     assert any(change.get("tick") for change in tempo)  # a tempo change between beats
     clips = {entry["clip"]["section"]: entry["clip"] for row in rows if row["type"] == "clips_written" for entry in row["payload"]["clips"]}
     a = clips["A"]["notes"]

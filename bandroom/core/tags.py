@@ -125,12 +125,14 @@ def location_from_bars(state: dict[str, Any], tracks: Any, from_bar: Any, to_bar
     names = track_names(state, [] if tracks is None else tracks, code="BAD_LOCATION")
     layout = song_layout(state)
     song_bars(layout.total_bars, from_bar, to_bar, code="BAD_LOCATION")
-    ids = state["structure"]["section_ids"]
+    sections = state["structure"]["sections"]
     return {
         "tracks": [{"id": state["tracks"][name]["id"], "name": name} for name in names],
         "sections": [
-            {"id": ids[span.occurrence.name], "name": span.occurrence.name, "occurrence": span.occurrence.number, "from_bar": span.from_bar, "to_bar": span.to_bar}
-            for span in layout.split(from_bar, to_bar)
+            {"id": sections[o.section]["id"], "name": o.section, "occurrence": o.number,
+             "from_bar": max(o.start_bar, from_bar) - o.start_bar + 1,
+             "to_bar": min(o.end_bar, to_bar) - o.start_bar + 1}
+            for o in layout.occurrences if o.start_bar <= to_bar and o.end_bar >= from_bar
         ],
     }
 
@@ -139,7 +141,7 @@ def describe_location(state: dict[str, Any], layout: Layout, location: dict[str,
     """Where a location is in the song now (laid out as ``layout``): its stretches of song bars and labels, or ``missing`` when its music is gone."""
     if location is None:
         return None
-    section_names = {section_id: name for name, section_id in (state.get("structure") or {}).get("section_ids", {}).items()}
+    section_names = {section["id"]: name for name, section in (state.get("structure") or {}).get("sections", {}).items()}
     track_names = {track["id"]: name for name, track in state["tracks"].items()}
     tracks = [track_names.get(track["id"], track["name"]) for track in location["tracks"]]
     gone = [track["name"] for track in location["tracks"] if track["id"] not in track_names]

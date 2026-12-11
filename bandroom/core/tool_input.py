@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from bandroom.errors import BandroomError
 
 
-def check_argument_names(tool: str, given: Iterable[str], accepted: Iterable[str]) -> None:
+def check_argument_names(tool: str, given: Iterable[str], accepted: Iterable[str], *, where: str = "") -> None:
     """Refuse a call that names an argument the tool does not take (UNKNOWN_ARGUMENT).
 
     Without this, a misspelled argument would be dropped and the call would run
@@ -24,6 +24,6 @@ def check_argument_names(tool: str, given: Iterable[str], accepted: Iterable[str
     raise BandroomError(
         "UNKNOWN_ARGUMENT",
         f"{tool} does not take {', '.join(repr(name) for name in unknown)}",
-        where=unknown[0],
+        where=f"{where}.{unknown[0]}" if where else unknown[0],
         hint=f"{tool} takes: {takes}." + (f" Did you mean {', '.join(guesses)}?" if guesses else ""),
     )

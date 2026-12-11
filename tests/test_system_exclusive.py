@@ -8,7 +8,7 @@ from bandroom.core.views import timeline
 from bandroom.export.mix import DELAY
 from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages, reset_system
 
-from .conftest import error, payload, tool
+from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, named, track
 
 GS_RESET = (0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41)
@@ -16,7 +16,7 @@ EFX_TYPE = (0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B)  # GS in
 
 
 def build(song, *tracks: tuple[str, object]) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 4}]}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 4}], "occurrences": new_occurrences("A")}))
     for name, instrument in tracks:
         payload(tool(song, "create_track", {"track": name, "instrument": instrument}))
 
@@ -97,7 +97,7 @@ def test_messages_past_the_end_are_kept_but_not_sent(empty) -> None:
     build(empty, ("Keys", 0))
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 4, "data": [0x7D, 0]}]}))
     payload(tool(empty, "set_song_info", {"sequencer_specific": [{"bar": 4, "data": [0x7D]}]}))
-    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     assert shorter["not_played"] == ["sequencer_specific[0] at bar 4", "Keys.system_exclusive[0] at bar 4"]
     midi = exported(empty)
     assert not sysex(named(midi, "Keys")) and not any(m.type == "sequencer_specific" for _, m in track(midi, 0))
@@ -223,7 +223,7 @@ def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:
     assert empty["store"].state["tracks"]["Keys"]["system_exclusive"] == [{"bar": 2, "beat": 2, "message": "gs_reset"}]
     # The studio is told the system each one the file sends resets to, in the order they go out; one past the end is not sent.
     assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gm"], [0, "gs"], [1920 + 480, "gs"], [2 * 1920, "xg"]]
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gm"], [0, "gs"], [1920 + 480, "gs"]]
     # At one tick in list order, not by name; after General MIDI 1 a GS reset at 50 00 7F resets nothing.
     payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "gs_reset"}, {"bar": 1, "message": "gm_on"}]}))
@@ -231,5 +231,5 @@ def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:
     assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gs"], [0, "gm"]]
     # A track's events are counted where the file sends them: one kept past the end is not.
     assert timeline(empty["store"].state)["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]]
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
     assert timeline(empty["store"].state)["tracks"][0]["exclusive_played"] == []

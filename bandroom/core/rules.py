@@ -15,7 +15,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.core.layout import Layout, layout_of, song_layout
+import bandroom.core.signature as signature
+from bandroom.core.keys import KEYS
+from bandroom.core.layout import OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, Layout, Occurrence, layout_of, occurrence_position_key, section_grid, song_layout, song_position_key
+from bandroom.core.tool_input import check_argument_names
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS
 from bandroom.core.state import (
     ANNOTATION_KEYS,
@@ -35,10 +38,11 @@ from bandroom.core.state import (
     resolve_ref,
     role_of,
     created_at_revision,
+    written_entry,
 )
 from bandroom.dsl.automation import CURVE_KEYS, DEFAULT_BEND_RANGE, MAX_BEND_RANGE, curve_number
 from bandroom.dsl.compile import curve_at, part_at, part_of
-from bandroom.dsl.parse import Grid, chord_bars, chord_beats, chord_lengths, chord_offsets, chord_places, chord_text, parse_pitch, parse_time_sig, position_ticks
+from bandroom.dsl.parse import chord_bars, chord_intervals, chord_text, parse_pitch, parse_time_sig
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.jsonutil import canonical_json, is_number, is_whole, same_value, whole_range
 from bandroom.core.inputs import find_name, name_key, require_new_track_name, require_owner, track_of
@@ -50,12 +54,6 @@ from bandroom.export.tempo import fits_midi
 LIBRARY_KINDS = ("instrument", "groove", "rhythm", "voicing", "bassline", "motif", "progression", "agent")
 INVOKE_METHODS = ("direct", "computer_use", "manual")
 AGENT_ROLES = ("main", "player")
-# Key names a MIDI key-signature meta event can carry.
-KEYS = (
-    "C", "G", "D", "A", "E", "B", "F#", "C#", "F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb",
-    "Am", "Em", "Bm", "F#m", "C#m", "G#m", "D#m", "A#m", "Dm", "Gm", "Cm", "Fm", "Bbm", "Ebm", "Abm",
-)  # fmt: skip
-
 _ITEM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
 
 
@@ -103,7 +101,7 @@ def prepare(
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = ("clips_written", "structure_set", "tempo_set", "song_info_set", "effects_set", "track_updated", REVERTED)
+_CHANGES_SONG = ("clips_written", "structure_set", "song_info_set", "effects_set", "track_updated", REVERTED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -148,7 +146,7 @@ def _project_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> t
 # --- song_info_set -------------------------------------------------------------
 
 SONG_INFO_FIELDS = (
-    "title", "key", "time_sig", "time_sig_changes", "key_changes",
+    "title", "key", "bpm", "time_sig",
     "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "unset",
 )
 # Track fields with no default value: `unset` takes them away (the song's: state.SONG_UNSETTABLE).
@@ -163,15 +161,10 @@ SMPTE_RATES = (24, 25, 29.97, 30)  # frames per second an SMPTE offset may count
 
 
 def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Change the song's title, key and time signature, and where in the song the time signature or key changes."""
-    _require_role(state, author, ("human",), "change the song's title, key or time signature")
-    unknown = set(p) - set(SONG_INFO_FIELDS)
-    require(not unknown, "BAD_PAYLOAD", f"Unknown song info fields: {sorted(unknown)}", hint=f"Song info takes: {', '.join(SONG_INFO_FIELDS)}.")
+    """Change song information and its starting values."""
+    check_argument_names("Song info", p, SONG_INFO_FIELDS)
+    _require_role(state, author, ("human",), "change song information")
     song = state["song"]
-    structure = state.get("structure")
-    total_bars = sum(section["bars"] for section in structure["sections"]) if structure else None
-    # Changes on bars alone are kept by the song's length, which this call does not change.
-    p = _sent_back(song_layout(state), song, p, ("time_sig_changes", "key_changes"))
     out: dict[str, Any] = {}
     if p.get("title") is not None:
         out["title"] = _title(p)
@@ -179,12 +172,8 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         out["key"] = _key_value(p["key"], "key")
     if p.get("time_sig") is not None:
         out["time_sig"] = str(parse_time_sig(_string(p, "time_sig", where="time_sig"), where="time_sig"))
-    if p.get("time_sig_changes") is not None:
-        out["time_sig_changes"] = _bar_changes(
-            p["time_sig_changes"], "time_sig_changes", "time_sig", total_bars, lambda v, where: str(parse_time_sig(v, where=where)), code="BAD_TIME_SIG", called="time signature"
-        )
-    if p.get("key_changes") is not None:
-        out["key_changes"] = _bar_changes(p["key_changes"], "key_changes", "key", total_bars, _key_value, code="BAD_KEY", called="key")
+    if p.get("bpm") is not None:
+        out["bpm"] = _bpm(p["bpm"], "bpm")
     if p.get("copyright") is not None:
         out["copyright"] = _meta_text(p["copyright"], "copyright")
     if p.get("sequence_number") is not None:
@@ -194,9 +183,7 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     if p.get("smpte_offset") is not None:
         out["smpte_offset"] = _smpte_offset(p["smpte_offset"])
     unset = [name for name in _unset(p.get("unset"), (*SONG_UNSETTABLE, *SONG_PLACED), code="BAD_PAYLOAD", given=p, hint=UNSET_LISTS) if name in song]
-    # Markers, cue points and texts sit on the bars of the song as it will be.
-    will_be = {k: v for k, v in {**song, **out}.items() if k not in unset}
-    layout = layout_of(will_be, structure["sections"]) if structure else Layout()
+    layout = song_layout(state)
     p = _sent_back(layout, song, p, SONG_PLACED)
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
@@ -206,10 +193,6 @@ def _song_info_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     out = {k: v for k, v in out.items() if song.get(k, [] if k in SONG_PLACED else None) != v}
     if unset:
         out["unset"] = unset
-    if structure and ({"time_sig", "time_sig_changes"} & set(out) or "time_sig_changes" in unset):
-        compiled = _refit_time_sigs(state, layout)
-        if compiled:
-            out["compiled"] = compiled
     return "song_info", out
 
 
@@ -319,16 +302,12 @@ def _positioned(
     takes: tuple[str, ...],
     one_per_position: bool = False,
     after_start: bool = False,
-    end: str | None = None,
-    may_share: Callable[[dict[str, Any], dict[str, Any]], bool] = lambda before, item: False,
     order_hint: str = "",
 ) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
     """A list of things placed on the song's bars, each {bar, beat?, tick?, ...}, in time order.
 
-    Returns, for each, where it is in the call, the item as given and its position as recorded (beat and tick only
-    where they are not the first). ``one_per_position``: no two share a position, except where ``may_share(before, item)``
-    allows it. ``after_start``: none sits at the very start. ``end``: what may sit at the end of the song (see
-    ``_song_position``).
+    Returns each item's path, input and normalized address. A list can require
+    unique positions, or positions after the start, depending on the field.
     """
     example = f'{{"bar": 9, "{takes[0]}": ...}}'
     require(isinstance(value, list), code, f"'{field}' must be a list", where=field, hint=f"For example [{example}]; an empty list removes them.")
@@ -344,11 +323,11 @@ def _positioned(
             where=where,
             hint=f"For example {example}.",
         )
-        position = _song_position(layout, item, where=where, code=code, end=end)
+        position = _song_position(layout, item, where=where, code=code)
         if out:
             _, before, at = out[-1]
             last = (at["bar"], at.get("beat", 1), at.get("tick", 0))
-            in_order = position > last or position == last and (not one_per_position or may_share(before, item))
+            in_order = position > last or position == last and not one_per_position
         else:
             in_order = not after_start or position > (1, 1, 0)
         require(
@@ -364,18 +343,18 @@ def _positioned(
 
 
 def _with_not_played(
-    layout: Layout, owner: dict[str, Any], written: dict[str, list[dict[str, Any]]], *, at_end: Callable[[dict[str, Any]], bool] = lambda item: False
+    layout: Layout, owner: dict[str, Any], written: dict[str, list[dict[str, Any]]]
 ) -> dict[str, list[dict[str, Any]]]:
-    """Whole lists of things placed on the song's bars, written for the song, a track or the structure (``owner``), as
+    """Whole lists of things placed on the song's bars, written for the song, a track (``owner``), as
     they will be kept.
 
     A written list replaces what the owner has on the song's bars as this call leaves them. What it keeps but does not
     play (``Layout.not_played``) was out of the write's reach, so it stays, in time order, until the song has that place again
-    or the list is taken away whole. ``at_end``: which items may also sit at the end of the song.
+    or the list is taken away whole.
     """
     return {
         field: sorted(
-            [*entries, *(item for item in owner.get(field, []) if layout.not_played(item, at_end=at_end(item)))], key=lambda item: (item["bar"], item.get("beat", 1), item.get("tick", 0))
+            [*entries, *(item for item in owner.get(field, []) if layout.not_played(item))], key=song_position_key
         )
         for field, entries in written.items()
     }
@@ -399,32 +378,25 @@ def _taken_back(given: list[Any], kept: list[Any]) -> tuple[list[bool], list[int
 
 
 def _sent_back(
-    layout: Layout, owner: dict[str, Any], given: dict[str, Any], fields: tuple[str, ...], *, at_end: Callable[[dict[str, Any]], bool] = lambda item: False
+    layout: Layout, owner: dict[str, Any], given: dict[str, Any], fields: tuple[str, ...]
 ) -> dict[str, Any]:
     """What a call gives, its whole lists ``fields`` without the entries that are, as they stand, what the song, a track or
     the structure (``owner``) keeps but does not play (``_taken_back``): a list sent back as read keeps them, as
-    ``_with_not_played`` does. A kept entry is on a place the song does not have, so an entry equal to it is too; the rest
-    are checked as written, and one on such a place is refused."""
+    ``_with_not_played`` does. The rest are checked as newly written entries."""
     out = dict(given)
     for field in fields:
-        kept = [item for item in owner.get(field) or [] if layout.not_played(item, at_end=at_end(item))]
+        kept = [written_entry(item) for item in owner.get(field) or [] if layout.not_played(item)]
         if kept and isinstance(given.get(field), list):
             sent, _ = _taken_back([same_value(item) for item in given[field]], [same_value(item) for item in kept])
             out[field] = [item for item, back in zip(given[field], sent) if not back]
     return out
 
 
-def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: str, end: str | None = None) -> tuple[int, int, int]:
-    """A bar, beat and tick inside the song. ``end``: what may sit at bar total+1, beat 1, the end of the song (None: nothing may)."""
+def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: str) -> tuple[int, int, int]:
+    """A bar, beat and tick inside the song."""
     total = layout.total_bars
     bar, beat, tick = item.get("bar"), item.get("beat", 1), item.get("tick", 0)
-    require_whole(
-        bar, 1, total + 1 if end else total, code, f"{where}.bar", where=f"{where}.bar",
-        hint=f"Bars are counted over the whole song, which has {total}." + (f" {end} may sit on bar {total + 1}, beat 1: the end of the song." if end else ""),
-    )  # fmt: skip
-    if bar == total + 1:
-        require(beat == 1 and tick == 0, code, f"Bar {total + 1} is the end of the song: only its beat 1, tick 0 is a position", where=f"{where}.bar", hint=f"{end} may sit on bar {total + 1}, beat 1.")
-        return bar, beat, tick
+    require_whole(bar, 1, total, code, f"{where}.bar", where=f"{where}.bar", hint=f"Bars are counted over the whole song, which has {total}.")
     row = layout.bars[bar - 1]
     require_whole(beat, 1, row.numerator, code, f"{where}.beat", where=f"{where}.beat", hint="Leave beat out for the first beat.")
     require_whole(
@@ -476,50 +448,31 @@ def _key_value(value: Any, where: str) -> str:
     return value
 
 
-def _bar_changes(value: Any, field: str, what: str, total_bars: int | None, check: Any, *, code: str, called: str) -> list[dict[str, Any]]:
-    """Changes that take effect at a bar of the song: [{"bar": n, what: value}], in order, from bar 2. They are set
-    by bar alone, so they may come before the song has a structure. ``code`` answers every mistake in them; ``called``
-    is what the song's own value at bar 1 is called."""
-    require(isinstance(value, list), code, f"'{field}' must be a list", where=field, hint=f'For example [{{"bar": 9, "{what}": ...}}]; an empty list removes them.')
-    out, last = [], 1
-    for i, change in enumerate(value):
-        where = f"{field}[{i}]"
-        require(isinstance(change, dict) and set(change) == {"bar", what}, code, f"Each change takes exactly bar and {what}", where=where)
-        bar = change["bar"]
-        require(
-            is_whole(bar) and bar > last and (total_bars is None or bar <= total_bars),
-            code,
-            f"{where}.bar must be a bar of the song after the one before it, from 2" + (f" to {total_bars}" if total_bars else ""),
-            where=f"{where}.bar",
-            hint=f"Bars count over the whole song. Bar 1 is the song's own {called}: set it with {what}.",
-        )
-        out.append({"bar": bar, what: check(change[what], f"{where}.{what}")})
-        last = bar
-    return out
-
-
-def _refit_time_sigs(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    """With new time signatures, repeated sections must keep theirs. Clips, chords and tempo changes on beats the bars no
-    longer have are kept but not played. Returns the clips' new compiled hashes."""
-    _check_repeats_keep_their_time_sigs(layout)
-    return _refit_clips(state, layout, {})
-
-
-def _refit_clips(state: dict[str, Any], layout: Layout, copies: dict[str, str]) -> dict[str, Any]:
-    """Compile every clip of a section in the song again on the song's new bars, new copies included. Notes and points
-    the bars have no place for now, and the clips of sections out of the song, are kept but not played.
-    Returns what each clip compiles to now where that changed: {track: {section: {compiled_hash, compiler}}}.
-    """
+def _refit_clips(state: dict, layout: Layout, copies: dict, rewritten: dict, *, author: str | None) -> dict:
+    """Update compiled hashes and record any concrete address or content edits."""
     out: dict[str, Any] = {}
-    for track_name, by_section in sorted(state["clips"].items()):
-        placed = {**by_section, **{name: by_section[source] for name, source in copies.items() if source in by_section}}
-        for section, entry in sorted(placed.items()):
-            if section not in layout.grids:
+    for track, by_section in sorted(state["clips"].items()):
+        sources = {name: name for name in by_section}
+        sources.update({name: source for name, source in copies.items() if source in by_section})
+        for name, source in sorted(sources.items()):
+            if name not in layout.grids:
                 continue
-            compiled = layout.compile_clip({**entry["clip"], "section": section}, where=f"{track_name}@{section}")
-            if (compiled.hash, compiled.compiler) != (entry["compiled_hash"], entry["compiler"]):
-                out.setdefault(track_name, {})[section] = {"compiled_hash": compiled.hash, "compiler": compiled.compiler}
+            entry = by_section[source]
+            clip = rewritten.get((track, name), {**entry["clip"], "section": name})
+            compiled = _compiled_clip(layout, clip, where=f"{track}@{name}")
+            changed = {field: value for field, value in compiled.items() if field != "clip" and value != entry[field]}
+            if (track, name) in rewritten:
+                changed.update(clip=clip, revision=state["revision"] + 1)
+                if author is not None:
+                    changed["author"] = author
+            if changed:
+                out.setdefault(track, {})[name] = changed
     return out
+
+
+def _compiled_clip(layout: Layout, clip: dict, *, where: str) -> dict:
+    compiled = layout.compile_clip(clip, where=where)
+    return {"clip": clip, "compiled_hash": compiled.hash, "compiler": compiled.compiler}
 
 
 # --- library_added --------------------------------------------------------
@@ -619,296 +572,441 @@ _BODY_CHECKS = {"instrument": _check_instrument, "agent": _check_agent}
 # --- structure_set ---------------------------------------------------------
 
 
+SECTION_UNSETTABLE = ("time_sig_changes", "bpm", "key", "chords", "pedal_lifts")
+STRUCTURE_FIELDS = {
+    "sections": [{"name": None, "bars": None, "copy_of": None, "time_sig": None,
+                  "time_sig_changes": [{"bar": None, "time_sig": None}], "bpm": None, "key": None, "chords": None, "unset": None}],
+    "occurrences": [{"section": None, "id": None, "start_bar": None, "bars": None}],
+    "occurrence_settings": [{
+        "occurrence": {"id": None, "last": None}, "transpose": None,
+        "repeat_bars": {"from_bar": None, "to_bar": None, "count": None},
+        "appended_bars": {"bars": None, "time_sig": None},
+        "tempo_map": [dict.fromkeys(("bar", "appended_bar", "beat", "tick", "pass", "bpm", "ramp"))],
+        "key_changes": [dict.fromkeys(("bar", "appended_bar", "beat", "tick", "pass", "key"))],
+        "unset": None,
+    }],
+    "time_sig_resolution": [{"section": None, "choice": None}],
+}
+
+
+def _check_structure_names(value: Any, fields: Any, where: str = "") -> None:
+    """Check every object's names before reading any values."""
+    if isinstance(fields, dict) and isinstance(value, dict):
+        check_argument_names(where or "Song structure", value, fields, where=where)
+        for field in value:
+            _check_structure_names(value[field], fields[field], f"{where}.{field}" if where else field)
+    if isinstance(fields, list) and isinstance(value, list):
+        for i, item in enumerate(value):
+            _check_structure_names(item, fields[0], f"{where}[{i}]")
+
+
+def _structure_rows(p: dict[str, Any], field: str, *, code: str = "BAD_PAYLOAD") -> list[dict[str, Any]]:
+    rows = p.get(field, [])
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), code, f"{field} must be a list of objects", where=field)
+    return rows
+
+
 def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    _check_structure_names(p, STRUCTURE_FIELDS)
     _require_role(state, author, ("human",), "change the song structure")
-    unknown = set(p) - {"sections", "chords", "tempo_map"}
-    require(not unknown, "BAD_PAYLOAD", f"Unknown structure fields: {sorted(unknown)}", hint="A structure takes sections, chords and tempo_map; copy_of goes on a section.")
-    sections = p.get("sections")
-    require(isinstance(sections, list) and sections, "BAD_PAYLOAD", "'sections' must be a non-empty list", where="sections")
-    current = state.get("structure") or {"sections": [], "chords": {}, "tempo_map": []}
-    # The sections the song has had: those in it now, then those taken out, whose clips, chords and tags are kept.
-    # A section given again under its name is that same section, and what it kept plays again.
-    current_names = list(dict.fromkeys([*(s["name"] for s in current["sections"]), *current.get("section_ids", {})]))
-    normalized: list[dict[str, Any]] = []
-    lengths: dict[str, int] = {}
-    copies: dict[str, str] = {}  # new section name -> the existing section whose clips and chords it starts with
-    # The list calls sections by name, matched as every call matches names (name_key): names that match call one
-    # section. It keeps the name the song has (or the list first gives), unless a copy of that very section gives it
-    # another spelling: the copy takes its place, so this is how a section's name is respelled.
-    spelling: dict[str, str] = {}
-    for section in sections:
-        if isinstance(section, dict) and isinstance(section.get("name"), str) and section.get("copy_of") is not None:
-            itself = find_name(current_names, section["name"])
-            if itself is not None and itself == find_name(current_names, section["copy_of"]):
-                spelling.setdefault(name_key(itself), section["name"])
-    for name in current_names:
-        spelling.setdefault(name_key(name), name)
-    for i, section in enumerate(sections):
-        where = f"sections[{i}]"
-        require(isinstance(section, dict), "BAD_PAYLOAD", "Each section must be an object", where=where)
-        given = _name(section.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
-        name = spelling.setdefault(name_key(given), given)
-        bars = section.get("bars")
-        require_whole(bars, 1, None, "BAD_SECTION", f"{where}.bars", where=f"{where}.bars", hint=f"Every section needs its length in bars ({name}).")
-        require(
-            lengths.setdefault(name, bars) == bars,
-            "BAD_SECTION",
-            f"Section {name} occurs with different lengths ({lengths[name]} and {bars} bars)",
-            where=where,
-            hint="Repeated sections share their clips, so they must have the same length. Use another name for a variation.",
-        )
-        normalized.append({"name": name, "bars": bars})
-        unknown = set(section) - {"name", "bars", "copy_of", "start_bar"}  # start_bar: as the summary lists sections; worked out again here
-        require(not unknown, "BAD_SECTION", f"Unknown section fields: {sorted(unknown)}", where=where, hint="A section takes name, bars and copy_of.")
-        if section.get("copy_of") is not None:
-            source = find_name(current_names, section["copy_of"])
-            if source is None:
-                raise BandroomError(
-                    "BAD_SECTION",
-                    f"Section {name} cannot copy {section['copy_of']!r}: there is no such section in the song now",
-                    where=f"sections.{name}.copy_of",
-                    hint=f"Sections now: {', '.join(sorted(current_names)) or 'none'}.",
-                )
-            require(
-                copies.setdefault(name, source) == source,
-                "BAD_SECTION",
-                f"Section {name} is said to copy both {copies[name]} and {source}",
-                where=f"{where}.copy_of",
-            )
-    for name, source in sorted(copies.items()):
-        where = f"sections.{name}.copy_of"
-        itself = find_name(current_names, name)
-        require(
-            itself is None or itself == source != name,  # a new section, or that section respelled
-            "BAD_SECTION",
-            f"Section {name!r} already exists; only a new section can start as a copy",
-            where=where,
-            hint=f"To keep {name!r} as it is, leave copy_of out. For a new copy, pick a name the song does not use yet.",
-        )
-    layout = layout_of(state["song"], normalized)
-    _check_repeats_keep_their_time_sigs(layout)
-    compiled = _refit_clips(state, layout, copies)
-    renamed = _renamed(copies, current["sections"], normalized)
-    chords = _chords(p.get("chords"), current["chords"], layout, copies, set(renamed))
-    # Tempo changes left out stay on their bars; given ones replace those on the song's bars, as for any whole list.
-    tempos = current["tempo_map"] if p.get("tempo_map") is None else _tempo_map(layout, current, p["tempo_map"])
-    payload: dict[str, Any] = {"sections": normalized, "chords": chords, "tempo_map": tempos}
-    if copies:  # recorded only when used
-        payload["copy_of"] = {k: copies[k] for k in sorted(copies)}
+    current = state.get("structure") or {"sections": {}, "occurrences": [], "occurrence_settings": []}
+    sections, edits, copies = _section_edits(state, current, _structure_rows(p, "sections"))
+    given_order = _structure_rows(p, "occurrences") if "occurrences" in p else current["occurrences"]
+    require(bool(given_order), "BAD_PAYLOAD", "occurrences must be a non-empty list", where="occurrences",
+            hint='Give the playing order, for example [{"section": "A", "id": null}] with section A defined in sections.')
+    order = []
+    for i, row in enumerate(given_order):
+        where = f"occurrences[{i}]"
+        given = row.get("section")
+        name = find_name(edits, given) or find_name(sections, given)
+        if name is None:
+            hint = f"Use one of: {', '.join(sorted(sections))}, or define a section in sections." if sections else "Define a section in sections."
+            raise BandroomError("BAD_SECTION", f"Unknown section {given!r}", where=f"{where}.section", hint=hint)
+        require("id" in row, "BAD_SECTION", "An occurrence needs an id", where=f"{where}.id",
+                hint="Copy the id from get_state, or use null to insert a new occurrence.")
+        order.append({"section": name, "id": row["id"]})
+    renamed = _renamed(copies, current["occurrences"], order)
+    for source in renamed:
+        del sections[source]
+    for name in edits:
+        require(name in current["sections"] or name in renamed.values() or any(row["section"] == name for row in order),
+                "BAD_SECTION", f"New section {name!r} must appear in occurrences", where="sections")
+    revision = state["revision"] + 1
+    for i, name in enumerate(edits):
+        section = sections[name]
+        source = copies.get(name)
+        if name in renamed.values():
+            section["id"] = current["sections"][source]["id"]
+        else:
+            section.setdefault("id", f"{revision}.{i}")
+
+    settings = {
+        tuple(row["occurrence"].items())[0]: {field: row[field] for field in OCCURRENCE_FIELDS if field in row}
+        for row in current["occurrence_settings"]
+    }
+    for source, name in renamed.items():
+        if ("last", source) in settings:
+            settings["last", name] = settings.pop(("last", source))
+    active = {row["id"] for row in current["occurrences"]}
+    inserted = 0
+    seen = set()
+    for i, row in enumerate(order):
+        name, id_ = row["section"], row["id"]
+        section_id = sections[name]["id"]
+        where = f"occurrences[{i}].id"
+        if id_ is None:
+            inserted += 1
+            id_ = row["id"] = f"{section_id}/{revision}:{inserted}"
+        else:
+            require(isinstance(id_, str) and id_.partition("/")[0] == section_id and (id_ in active or ("id", id_) in settings),
+                    "BAD_SECTION", f"Unknown occurrence id {id_!r} for section {name!r}", where=where,
+                    hint="Copy an id for this section from get_state, or use null to insert.")
+        require(id_ not in seen, "BAD_SECTION", f"Occurrence id {id_!r} is given twice", where=where,
+                hint="Use each id once. Use null to insert another occurrence.")
+        seen.add(id_)
+
+    payload = {"sections": sections, "occurrences": order}
+    if copies:
+        payload["copy_of"] = copies
     if renamed:
-        payload["renamed"] = {source: renamed[source] for source in sorted(renamed)}
+        payload["renamed"] = renamed
+    # Use the proposed arrangement on both sides. Retain the original authored
+    # items until the signature edit has been resolved.
+    original = {name: current["sections"].get(copies.get(name, name)) for name in sections}
+    comparable = {
+        name: {**(original[name] or section), "bars": section["bars"], "id": section["id"]}
+        for name, section in sections.items()
+    }
+    positions = _occurrence_settings(payload, settings, _structure_rows(p, "occurrence_settings"))
+    old_structure = {**payload, "sections": comparable}
+    old_layout = layout_of(old_structure)
+    proposed = layout_of(payload)
+    changed = {
+        name for name in edits if original[name] is not None
+        and (sections[name]["time_sig"], sections[name].get("time_sig_changes", [])) !=
+            (original[name]["time_sig"], original[name].get("time_sig_changes", []))
+    }
+    resolutions = _signature_resolutions(p, edits, changed)
+    rebarring = bool(resolutions) and all(choice == "rebar" for choice in resolutions.values())
+    if rebarring:
+        rewritten = signature.rebar(state, payload, settings, set(resolutions))
+    else:
+        losses = signature.find_losses(state, old_layout, proposed, old_structure, changed, copies) if changed else []
+        _authorize_losses(state, author, resolutions, losses)
+        rewritten = signature.delete_losses(state, payload, losses, settings)
+        if losses:
+            payload["deleted"] = [loss.path for loss in losses]
+        for name in changed:
+            removed: dict[int, set[int]] = {}
+            for loss in losses:
+                if loss.section == name and loss.field == "chords":
+                    removed.setdefault(loss.place.index, set()).add(loss.index)
+            signature.resize_chords(sections[name], old_layout.grids[name], proposed.grids[name], removed)
+        for name, edit in edits.items():
+            if "chords" not in edit:
+                continue
+            section = sections[name]
+            if name in changed and isinstance(edit["chords"], str) and chord_bars(edit["chords"]) == chord_bars(original[name].get("chords")):
+                continue
+            text = _section_chords(name, edit["chords"], section, any(row["section"] == name for row in order))
+            if text:
+                section["chords"] = text
+            else:
+                section.pop("chords", None)
+        _write_occurrence_positions(proposed, settings, positions)
+    payload["occurrence_settings"] = _setting_rows(settings)
+    layout = layout_of(payload)
+    if rebarring:
+        signature.remap_song_positions(state, payload, old_layout, layout)
+        warnings = [
+            f"Review tag {name} after rebar." for name, tag in sorted(state.get("tags", {}).items())
+            if not tag["deleted"] and signature.tag_coverage(state, old_layout, tag["location"])
+            != signature.tag_coverage({"structure": payload}, layout, tag["location"])
+        ]
+        if warnings:
+            payload["warnings"] = warnings
+    else:
+        signature.return_song_positions(state, payload, song_layout(state), layout)
+    compiled = _refit_clips(state, layout, copies, rewritten, author=author if not rebarring else None)
     if compiled:
-        payload["compiled"] = compiled
+        payload["clips"] = compiled
     return "structure", payload
 
 
+def _signature_resolutions(p: dict, edits: dict, changed: set[str]) -> dict[str, str]:
+    resolutions = {}
+    for row in _structure_rows(p, "time_sig_resolution", code="BAD_TIME_SIG"):
+        name = find_name(changed, row.get("section"))
+        choice = row.get("choice")
+        require(name is not None and name not in resolutions and choice in ("delete", "rebar"),
+                "BAD_TIME_SIG", "Each resolution must name a different edited section and choose delete or rebar", where="time_sig_resolution")
+        resolutions[name] = choice
+    if "rebar" in resolutions.values():
+        require(set(p) == {"sections", "time_sig_resolution"} and resolutions.keys() == edits.keys()
+                and all(choice == "rebar" for choice in resolutions.values())
+                and all(set(row) <= {"name", "time_sig", "time_sig_changes", "unset"} and row.get("unset", ["time_sig_changes"]) == ["time_sig_changes"] for row in edits.values()),
+                "BAD_TIME_SIG", "Rebar takes only signature edits, each paired with a rebar choice", where="time_sig_resolution")
+    return resolutions
+
+
+def _authorize_losses(state: dict, author: str, resolutions: dict, losses: list[signature.Loss]) -> None:
+    grouped: dict[str, list[signature.Loss]] = {}
+    for loss in losses:
+        grouped.setdefault(loss.section, []).append(loss)
+    require(resolutions.keys() <= grouped.keys(), "BAD_TIME_SIG", "Delete requires affected items in that section", where="time_sig_resolution")
+    affected = []
+    blocked = set()
+    for section, items in sorted(grouped.items()):
+        unauthorized = set()
+        for track in {loss.track for loss in items if loss.track is not None}:
+            try:
+                require_owner(author, track, state["tracks"][track], person_may=True)
+            except BandroomError:
+                unauthorized.add(track)
+        if section not in resolutions:
+            affected.append({"section": section, "items": [item.path for item in items], "choices": ["rebar"] if unauthorized else ["delete", "rebar"]})
+        else:
+            blocked.update(unauthorized)
+    require(not blocked, "NOT_OWNER", f"Cannot delete items on {', '.join(sorted(blocked))}", where="time_sig_resolution",
+            hint="Choose rebar, or have an authorized editor delete the items.")
+    if affected:
+        raise BandroomError("TIME_SIG_RESOLUTION_REQUIRED", "The new time signatures would leave items without a position",
+                            where="time_sig_resolution",
+                            hint=("Resend with a listed choice per section, or ask an authorized editor to delete. "
+                                  "Choose delete to remove affected items. Survivors keep their written bar, beat and tick "
+                                  "and can sound at new times if the beat unit changes. "
+                                  "Choose rebar to redraw barlines and preserve the sound. "
+                                  "If you don't resend, the song stays as it is. See get_guide('structure')."),
+                            affected=affected)
+
+
+def _section_edits(state: dict[str, Any], current: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[dict, dict, dict]:
+    previous = current["sections"]
+    sections = {name: dict(section) for name, section in previous.items()}
+    edits, copies = {}, {}
+    for i, row in enumerate(rows):
+        where = f"sections[{i}]"
+        given = _name(row.get("name"), code="BAD_SECTION", what="section", where=f"{where}.name")
+        existing = find_name(previous, given)
+        source = find_name(previous, row.get("copy_of"))
+        name = existing or given
+        if "copy_of" in row:
+            require(source is not None and (existing is None or existing == source != given),
+                    "BAD_SECTION", f"Section {given!r} cannot copy {row['copy_of']!r}; copies need a new name or a respelling of the source", where=f"sections.{given}.copy_of",
+                    hint="Use copy_of with a new name and a stored source section, or leave it out when editing an existing section.")
+            name = given
+            copies[name] = source
+        require(find_name(edits, name) is None, "BAD_PAYLOAD", f"Section {name!r} is edited twice", where=where)
+        section = dict(previous.get(source or existing, {}))
+        if source is not None:
+            section.pop("id")
+        unset = _unset(row.get("unset"), SECTION_UNSETTABLE, code="BAD_PAYLOAD", given=row, hint=UNSET_LISTS)
+        for field in unset:
+            section.pop(field, None)
+        bars = row.get("bars", section.get("bars"))
+        require_whole(bars, 1, None, "BAD_SECTION", "bars", where=f"{where}.bars")
+        section["bars"] = bars
+        section.setdefault("time_sig", state["song"]["time_sig"])
+        if "time_sig" in row:
+            section["time_sig"] = str(parse_time_sig(row["time_sig"], where=f"{where}.time_sig"))
+        if "time_sig_changes" in row:
+            changes = _signature_changes(row["time_sig_changes"], section, where=f"{where}.time_sig_changes")
+            if changes:
+                section["time_sig_changes"] = changes
+            else:
+                section.pop("time_sig_changes", None)
+        if "bpm" in row:
+            section["bpm"] = _bpm(row["bpm"], f"{where}.bpm")
+        if "key" in row:
+            section["key"] = _key_value(row["key"], f"{where}.key")
+        sections[name] = section
+        edits[name] = row
+    return sections, edits, copies
+
+
+def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> list[dict[str, Any]]:
+    require(isinstance(value, list), "BAD_TIME_SIG", "time_sig_changes must be a list", where=where)
+    bars = section["bars"]
+    kept = [row for row in section.get("time_sig_changes", []) if row["bar"] > bars]
+    sent, _ = _taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
+    out = {row["bar"]: row for row in kept}
+    for row, back in zip(value, sent):
+        if back:
+            continue
+        require(isinstance(row, dict), "BAD_TIME_SIG", "Each change needs bar and time_sig", where=where)
+        bar = row.get("bar")
+        require_whole(bar, 2, bars, "BAD_TIME_SIG", "bar", where=where)
+        require(bar not in out, "BAD_TIME_SIG", f"Two time signature changes at bar {bar}", where=where)
+        out[bar] = {"bar": bar, "time_sig": str(parse_time_sig(row.get("time_sig"), where=where))}
+    return [out[bar] for bar in sorted(out)]
+
+
 def _renamed(copies: dict[str, str], before: list[dict[str, Any]], after: list[dict[str, Any]]) -> dict[str, str]:
-    """The sections a structure change renames, each to its new name: the one rule for their ids, tags, clips and
-    chords. A section is renamed by a copy that is the section respelled (the same ``name_key``), in the song or out of
-    it; otherwise, when it is in the song before (``before``) and leaves it with this change (``after``), by its first
-    copy in the song's order. A copy of another section already out of the song is a copy: that section keeps its name,
-    its clips, chords and tags, and comes back with them when it is given again."""
-    was, now = {section["name"] for section in before}, {section["name"] for section in after}
-    order = [name for name in dict.fromkeys(section["name"] for section in after) if name in copies]
-    renamed = {copies[name]: name for name in order if name_key(name) == name_key(copies[name])}
-    for name in order:
-        if copies[name] in was and copies[name] not in now:
-            renamed.setdefault(copies[name], name)
+    """A respelling takes the identity first, otherwise the first entering copy of a leaving section."""
+    was, now = {row["section"] for row in before}, {row["section"] for row in after}
+    renamed = {source: name for name, source in copies.items() if name_key(name) == name_key(source)}
+    for row in after:
+        name = row["section"]
+        if (source := copies.get(name)) in was and source not in now:
+            renamed.setdefault(source, name)
     return renamed
 
 
-def _chords(given: Any, current: dict[str, str], layout: Layout, copies: dict[str, str], moved: set[str]) -> dict[str, str]:
-    """The song's chords by section. A new copy starts with its source's chords; a rename (``moved``, ``_renamed``) takes
-    them along. Given chords are the whole chords of the song's sections: each replaces, for its section,
-    the bars the section has now, and a section of the song left out has none there (a new copy left out keeps the
-    chords it starts with). Left out, the chords stay. Either way, chords on bars a section does not have now, and the
-    chords of sections out of the song, are kept; those of a section out of the song may be given back as read."""
-    lengths = layout.lengths()
-    before = {name: text for name, text in {**current, **{name: current[source] for name, source in copies.items() if source in current}}.items() if name not in moved}
-    if given is None:
-        return before
-    require(isinstance(given, dict), "BAD_PAYLOAD", "'chords' must map section names to chord strings", where="chords")
-    written: dict[str, list[list[str]]] = {}
-    for called, text in given.items():
-        name = find_name(lengths, called)
-        if name is None and (kept := find_name(current, called)) is not None:
-            # chords as read (get_state) of a section out of the song as this call leaves it: those it keeps, or those a
-            # rename takes to the new name, stay as they are
-            require(
-                isinstance(text, str) and chord_bars(text) == chord_bars(current[kept]),
-                "BAD_SECTION",
-                f"Chords given for a section not in the song, {called!r}",
-                where=f"chords.{called}",
-                hint=f"Sections: {', '.join(sorted(lengths))}.",
-            )
+def _section_chords(name: str, value: Any, section: dict[str, Any], active: bool) -> str:
+    where = f"chords.{name}"
+    require(isinstance(value, str), "BAD_CHORDS", "Chords must be text", where=where)
+    written, was = chord_bars(value), chord_bars(section.get("chords"))
+    if not active:
+        require(written == was, "BAD_SECTION", f"Section {name!r} is not in the song order", where=where)
+        return section.get("chords", "")
+    bars = section["bars"]
+    require(len(written) <= bars or written[bars:] == was[bars:len(written)],
+            "BAD_CHORDS", f"Section {name} has {bars} bars, but its chords cover {len(written)}", where=where,
+            hint="'|' separates bars. Give at most one group of chords per bar.")
+    grid = section_grid(section)
+    for n, chords in enumerate(written[:bars], 1):
+        beats = grid.time_sig(n).numerator
+        require(chord_intervals(chords, beats) is not None, "BAD_CHORDS",
+                f"Bar {n} of section {name}: the chords' beats must be given for every chord and add up to {beats}, got '{' '.join(chords)}'",
+                where=f"{where}.bar{n}", hint="Leave beats out for equal shares, or give beats for every chord. Use G7 for a chord name and G:7 for a duration.")
+    result = written[:bars]
+    if was[bars:]:
+        result = [*result, *([[]] * (bars - len(result))), *was[bars:]]
+    return chord_text(result)
+
+
+def _setting_rows(settings: dict) -> list[dict[str, Any]]:
+    return [{"occurrence": {kind: value}, **fields} for (kind, value), fields in sorted(settings.items()) if fields]
+
+
+def _occurrence_settings(structure: dict, settings: dict, written: list[dict]) -> dict:
+    """Apply form settings and defer positioned writes until after grid losses are resolved."""
+    sections = structure["sections"]
+    active = {row["id"]: row["section"] for row in structure["occurrences"]}
+    names_by_id = {section["id"]: name for name, section in sections.items()}
+    pending = {}
+    for i, row in enumerate(written):
+        where = f"occurrence_settings[{i}]"
+        selector = row.get("occurrence")
+        require(isinstance(selector, dict) and len(selector) == 1, "BAD_PAYLOAD", "occurrence takes exactly id or last",
+                where=f"{where}.occurrence", hint='Give {"id": "<occurrence id>"} or {"last": "<section name>"}.')
+        kind, value = next(iter(selector.items()))
+        selector_where = f"{where}.occurrence.{kind}"
+        hint = "Use a section name from get_state for last." if kind == "last" else "Use an occurrence id from get_state."
+        require(isinstance(value, str) and value != "", "BAD_SECTION", f"{kind} must be non-empty text",
+                where=selector_where, hint=hint)
+        if kind == "last":
+            value = find_name(sections, value)
+            name = value
+            present = name in active.values()
+        else:
+            name = names_by_id.get(value.partition("/")[0])
+            present = value in active
+        key = kind, value
+        require(name is not None and (present or key in settings), "BAD_SECTION", f"Unknown occurrence {selector!r}",
+                where=selector_where, hint=hint)
+        require(key not in pending, "BAD_PAYLOAD", f"Occurrence {selector!r} is edited twice", where=f"{where}.occurrence",
+                hint="Put all edits for this selector in one row.")
+        before = settings.get(key, {})
+        unset = _unset(row.get("unset"), OCCURRENCE_FIELDS, code="BAD_PAYLOAD", given=row, hint=UNSET_LISTS)
+        pending[key] = (row, unset, present, where)
+        after = settings[key] = {k: v for k, v in before.items() if k not in unset or k in OCCURRENCE_POSITIONED}
+        section = sections[name]
+        if not present:
+            require(all(same_value(row[k]) == same_value(before.get(k)) for k in OCCURRENCE_FIELDS if k in row),
+                    "BAD_SECTION", "An absent occurrence takes unchanged settings or unset", where=where)
             continue
-        require(name is not None, "BAD_SECTION", f"Chords given for a section not in the song, {called!r}", where=f"chords.{called}", hint=f"Sections: {', '.join(sorted(lengths))}.")
-        require(name not in written, "BAD_SECTION", f"Chords given twice for section {name}", where=f"chords.{called}")
-        require(isinstance(text, str), "BAD_PAYLOAD", "Chords must be a string", where=f"chords.{called}")
-        written[name] = _chords_bars(name, chord_bars(text), layout.grids[name], lengths[name], chord_bars(before.get(name)))
-    out: dict[str, str] = {}
-    for name in sorted({*before, *written}):
-        if name not in lengths or name in copies and name not in written:
-            out[name] = before[name]
+        if "transpose" in row:
+            value = row["transpose"]
+            require(type(value) is int, "BAD_PAYLOAD", "transpose must be an integer", where=f"{where}.transpose",
+                    hint="Give a whole number of semitones, such as 1, -2 or 0.")
+            after["transpose"] = value
+        if "repeat_bars" in row:
+            repeat = row["repeat_bars"]
+            if not isinstance(repeat, dict) or same_value(repeat) != same_value(before.get("repeat_bars")):
+                at = f"{where}.repeat_bars"
+                require(isinstance(repeat, dict), "BAD_SECTION", "repeat_bars must be an object", where=at,
+                        hint="Give from_bar, to_bar and count.")
+                require_whole(repeat.get("from_bar"), 1, section["bars"], "BAD_SECTION", "from_bar", where=f"{at}.from_bar",
+                              hint="Give the first bar of the range within the section.")
+                require_whole(repeat.get("to_bar"), repeat["from_bar"], section["bars"], "BAD_SECTION", "to_bar", where=f"{at}.to_bar",
+                              hint="Give the final bar of the range, from from_bar through the end of the section.")
+                require_whole(repeat.get("count"), 1, None, "BAD_SECTION", "count", where=f"{at}.count",
+                              hint="Give the total number of traversals, including the first.")
+            after["repeat_bars"] = repeat
+        if "appended_bars" in row:
+            appended = row["appended_bars"]
+            at = f"{where}.appended_bars"
+            require(isinstance(appended, dict), "BAD_SECTION", "appended_bars must be an object", where=at,
+                    hint='Give the number of bars to append, for example {"bars": 1}.')
+            require_whole(appended.get("bars"), 1, None, "BAD_SECTION", "bars", where=f"{at}.bars",
+                          hint="Give at least one bar, or use unset to take away the appended bars.")
+            signature = before.get("appended_bars", {}).get("time_sig") or str(section_grid(section).time_sig(section["bars"]))
+            after["appended_bars"] = {"bars": appended["bars"], "time_sig": signature}
+    structure["occurrence_settings"] = _setting_rows(settings)
+    return pending
+
+
+def _write_occurrence_positions(layout: Layout, settings: dict, pending: dict) -> None:
+    by_id = {o.id: o for o in layout.occurrences}
+    last = {o.section: o for o in layout.occurrences}
+    for (kind, value), (row, unset, present, where) in pending.items():
+        key = kind, value
+        fields = settings[key]
+        for field in OCCURRENCE_POSITIONED:
+            if field in unset:
+                fields.pop(field, None)
+            elif present and field in row:
+                occurrence = (last if kind == "last" else by_id)[value]
+                entries = _occurrence_list(occurrence, field, row[field], fields.get(field, []), f"{where}.{field}")
+                if entries:
+                    fields[field] = entries
+                else:
+                    fields.pop(field, None)
+
+
+def _occurrence_position(item: dict[str, Any], *, code: str, where: str) -> dict[str, int]:
+    require(("bar" in item) != ("appended_bar" in item) and not ("appended_bar" in item and "pass" in item),
+            code, "Use bar with an optional pass, or appended_bar", where=where)
+    bar = "bar" if "bar" in item else "appended_bar"
+    for field, default in ((bar, 1), ("pass", 1), ("beat", 1), ("tick", 0)):
+        require_whole(item.get(field, default), 0 if field == "tick" else 1, None, code, field, where=f"{where}.{field}",
+                      hint="Use one-based bars, passes and beats, and a tick within the beat.")
+    return {field: item[field] for field in (bar, "pass", "beat", "tick")
+            if field in item and (field not in ("beat", "tick") or item[field] != (1 if field == "beat" else 0))}
+
+
+def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: list[dict], where: str) -> list[dict]:
+    tempo = field == "tempo_map"
+    code = "BAD_TEMPO" if tempo else "BAD_KEY"
+    require(isinstance(given, list), code, f"{field} must be a list", where=where)
+    kept = [item for item in previous if occurrence.placed_tick(item, ramp=bool(item.get("ramp"))) is None]
+    sent, _ = _taken_back([same_value(item) for item in given], [same_value(item) for item in kept])
+    out = list(kept)
+    positions = set()
+    for i, (item, back) in enumerate(zip(given, sent)):
+        if back:
             continue
-        was, grid = chord_bars(before.get(name)), layout.grids[name]
-        bars = [
-            _with_lost_beats(name, n, written[name][n - 1] if n <= len(written.get(name, [])) else [], was[n - 1] if n <= len(was) else [], grid.time_sig(n).numerator)
-            for n in range(1, lengths[name] + 1)
-        ]
-        bars += was[lengths[name] :]  # bars the section does not have now
-        while bars and not bars[-1]:
-            bars.pop()
-        if bars:
-            out[name] = chord_text(bars)
-    return out
-
-
-def _with_lost_beats(section: str, n: int, bar: list[str], was: list[str], beats: int) -> list[str]:
-    """Bar ``n`` of a section's chords as written (``bar``, on the beats the bar has), with the chords the bar it replaces
-    (``was``) keeps on beats it does not have now after it, on the beats they had. Written chords whose beats reach the
-    first kept one, as read, stay as written; otherwise they give their beats in the bar (one written chord, or none,
-    "N.C.", no chord, lasts the bar), and "N.C." fills the gap up to the kept ones."""
-    lost = _lost_beats(was, beats)
-    if not lost or bar == was:
-        return bar
-    if _reaches(bar, lost):
-        return [*bar, *(chord for chord, _ in lost)]
-    lengths = chord_lengths(bar, beats) if bar else [Fraction(beats)]
-    assert lengths is not None, "written bars are checked first"
-    head = [f"{_chord_name(chord)}:{_beats_text(section, n, length)}" for chord, length in zip(bar or ["N.C."], lengths)]
-    gap = lost[0][1] - beats
-    return [*head, *([f"N.C.:{_beats_text(section, n, Fraction(gap))}"] if gap else []), *(chord for chord, _ in lost)]
-
-
-def _reaches(bar: list[str], lost: list[tuple[str, Fraction]]) -> bool:
-    """Whether chords written for a bar give their beats and end where the first chord it keeps on a lost beat starts."""
-    given = [chord_beats(chord) for chord in bar]
-    return bool(bar) and all(b is not None and b > 0 for b in given) and sum(given) == lost[0][1]  # type: ignore[arg-type]
-
-
-def _lost_beats(was: list[str], beats: int) -> list[tuple[str, Fraction]]:
-    """The chords of a bar on beats it does not have (``beats`` now), the last ones, each with the beat it starts on."""
-    return [(chord, start) for chord, at, start in zip(was, chord_offsets(was, beats), chord_places(was)) if at is None]
-
-
-def _on_beats(chords: list[tuple[str, Fraction]]) -> str:
-    """Chords with the beats they start on, for a message: "'G:1' on beat 4"."""
-    return ", ".join(f"{chord!r} on beat {float(start) + 1:g}" for chord, start in chords) if chords else "nothing"
-
-
-def _chord_name(chord: str) -> str:
-    """A chord without the beats it gives: "Dm7:3" -> "Dm7"."""
-    return chord.rpartition(":")[0] if chord_beats(chord) is not None else chord
-
-
-def _beats_text(section: str, n: int, beats: Fraction) -> str:
-    """A number of beats as a chord gives it after ':', a whole or decimal number."""
-    text = f"{float(beats):g}"
-    require(
-        Fraction(text) == beats,
-        "BAD_CHORDS",
-        f"Bar {n} of section {section} keeps chords on beats it does not have now, and its written chords share the bar in beats no decimal gives",
-        where=f"chords.{section}.bar{n}",
-        hint="Give the beats of each chord in that bar, for example 'Dm7:2 G7:1'; the kept chords follow them.",
-    )
-    return text
-
-
-def _tempo_map(layout: Layout, current: dict[str, Any], tempo_map: Any) -> list[dict[str, Any]]:
-    """A whole tempo map written for a song laid out on these bars: it replaces the changes on the song's bars, and those
-    kept on bars or beats the song does not have now stay. A gradual change may also sit at the end of the song."""
-    at_end = lambda change: bool(change.get("ramp"))  # noqa: E731
-    given = _sent_back(layout, current, {"tempo_map": tempo_map}, ("tempo_map",), at_end=at_end)["tempo_map"]
-    return _with_not_played(layout, current, {"tempo_map": _tempo_changes(layout, given)}, at_end=at_end)["tempo_map"]
-
-
-def _chords_bars(section: str, written: list[list[str]], grid: Grid, bars: int, was: list[list[str]]) -> list[list[str]]:
-    """Check one section's chords as written, bar by bar, for the bars it has, and give them without what the song keeps
-    (``was``): bars written as kept past the section's end, and a bar's chords written on beats it no longer has, which
-    must be the ones it keeps there. A bar written as it is kept is taken as it is.
-
-    The chord names themselves are free text. What is checked is what the bars
-    and beats mean, because the automatic pedal follows them.
-    """
-    where = f"chords.{section}"
-    require(
-        len(written) <= bars or written[bars:] == was[bars : len(written)],
-        "BAD_CHORDS",
-        f"Section {section} has {bars} bars, but its chords cover {len(written)}",
-        where=where,
-        hint="'|' separates bars. Give at most one group of chords per bar; several chords in one bar go between the same two bar lines.",
-    )
-    out = []
-    for i, bar in enumerate(written[:bars], start=1):
-        beats = grid.time_sig(i).numerator
-        lost = _lost_beats(was[i - 1], beats) if i <= len(was) else []
-        if lost and bar != was[i - 1]:
-            # chords written on beats the bar does not have: the ones it keeps there, sent back
-            past = [(chord, start) for chord, at, start in zip(bar, chord_offsets(bar, beats), chord_places(bar)) if at is None]
-            require(
-                not past or past == lost,
-                "BAD_CHORDS",
-                f"Bar {i} of section {section} has {beats} beats; after them it keeps {_on_beats(lost)}, got {_on_beats(past)}",
-                where=f"{where}.bar{i}",
-                hint="Write the bar's chords for its beats; the chords it keeps on beats it does not have stay after them, sent back or not.",
-            )
-            bar = bar[: len(bar) - len(past)]
-        out.append(bar)
-        require(
-            chord_lengths(bar, beats) is not None or i <= len(was) and bar == was[i - 1] or bool(lost) and _reaches(bar, lost),
-            "BAD_CHORDS",
-            f"Bar {i} of section {section}: the chords' beats must be given for every chord and add up to {grid.time_sig(i).numerator}, got '{' '.join(bar)}'",
-            where=f"{where}.bar{i}",
-            hint=(
-                f"Either give no beats (the chords share the bar evenly) or give them for each chord, for example 'Dm7:{grid.time_sig(i).numerator - 1} G7:1'. "
-                "A number after ':' is read as beats, so write G7, not G:7."
-            ),
-        )
-    return out
-
-
-def _tempo_changes(layout: Layout, tempo_map: Any) -> list[dict[str, Any]]:
-    """Check the tempo changes of a song laid out on these bars and give them in their recorded form."""
-    tempos = []
-    changes = _positioned(
-        layout, tempo_map, "tempo_map", code="BAD_TEMPO", takes=("bpm", "ramp"), one_per_position=True,
-        end="Only a gradual change (ramp: true)",
-        # A sudden change may share its position with the gradual one before it: arrive, then jump (ritardando, then a tempo).
-        may_share=lambda before, item: before.get("ramp") is True and not item.get("ramp"),
-        order_hint="Two changes share a position only as a gradual one followed by a sudden one.",
-    )
-    for where, change, at in changes:
-        ramp = change.get("ramp", False)
-        require(isinstance(ramp, bool), "BAD_TEMPO", "ramp must be true or false", where=f"{where}.ramp", hint="Use ramp: true for a gradual change; leave it out for a sudden one.")
-        require(
-            ramp or at["bar"] <= layout.total_bars,
-            "BAD_TEMPO",
-            f"Only a gradual change may sit at the end of the song, bar {at['bar']}",
-            where=f"{where}.bar",
-            hint=f"Bars are counted over the whole song, which has {layout.total_bars}. Only a gradual change (ramp: true) may sit on bar {at['bar']}, beat 1: it arrives as the song ends.",
-        )
-        tempos.append({**at, "bpm": _bpm(change.get("bpm"), f"{where}.bpm"), **({"ramp": True} if ramp else {})})
-    return tempos
-
-
-def _tempo_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Change the tempo changes only; the sections and chords stay."""
-    _require_role(state, author, ("human",), "change the song's tempo")
-    structure = state.get("structure")
-    require(structure is not None, "NO_STRUCTURE", "Set the song structure before its tempo changes", hint="Call set_structure first.")
-    return "tempo", {"tempo_map": _tempo_map(song_layout(state), structure, p.get("tempo_map") or [])}
-
-
-def _check_repeats_keep_their_time_sigs(layout: Layout) -> None:
-    """A repeated section shares its clips, so at every occurrence its bars must have the same time signatures."""
-    for name, first, other in layout.repeat_conflicts():
-        raise BandroomError(
-            "TIME_SIG_CONFLICT",
-            f"Section {name} starts at bar {first} and again at bar {other}, and its bars have different time signatures there",
-            where=f"sections.{name}",
-            hint=f"Repeated sections share their clips. Give the occurrence at bar {other} its own name (copy_of: \"{name}\"), or move the time signature change.",
-        )
+        at = f"{where}[{i}]"
+        require(isinstance(item, dict), code, "Each entry must be an object", where=at)
+        position = _occurrence_position(item, code=code, where=at)
+        ramp = item.get("ramp", False)
+        require(isinstance(ramp, bool), code, "ramp must be true or false", where=f"{at}.ramp")
+        if occurrence.placed_tick(position, ramp=ramp) is None:
+            bar = "appended_bar" if "appended_bar" in position else "bar"
+            row = occurrence.position_bar(position)
+            field_at = bar if row is None else "beat" if position.get("beat", 1) > row.numerator else "tick"
+            raise BandroomError(code, "Position is outside the performed bars", where=f"{at}.{field_at}",
+                                hint="Use a bar, pass, beat and tick that play. Only a ramp may arrive at a source or appended end.")
+        key = occurrence_position_key({**position, "ramp": ramp})
+        require(key not in positions, code, "Two entries at the same position", where=at,
+                hint="Use one key or one tempo of each kind at a position.")
+        positions.add(key)
+        if tempo:
+            out.append({**position, "bpm": _bpm(item.get("bpm"), f"{at}.bpm"), **({"ramp": True} if ramp else {})})
+        else:
+            out.append({**position, "key": _key_value(item.get("key"), f"{at}.key")})
+    return sorted(out, key=occurrence_position_key)
 
 
 # --- reverted -------------------------------------------------------------
@@ -1260,9 +1358,8 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         clip = {**clip, "section": section}  # recorded by the section's name as the song keeps it
         before = state["clips"].get(track_name, {}).get(section)
         clip = _with_not_played_parts(layout, clip, before["clip"] if before else {}, where=f"{track_name}@{section}")
-        compiled = layout.compile_clip(clip, where=f"{track_name}@{section}")
         _check_bends(track_name, [clip], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
-        out.append({"clip": clip, "compiled_hash": compiled.hash, "compiler": compiled.compiler})
+        out.append(_compiled_clip(layout, clip, where=f"{track_name}@{section}"))
     target = f"{track_name}@{','.join(c['clip']['section'] for c in out)}"
     return target, {"track": track_name, "clips": out}
 
@@ -1284,7 +1381,6 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
     left_out = [kept[n] for n in unsent]
     if not left_out:
         return clip
-    grid = layout.grids[clip["section"]]
     out = {**clip, "notes": list(clip.get("notes", []))}
     for place in left_out:
         if place.field == "notes":
@@ -1305,8 +1401,7 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
         if len(value) == 2 and source.get("shape", "linear") != target.get("shape", "linear"):
             value.append(source.get("shape", "linear"))
         points = target["points"] = list(target["points"])
-        at = position_ticks(value[0], grid)
-        points.insert(next((n for n, written in enumerate(points) if position_ticks(written[0], grid) > at), len(points)), value)
+        points.append(value)
     return out
 
 
@@ -1315,7 +1410,6 @@ _PREPARERS = {
     "song_info_set": _song_info_set,
     "library_added": _library_added,
     "structure_set": _structure_set,
-    "tempo_set": _tempo_set,
     "effects_set": _effects_set,
     "track_created": _track_created,
     "track_updated": _track_updated,

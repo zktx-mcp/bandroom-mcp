@@ -7,7 +7,7 @@ from bandroom.core.state import state_hash
 from bandroom.export.effects import effect_messages
 from bandroom.export.system_exclusive import gs_data
 
-from .conftest import error, payload, tool
+from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track
 
 
@@ -31,13 +31,13 @@ def test_gs_message_bytes() -> None:
 
 
 def test_a_song_without_effects_writes_no_sysex_and_reads_the_defaults(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     assert sysex(empty) == []
     assert payload(tool(empty, "get_state", {"detail": "song"}))["effects"] == DEFAULTS
 
 
 def test_effects_reach_the_midi_type_first(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     untouched = state_hash({**empty["store"].state, "revision": 0})
     made = payload(tool(empty, "set_effects", {"reverb": {"time": 90, "type": "hall1", "level": 70}, "chorus": {"type": "chorus2"}}))
     assert made["effects"] == {**DEFAULTS, "reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2"}}
@@ -55,7 +55,7 @@ def test_effects_reach_the_midi_type_first(empty) -> None:
 
 
 def test_wrong_effects_are_refused(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     revision = empty["store"].latest_revision()
     for args, where in (
         ({"reverb": {"type": "cathedral"}}, "reverb.type"),
@@ -81,7 +81,7 @@ def test_wrong_effects_are_refused(empty) -> None:
 
 
 def test_the_delay_and_equalizer_reach_the_midi(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     made = payload(tool(empty, "set_effects", {"delay": {"type": "pan_delay1", "time": 0x61, "feedback": -20}, "eq": {"low_frequency": 400, "low_gain": -6, "high_gain": 3}}))
     assert made["effects"]["delay"] == {"type": "pan_delay1", "time": 0x61, "feedback": -20}
     assert made["effects"]["eq"] == {"low_frequency": 400, "low_gain": -6, "high_gain": 3}

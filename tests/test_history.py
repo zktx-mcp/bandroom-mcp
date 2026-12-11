@@ -13,14 +13,14 @@ from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.studio.server import StudioServer
 
-from .conftest import build_song, error, get, payload, post, tool
+from .conftest import new_occurrences, build_song, error, get, payload, post, tool
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": "Flute"}))
     payload(tool(song, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
 

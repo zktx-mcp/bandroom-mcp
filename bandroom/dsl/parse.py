@@ -132,21 +132,24 @@ def pitch_name(number: int) -> str:
 def chord_bars(text: str | None) -> list[list[str]]:
     """Chords as written, bar by bar: '|' separates bars, and a bar line before the first bar or after the last is allowed, as on a chord chart."""
     text = (text or "").strip()
-    if text.startswith("|"):
-        text = text[1:]
-    if text.endswith("|"):
-        text = text[:-1]
-    return [bar.split() for bar in text.split("|")] if text.strip() else []
+    if text in ("", "|"):
+        return []
+    return [bar.split() for bar in text.removeprefix("|").removesuffix("|").split("|")]
 
 
 def chord_text(bars: list[list[str]]) -> str:
-    """Chords bar by bar as recorded, read back by ``chord_bars`` as these same bars: bars separated by ' | ', with a bar
-    line before an empty first bar, so it is not read as the bar line a chart may start with."""
+    """Write the chart, using enclosing barlines where needed to preserve empty bars."""
+    if not bars:
+        return ""
     text = " | ".join(" ".join(bar) for bar in bars)
-    return f"|{text}" if bars and not bars[0] and len(bars) > 1 else text
+    if not bars[0]:
+        text = f"|{text}"
+    if not bars[-1]:
+        text = f"{text}|"
+    return text
 
 
-def chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None:
+def _chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None:
     """How many beats each chord of one bar lasts: a bar with one chord (or none) is one stretch; chords that all give
     their beats ("Dm7:3 G7:1") last that long, which must fill the bar; chords that give none share the bar evenly.
     None when the beats are given for some chords only, or do not fill the bar."""
@@ -159,32 +162,24 @@ def chord_lengths(chords: list[str], beats_in_bar: int) -> list[Fraction] | None
     return lengths if len(lengths) == len(chords) and sum(lengths) == beats_in_bar else None
 
 
-def chord_offsets(chords: list[str], beats_in_bar: int) -> list[Fraction | None]:
-    """The beat, counted from 0, where each chord of one bar starts, as ``chord_lengths`` reads the bar; None for a chord
-    that starts past the beats the bar has now (it had more when the chords were written): kept but not played."""
-    given = [chord_beats(chord) for chord in chords]
-    if len(chords) < 2 or all(b is None for b in given):
-        return [Fraction(beats_in_bar * i, max(len(chords), 1)) for i in range(len(chords))]
-    out: list[Fraction | None] = []
-    at = Fraction(0)
-    for beats in given:
-        out.append(at if at < beats_in_bar else None)
-        at += beats or 0
-    return out
+def chord_name(token: str) -> str:
+    return token.rpartition(":")[0] if chord_beats(token) is not None else token
+
+
+def chord_intervals(chords: list[str], beats: int) -> list[tuple[str, Fraction, Fraction]] | None:
+    """Exact chord names and half-open beat intervals, or None for invalid timing."""
+    lengths = _chord_lengths(chords, beats)
+    if lengths is None:
+        return None
+    starts = list(accumulate(lengths, initial=Fraction(0)))
+    return list(zip(map(chord_name, chords or ["N.C."]), starts, starts[1:]))
 
 
 def chord_places(chords: list[str]) -> list[Fraction]:
-    """Where each chord of one bar starts as written: the beat, counted from 0, when the chords give their beats
-    ("Dm7:3 G7:1"); otherwise the share of the bar before it, whatever its beats (they share the bar evenly: the second
-    of "Dm G" starts at 1/2, as the third of "F Am G C" does)."""
-    if len(chords) < 2 or any(chord_beats(chord) is None for chord in chords):
-        return [Fraction(i, len(chords)) for i in range(len(chords))]
-    out: list[Fraction] = []
-    at = Fraction(0)
-    for chord in chords:
-        out.append(at)
-        at += chord_beats(chord) or 0
-    return out
+    """Identity of written starts for retention: exact beats or each untimed chord's share."""
+    given = [chord_beats(chord) for chord in chords]
+    beats = sum(given) if len(chords) > 1 and all(value is not None for value in given) else 1
+    return [start for _, start, _ in (chord_intervals(chords, beats) or [])][:len(chords)]
 
 
 _BEATS_RE = re.compile(r"\d+(?:\.\d+)?")

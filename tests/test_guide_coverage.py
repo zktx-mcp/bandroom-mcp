@@ -24,7 +24,7 @@ from bandroom.export.effects import EFFECTS, SETTINGS
 from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, PART_SETTINGS, RESET_MESSAGES
 from bandroom.mcp_tools import guide, guide_topics
 
-from .conftest import payload, registered_tools, tool, use_soundfonts
+from .conftest import new_occurrences, payload, registered_tools, tool, use_soundfonts
 
 
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
@@ -166,7 +166,7 @@ def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, l
     tool_name, arguments = example_call(label, json.loads(text), {t.name: t for t in registered_tools(empty)})
     use_soundfonts(empty["ws"])  # its sounds include the variation an example names
     sections = [("Intro", 4), ("A", 8), ("B", 8), ("C", 8), ("Outro", 8)]  # 36 bars, each section once: every bar an example names
-    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections], "occurrences": new_occurrences(*(row["name"] for row in [{"name": name, "bars": bars} for name, bars in sections]))}))
     for track, instrument in (("Keys", "Acoustic Grand Piano"), ("Strings", "String Ensemble 1"), ("Pad2", "Pad 2 (warm)")):
         payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
     payload(tool(empty, tool_name, arguments))
@@ -179,5 +179,5 @@ def test_the_summary_row_names_only_what_the_summary_holds(song) -> None:
     named = set(re.findall(r"`([a-z_]+)`", row))
     song["store"].append("human", "track_updated", {"track": "Piano", "owner": "human"})  # a track says its owner when not the main agent's
     summary = payload(tool(song, "get_state"))
-    held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["sections"] for field in section}
-    assert "sections" in named and named <= held, named - held  # the row is found and read
+    held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["occurrences"] for field in section}
+    assert "occurrences" in named and named <= held, named - held  # the row is found and read

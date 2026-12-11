@@ -9,7 +9,7 @@ from bandroom.core.rules import prepare
 from bandroom.core.state import state_hash
 from bandroom.core.tracks import create_track
 
-from .conftest import build_song
+from .conftest import new_occurrences, build_song
 
 
 def test_a_write_makes_the_state_a_replay_of_its_record_gives_and_keeps_nothing_of_the_callers(store):
@@ -25,7 +25,7 @@ def test_a_write_makes_the_state_a_replay_of_its_record_gives_and_keeps_nothing_
 
 def test_state_at_a_past_event(store):
     before = store.latest_revision()
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")})
     piano = create_track(store, "ai.main", "Piano", "Acoustic Grand Piano")["revision"]
     create_track(store, "ai.main", "Drums", "drums")
     assert store.state_at(before)["structure"] is None

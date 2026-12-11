@@ -58,6 +58,7 @@ class Note(NamedTuple):
     velocity: int
     release_velocity: int = DEFAULT_RELEASE_VELOCITY
     lyric: str | None = None  # the syllable sung on it
+    index: int = 0  # index of the authored note
 
 
 def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Note], list[tuple[Place, NotPlayedError]]]:
@@ -114,7 +115,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         except NotPlayedError as exc:
             kept.append((Place("notes", i), exc))
             continue
-        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", DEFAULT_RELEASE_VELOCITY), note.get("lyric")))
+        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", DEFAULT_RELEASE_VELOCITY), note.get("lyric"), i))
     return sorted(out, key=lambda n: n[:3]), kept  # notes of one start, length and pitch keep their clip order
 
 

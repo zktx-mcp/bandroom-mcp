@@ -77,10 +77,10 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state))}
 
     @tool(
-        "Read the song. detail='summary' (default): the song at a glance (sections, starting tempo, time signature and key changes, each track's instrument and its owner when not the main agent, agents, how many tags, and how many things are kept but not played when any are). "
-        "detail='song': all song info, chords, tempo changes, effects and the library, and what the song keeps but does not play (not_played). "
+        "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, track instruments and owners, agents and counts. "
+        "detail='song': song info including starting_values, section names, chords, effects and the library, and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play (needs track). "
-        "detail='section': chords and clips in one section (needs section). "
+        "detail='section': grid, chords, defaults, clips and occurrence_settings in one section (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
         "detail='clip': that clip exactly as written, with lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
         "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here."
@@ -95,7 +95,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         for name, value in given.items():
             if value is None and name in takes:
                 raise BandroomError(
-                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=f"Give its name as in the summary's '{name}s'."
+                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint="Use a name from the song's occurrences or tracks."
                 )
             if value is not None and name not in takes:
                 others = ", ".join(f"detail='{d}'" for d, (_, its) in _GET_STATE.items() if name in its)
@@ -110,51 +110,44 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     sounds = functools.partial(soundfont_sounds, ws)
 
     @tool(
-        "Set the song's structure. sections: the whole list of sections in order, e.g. [{'name':'Intro','bars':4},{'name':'A','bars':8},"
-        "{'name':'B','bars':8},{'name':'A','bars':8}]; a name used twice is the same section and shares its clips. "
-        "A new section may start as a copy of an existing one, clips and chords included: {'name':'A2','bars':8,'copy_of':'A'} "
-        "(use this to change one repeat only, or to rename a section). "
-        "chords: chords per section name, bars separated by '|', e.g. {'A': 'Cmaj7 | Am7 | Dm7 G7 | Cmaj7'}; when given it replaces the chords on "
-        "the bars each section has, left out they are kept. tempo_map: tempo changes (see set_tempo); left out they are kept. "
-        "sections is always the whole list. Shortening or leaving out a section deletes nothing: notes, automation, chords and tempo changes "
-        "it has no place for are kept but not played (not_played), and play again when there is room or the section is given again by name "
-        "(returned). What is sent back as read, kept entries included, is taken as it is. Tempo changes stay on their bars when the song gets longer or shorter. Main agent only."
+        "Edit shared sections, the order of occurrences, or settings for an occurrence. "
+        "sections: rows with name and optional bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
+        "occurrences: the whole playing order, with section and id (null inserts a visit). "
+        "occurrence_settings: rows with occurrence ({id} or {last: section}), transpose, repeat_bars, appended_bars, tempo_map, key_changes or unset. "
+        "If a signature edit would lose written positions, the error offers time_sig_resolution choices. "
+        "Read the structure guide and use get_state detail='section' to read back edits. Main agent only."
     )
-    def set_structure(sections: list[dict[str, Any]], chords: dict[str, str] | None = None, tempo_map: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        appended = store.append(caller(), "structure_set", {"sections": sections, "chords": chords, "tempo_map": tempo_map})
-        before, state = appended.before, appended.after
-        bars_before = song_layout(before).total_bars
+    def set_structure(
+        sections: list[dict[str, Any]] | None = None,
+        occurrences: list[dict[str, Any]] | None = None,
+        occurrence_settings: list[dict[str, Any]] | None = None,
+        time_sig_resolution: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        given = {"sections": sections, "occurrences": occurrences, "occurrence_settings": occurrence_settings, "time_sig_resolution": time_sig_resolution}
+        appended = store.append(caller(), "structure_set", {k: v for k, v in given.items() if v is not None})
+        state = appended.after
         layout = song_layout(state)
-        brief = views.song_brief(state, layout)
-        out = {"revision": appended.revision, "sections": brief["sections"], "bar_count": brief["bar_count"], **views.not_played_answer(state, before)}
-        if tempo_map is None and appended.payload["tempo_map"] and bars_before and brief["bar_count"] != bars_before:
-            out["tempo_warning"] = (
-                f"The song went from {bars_before} to {brief['bar_count']} bars and its tempo changes stayed on their bars. "
-                "Check them with get_state (detail='song') and move them with set_tempo if they should follow the music."
-            )
-        return out
+        return {"revision": appended.revision, "occurrences": views.occurrence_list(layout.occurrences), "bar_count": layout.total_bars,
+                **views.not_played_answer(state, appended.before),
+                **{field: appended.payload[field] for field in ("deleted", "warnings") if field in appended.payload}}
 
     @tool(
-        "Change the song's title, key or time signature, and where the time signature or key changes. Give only what should change. "
-        "title: text. key: e.g. 'C', 'Am', 'F#m', 'Bb' (the key at bar 1). time_sig: e.g. '4/4', '3/4', '6/8' (the time signature at bar 1). "
-        "time_sig_changes: the whole list of time signature changes, e.g. [{'bar': 9, 'time_sig': '3/4'}, {'bar': 13, 'time_sig': '4/4'}]; "
-        "key_changes: the whole list of key changes, e.g. [{'bar': 17, 'key': 'D'}]. bar is counted over the whole song, from 2; an empty list removes them. "
-        "Positions in clips (bar:beat:tick) follow each bar's time signature. A section that repeats must have the same time signatures every time. "
-        "Notes, chords and changes on beats a time signature takes away are kept but not played (not_played). "
+        "Change the song's title, bpm, key, time_sig or MIDI metadata. Give only what should change. "
+        "bpm and key are fallbacks where sections supply no value. time_sig is the default for new sections. "
+        "The reply shows how the song opens and starting_values shows the stored bpm, key and time_sig. "
         "Also written into the MIDI file: copyright (text), sequence_number (0-65535), smpte_offset (where the song starts on an SMPTE clock: "
         "{'frame_rate': 24|25|29.97|30, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}), and the whole lists of "
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
         "an empty list removes them; section names are already markers). "
         "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each 0-127), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-255). "
-        "A whole list replaces what is on the song's bars; what is kept on bars the song no longer has (listed in not_played) stays. "
+        "A whole list replaces its playing entries; entries listed in not_played stay. "
         "unset: names of copyright, sequence_number or smpte_offset to take away, or of a list to take away whole, what is kept included. Main agent only."
     )
     def set_song_info(
         title: str | None = None,
         key: str | None = None,
         time_sig: str | None = None,
-        time_sig_changes: list[dict[str, Any]] | None = None,
-        key_changes: list[dict[str, Any]] | None = None,
+        bpm: float | None = None,
         copyright: str | None = None,
         sequence_number: int | None = None,
         smpte_offset: dict[str, Any] | None = None,
@@ -166,7 +159,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
         given = {
-            "title": title, "key": key, "time_sig": time_sig, "time_sig_changes": time_sig_changes, "key_changes": key_changes,
+            "title": title, "key": key, "time_sig": time_sig, "bpm": bpm,
             "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
             "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "unset": unset,
@@ -174,23 +167,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
         state = appended.after
         song = views.song_view(state)
-        shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "bar_count", "seconds") if k in song}
+        shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "starting_values", "bar_count", "seconds") if k in song}
         return {"revision": appended.revision, **shown, **views.not_played_answer(state)}
-
-    @tool(
-        "Set the song's tempo changes without touching the structure. tempo_map: the whole list, in time order, e.g. "
-        "[{'bar': 1, 'bpm': 72}, {'bar': 23, 'bpm': 72}, {'bar': 25, 'bpm': 56, 'ramp': true}] (a ritardando over the last two bars of a 24-bar song). "
-        "bar: the bar counted over the whole song from 1; beat (optional, default 1); tick (optional, default 0): ticks after the beat, "
-        "for a change between beats (480 to a quarter note); bpm: quarter notes per minute, any a MIDI file can hold (about 3.58 to 60,000,000). "
-        "A change jumps to its tempo; with ramp: true the tempo moves there gradually from the change before it (ritardando, accelerando), "
-        "so put a plain change where the gradual one should begin. A change on bar 1 sets the starting tempo. "
-        "The list replaces the changes on the song's bars (an empty list removes them); changes kept on bars or beats the song does not have now "
-        "stay (not_played). Main agent only."
-    )
-    def set_tempo(tempo_map: list[dict[str, Any]]) -> dict[str, Any]:
-        appended = store.append(caller(), "tempo_set", {"tempo_map": tempo_map})
-        song = views.song_view(appended.after)
-        return {"revision": appended.revision, "bpm": song["bpm"], "tempo_map": song["tempo_map"], "seconds": song["seconds"], **views.not_played_answer(appended.after)}
 
     @tool(
         "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
@@ -283,7 +261,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
         "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
         "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track. "
-        "A whole list replaces what is on the song's bars; what is kept on bars the song no longer has (listed in not_played) stays. "
+        "A whole list replaces its playing entries; entries listed in not_played stay. "
         "unset: names of program_name, device_name, fine_tuning, coarse_tuning, modulation_depth_range or gs to take away, or of a list to take away whole, what is kept included. "
         "The notes stay as they are. Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
     )

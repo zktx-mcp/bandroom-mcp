@@ -14,13 +14,14 @@ on the synthesizer, so a parameter keeps its last value until a clip sets it.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.layout import Layout
+from bandroom.core.layout import Layout, transposed_pitch
 from bandroom.dsl.compile import Compiled
-from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, controller_rest, sample
-from bandroom.export.mix import CHORUS, DELAY, PAN, REVERB, SUSTAIN, VOLUME, chord_starts, pedal_changes, track_mix
+from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, Curve, controller_rest, sample
+from bandroom.export.mix import CHORUS, DELAY, PAN, REVERB, SUSTAIN, VOLUME, pedal_changes, section_lifts, track_mix
 
 
 @dataclass
@@ -50,8 +51,13 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
     uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
     uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
-    pressed = sorted({c.number for found in automation.values() for c in found if c.kind == "key_pressure" and c.number is not None})
-    chords = (state.get("structure") or {}).get("chords") or {}
+    drums = bool(instrument.get("drums"))
+    pressed = sorted({
+        pitch for occurrence in layout.occurrences for curve in automation.get(occurrence.section, ())
+        if curve.kind == "key_pressure" and (pitch := transposed_pitch(curve.number, occurrence, drums=drums)) is not None
+    })
+    sections = (state.get("structure") or {}).get("sections", {})
+    parameters: dict[int, tuple[int, int | None]] = {}
 
     def reset(at: int) -> None:
         """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
@@ -67,36 +73,80 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     for occurrence in layout.occurrences:
         at = occurrence.start_tick
         reset(at)  # every section starts clean, whether or not the track has a clip there
-        if occurrence.name not in automation:
+        if occurrence.section not in automation:
             continue
-        here = automation[occurrence.name]
-        # The pedal holds notes: a section where the track plays none gets no pedal.
-        if mix.pedal and compiled[occurrence.name].notes and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
-            changes = [at + t for t in chord_starts(chords.get(occurrence.name), occurrence.bars, layout.grids[occurrence.name])]
+        here = automation[occurrence.section]
+        grid = layout.grids[occurrence.section]
+        spans = layout.spans(occurrence)
+        has_notes = any(transposed_pitch(note.pitch, occurrence, drums=drums) is not None for note in compiled[occurrence.section].notes)
+        if mix.pedal and has_notes and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
+            lifts = section_lifts(sections[occurrence.section], grid)
+            changes = []
+            for span in spans:
+                if span.pass_ is None:
+                    changes.extend(row.start for row in span.rows)
+                else:
+                    first, end = grid.bar_start(span.from_bar), grid.bar_start(span.to_bar + 1)
+                    changes.extend(span.start_tick + tick - first for tick in lifts if first <= tick < end)
             for tick, value in pedal_changes(changes, at + occurrence.ticks):
                 out.controllers[(tick, SUSTAIN)] = value
                 out.pedalled = True
         for curve in here:
-            last: int | None = None
-            for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
-                if curve.kind == "bend":
-                    # no bend is the rest whatever the range, a range of 0 included
-                    whole = max(-8192, min(8191, round(value / out.bend_range * 8192))) if value else 0
-                elif curve.fine:  # the data entry MSB and LSB together, in 128ths of a step
-                    whole = min(16383, round(value * 128))
-                else:
-                    whole = round(value)
-                if whole == last:
+            number = curve.number
+            if curve.kind == "key_pressure":
+                number = transposed_pitch(number, occurrence, drums=drums)
+                if number is None:
                     continue
-                last = whole
-                if curve.kind == "controller" and curve.number is not None:
-                    out.controllers[(at + tick, curve.number)] = whole
-                elif curve.kind == "bend":
-                    out.bends[at + tick] = whole
-                elif curve.kind == "key_pressure" and curve.number is not None:
-                    out.key_pressures[(at + tick, curve.number)] = whole
-                elif curve.kind == "parameter" and curve.number is not None:
-                    out.parameters[(at + tick, curve.number)] = (whole >> 7, whole & 127) if curve.fine else (whole, None)
-                else:
-                    out.pressures[at + tick] = whole
+            points = _sample_midi(curve, out.bend_range)
+            ticks = list(points)
+            start_value = (
+                defaults.get(number, controller_rest(number)) if curve.kind == "controller"
+                else parameters.get(number) if curve.kind == "parameter"
+                else 0
+            )
+            for span in spans:
+                if span.pass_ is None:
+                    continue
+                first, end = grid.bar_start(span.from_bar), grid.bar_start(span.to_bar + 1)
+                at_first = bisect_right(ticks, first)
+                local = [(tick, points[tick]) for tick in ticks if first <= tick < end]
+                if span.pass_ > 1 and first not in points:
+                    value = points[ticks[at_first - 1]] if at_first else start_value
+                    if value is not None:
+                        local.insert(0, (first, value))
+                for tick, value in local:
+                    at = span.start_tick + tick - first
+                    if curve.kind == "controller":
+                        out.controllers[at, number] = value
+                    elif curve.kind == "bend":
+                        out.bends[at] = value
+                    elif curve.kind == "pressure":
+                        out.pressures[at] = value
+                    elif curve.kind == "key_pressure":
+                        out.key_pressures[at, number] = value
+                    else:
+                        out.parameters[at, number] = parameters[number] = value
+    return out
+
+
+def _sample_midi(curve: Curve, bend_range: float) -> dict[int, Any]:
+    """Quantize source samples, then keep the final value at each tick."""
+    values = {}
+    for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
+        if curve.kind == "bend":
+            whole = max(-8192, min(8191, round(value / bend_range * 8192))) if value else 0
+        elif curve.fine:
+            fine = min(16383, round(value * 128))
+            whole = (fine >> 7, fine & 127)
+        elif curve.kind == "parameter":
+            whole = (round(value), None)
+        else:
+            whole = round(value)
+        values[tick] = whole
+    out = {}
+    last = None
+    for tick, value in values.items():
+        if value != last:
+            out[tick] = value
+            last = value
     return out

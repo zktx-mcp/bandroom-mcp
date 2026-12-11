@@ -4,7 +4,7 @@
   {"author": "human", "payload": {"body": {"program": 0, "range": ["A0", "C8"]}, "item_id": "keys.piano", "kind": "instrument"}, "ts": "2026-01-01T00:00:02.000Z", "type": "library_added"},
   {"author": "human", "payload": {"body": {"program": 32, "range": ["E1", "G3"]}, "item_id": "bass.upright", "kind": "instrument"}, "ts": "2026-01-01T00:00:03.000Z", "type": "library_added"},
   {"author": "human", "payload": {"body": {"drums": true, "program": 0}, "item_id": "drums.kit", "kind": "instrument"}, "ts": "2026-01-01T00:00:04.000Z", "type": "library_added"},
-  {"author": "ai.main", "payload": {"chords": {"A": "F#m7 | Bm7", "B": "C#7"}, "sections": [{"bars": 2, "name": "A"}, {"bars": 1, "name": "B"}, {"bars": 2, "name": "A"}], "tempo_map": [{"bar": 3, "bpm": 100}]}, "ts": "2026-01-01T00:00:05.000Z", "type": "structure_set"},
+  {"author": "ai.main", "payload": {"occurrence_settings": [{"occurrence": {"last": "B"}, "tempo_map": [{"bar": 1, "bpm": 100}]}], "occurrences": [{"id": null, "section": "A"}, {"id": null, "section": "B"}, {"id": null, "section": "A"}], "sections": [{"bars": 2, "chords": "F#m7 | Bm7", "name": "A"}, {"bars": 1, "chords": "C#7", "name": "B"}]}, "ts": "2026-01-01T00:00:05.000Z", "type": "structure_set"},
   {"author": "ai.main", "payload": {"instrument": "keys.piano", "style": "sparse, low register", "track": "Piano"}, "ts": "2026-01-01T00:00:06.000Z", "type": "track_created"},
   {"author": "ai.main", "payload": {"instrument": "bass.upright", "style": "root and fifth", "track": "Bass"}, "ts": "2026-01-01T00:00:07.000Z", "type": "track_created"},
   {"author": "ai.main", "payload": {"instrument": "drums.kit", "style": "brushes", "track": "Drums"}, "ts": "2026-01-01T00:00:08.000Z", "type": "track_created"},

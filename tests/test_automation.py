@@ -8,14 +8,14 @@ import pytest
 from bandroom.dsl.automation import Curve, sample
 from bandroom.export.mix import PAN, PEDAL_GAP_TICKS as GAP, REVERB, SUSTAIN, VOLUME
 
-from .conftest import error, payload, tool
+from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track
 
 EXPRESSION, MODULATION, BRIGHTNESS = 11, 1, 74
 
 
 def build(song, instrument="Violin") -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A", "bars": 2}], "chords": {"A": "C | G"}}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2, "chords": "C | G"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": instrument}))
 
 
@@ -73,6 +73,37 @@ def test_controllers_return_to_default_at_each_section(empty) -> None:
     assert not controller(empty, PAN)[1:] and not controller(empty, REVERB)[1:]  # untouched controllers are left alone
 
 
+def test_repeat_jump_restores_controller_and_known_parameter_values(empty) -> None:
+    payload(tool(empty, "set_structure", {
+        "sections": [{"name": "B", "bars": 1}, {"name": "A", "bars": 1}],
+        "occurrences": new_occurrences("B", "A"),
+        "occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}],
+    }))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
+    payload(write(empty, {"notes": [NOTE], "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 40]]}]}, section="B"))
+    payload(write(empty, {
+        "notes": [NOTE],
+        "controllers": [{"controller": "expression", "points": [["1:2:0", 50]]}],
+        "parameters": [{"nrpn": [1, 32], "points": [["1:2:0", 80]]}],
+    }))
+    assert controller(empty, EXPRESSION) == [(0, 127), (1920, 127), (2400, 50), (3840, 127), (4320, 50)]
+    parameter = [(t, m.value) for t, m in track_events(empty) if m.type == "control_change" and m.control == 6]
+    assert parameter == [(0, 40), (2400, 80), (3840, 40), (4320, 80)]
+
+
+def test_key_pressure_follows_transposed_pitches_and_reports_out_of_range(empty) -> None:
+    build(empty)
+    payload(write(empty, {
+        "notes": [{**NOTE, "pitch": 60}],
+        "key_pressure": [{"pitch": pitch, "points": [["1:2:0", 90]]} for pitch in (60, 127)],
+    }))
+    changed = payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 1}]}))
+    id_ = changed["occurrences"][-1]["id"]
+    assert changed["not_played"] == [f"Lead@A ({id_}): key_pressure[1]"]
+    pressure = [(t, m.note) for t, m in track_events(empty) if m.type == "polytouch" and m.value == 90]
+    assert pressure == [(480, 60), (480, 127), (6240, 61)]
+
+
 def test_bend_and_pressure_and_release_velocity(empty) -> None:
     build(empty)
     payload(write(empty, {
@@ -86,6 +117,7 @@ def test_bend_and_pressure_and_release_velocity(empty) -> None:
     pressure = [(t, m.value) for t, m in events if m.type == "aftertouch" and t < 3840]
     # Starts from 0 at the section start; a smooth curve reaches its last value a step early and does not repeat it.
     assert pressure[0] == (0, 0) and pressure[-1][1] == 90 and 1400 <= pressure[-1][0] <= 1440
+    assert [value for _, value in pressure].count(90) == 1
     assert [m.velocity for t, m in events if m.type == "note_off" and t < 3840] == [40]
 
 
@@ -104,7 +136,6 @@ def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:
         ({"controllers": [{"controller": "wobble", "points": [["1:1:0", 1]]}]}, "Lead@A.controllers[0].controller"),
         ({"controllers": [{"controller": 0, "points": [["1:1:0", 1]]}]}, "Lead@A.controllers[0].controller"),
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 128]]}]}, "Lead@A.controllers[0].points[0]"),
-        ({"controllers": [{"controller": 11, "points": [["2:1:0", 9], ["1:1:0", 9]]}]}, "Lead@A.controllers[0].points[1]"),
         ({"controllers": [{"controller": 11, "points": [["3:1:0", 9]]}]}, "Lead@A.controllers[0].points[0]"),
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]]}, {"controller": "expression", "points": [["1:2:0", 9]]}]}, "Lead@A.controllers[1]"),
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]], "shape": "wavy"}]}, "Lead@A.controllers[0].shape"),

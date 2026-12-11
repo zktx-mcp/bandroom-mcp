@@ -582,66 +582,82 @@
   "title": "Format One 形式"
  },
  "structure": {
-  "chords": {
-   "A": "Bbm Ebm | Dm7:3 G7:1",
-   "A2": "Bbm Ebm | Dm7:3 G7:1",
-   "B": "Gb | F7",
-   "Intro": "Bbm | Gb"
-  },
-  "section_ids": {
-   "A": "7.1",
-   "A2": "21.3",
-   "B": "7.3",
-   "Gap": "7.2",
-   "Intro": "7.0"
-  },
-  "sections": [
+  "occurrence_settings": [
    {
-    "bars": 2,
-    "name": "Intro"
-   },
-   {
-    "bars": 2,
-    "name": "A"
-   },
-   {
-    "bars": 2,
-    "name": "B"
-   },
-   {
-    "bars": 2,
-    "name": "A2"
+    "occurrence": {
+     "last": "A2"
+    },
+    "tempo_map": [
+     {
+      "bar": 1,
+      "bpm": 92.5
+     },
+     {
+      "bar": 2,
+      "bpm": 80,
+      "ramp": true
+     },
+     {
+      "bar": 2,
+      "bpm": 92.5
+     },
+     {
+      "bar": 3,
+      "bpm": 70,
+      "ramp": true
+     }
+    ]
    }
   ],
-  "tempo_map": [
+  "occurrences": [
    {
-    "bar": 3,
-    "bpm": 92.5
+    "id": "7.0/7:1",
+    "section": "Intro"
    },
    {
-    "bar": 7,
-    "bpm": 92.5
+    "id": "7.1/7:2",
+    "section": "A"
    },
    {
-    "bar": 8,
-    "bpm": 80,
-    "ramp": true
+    "id": "7.3/7:4",
+    "section": "B"
    },
    {
-    "bar": 8,
-    "bpm": 92.5
-   },
-   {
-    "bar": 9,
-    "bpm": 70,
-    "ramp": true
-   },
-   {
-    "bar": 10,
-    "bpm": 70,
-    "ramp": true
+    "id": "21.3/21:1",
+    "section": "A2"
    }
-  ]
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "Bbm Ebm | Dm7:3 G7:1",
+    "id": "7.1",
+    "time_sig": "4/4"
+   },
+   "A2": {
+    "bars": 2,
+    "chords": "Bbm Ebm | Dm7:3 G7:1",
+    "id": "21.3",
+    "time_sig": "4/4"
+   },
+   "B": {
+    "bars": 2,
+    "chords": "Gb | F7",
+    "id": "7.3",
+    "time_sig": "4/4"
+   },
+   "Gap": {
+    "bars": 1,
+    "id": "7.2",
+    "time_sig": "4/4"
+   },
+   "Intro": {
+    "bars": 2,
+    "chords": "Bbm | Gb",
+    "id": "7.0",
+    "time_sig": "4/4"
+   }
+  }
  },
  "tracks": {
   "Drums": {

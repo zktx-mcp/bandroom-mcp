@@ -111,56 +111,70 @@
  "revision": 12,
  "song": {
   "bpm": 100,
-  "key": "D",
+  "key": "G",
   "template": null,
-  "time_sig": "12/8",
-  "time_sig_changes": [
-   {
-    "bar": 3,
-    "time_sig": "3/4"
-   },
-   {
-    "bar": 5,
-    "time_sig": "4/4"
-   }
-  ],
+  "time_sig": "6/8",
   "title": "Meters and Keys"
  },
  "structure": {
-  "chords": {
-   "W": "Em | D:2 C:2"
-  },
-  "section_ids": {
-   "A": "5.0",
-   "B": "5.2",
-   "Turn": "12.1",
-   "W": "5.1"
-  },
-  "sections": [
+  "occurrence_settings": [
    {
-    "bars": 2,
-    "name": "A"
-   },
-   {
-    "bars": 2,
-    "name": "Turn"
-   },
-   {
-    "bars": 2,
-    "name": "W"
-   },
-   {
-    "bars": 2,
-    "name": "B"
+    "occurrence": {
+     "last": "B"
+    },
+    "tempo_map": [
+     {
+      "bar": 1,
+      "beat": 3,
+      "bpm": 90
+     }
+    ]
    }
   ],
-  "tempo_map": [
+  "occurrences": [
    {
-    "bar": 5,
-    "beat": 3,
-    "bpm": 90
+    "id": "4.0/4:1",
+    "section": "A"
+   },
+   {
+    "id": "12.0/12:1",
+    "section": "Turn"
+   },
+   {
+    "id": "4.1/4:2",
+    "section": "W"
+   },
+   {
+    "id": "4.2/4:3",
+    "section": "B"
    }
-  ]
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "id": "4.0",
+    "key": "D",
+    "time_sig": "12/8"
+   },
+   "B": {
+    "bars": 2,
+    "id": "4.2",
+    "key": "D",
+    "time_sig": "4/4"
+   },
+   "Turn": {
+    "bars": 2,
+    "id": "12.0",
+    "time_sig": "12/8"
+   },
+   "W": {
+    "bars": 2,
+    "chords": "Em | D:2 C:2",
+    "id": "4.1",
+    "key": "D",
+    "time_sig": "4/4"
+   }
+  }
  },
  "tracks": {
   "Keys": {

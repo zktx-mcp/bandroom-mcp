@@ -72,8 +72,7 @@
     "text": "lift"
    },
    {
-    "bar": 4,
-    "beat": 4,
+    "bar": 5,
     "text": "late"
    }
   ],
@@ -130,25 +129,52 @@
   "title": "Song Meta"
  },
  "structure": {
-  "chords": {
-   "A": "G | D",
-   "B": "Em | C"
-  },
-  "section_ids": {
-   "A": "3.0",
-   "B": "3.1"
-  },
-  "sections": [
+  "occurrence_settings": [],
+  "occurrences": [
    {
-    "bars": 2,
-    "name": "A"
+    "id": "3.0/3:1",
+    "section": "A"
    },
    {
-    "bars": 2,
-    "name": "B"
+    "id": "3.1/3:2",
+    "section": "B"
    }
   ],
-  "tempo_map": []
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "G | D",
+    "id": "3.0",
+    "time_sig": "4/4"
+   },
+   "B": {
+    "bars": 3,
+    "chords": "Em | C | C",
+    "id": "3.1",
+    "pedal_lifts": {
+     "end_tick": 3840,
+     "lift_ticks": [
+      0,
+      1920
+     ]
+    },
+    "time_sig": "4/4",
+    "time_sig_changes": [
+     {
+      "bar": 2,
+      "time_sig": "3/4"
+     },
+     {
+      "bar": 3,
+      "time_sig": "1/4"
+     },
+     {
+      "bar": 4,
+      "time_sig": "3/4"
+     }
+    ]
+   }
+  }
  },
  "tracks": {
   "Lead": {

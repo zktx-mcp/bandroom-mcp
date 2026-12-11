@@ -8,7 +8,7 @@ from bandroom.core.sounds import parse_presets, sound_list
 from bandroom.errors import BandroomError
 from bandroom.soundfont import read_presets
 
-from .conftest import OTHER, PRESETS, error, payload, soundfont_file, tool, use_soundfonts
+from .conftest import new_occurrences, OTHER, PRESETS, error, payload, soundfont_file, tool, use_soundfonts
 from .midi_view import track, written
 
 
@@ -26,7 +26,7 @@ def picks(midi, index: int) -> list[tuple[int, str, int]]:
 def on_test_font(empty):
     """A one-bar song on Test.sf2 (PRESETS)."""
     use_soundfonts(empty["ws"])
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
     return empty
 
 
@@ -80,7 +80,7 @@ def test_a_general_midi_name_comes_before_a_soundfont_name(on_test_font) -> None
 
 
 def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
-    payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}]}))
+    payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
     payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
     changes = [{"bar": 3, "instrument": "Mellow Grand Piano"}, {"bar": 4, "beat": 3, "instrument": "String Ensemble 1"}]
     changed = payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": changes}))

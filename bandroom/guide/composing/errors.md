@@ -1,6 +1,6 @@
 # Errors
 
-Every error is `{code, message, where, hint}`. `where` points at the value: `Cello@A.notes[3].position` is the `position` of the fourth note of the Cello's clip in section A; `tempo_map[1].bar`, `mix.pan`, `reverb.time` name the field. `hint`, when present, is the next step. A refused call records nothing, even when only one clip of several was wrong.
+Every error includes `{code, message, where, hint}`. Signature resolution also gives `affected`. The path in `where` locates the value. For example, `Cello@A.notes[3].position` points to the fourth note's position and `occurrences[1].id` points to the second order row's ID. Follow `hint` when present. A refused call records nothing.
 
 | Code | Means | Do |
 |---|---|---|
@@ -10,10 +10,10 @@ Every error is `{code, message, where, hint}`. `where` points at the value: `Cel
 | `TRACK_MISSING` | No track with that name. | The hint lists the tracks. Names are exact, including capitals. |
 | `TRACK_EXISTS` | A track with that name is already there. | `set_track` to change it, or another name for a second one. |
 | `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
-| `BAD_SECTION` | A section name, length or `copy_of` is wrong. | Names: any text but empty. A repeated name must keep its length. `copy_of` needs an existing section and a new name; leave it out for a section that already exists. |
-| `BAD_CHORDS` | A section's chords cover more bars than the section, or beats that do not fill a bar. | One group of chords per bar between `|`; beats for every chord of a bar or for none (see `tools`). |
+| `BAD_SECTION` | A section name, length, copy source, occurrence ID or bar range is invalid. | Use `structure` to check section edits, occurrence IDs and bar ranges. |
+| `BAD_CHORDS` | A section's chords cover more bars than the section, or beats that do not fill a bar. | Give one group of chords per bar between `|` and beats for every chord of a bar or for none. See `structure`. |
 | `BAD_TRACK` | A track name is not valid. | Any text but empty. |
-| `BAD_PAYLOAD` | A list or object has the wrong shape: no sections, no clips, the same section twice in one `write_clips` call. | `where` names the argument. |
+| `BAD_PAYLOAD` | A list or object has the wrong shape, such as an empty playing order or the same section twice in one `write_clips` call. | Use `where` to find the argument and check its shape. |
 | `COMPILE_ERROR` | Something in a clip is wrong: a field name, a value, a note or point starting after its section, a curve. | `where` names the clip and the note or point. Fix that and send the whole call again. |
 | `UNSUPPORTED_CLIP_KIND` | The clip's `kind` is one that cannot be written. | Write a `notes` clip. |
 | `BAD_POSITION` | A `position` is not a valid position in this time signature. | `bar:beat:tick`; beats from 1 to the beats in a bar; ticks from 0 to one short of a beat, 0–479 in quarter-note beats (or negative, down to −479). |
@@ -28,10 +28,10 @@ Every error is `{code, message, where, hint}`. `where` points at the value: `Cel
 | `BAD_MODE_MESSAGE` | A mode message is unknown, out of time order, past the song, or gives `channels` where it does not belong. | See `channel`. |
 | `BEND_TOO_WIDE` | A bend is wider than its track's `bend_range`: one written in a clip, or one already written when the range is narrowed. | Keep bends within the range, or set a wider `bend_range` first (up to 127.99); to narrow the range, rewrite the clip first. A bend kept but not played counts too: give its section that place again before rewriting it. |
 | `BAD_EFFECT` | An effect type or setting is wrong. | See `mix` for the types and ranges. |
-| `TIME_SIG_CONFLICT` | A change would give a repeated section different bars: a time signature change, or a structure change that moves an occurrence onto bars with another time signature. | Give that occurrence its own name (`copy_of`; see `song_info`). |
-| `BAD_KEY` | Not a key, or a key change's bar is out of range. | `C`, `G`, `Bb`, `F#m`, ... (see `song_info`). |
-| `BAD_TIME_SIG` | Not a time signature, or a time signature change's bar is 1, past the end of the song, or not after the one before it. | See `song_info`. Change bars count over the whole song, from 2; set bar 1 with `time_sig`. |
-| `BAD_TEMPO` | A tempo change is out of range, out of order, or at a bar or beat the song does not have. | See `tempo`. Bars count over the whole song. |
+| `BAD_KEY` | A key is invalid, or two key changes share a position, or a position is outside the performed bars. | Use a key such as `C`, `G`, `Bb` or `F#m`. See `tempo` for key change positions. |
+| `TIME_SIG_RESOLUTION_REQUIRED` | A signature edit would lose positions. The error includes `affected` sections, `items` and `choices`. | See `structure` for `time_sig_resolution`. |
+| `BAD_TIME_SIG` | A signature, change position or resolution is invalid. | Set bar 1 with `time_sig` and give one change per section bar from bar 2. See `structure` for resolution choices and rebar inputs. |
+| `BAD_TEMPO` | A tempo, position or ramp flag is invalid, or there are duplicate entries of the same kind at a position. | Use the bar, pass, beat and tick of the occurrence. See `tempo` for valid positions and ramp targets. |
 | `NO_CHANGE` | The call would leave the song as it is: the same structure, tempo changes, clips, song info, effects or track settings, or a `revert` to where the song already is. Nothing was recorded. | Nothing to do; the song is already that way. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
 | `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |

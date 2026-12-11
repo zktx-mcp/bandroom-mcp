@@ -57,10 +57,9 @@ def code_words() -> set[str]:
 def test_every_text_an_ai_reads_names_only_what_there_is(song):
     """A name written as code (`set_track`, `set_track(track, ...)`, `export_warning`) is a tool, an argument, a guide
     topic, a JSON literal, or a word Bandroom's code uses. A tool that is renamed or removed leaves its old name unknown
-    wherever it is still written, as long as no tool name is also a word of the code: that is checked first, and the
-    one exception is mido's message name `set_tempo`."""
+    wherever it is still written, as long as no tool name is also a word of the code."""
     tools = registered_tools(song)
-    assert {t.name for t in tools} & code_words() == {"set_tempo"}
+    assert not {t.name for t in tools} & code_words()
     known = {t.name for t in tools} | {a for t in tools for a in t.input_schema.get("properties") or {}}
     known |= {"index", *guide_topics(), "true", "false", "null"} | code_words() | set(PART_SETTINGS)  # GS part settings: some names are composed
     texts = {

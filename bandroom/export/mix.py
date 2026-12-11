@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.dsl.parse import Grid, chord_bars, chord_offsets
+from bandroom.dsl.parse import Grid, chord_bars, chord_intervals
 
 VOLUME, PAN, SUSTAIN, REVERB, CHORUS, DELAY = 7, 10, 64, 91, 93, 94
 CENTER = 64
@@ -100,22 +100,27 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
 
 
 def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
-    """Ticks, relative to the section, where the chord changes.
-
-    Bars are separated by ``|``. Chords in a bar share it evenly unless every
-    one gives its beats (``Dm7:3 G7:1``). A bar without chords changes once,
-    at its start. Chords on bars or beats the section does not have now are
-    kept but not played (``chord_offsets``).
-    """
+    """Chart-and-bar lift ticks, rounded to the nearest tick with halves up."""
     written = chord_bars(text)
-    out: list[int] = []
-    for bar in range(bars):
-        start = grid.bar_start(bar + 1)
-        time_sig = grid.time_sig(bar + 1)
-        offsets = chord_offsets(written[bar], time_sig.numerator) if bar < len(written) else []
-        for at in [Fraction(0), *(at for at in offsets if at is not None)]:
-            out.append(start + math.floor(at * time_sig.ticks_per_beat + Fraction(1, 2)))  # the nearest tick, halves up
-    return sorted({tick for tick in out if tick < grid.bar_start(bars + 1)})
+    out: set[int] = set()
+    for bar in range(1, bars + 1):
+        start = grid.bar_start(bar)
+        time_sig = grid.time_sig(bar)
+        intervals = chord_intervals(written[bar - 1] if bar <= len(written) else [], time_sig.numerator)
+        for _, beat, _ in intervals:
+            out.add(start + math.floor(beat * time_sig.ticks_per_beat + Fraction(1, 2)))
+    return sorted(tick for tick in out if tick < grid.bar_start(bars + 1))
+
+
+def section_lifts(section: dict[str, Any], grid: Grid) -> list[int]:
+    """The automatic pedal in source ticks, including saved coverage."""
+    saved = section.get("pedal_lifts", {})
+    end = grid.bar_start(section["bars"] + 1)
+    coverage = saved.get("end_tick", 0)
+    return [
+        *(tick for tick in saved.get("lift_ticks", []) if tick < end),
+        *(tick for tick in chord_starts(section.get("chords"), section["bars"], grid) if tick >= coverage),
+    ]
 
 
 def pedal_changes(changes: list[int], end: int) -> list[tuple[int, int]]:

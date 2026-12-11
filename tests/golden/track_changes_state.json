@@ -109,19 +109,21 @@
   "title": "Track Changes"
  },
  "structure": {
-  "chords": {
-   "A": "D | A"
-  },
-  "section_ids": {
-   "A": "3.0"
-  },
-  "sections": [
+  "occurrence_settings": [],
+  "occurrences": [
    {
-    "bars": 2,
-    "name": "A"
+    "id": "3.0/3:1",
+    "section": "A"
    }
   ],
-  "tempo_map": []
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "D | A",
+    "id": "3.0",
+    "time_sig": "4/4"
+   }
+  }
  },
  "tracks": {
   "Bass": {

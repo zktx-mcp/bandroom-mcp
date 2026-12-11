@@ -78,28 +78,34 @@
   "title": "Tags"
  },
  "structure": {
-  "chords": {
-   "Verse": "E | A"
-  },
-  "section_ids": {
-   "B": "4.1",
-   "Verse": "4.0"
-  },
-  "sections": [
+  "occurrence_settings": [],
+  "occurrences": [
    {
-    "bars": 2,
-    "name": "Verse"
+    "id": "4.0/4:1",
+    "section": "Verse"
    },
    {
-    "bars": 2,
-    "name": "B"
+    "id": "4.1/4:2",
+    "section": "B"
    },
    {
-    "bars": 2,
-    "name": "Verse"
+    "id": "4.0/4:3",
+    "section": "Verse"
    }
   ],
-  "tempo_map": []
+  "sections": {
+   "B": {
+    "bars": 2,
+    "id": "4.1",
+    "time_sig": "4/4"
+   },
+   "Verse": {
+    "bars": 2,
+    "chords": "E | A",
+    "id": "4.0",
+    "time_sig": "4/4"
+   }
+  }
  },
  "tags": {
   "idea": {
