@@ -18,6 +18,9 @@ Each idea has one name, used the same way in the tools, their results, the error
 | id | Identity that survives moving an occurrence or renaming a track or section. Selection calls it `occurrence_id` when it identifies a visit. |
 | occurrence settings | `occurrence_settings` stored by selector. An `id` follows one visit, and `last` follows the final visit to its section. |
 | repeat bars | `repeat_bars` gives the inclusive range of section bars and total traversal count. A `pass` numbers a traversal from 1. |
+| written form | How much of a section, repeat or appended bars is written: `written_bars` of a section or appended bars, `written_count` of a repeat, the same as what plays when absent. Tempo and key marks and curves are laid out on it. |
+| play range | How much of the written form plays: a section's `bars`, a repeat's `count`, the appended `bars`. |
+| transition | Where two played bars are neighbours that are not neighbours in the written form, so a value can jump at the seam. |
 | appended bars | `appended_bars` extends an occurrence with bars in a stored signature. `appended_bar` addresses a bar in that extension. |
 | tempo map | `tempo_map` is the occurrence's tempo points, including ramp targets. |
 | key changes | `key_changes` sets key signatures within an occurrence. |
@@ -59,6 +62,6 @@ Each idea has one name, used the same way in the tools, their results, the error
 | returned | What plays again after a structure edit, and the tags found again, listed as `returned` by `set_structure`. |
 | marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
-| unset | In song info, track, effects, section and occurrence settings, names of settings to take away or return to their default, or of whole lists to take away. |
+| unset | In song info, track, effects, section and occurrence settings, names of settings to take away or return to their default, or of whole lists to take away; in a clip, whole automation fields, kept points included. |
 
 Track and section names, like the title and texts, have no length limit, and the tools never shorten them. Keep names short labels (`Piano`, `Chorus`): you and the person point at the music with them, and the studio shortens long ones on screen. A name is kept exactly as given; a call finds a track, section or tag by it without counting white space at either end or how its letters are composed (Unicode NFC), so `Piano ` calls `Piano`. For the same reason a song cannot have two tracks, two sections or two tags whose names differ only so: in `set_structure` such a name is the section that already has it. To respell a section's name, give it with `copy_of` naming that same section (`{"name": "Verse", "copy_of": "Verse "}`) and leave the old spelling out.

@@ -143,8 +143,9 @@ def controller_number(value: Any, *, where: str) -> int:
 
 
 def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Curve], list[tuple[Place, NotPlayedError]]]:
-    """Validate the clip's automation and give its curves, and the points kept but not played: each by its place in the
-    clip with the error a write of it gives. A curve whose points are all kept is not played.
+    """Validate the clip's automation and give its curves on the section's grid, and the points kept but not played:
+    each by its place in the clip with the error a write of it gives. A curve holds every point the grid has a place
+    for, kept ones too (past the section's end, the grid goes on): what plays of it is decided where it is played.
     Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
     kept: list[tuple[Place, NotPlayedError]] = []
@@ -232,8 +233,9 @@ DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LS
 def _points(
     item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str, kept: list[tuple[Place, NotPlayedError]], place: Place
 ) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
-    """The curve's points that the section has a place for, and the shape of the move from each one to the next. The
-    others are added to ``kept``, by their place in the clip (the curve's ``place`` and the point's index)."""
+    """The curve's points that the section's grid has a place for, and the shape of the move from each one to the next.
+    The points past the section's end (``section_ticks``) and those the grid has no place for are added to ``kept``, by
+    their place in the clip (the curve's ``place`` and the point's index); only the first are in the curve."""
     default = _shape(item.get("shape", "linear"), where=f"{where}.shape")
     points = item.get("points")
     if not isinstance(points, list) or not points:
@@ -251,11 +253,14 @@ def _points(
             raise BandroomError("COMPILE_ERROR", f"The value must be {takes}, got {value!r}", where=at, hint=hint)
         try:
             tick = parse_position(point[0], grid, where=at)
-            if tick >= section_ticks:
-                raise NotPlayedError("COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at, hint="Keep points inside the section; the last value holds until the section ends.")
         except NotPlayedError as exc:
             kept.append((place._replace(point=i), exc))
             continue
+        if tick >= section_ticks:
+            kept.append((place._replace(point=i), NotPlayedError(
+                "COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at,
+                hint="Keep points inside the section; the last value holds until the section ends.",
+            )))
         out.append((tick, value, shape))
     out.sort(key=lambda point: point[0])
     return tuple((tick, value) for tick, value, _ in out), tuple(shape for _, _, shape in out)
@@ -264,8 +269,7 @@ def _points(
 def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
     """The curve as (tick, value) pairs: each point, and values every ``step`` ticks between points.
 
-    Values are not rounded here; the export rounds to what MIDI can carry and
-    drops repeats.
+    Values are not rounded here: ``midi_value`` gives what MIDI carries.
     """
     out: list[tuple[int, float]] = [curve.points[0]]
     for ((t0, v0), (t1, v1)), shape in zip(zip(curve.points, curve.points[1:]), curve.shapes):
@@ -277,3 +281,16 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
                 out.append((tick, v0 + (v1 - v0) * x))
         out.append((t1, v1))
     return out
+
+
+def midi_value(curve: Curve, value: float, bend_range: float) -> Any:
+    """A curve's value as MIDI carries it: bend in its 14 bits, a fine NRPN value as data entry MSB and LSB, an NRPN
+    value as the MSB alone (LSB None), the rest as whole numbers."""
+    if curve.kind == "bend":
+        return max(-8192, min(8191, round(value / bend_range * 8192))) if value else 0
+    if curve.fine:
+        fine = min(16383, round(value * 128))
+        return fine >> 7, fine & 127
+    if curve.kind == "parameter":
+        return round(value), None
+    return round(value)

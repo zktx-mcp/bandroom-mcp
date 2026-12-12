@@ -111,9 +111,11 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @tool(
         "Edit shared sections, the order of occurrences, or settings for an occurrence. "
-        "sections: rows with name and optional bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
+        "sections: rows with name and optional bars, written_bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
         "occurrences: the whole playing order, with section and id (null inserts a visit). "
         "occurrence_settings: rows with occurrence ({id} or {last: section}), transpose, repeat_bars, appended_bars, tempo_map, key_changes or unset. "
+        "A length is written and played apart: bars (or a repeat's count) is how much plays, written_bars (written_count) how much is written; "
+        "lowering only what plays keeps the tempo, key and curves of what still plays. "
         "If a signature edit would lose written positions, the error offers time_sig_resolution choices. "
         "Read the structure guide and use get_state detail='section' to read back edits. Main agent only."
     )
@@ -235,7 +237,8 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
         "position is bar:beat:tick from the section start (480 ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
         "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
-        "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')). Nothing is written if any clip is wrong; the error says where. "
+        "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
+        "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write (every track is owned by the main agent). Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:

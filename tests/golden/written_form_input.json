@@ -1,0 +1,197 @@
+[
+ {
+  "author": "human",
+  "payload": {
+   "bpm": 120,
+   "key": "C",
+   "template": null,
+   "time_sig": "4/4",
+   "title": "Written Form"
+  },
+  "ts": "2026-01-04T00:00:00.000Z",
+  "type": "project_created"
+ },
+ {
+  "author": "system",
+  "payload": {
+   "body": {
+    "aliases": [
+     "main"
+    ],
+    "app": "mcp-client",
+    "invoke": "direct",
+    "role": "main"
+   },
+   "description": "",
+   "item_id": "ai.main",
+   "kind": "agent",
+   "version": 1
+  },
+  "ts": "2026-01-04T00:00:05.000Z",
+  "type": "library_added"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "occurrence_settings": [
+    {
+     "appended_bars": {
+      "bars": 1,
+      "time_sig": "4/4"
+     },
+     "key_changes": [
+      {
+       "bar": 3,
+       "key": "D"
+      }
+     ],
+     "occurrence": {
+      "last": "A"
+     },
+     "repeat_bars": {
+      "count": 2,
+      "from_bar": 2,
+      "to_bar": 2
+     },
+     "tempo_map": [
+      {
+       "bar": 2,
+       "bpm": 90,
+       "pass": 2,
+       "ramp": true
+      },
+      {
+       "appended_bar": 1,
+       "bpm": 104
+      }
+     ]
+    }
+   ],
+   "occurrences": [
+    {
+     "id": null,
+     "section": "A"
+    },
+    {
+     "id": null,
+     "section": "B"
+    }
+   ],
+   "sections": [
+    {
+     "bars": 4,
+     "name": "A"
+    },
+    {
+     "bars": 1,
+     "name": "B"
+    }
+   ]
+  },
+  "ts": "2026-01-04T00:00:10.000Z",
+  "type": "structure_set"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "instrument": "gm.acoustic_grand_piano@1",
+   "library": [
+    {
+     "body": {
+      "program": 0
+     },
+     "description": "",
+     "item_id": "gm.acoustic_grand_piano",
+     "kind": "instrument",
+     "version": 1
+    }
+   ],
+   "owner": "ai.main",
+   "style": "",
+   "track": "Keys"
+  },
+  "ts": "2026-01-04T00:00:15.000Z",
+  "type": "track_created"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "clips": [
+    {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         40
+        ],
+        [
+         "3:3:0",
+         100,
+         "step"
+        ],
+        [
+         "4:1:0",
+         70
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "C4",
+       "position": "1:1:0"
+      },
+      {
+       "duration": "1n",
+       "pitch": "E4",
+       "position": "2:1:0"
+      },
+      {
+       "duration": "1n",
+       "pitch": "G4",
+       "position": "4:1:0"
+      }
+     ],
+     "section": "A"
+    }
+   ],
+   "track": "Keys"
+  },
+  "ts": "2026-01-04T00:00:20.000Z",
+  "type": "clips_written"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "occurrence_settings": [
+    {
+     "appended_bars": {
+      "bars": 1,
+      "time_sig": "4/4",
+      "written_bars": 2
+     },
+     "occurrence": {
+      "last": "A"
+     },
+     "repeat_bars": {
+      "count": 1,
+      "from_bar": 2,
+      "to_bar": 2
+     }
+    }
+   ],
+   "sections": [
+    {
+     "bars": 2,
+     "name": "A"
+    }
+   ]
+  },
+  "ts": "2026-01-04T00:00:25.000Z",
+  "type": "structure_set"
+ }
+]

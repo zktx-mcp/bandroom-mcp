@@ -20,10 +20,33 @@ Each row in `occurrence_settings` uses an `occurrence` selector of `{id}` or `{l
 
 - `transpose` shifts pitched notes, key pressure and key signatures by a whole number of semitones. Drums keep their pitches. Out-of-range material is reported in `not_played` with its `occurrence_id`.
 - `repeat_bars` traverses `from_bar` through `to_bar` inclusively, `count` times total. Bars are counted inside the section from 1.
-- Set `appended_bars` to `{"bars": 1}` to add one bar with no new clip starts. It stores the section's last visible `time_sig` when first set and keeps it through further edits. Use `unset` and write it again to take the current signature.
+- Set `appended_bars` to `{"bars": 1}` to add one bar with no new clip starts. It stores the `time_sig` of the last bar the section plays when first set and keeps it through further edits. Use `unset` and write it again to take the current signature.
 - `tempo_map` and `key_changes` address section `bar`, optional `pass` (default 1), or `appended_bar`, with optional `beat` and `tick`. See `tempo`.
 
-Read section defaults, `occurrences` and `occurrence_settings` with `get_state`, `detail="section"`. Settings can be sent back as read. A shorter section, repeat or ending keeps material at addresses it no longer plays. For an absent occurrence, send settings as read or name them in `unset`. On a section, `unset` takes `time_sig_changes`, `bpm`, `key`, `chords` and `pedal_lifts`. On an occurrence it takes `transpose`, `repeat_bars`, `appended_bars`, `tempo_map` and `key_changes`. This clears a whole field, including entries kept but not played.
+## Written and played lengths
+
+Each length holds two numbers: how much is written (the written form) and how much of it plays (the play range). Tempo and key marks and clip curves are laid out on the written form; the play range decides which part of it is heard.
+
+| Length | Plays | Written |
+|---|---|---|
+| A section | `bars` | `written_bars` |
+| `repeat_bars` | `count` | `written_count` |
+| `appended_bars` | `bars` | `written_bars` |
+
+- Give either number or both. Given one, the other moves only as far as needed to keep what plays inside what is written: playing more bars than are written writes the form longer, and writing fewer than play plays fewer. Given both, playing more than is written is refused (`BAD_SECTION`).
+- One number changes the value on the row you write. A `repeat_bars` or `appended_bars` written on an `id` row replaces the `last` row's whole, written form included: to keep the written passes or bars there, give both numbers. A new `appended_bars` row on an `id` stores the `time_sig` of the section's last played bar at that moment, even where the `last` row kept another.
+- Reads show `written_bars` or `written_count` only where it is larger than what plays. The summary's `occurrences` count played bars.
+- **Lowering only what plays keeps what still plays as it was.** Lower `bars`, `count` or the appended `bars` alone, and every bar that still plays keeps its tempo, key and curve values: a ramp toward a mark that no longer plays keeps its slope and stops where the playing stops. `count: 1` and appended `bars: 0` keep a repeat or appended bars written without playing them.
+- **Rewriting the written form redraws it.** Lowering `written_bars` or `written_count`, moving a repeat, or taking `repeat_bars` or `appended_bars` away with `unset` moves what comes after, and tempo and key ramps and curves are drawn again over the new distances. Lowering `written_bars` of a section with no appended bars sounds the same as lowering only `bars`, even when another section follows, as long as every repeat still fits inside the written bars: a repeat is written only while its whole range is, so one that no longer fits leaves the written form, and its passes no longer count toward a mark past the end (see `tempo`).
+- Lowering what plays can make two places of one occurrence neighbours that were not: cut a repeat's last pass and the bar after the repeat follows the pass before it; cut a section's last bars and its appended bars follow the bars that still play. That seam is a transition, and a value can jump there. For each tempo, key and curve:
+  - what is written exactly at the seam plays from there, and nothing else does;
+  - otherwise, one that changed in the bars that no longer play arrives at the value it reached in them, as at the end of those bars;
+  - one that changed nothing there goes on as it played.
+  Where an occurrence ends, the next starts from its own values, so nothing written in bars that do not play reaches it, except a parameter's last value sent (see `automation`). Entries placed on the song's bars (see `song_info`) play where they are placed and take no part in a seam.
+
+## Reading and sending settings back
+
+Read section defaults, `occurrences` and `occurrence_settings` with `get_state`, `detail="section"`. Settings can be sent back as read. A shorter section, repeat or ending keeps material at addresses it no longer plays. For an absent occurrence, send settings as read or name them in `unset`. On a section, `unset` takes `time_sig_changes`, `bpm`, `key`, `chords` and `pedal_lifts`. On an occurrence it takes `transpose`, `repeat_bars`, `appended_bars`, `tempo_map` and `key_changes`. This clears a whole field, including entries kept but not played; for `repeat_bars` and `appended_bars` it takes them out of the written form too.
 
 ## Chords
 
@@ -36,6 +59,6 @@ Ordinary edits and `delete` keep surviving items at their written bar, beat and 
 - With `time_sig_resolution` give a row of `{section, choice}` for each affected section. Choose `delete` when offered to discard affected items and apply the new signature. The result lists `deleted`. The caller needs write authority on every affected track for deletion.
 - Choose `rebar` to redraw barlines and preserve the sound, even if no addresses would be lost. Include only matching signature edits in `sections` and their `time_sig_resolution` rows. Invalid, duplicate or mixed resolutions give `BAD_TIME_SIG`. Read the new grid before further edits.
 - Rebar keeps song and track entries that were already silent at their written song bar, beat and tick. They stay silent even when the new grid has that address. In song or track detail, use the list index in `not_played` to find the address. A later ordinary structure edit returns an entry when that exact address changes from unavailable to available. An instrument change also needs the address to itself.
-- Rebar stores short bars and the signatures that resume after them in `time_sig_changes`, including a change beyond the section end when needed. A later edit that leaves out `time_sig_changes` keeps those changes. To start from a single signature on the next edit or rebar, give `time_sig` and `unset: ["time_sig_changes"]` in the same section row.
+- Rebar stores short bars and the signatures that resume after them in `time_sig_changes`, including a change beyond the section end when needed. It keeps the section's written end and its played end at their ticks, so `written_bars` may appear. A later edit that leaves out `time_sig_changes` keeps those changes. To start from a single signature on the next edit or rebar, give `time_sig` and `unset: ["time_sig_changes"]` in the same section row.
 - Rebar can update addresses on any track, including locked tracks, while preserving the clip's author. It leaves tags on their written bar numbers and gives `warnings` if they cover different ticks. Use `set_tag` to relocate one.
 - Rebar saves automatic `pedal_lifts` as `{lift_ticks, end_tick}`. They survive other edits and trims. Use `unset: ["pedal_lifts"]` on the section to resume lifts from its bars and chart.

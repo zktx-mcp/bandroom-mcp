@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.core.layout import OCCURRENCE_POSITIONED, Layout, address_tick, occurrence_position_key, section_grid, selector_text, setting_rows, song_position_key
+from bandroom.core.layout import OCCURRENCE_POSITIONED, Layout, address_tick, occurrence_position_key, section_grid, selector_text, setting_rows, song_position_key, written_bars
 from bandroom.core.state import SONG_PLACED, TRACK_PLACED, written_entry
 from bandroom.dsl.automation import CURVE_KEYS
 from bandroom.dsl.compile import clip_positions
@@ -202,9 +202,10 @@ def rebar_section(before: dict, after: dict, repeats: list[dict]) -> tuple[Grid,
     """Redraw the source grid, pinning signature changes, end and repeat edges."""
     old = section_grid(before)
     end = old.bar_start(before["bars"] + 1)
+    written_end = old.bar_start(written_bars(before) + 1)
     desired = {0: parse_time_sig(after["time_sig"])}
     desired.update({old.bar_start(row["bar"]): parse_time_sig(row["time_sig"]) for row in after.get("time_sig_changes", [])})
-    pins = {end, *desired}
+    pins = {end, written_end, *desired}
     for repeat in repeats:
         pins.update((old.bar_start(repeat["from_bar"]), old.bar_start(repeat["to_bar"] + 1)))
     schedule: list[TimeSig] = []
@@ -219,6 +220,9 @@ def rebar_section(before: dict, after: dict, repeats: list[dict]) -> tuple[Grid,
     schedule.append(current)  # resume the requested signature after the last pin
     new = Grid(tuple(schedule))
     after["bars"] = new.bars_in(end)
+    after.pop("written_bars", None)
+    if written_end > end:
+        after["written_bars"] = new.bars_in(written_end)
     after["time_sig"] = str(schedule[0])
     changes = [{"bar": n, "time_sig": str(second)} for n, (first, second) in enumerate(zip(schedule, schedule[1:]), 2) if first != second]
     if changes:

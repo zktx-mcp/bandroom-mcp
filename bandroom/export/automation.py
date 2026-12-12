@@ -14,13 +14,12 @@ on the synthesizer, so a parameter keeps its last value until a clip sets it.
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.layout import Layout, transposed_pitch
+from bandroom.core.layout import Layout, curve_events, transposed_pitch
 from bandroom.dsl.compile import Compiled
-from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, Curve, controller_rest, sample
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, controller_rest
 from bandroom.export.mix import CHORUS, DELAY, PAN, REVERB, SUSTAIN, VOLUME, pedal_changes, section_lifts, track_mix
 
 
@@ -37,7 +36,8 @@ class Automation:
 
 
 def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: dict[str, Any], layout: Layout, compiled: dict[str, Compiled]) -> Automation:
-    """``compiled`` holds the track's clips, compiled, by section (``Layout.compile_track``)."""
+    """``compiled`` holds the track's clips, compiled, by section (``Layout.compile_track``). A curve sends what
+    ``curve_events`` gives: all of it, each value as MIDI carries it."""
     mix = track_mix(instrument, track.get("mix"))
     defaults = {VOLUME: mix.volume, PAN: mix.pan, REVERB: mix.reverb}
     if mix.chorus is not None:
@@ -97,56 +97,20 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
                 number = transposed_pitch(number, occurrence, drums=drums)
                 if number is None:
                     continue
-            points = _sample_midi(curve, out.bend_range)
-            ticks = list(points)
-            start_value = (
+            rest = (
                 defaults.get(number, controller_rest(number)) if curve.kind == "controller"
                 else parameters.get(number) if curve.kind == "parameter"
                 else 0
             )
-            for span in spans:
-                if span.pass_ is None:
-                    continue
-                first, end = grid.bar_start(span.from_bar), grid.bar_start(span.to_bar + 1)
-                at_first = bisect_right(ticks, first)
-                local = [(tick, points[tick]) for tick in ticks if first <= tick < end]
-                if span.pass_ > 1 and first not in points:
-                    value = points[ticks[at_first - 1]] if at_first else start_value
-                    if value is not None:
-                        local.insert(0, (first, value))
-                for tick, value in local:
-                    at = span.start_tick + tick - first
-                    if curve.kind == "controller":
-                        out.controllers[at, number] = value
-                    elif curve.kind == "bend":
-                        out.bends[at] = value
-                    elif curve.kind == "pressure":
-                        out.pressures[at] = value
-                    elif curve.kind == "key_pressure":
-                        out.key_pressures[at, number] = value
-                    else:
-                        out.parameters[at, number] = parameters[number] = value
-    return out
-
-
-def _sample_midi(curve: Curve, bend_range: float) -> dict[int, Any]:
-    """Quantize source samples, then keep the final value at each tick."""
-    values = {}
-    for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
-        if curve.kind == "bend":
-            whole = max(-8192, min(8191, round(value / bend_range * 8192))) if value else 0
-        elif curve.fine:
-            fine = min(16383, round(value * 128))
-            whole = (fine >> 7, fine & 127)
-        elif curve.kind == "parameter":
-            whole = (round(value), None)
-        else:
-            whole = round(value)
-        values[tick] = whole
-    out = {}
-    last = None
-    for tick, value in values.items():
-        if value != last:
-            out[tick] = value
-            last = value
+            for at, value in curve_events(curve, occurrence, layout.end, rest, out.bend_range):
+                if curve.kind == "controller":
+                    out.controllers[at, number] = value
+                elif curve.kind == "bend":
+                    out.bends[at] = value
+                elif curve.kind == "pressure":
+                    out.pressures[at] = value
+                elif curve.kind == "key_pressure":
+                    out.key_pressures[at, number] = value
+                else:
+                    out.parameters[at, number] = parameters[number] = value
     return out

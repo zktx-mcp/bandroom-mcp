@@ -1,0 +1,163 @@
+{
+ "clips": {
+  "Keys": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         40
+        ],
+        [
+         "3:3:0",
+         100,
+         "step"
+        ],
+        [
+         "4:1:0",
+         70
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "C4",
+       "position": "1:1:0"
+      },
+      {
+       "duration": "1n",
+       "pitch": "E4",
+       "position": "2:1:0"
+      },
+      {
+       "duration": "1n",
+       "pitch": "G4",
+       "position": "4:1:0"
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "b870971cf99259ed9977b1bd26ef9f4e46d7f88f459d987f3c274c7ff4a2279c",
+    "compiler": "notes/1",
+    "revision": 5
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "",
+     "revision": 2
+    }
+   }
+  },
+  "gm.acoustic_grand_piano": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 0
+     },
+     "description": "",
+     "revision": 4
+    }
+   }
+  }
+ },
+ "revision": 6,
+ "song": {
+  "bpm": 120,
+  "key": "C",
+  "template": null,
+  "time_sig": "4/4",
+  "title": "Written Form"
+ },
+ "structure": {
+  "occurrence_settings": [
+   {
+    "appended_bars": {
+     "bars": 1,
+     "time_sig": "4/4",
+     "written_bars": 2
+    },
+    "key_changes": [
+     {
+      "bar": 3,
+      "key": "D"
+     }
+    ],
+    "occurrence": {
+     "last": "A"
+    },
+    "repeat_bars": {
+     "count": 1,
+     "from_bar": 2,
+     "to_bar": 2,
+     "written_count": 2
+    },
+    "tempo_map": [
+     {
+      "bar": 2,
+      "bpm": 90,
+      "pass": 2,
+      "ramp": true
+     },
+     {
+      "appended_bar": 1,
+      "bpm": 104
+     }
+    ]
+   }
+  ],
+  "occurrences": [
+   {
+    "id": "3.0/3:1",
+    "section": "A"
+   },
+   {
+    "id": "3.1/3:2",
+    "section": "B"
+   }
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "id": "3.0",
+    "time_sig": "4/4",
+    "written_bars": 4
+   },
+   "B": {
+    "bars": 1,
+    "id": "3.1",
+    "time_sig": "4/4"
+   }
+  }
+ },
+ "tracks": {
+  "Keys": {
+   "id": 4,
+   "instrument": "gm.acoustic_grand_piano@1",
+   "owner": "ai.main",
+   "style": ""
+  }
+ }
+}

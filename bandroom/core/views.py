@@ -87,7 +87,7 @@ def not_played_items(state: dict[str, Any], layout: Layout) -> list[NotPlayed]:
                 out.append(NotPlayed(None, selector, field, ("settings", kind, value, field, _same(row[field]))))
         for field in OCCURRENCE_POSITIONED:
             for i, item in enumerate(row.get(field, [])):
-                if occurrence is None or occurrence.placed_tick(item, ramp=bool(item.get("ramp"))) is None:
+                if occurrence is None or occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is None:
                     out.append(NotPlayed(None, selector, (field, i), ("settings", kind, value, field, _same(item))))
     lengths = layout.lengths()
     for section, data in sorted(sections.items()):
@@ -119,7 +119,7 @@ def not_played_items(state: dict[str, Any], layout: Layout) -> list[NotPlayed]:
                         if transposed_pitch(note.pitch, occurrence, drums=drums) is None:
                             out.append(NotPlayed(track_name, line, ("notes", note.index), ("transpose", track["id"], occurrence.id, part_of(entry["clip"], Place("notes", note.index)))))
                     for curve in compiled[section].curves:
-                        if curve.kind == "key_pressure" and transposed_pitch(curve.number, occurrence, drums=drums) is None:
+                        if curve.kind == "key_pressure" and transposed_pitch(curve.number, occurrence, drums=drums) is None and layout.sends(curve, occurrence):
                             out.append(NotPlayed(track_name, line, curve.place.path, ("transpose", track["id"], occurrence.id, _same(entry["clip"]["key_pressure"][curve.place.index]))))
             else:
                 out_of_song = f"all (section {section} is out of the song)"
@@ -173,7 +173,7 @@ class _Playing:
             if field in OCCURRENCE_POSITIONED:
                 return self._take(("settings", scope, value, field), same, lambda: (
                     (_same(item), (None, selector_text(selector), (field, i))) for i, item in enumerate(row.get(field, []))
-                    if occurrence.placed_tick(item, ramp=bool(item.get("ramp"))) is not None
+                    if occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is not None
                 ))
             if field in row and _same(row[field]) == same and (field != "repeat_bars" or row[field]["to_bar"] <= self.layout.section_lengths[occurrence.section]):
                 return None, selector_text(selector), field
@@ -200,7 +200,7 @@ class _Playing:
                     if transposed_pitch(note.pitch, occurrence, drums=drums) is not None:
                         yield part_of(clip, Place("notes", note.index)), (name, where, ("notes", note.index))
                 for curve in compiled.curves:
-                    if curve.kind == "key_pressure" and transposed_pitch(curve.number, occurrence, drums=drums) is not None:
+                    if curve.kind == "key_pressure" and self.layout.curve_plays(curve, occurrence, drums=drums):
                         yield _same(clip["key_pressure"][curve.place.index]), (name, where, curve.place.path)
             return self._take(("transpose", name, id_), part, played)
         section = self.sections.get(rest[1] if kind == "clip" else rest[0])
@@ -558,6 +558,7 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     return {
         "section": section,
         "bars": data["bars"],
+        **({"written_bars": data["written_bars"]} if "written_bars" in data else {}),
         "time_sig": data["time_sig"],
         "time_sig_changes": data.get("time_sig_changes", []),
         "chords": data.get("chords"),
@@ -579,13 +580,14 @@ def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dic
         "notes": len(compiled.notes),
         "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
         "lyrics": sum(1 for note in compiled.notes if note.lyric is not None),
-        "automation": curve_names(compiled.curves, drums=drums),
+        "automation": curve_names(layout, clip["section"], compiled.curves, drums=drums),
     }
 
 
-def curve_names(curves: tuple[Curve, ...], *, drums: bool) -> list[str]:
-    """Which automation a compiled clip carries, by the names the studio shows, in the order the clip lists its curves."""
-    return [curve_name(curve.kind, curve.number, drums=drums) for curve in curves]
+def curve_names(layout: Layout, section: str, curves: tuple[Curve, ...], *, drums: bool) -> list[str]:
+    """Which automation a compiled clip plays, by the names the studio shows, in the order the clip lists its curves:
+    those that send something where the section plays (``Layout.curve_plays``)."""
+    return [curve_name(curve.kind, curve.number, drums=drums) for curve in curves if any(layout.curve_plays(curve, o, drums=drums) for o in layout.of(section))]
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
@@ -618,5 +620,5 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
         "section": section,
         "format": ["position (bar:beat:tick in the section)", "pitch (a drum number on a drum track)", "duration (ticks, PPQ 480)", "velocity"],
         "notes": notes,
-        "automation": curve_names(compiled.curves, drums=drums) if compiled else [],
+        "automation": curve_names(layout, section, compiled.curves, drums=drums) if compiled else [],
     }

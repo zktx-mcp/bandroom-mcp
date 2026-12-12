@@ -17,8 +17,9 @@ from typing import Any
 
 import bandroom.core.signature as signature
 from bandroom.core.keys import KEYS
-from bandroom.core.layout import OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, Layout, Occurrence, layout_of, occurrence_position_key, section_grid, song_layout, song_position_key
+from bandroom.core.layout import OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, Layout, Occurrence, layout_of, occurrence_position_key, section_grid, song_layout, song_position_key, written_bars
 from bandroom.core.tool_input import check_argument_names
+from bandroom.core.views import not_played
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS
 from bandroom.core.state import (
     ANNOTATION_KEYS,
@@ -95,9 +96,38 @@ def prepare(
             _song_content(after) != _song_content(state),
             "NO_CHANGE",
             "This would change nothing in the song",
-            hint="The song already is this way; get_state shows it. Nothing was recorded.",
+            hint=_unchanged_hint(state, type_, normalized),
         )
     return Prepared(target, normalized, recorded, after)
+
+
+def _unchanged_hint(state: dict[str, Any], type_: str, payload: dict[str, Any]) -> str:
+    """The hint of a write that changes nothing. A whole list or clip written leaves what is kept but not played in
+    place (``_taken_back``), so a write that leaves those entries out can change nothing while they still shape what
+    plays: the hint names the kept entries of the lists and clip fields the write gives, of whose it is (a track's, or
+    the song's), and how to take them away."""
+    hint = "The song already is this way; get_state shows it. Nothing was recorded."
+    if type_ == REVERTED:
+        return hint
+    given = set(_keys(payload)) & {*SONG_PLACED, *TRACK_PLACED, *OCCURRENCE_POSITIONED, "time_sig_changes", "chords", "notes", *CLIP_UNSETTABLE}
+    kept = [
+        line for line in not_played(state, song_layout(state), owner=payload.get("track"))
+        if any(re.search(rf"(?<![a-z_]){field}(?![a-z_])", line) for field in given)
+    ]
+    if not kept:
+        return hint
+    shown = "; ".join(kept[:3]) + ("; and more in get_state" if len(kept) > 3 else "")
+    return (f"{hint} Writing a whole list or clip keeps what it holds but does not play, which can still shape what plays "
+            f"({shown}). To take a kept list or automation field away whole, name it in unset.")
+
+
+def _keys(value: Any) -> list[str]:
+    """Every field name in a payload, at any depth."""
+    if isinstance(value, dict):
+        return [key for key, item in value.items() for key in (key, *_keys(item))]
+    if isinstance(value, list):
+        return [key for item in value for key in _keys(item)]
+    return []
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
@@ -406,14 +436,14 @@ def _song_position(layout: Layout, item: dict[str, Any], *, where: str, code: st
     return bar, beat, tick
 
 
-def _unset(value: Any, allowed: tuple[str, ...], *, code: str, hint: str, given: dict[str, Any] | None = None) -> list[str]:
+def _unset(value: Any, allowed: tuple[str, ...], *, code: str, hint: str, given: dict[str, Any] | None = None, where: str = "unset") -> list[str]:
     """What ``unset`` names, for every tool that takes it: names from ``allowed``. With ``given``, none may also be
     given a new value in the same call."""
     if value is None:
         return []
-    require(isinstance(value, list) and all(_named(name, allowed) for name in value), code, f"'unset' takes a list of: {', '.join(allowed)}", where="unset", hint=hint)
+    require(isinstance(value, list) and all(_named(name, allowed) for name in value), code, f"'unset' takes a list of: {', '.join(allowed)}", where=where, hint=hint)
     both = [name for name in value if given is not None and given.get(name) is not None]
-    require(not both, code, f"{', '.join(both)} cannot be set and unset at once", where="unset")
+    require(not both, code, f"{', '.join(both)} cannot be set and unset at once", where=where)
     return sorted(set(value))
 
 
@@ -574,13 +604,13 @@ _BODY_CHECKS = {"instrument": _check_instrument, "agent": _check_agent}
 
 SECTION_UNSETTABLE = ("time_sig_changes", "bpm", "key", "chords", "pedal_lifts")
 STRUCTURE_FIELDS = {
-    "sections": [{"name": None, "bars": None, "copy_of": None, "time_sig": None,
+    "sections": [{"name": None, "bars": None, "written_bars": None, "copy_of": None, "time_sig": None,
                   "time_sig_changes": [{"bar": None, "time_sig": None}], "bpm": None, "key": None, "chords": None, "unset": None}],
     "occurrences": [{"section": None, "id": None, "start_bar": None, "bars": None}],
     "occurrence_settings": [{
         "occurrence": {"id": None, "last": None}, "transpose": None,
-        "repeat_bars": {"from_bar": None, "to_bar": None, "count": None},
-        "appended_bars": {"bars": None, "time_sig": None},
+        "repeat_bars": {"from_bar": None, "to_bar": None, "count": None, "written_count": None},
+        "appended_bars": {"bars": None, "written_bars": None, "time_sig": None},
         "tempo_map": [dict.fromkeys(("bar", "appended_bar", "beat", "tick", "pass", "bpm", "ramp"))],
         "key_changes": [dict.fromkeys(("bar", "appended_bar", "beat", "tick", "pass", "key"))],
         "unset": None,
@@ -674,7 +704,7 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     # items until the signature edit has been resolved.
     original = {name: current["sections"].get(copies.get(name, name)) for name in sections}
     comparable = {
-        name: {**(original[name] or section), "bars": section["bars"], "id": section["id"]}
+        name: _with_form({**(original[name] or section), "id": section["id"]}, section)
         for name, section in sections.items()
     }
     positions = _occurrence_settings(payload, settings, _structure_rows(p, "occurrence_settings"))
@@ -731,6 +761,15 @@ def _structure_set(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
     if compiled:
         payload["clips"] = compiled
     return "structure", payload
+
+
+def _with_form(section: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+    """A section with the bars, written and played, of another."""
+    out = {**section, "bars": form["bars"]}
+    out.pop("written_bars", None)
+    if "written_bars" in form:
+        out["written_bars"] = form["written_bars"]
+    return out
 
 
 def _signature_resolutions(p: dict, edits: dict, changed: set[str]) -> dict[str, str]:
@@ -803,9 +842,12 @@ def _section_edits(state: dict[str, Any], current: dict[str, Any], rows: list[di
         unset = _unset(row.get("unset"), SECTION_UNSETTABLE, code="BAD_PAYLOAD", given=row, hint=UNSET_LISTS)
         for field in unset:
             section.pop(field, None)
-        bars = row.get("bars", section.get("bars"))
-        require_whole(bars, 1, None, "BAD_SECTION", "bars", where=f"{where}.bars")
+        bars, written = _form_value(row, "bars", "written_bars", section, low=1, where=where)
         section["bars"] = bars
+        if written > bars:
+            section["written_bars"] = written
+        else:
+            section.pop("written_bars", None)
         section.setdefault("time_sig", state["song"]["time_sig"])
         if "time_sig" in row:
             section["time_sig"] = str(parse_time_sig(row["time_sig"], where=f"{where}.time_sig"))
@@ -875,6 +917,32 @@ def _section_chords(name: str, value: Any, section: dict[str, Any], active: bool
     return chord_text(result)
 
 
+def _form_value(given: dict[str, Any], played: str, written: str, before: dict[str, Any] | None, *, low: int, where: str,
+                hint: str | None = None) -> tuple[int, int]:
+    """A form value's two numbers: how many of it play and how many are written. What plays stays inside what is
+    written: given one number, the other moves only as far as needed; given both, playing more than is written is
+    refused."""
+    was_played = before.get(played) if before else None
+    was_written = before.get(written, was_played) if before else None
+    if played in given:
+        require_whole(given[played], low, None, "BAD_SECTION", played, where=f"{where}.{played}", hint=hint)
+    if written in given:
+        require_whole(given[written], max(low, 1), None, "BAD_SECTION", written, where=f"{where}.{written}", hint=hint)
+    if played in given and written in given:
+        require(given[played] <= given[written], "BAD_SECTION", f"{played} {given[played]} is more than the {given[written]} written",
+                where=f"{where}.{played}",
+                hint=f"{played} is how much of what is written plays. Give {written} at least {played}, or give one of them and the other follows.")
+        return given[played], given[written]
+    if played in given:
+        number = given[played]
+        return number, number if was_written is None else max(was_written, number)
+    if written in given:
+        number = given[written]
+        return number if was_played is None else min(was_played, number), number
+    require_whole(was_played, low, None, "BAD_SECTION", played, where=f"{where}.{played}", hint=hint)
+    return was_played, was_written
+
+
 def _setting_rows(settings: dict) -> list[dict[str, Any]]:
     return [{"occurrence": {kind: value}, **fields} for (kind, value), fields in sorted(settings.items()) if fields]
 
@@ -927,22 +995,26 @@ def _occurrence_settings(structure: dict, settings: dict, written: list[dict]) -
                 at = f"{where}.repeat_bars"
                 require(isinstance(repeat, dict), "BAD_SECTION", "repeat_bars must be an object", where=at,
                         hint="Give from_bar, to_bar and count.")
-                require_whole(repeat.get("from_bar"), 1, section["bars"], "BAD_SECTION", "from_bar", where=f"{at}.from_bar",
+                written = written_bars(section)
+                require_whole(repeat.get("from_bar"), 1, written, "BAD_SECTION", "from_bar", where=f"{at}.from_bar",
                               hint="Give the first bar of the range within the section.")
-                require_whole(repeat.get("to_bar"), repeat["from_bar"], section["bars"], "BAD_SECTION", "to_bar", where=f"{at}.to_bar",
+                require_whole(repeat.get("to_bar"), repeat["from_bar"], written, "BAD_SECTION", "to_bar", where=f"{at}.to_bar",
                               hint="Give the final bar of the range, from from_bar through the end of the section.")
-                require_whole(repeat.get("count"), 1, None, "BAD_SECTION", "count", where=f"{at}.count",
-                              hint="Give the total number of traversals, including the first.")
+                count, total = _form_value(repeat, "count", "written_count", before.get("repeat_bars"), low=1, where=at,
+                                           hint="Give the total number of traversals, including the first.")
+                repeat = {"from_bar": repeat["from_bar"], "to_bar": repeat["to_bar"], "count": count, **({"written_count": total} if total > count else {})}
             after["repeat_bars"] = repeat
         if "appended_bars" in row:
             appended = row["appended_bars"]
             at = f"{where}.appended_bars"
             require(isinstance(appended, dict), "BAD_SECTION", "appended_bars must be an object", where=at,
                     hint='Give the number of bars to append, for example {"bars": 1}.')
-            require_whole(appended.get("bars"), 1, None, "BAD_SECTION", "bars", where=f"{at}.bars",
-                          hint="Give at least one bar, or use unset to take away the appended bars.")
+            bars, written = _form_value(appended, "bars", "written_bars", before.get("appended_bars"), low=0, where=at,
+                                        hint="Give how many bars to append and play, or use unset to take away the appended bars.")
+            require(written >= 1, "BAD_SECTION", "Appended bars need at least one written bar", where=f"{at}.bars",
+                    hint="Give at least one bar, or use unset to take away the appended bars.")
             signature = before.get("appended_bars", {}).get("time_sig") or str(section_grid(section).time_sig(section["bars"]))
-            after["appended_bars"] = {"bars": appended["bars"], "time_sig": signature}
+            after["appended_bars"] = {"bars": bars, **({"written_bars": written} if written > bars else {}), "time_sig": signature}
     structure["occurrence_settings"] = _setting_rows(settings)
     return pending
 
@@ -980,7 +1052,7 @@ def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: l
     tempo = field == "tempo_map"
     code = "BAD_TEMPO" if tempo else "BAD_KEY"
     require(isinstance(given, list), code, f"{field} must be a list", where=where)
-    kept = [item for item in previous if occurrence.placed_tick(item, ramp=bool(item.get("ramp"))) is None]
+    kept = [item for item in previous if occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is None]
     sent, _ = _taken_back([same_value(item) for item in given], [same_value(item) for item in kept])
     out = list(kept)
     positions = set()
@@ -992,7 +1064,7 @@ def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: l
         position = _occurrence_position(item, code=code, where=at)
         ramp = item.get("ramp", False)
         require(isinstance(ramp, bool), code, "ramp must be true or false", where=f"{at}.ramp")
-        if occurrence.placed_tick(position, ramp=ramp) is None:
+        if occurrence.played_tick(position, ramp=ramp) is None:
             bar = "appended_bar" if "appended_bar" in position else "bar"
             row = occurrence.position_bar(position)
             field_at = bar if row is None else "beat" if position.get("beat", 1) > row.numerator else "tick"
@@ -1340,6 +1412,9 @@ def _track_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
 # --- clips_written --------------------------------------------------------
 
 
+CLIP_UNSETTABLE = ("controllers", "key_pressure", "parameters", "bend", "pressure")
+
+
 def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     track_name, track = track_of(state, _string(p, "track", where="track"))
     require_owner(author, track_name, track, person_may=False)
@@ -1356,8 +1431,11 @@ def _clips_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tup
         require(section not in seen, "BAD_PAYLOAD", f"Section {section} is given twice in one call", where=f"{where}.section")
         seen.add(section)
         clip = {**clip, "section": section}  # recorded by the section's name as the song keeps it
+        cleared = _unset(clip.pop("unset", None), CLIP_UNSETTABLE, code="BAD_PAYLOAD", given=clip, where=f"{where}.unset",
+                         hint="unset takes a whole automation field away, the points kept but not played included.")
         before = state["clips"].get(track_name, {}).get(section)
-        clip = _with_not_played_parts(layout, clip, before["clip"] if before else {}, where=f"{track_name}@{section}")
+        previous = {field: value for field, value in before["clip"].items() if field not in cleared} if before else {}
+        clip = _with_not_played_parts(layout, clip, previous, where=f"{track_name}@{section}")
         _check_bends(track_name, [clip], track.get("bend_range", DEFAULT_BEND_RANGE), where=f"{track_name}@{section}.bend")
         out.append(_compiled_clip(layout, clip, where=f"{track_name}@{section}"))
     target = f"{track_name}@{','.join(c['clip']['section'] for c in out)}"

@@ -62,7 +62,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 ]}
 ```
 
-A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, and the automation `controllers`, `bend`, `pressure`, `key_pressure` and `parameters` (see `automation`). Any other field is refused. A clip replaces the track's earlier clip for that section.
+A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automation `controllers`, `bend`, `pressure`, `key_pressure` and `parameters` (see `automation`), and `unset`, the automation fields to take away whole. Any other field is refused. A clip replaces the track's earlier clip for that section.
 
 | Field | Values |
 |---|---|

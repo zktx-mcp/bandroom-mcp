@@ -234,7 +234,7 @@ def export_bytes(state: dict[str, Any], *, patch: PatchOf = own_patch) -> Export
                 "TOO_MANY_TRACKS",
                 "A MIDI file carries 16 channels: the first drum track and 15 others; this song has more tracks that play",
                 where=track_name,
-                hint="Empty a track the song does not need (write its clips with \"notes\": [] and no automation), or move the notes of several tracks onto fewer tracks.",
+                hint="Empty a track the song does not need (write its clips with \"notes\": [] and \"unset\" for the automation they hold, points kept past the end included), or move the notes of several tracks onto fewer tracks.",
             )
         clips = state["clips"].get(track_name, {})
         # What the track carries on no channel: its names, texts, system exclusive and sequencer-specific events.
