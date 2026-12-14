@@ -18,7 +18,7 @@ Each track has five mix settings: volume, pan, and the reverb, chorus and delay 
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 | `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a vocal line. 0 unless you set it. |
 
-- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself.
+- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself. An omitted chorus or delay send reads as 0 in `mix`. Setting it explicitly to 0 also writes the controller message.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; at the next section the track returns to its mix.
 - `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
@@ -35,7 +35,7 @@ Reverb:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` | The space. Rooms are small and close, halls large (a GS synthesizer starts with hall2), plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. |
+| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` | The space. Rooms are small and close, halls large, plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. |
 | `time` | 0–127 | How long the tail rings. Each type has its own: room1 80, room2 56, room3 72, hall1 72, hall2 64, plate 88. |
 | `level` | 0–127 | How loud the reverb returns overall. Every type starts at 64. |
 | `damping` | 0–7 | How much of the highs are removed before the reverb; higher is darker and softer. Room1 3, room2 and hall1 4, the others 0. |
@@ -47,7 +47,7 @@ Chorus:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `chorus1` `chorus2` `chorus3` `chorus4` `feedback_chorus` `flanger` `short_delay` `short_delay_feedback` | Chorus 1–4 go from light to deep (a GS synthesizer starts with chorus3). |
+| `type` | `chorus1` `chorus2` `chorus3` `chorus4` `feedback_chorus` `flanger` `short_delay` `short_delay_feedback` | Chorus 1–4 go from light to deep. |
 | `level` | 0–127 | How loud the chorus returns. Every type starts at 64. |
 | `rate`, `depth` | 0–127 | How fast and how far the pitch wavers. |
 | `feedback`, `delay` | 0–127 | Feedback makes it more metallic; delay sets the offset of the doubled sound. |
@@ -58,7 +58,7 @@ Delay:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `delay1` `delay2` `delay3` `delay4` `pan_delay1` `pan_delay2` `pan_delay3` `pan_delay4` `delay_to_reverb` `pan_repeat` | Plain echoes (a GS synthesizer starts with delay1), echoes that move between left and right, echoes fed into the reverb. |
+| `type` | `delay1` `delay2` `delay3` `delay4` `pan_delay1` `pan_delay2` `pan_delay3` `pan_delay4` `delay_to_reverb` `pan_repeat` | Plain echoes, echoes that move between left and right, echoes fed into the reverb. |
 | `time` | 1–115 | The center echo's time: 0.1 ms at 1 up to 1 s at 115, in growing steps (97 is 340 ms). |
 | `left_ratio`, `right_ratio` | 1–120 | The left and right echoes' times, in 24ths of `time`: 24 is the same time, 12 half, 120 five times. |
 | `center_level`, `left_level`, `right_level` | 0–127 | How loud each echo is. |
@@ -76,11 +76,11 @@ Equalizer, for the whole song:
 | `high_frequency` | `3000` or `6000` | Where the high shelf works, in Hz. |
 | `high_gain` | −12 to 12 | dB added above it. |
 
-- A type brings its own value for every setting you have not set. **Settings you set stay when you change the type**: after `time: 90`, switching to `plate` still plays with `time: 90`. Give `null` for a setting to return it to the type's own value.
-- Give only what should change. `unset: ["reverb"]` (or `"chorus"`, `"delay"`, `"eq"`) returns the whole effect to the default (a flat `eq`); settings given for it in the same call are applied after that. Passing `reverb: null` does nothing; use `unset`.
+- Changing an effect type keeps your explicit settings. For instance, after you set `time: 90` and switch to `plate`, the MIDI still sends `time: 90` after the type. Give `null` for an individual setting to remove that override.
+- Give only what should change. `unset: ["reverb"]` (or `"chorus"`, `"delay"`, `"eq"`) removes the stored settings for that effect before applying new ones from the same call. Passing `reverb: null` alone does not clear it.
 - A call that would change nothing is refused with `NO_CHANGE`.
-- `get_state` with `detail="song"` shows the settings you made; `detail="performed"` shows what the studio's synthesizer holds (`gsReverb`, `gsChorus`, `gsDelay`, `gsEq`; see `performed`), and the person sees the same values in the studio's view of the whole song.
-- A track hears no chorus or delay until its own `chorus` or `delay` send is above 0. The equalizer works on every track whose `gs.eq` is not turned off (see `channel`).
+- Read `get_state` with `detail="song"` for the settings you wrote. Read `detail="performed"` for available values after the synthesizer processes messages, including events at the start of the requested bar. The studio draws the same series for `gsReverb`, `gsChorus`, `gsDelay` and `gsEq`. See `performed`.
+- The track sends and the song’s effect settings are separate. Check the held values after a reset and see `channel` for the track’s `gs.eq` setting.
 - The settings travel in the MIDI file as Roland GS messages. A synthesizer that does not follow GS uses its own effects instead.
 
 ## How to use it
@@ -95,8 +95,8 @@ Equalizer, for the whole song:
 
 You do not write these; the MIDI file and the studio's playback get them.
 
-- **A starting mix per instrument**: volume, pan and reverb send (CC7, CC10, CC91) for every mix setting the track does not set itself (above); the chorus and delay sends (CC93, CC94) only when set.
-- **Sustain pedal (CC64) on acoustic and electric pianos**: lifted and pressed again at the start of every bar and at every chord change inside a bar. Write the chords, or the pedal blurs chords that change mid-bar. A `sustain` curve in the clip takes over, even one whose points are all kept but not played (see `automation`). Rebar keeps automatic lifts in `pedal_lifts`, and the pedal releases at the performed occurrence end. Unset the section field to follow the chart and bars throughout.
-- **Instrument, bank and channel**: each track's instrument name (a meta event a DAW shows), its bank select (CC0, CC32) and program change, and its tuning and bend range as registered parameters; the first drum track on channel 10, other tracks on their own channels.
+- **Starting mix**. Each assigned channel gets volume (CC7), pan (CC10) and reverb send (CC91). The initial mix sends chorus (CC93) and delay (CC94) when set. Automation can also send these controllers.
+- **Sustain pedal (CC64)**. The starting instrument determines automatic pedalling for the track (programs 0–5 on pitched tracks). In occurrences with playable notes, the pedal lifts at bar and chord starts and returns shortly afterward. A `sustain` curve in that clip takes over. Rebar keeps automatic lifts in `pedal_lifts`. The export releases the automatic pedal at the occurrence end. Unset the section field to follow the chart and bars throughout.
+- **Instrument and channel**. Assigned tracks get an instrument name, bank selects (CC0, CC32), program changes and any explicit tuning. See `channel` for bend range and `tools` for channel allocation.
 
 These are ordinary MIDI data; the person can change or delete them in a DAW.

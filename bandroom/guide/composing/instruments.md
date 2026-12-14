@@ -1,6 +1,6 @@
 # Instruments
 
-A track plays one General MIDI instrument. Give `create_track` and `set_track` the program number or the exact name below (capitals and punctuation do not matter: `electric bass finger` is fine, `Electric Bass` is not). For drums give `"drums"`.
+A track starts with one instrument and may switch instruments during the song. For General MIDI, give `create_track` or `set_track` a program number or the full name below. Capitalization and punctuation do not matter. For example, `electric bass finger` matches the full name. For drums give `"drums"`.
 
 | Family | Programs (number and name) |
 |---|---|
@@ -28,18 +28,18 @@ A track plays one General MIDI instrument. Give `create_track` and `set_track` t
 
 ## More sounds in the soundfont
 
-The project's default soundfont has more than the 128 General MIDI sounds. `get_sounds` lists them:
+A soundfont can offer variations and drum kits alongside the General MIDI sounds. Check `get_sounds` for the selected file.
 
 - **Variations**: another sound at the same program number, such as `Mellow Grand Piano` at program 0. `get_sounds()` says which programs have them; `get_sounds(program=0)` or `get_sounds(search="piano")` lists them with their `bank`.
-- **Drum kits**: `Standard`, `Room`, `Power`, `Brush`, `Jazz`, `Orchestra` and more, each at its own program number. `get_sounds()` lists them all.
+- **Drum kits** have program numbers. The available kits depend on the soundfont. Use `get_sounds()` to list those in the default file.
 
-Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. The song adds it to its library as `sound.<name>` with its program and bank (a drum kit with its program).
+Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. For the default soundfont, a General MIDI name takes precedence over a matching sound name. Check the returned `instrument` reference.
 
 ## Sounds from other soundfonts
 
-The person may put more soundfonts in `soundfonts/`, also in folders of their own (`soundfonts/piano/Grand.sf2`). The default one is the first file, by name, directly in `soundfonts/`; a track plays from it unless it names another. `get_sounds()` lists every soundfont (`soundfonts`: its path, its own name, how many sounds and drum kits) and `get_sounds(soundfont="piano/Grand.sf2")` the sounds of one.
+The person can put `.sf2` and `.sf3` files in `soundfonts/` or its subfolders. The first eligible file by name directly in `soundfonts/` is the default. If all files are in subfolders, name one explicitly, as in `get_sounds(soundfont="piano/Grand.sf2")`. The result lists the project’s soundfonts and describes the selected file. Studio playback also requires a readable default file.
 
-Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. The song keeps it as `sound.<soundfont>.<name>` with the soundfont's path. Each track may use a different soundfont.
+Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. Use the returned reference when you need to identify a stored instrument. Read back changes when names repeat across banks.
 
 ## An instrument by its numbers
 
@@ -51,12 +51,12 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 
 - General MIDI 2 devices choose variations with bank 121 and the bank LSB; Yamaha XG devices with bank 0 and the bank LSB. A drum kit takes `program` and `bank_lsb`, not `bank`.
 - Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
-- The soundfonts know sounds by program and bank only. A synthesizer chooses the sound it plays for numbers it does not have; the MIDI file carries the numbers as given, and the performed read shows the `sound` the studio's synthesizer plays (see `performed`).
+- The standard MIDI export sends the stored numbers. Studio playback uses the bank LSB to select a soundfont, and the RMIDI download can move sounds to different numbers. The performed read reports the studio synthesizer’s assigned `sound` when available (see `performed`).
 - The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
 
 ## In the MIDI file
 
-Every instrument is a bank select (CC0, CC32; both 0 for a General MIDI sound) and a program change, and its name is written as the track's instrument name, with the soundfont's path when it is not the default one. A drum kit is the program change on the drum channel. Another player or DAW picks the same sound only if its soundfont has it at that program and bank; otherwise it plays the General MIDI sound at that program. To hand over the sounds too, the studio downloads the song as an RMIDI file (`.rmi`): the MIDI with the sounds it uses inside.
+A track with a channel sends bank select (CC0 and CC32) followed by a program change. The instrument name includes the soundfont path when the instrument names another file. An external player may choose a different sound if the requested one is missing. The studio’s RMIDI download (`.rmi`) embeds a sound bank. Check it separately in the intended player.
 
 ## Changing instrument during the song
 
@@ -66,8 +66,8 @@ A track may switch instrument at positions in the song: `set_track(track, instru
 [{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 
-- `bar` counts over the whole song; `beat` and `tick` are optional. The track's own `instrument` plays from the start, so a change cannot be at bar 1, beat 1.
+- `bar` counts over the whole song. The first instrument is already set at `bar` 1, `beat` 1, `tick` 0. A change must come later, even if only by one tick.
 - An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes on the song's bars; one kept past a shortened song stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.
-- In the MIDI file each change is a program change (with its bank select for a variation) at that position, on the track's channel.
+- Each change in the MIDI file sends both bank selects and a program change on the track's channel.
 - Changes stay on their bars when sections are added, removed or resized; one past the end of a shortened song is kept but not played (see `song_info`). Move them with `set_track`.

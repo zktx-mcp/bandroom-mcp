@@ -36,4 +36,4 @@ You can write notes and measure them, but you cannot hear the result. The person
 2. Write the notes: chords, lines, accompaniment.
 3. Humanize every track (see `performance`): small changes to timing, loudness and length that make notes sound played. Keep it a separate step from writing the notes, so the feel can change without rewriting the music.
 4. Add what the notes alone cannot say: automation, the mix, tempo changes (see `automation`, `mix`, `tempo`).
-5. Check the numbers and ask the person to listen; the studio plays the latest state.
+5. Check the numbers and ask the person to listen after the studio shows the expected revision. Check any playback or export warning separately.

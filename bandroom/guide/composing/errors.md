@@ -1,13 +1,13 @@
 # Errors
 
-Every error includes `{code, message, where, hint}`. Signature resolution also gives `affected`. The path in `where` locates the value. For example, `Cello@A.notes[3].position` points to the fourth note's position and `occurrences[1].id` points to the second order row's ID. Follow `hint` when present. A refused call records nothing.
+Errors include `{code, message, where, hint}`. Signature resolution can also give `affected`. When present, `where` points to the input, for example `occurrences[1].id`. Follow `hint` when available. A validation refusal records nothing. After an unexpected failure, check `get_history` before retrying a write.
 
 | Code | Means | Do |
 |---|---|---|
 | `NOT_MAIN` | Your role is not `main`; only the main agent changes the song. | Read, and tell the person what you would change. |
 | `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Do not change it; tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
-| `TRACK_MISSING` | No track with that name. | The hint lists the tracks. Names are exact, including capitals. |
+| `TRACK_MISSING` | No track with that name. | Check capitalization. Bandroom ignores surrounding whitespace and compares names in Unicode NFC. See `words`. |
 | `TRACK_EXISTS` | A track with that name is already there. | `set_track` to change it, or another name for a second one. |
 | `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
 | `BAD_SECTION` | A section name, length, copy source, occurrence ID or bar range is invalid. | Use `structure` to check section edits, occurrence IDs and bar ranges. |
@@ -20,6 +20,8 @@ Every error includes `{code, message, where, hint}`. Signature resolution also g
 | `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or the exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
+| `LIBRARY_MISSING` | The requested instrument or version is absent from the song library. | Read `get_state` with `detail="song"` for available references, or give a program number. |
+| `BAD_ITEM_ID` | Bandroom could not register the instrument under the derived library ID. | Check the soundfont path and sound name. Report the failed choice to the person before substituting a different sound. |
 | `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry is not a list item with a position and an instrument, is out of time order, shares a position with another, or sits at the very start or past the song's end. | One change per position, in time order, after the start; what plays from the start is the track's own `instrument`. |
 | `BAD_MIX` | A mix setting is not a whole number 0–127, or the setting does not exist. | `volume`, `pan`, `reverb`, `chorus`, `delay`. |
 | `BAD_BEND_RANGE` | `bend_range` is not semitones from 0 to 127.99 in whole cents (at most two decimals). | |
@@ -34,14 +36,14 @@ Every error includes `{code, message, where, hint}`. Signature resolution also g
 | `BAD_TEMPO` | A tempo, position or ramp flag is invalid, or there are duplicate entries of the same kind at a position. | Use the bar, pass, beat and tick of the occurrence. See `tempo` for valid positions and ramp targets. |
 | `NO_CHANGE` | The call would leave the song as it is: the same structure, tempo changes, clips, song info, effects or track settings, or a `revert` to where the song already is. Nothing was recorded. | Nothing to do; the song is already that way. A whole list or clip written keeps what is kept but not played, which can still shape what plays: the hint names those entries, and `unset` takes such a list or automation field away whole. |
 | `NOTHING_TO_UNDO` | `revert`, but the song is as it was created. | Nothing to do. |
-| `BAD_REVISION` | `to_revision` is later than the latest change, or from before the song was created. | `get_history` lists the changes; `created_at_revision` is the earliest (see `history`). |
+| `BAD_REVISION` | The requested revision is outside the range for this operation. | Check `get_history`. For `revert`, `created_at_revision` is the earliest target. For `export_midi`, `at_revision` can start at 1. |
 | `TAG_MISSING`, `TAG_EXISTS`, `TAG_DELETED`, `BAD_TAG` | No such tag; the name is taken (deleted tags keep theirs); the tag was deleted (`restore_tag`); the name is not letters, digits, `_` or `-` (no spaces). | See `tags`. |
 | `MEMO_MISSING`, `MEMO_DELETED`, `BAD_MEMO` | No such memo; it was deleted (`restore_memo`); empty text, or a status other than `open` or `done`. | See `tags`. |
 | `NOT_AUTHOR` | An agent tried to change or delete a tag or memo someone else wrote. | Reply with `write_memo`, or ask the person. |
 | `BAD_LOCATION` | `from_bar`/`to_bar` are not bars of the song. | Bars count over the whole song, from 1. |
-| `NO_SOUNDFONT`, `BAD_SOUNDFONT` | The project has no soundfont, or the file is not one. | Ask the person to run `bandroom connect`, or to put an `.sf2` or `.sf3` file in `soundfonts/`. |
-| `NO_ENGINE`, `ENGINE_FAILED`, `NOTHING_DISPATCHED`, `SOUNDFONT_CHANGED` | Given in `held_unavailable` of `detail="performed"`, not as a refusal: the synthesizer's values cannot be read, because Node.js is missing, the synthesizer run failed, the song sends nothing, or a soundfont was replaced while it was read. The bars still give where they are written, time, tempo and key. | Read those; read again after `SOUNDFONT_CHANGED`; ask the person whether Node.js is installed if `NO_ENGINE`. |
-| `SOUNDFONT_MISSING` | No soundfont at that path in `soundfonts/`. | `get_sounds()` lists them by path, such as `piano/Grand.sf2`. |
+| `NO_SOUNDFONT`, `BAD_SOUNDFONT` | No default soundfont is available, or the selected file could not be read. | For playback, put a readable `.sf2` or `.sf3` file directly in `soundfonts/`. A file in a subfolder can be listed by path. |
+| `NO_ENGINE`, `ENGINE_FAILED`, `NOTHING_DISPATCHED`, `SOUNDFONT_CHANGED` | `held_unavailable` in `detail="performed"` explains why synthesizer values are missing. No observed events does not prove the MIDI file is empty. | Read the positions, time, tempo and key. Retry after a file change. For `NO_ENGINE` check that Node.js is available. |
+| `SOUNDFONT_MISSING` | No soundfont at that path in `soundfonts/`. | Check the file path against the soundfonts in a successful `get_sounds` result. |
 | `BAD_META` | Copyright, a name, a marker, cue point or text, a sequence number, an SMPTE offset or sequencer-specific bytes are not valid, or such events are out of time order or off the song's bars. | `where` names the field; see `song_info`. |
 | `BAD_SYSTEM_EXCLUSIVE` | A system exclusive entry gives neither or both of `message` and `data`, an unknown message, no bytes or bytes outside 0–127 (leave F0 and F7 out), or is out of time order or off the song's bars. | See `song_info`. |
 | `UNKNOWN_ARGUMENT` | The call names an argument the tool does not take, often a misspelling. Nothing ran. | The hint lists what the tool takes and the closest name. |

@@ -1,13 +1,13 @@
 # Tempo and key
 
-Write the song's starting `bpm` and `key` with `set_song_info`. Give a section its own `bpm` or `key` with `set_structure`. Each occurrence starts from its section or song values. To carry an exit tempo or modulation into the next occurrence, set that continuation explicitly.
+Write the song's starting `bpm` and `key` with `set_song_info`. Give a section its own `bpm` or `key` with `set_structure`. An occurrence mark at the opening takes precedence over the section or song value. To carry an exit tempo or modulation into the next occurrence, set that continuation explicitly.
 
 ```json set_structure occurrence_settings
 [{"occurrence": {"last": "Outro"}, "tempo_map": [{"bar": 5, "bpm": 96}, {"bar": 9, "bpm": 60, "ramp": true}],
   "key_changes": [{"bar": 6, "beat": 2, "key": "D"}]}]
 ```
 
-- Put `tempo_map` and `key_changes` in an occurrence's settings. Read the lists with `get_state` and `detail="section"`. A write replaces the playing entries and keeps entries with unavailable addresses. `unset` clears the whole list.
+- Put `tempo_map` and `key_changes` in an occurrence's settings. Read the lists with `get_state` and `detail="section"`. A write replaces the playing entries and keeps entries with unavailable addresses. `unset` clears the whole list. When an ID overrides a `last` setting, read both rows before replacing a list. An empty list can remove a mark at a valid address even while the ID setting takes precedence.
 - Use section `bar` and, for a repeated range, optional `pass`. Use `appended_bar` for an ending extension. `beat` defaults to 1 and `tick` to 0. A ramp can reach the end of the section or appended bars by giving the written bar count (`written_bars`, or `bars` when there is none) plus one, beat 1, tick 0 and omitting `pass`. The section end follows all written passes and precedes the appended bars. Other positions are inside their bars.
 - Marks are laid out on the occurrence's written form (see `structure`), so they keep their shape when only the playing is lowered: a ramp toward a mark that no longer plays keeps its slope up to where the playing stops. A ramp's target exactly where the song ends is reached there; a jump or a key change written there does not play. Past the written end of the occurrence's last part, a mark continues that part's grid.
 - A mark whose written address is no longer in the written form makes nothing: it is no value and no ramp target; the mark before it holds, and a later ramp starts from that one. That is a mark on a pass beyond `written_count`, on a bar a moved repeat no longer covers, on a pass of a repeat that no longer fits inside the written bars, on a section bar past `written_bars` when appended bars follow (a ramp can still arrive at the section's end), or on an appended bar when there are no appended bars. The mark stays in the list and in `not_played`, and acts again when the written form has its address again. An appended bar past the appended `written_bars` is still on their grid, so a mark there keeps its place and a ramp still heads toward it.

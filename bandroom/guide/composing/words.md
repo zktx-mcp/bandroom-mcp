@@ -1,6 +1,6 @@
 # Words used in this guide
 
-Each idea has one name, used the same way in the tools, their results, the errors and this guide.
+Use these definitions to match the terms in tool inputs, results and error messages.
 
 | Word | Meaning |
 |---|---|
@@ -13,7 +13,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | time signature | A section's `time_sig` at its first bar, and `time_sig_changes` at subsequent section bars. |
 | structure | Sections, occurrence order and occurrence settings. |
 | layout | The section grids and the performed bars that the order and settings produce. |
-| occurrence | One visit to a section, with a stable `id` and its ordinal within the section. |
+| occurrence | One visit to a section, with a stable `id` and its ordinal within the section. The performed read uses `occurrence` for the ID. A selection uses `occurrence` for the ordinal and `occurrence_id` for the ID. |
 | occurrences | Visits in playing order, with `id`, `section`, `start_bar` and performed `bars`. |
 | id | Identity that survives moving an occurrence or renaming a track or section. Selection calls it `occurrence_id` when it identifies a visit. |
 | occurrence settings | `occurrence_settings` stored by selector. An `id` follows one visit, and `last` follows the final visit to its section. |
@@ -29,11 +29,11 @@ Each idea has one name, used the same way in the tools, their results, the error
 | rebar | Redraw barlines with performance ticks fixed. |
 | time signature resolution | `time_sig_resolution` supplies choices after `TIME_SIG_RESOLUTION_REQUIRED`, which lists `affected` sections, items and `choices`. A deletion reports `deleted`. |
 | pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
-| track | One instrument, named such as `Piano`; the tools take the name as `track`. |
-| clip | What one track plays in one section. Every occurrence of the section plays the same clip. |
+| track | A named part such as `Piano`. Tools use its name as `track`. A track can change instruments as the song plays. |
+| clip | One track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
-| mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
+| mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
 | sound | What an instrument plays, from a soundfont in `soundfonts/` (the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
@@ -41,11 +41,11 @@ Each idea has one name, used the same way in the tools, their results, the error
 | effects | The reverb, chorus and delay the whole song uses, and its equalizer. |
 | GS part settings | Settings a Roland GS synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. A track's `gs`. |
 | system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or a track. |
-| reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It undoes what was sent before it, so it belongs first, at the start of the song. |
+| reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It can clear earlier settings. Put an initial reset first in the song. |
 | tick | The unit of time: 480 ticks per quarter note. |
 | revision | The number of a change. Every change gets the next number. |
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
-| main agent | The agent the person talks to. It is the only one that changes the song. |
+| main agent | The agent the person talks to. It can edit the song, subject to track ownership. The person can also make changes in the studio. |
 | role | What an agent may do: `main` changes the song; `player` reads it. |
 | owner | Who may edit a track’s content. `human` is a locked track. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the project was created). |
@@ -53,7 +53,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song and selects tracks and bars. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
-| memo | Free text under a tag. The first says what the tag is about; the rest are replies. `#name` points at a tag, `@agent_id` calls an agent. |
+| memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. It describes each performed span. |
 | position | Song metadata uses song `bar`, `beat` and `tick`. Notes and curves use section `position` (`bar:beat:tick`). Occurrence marks use section bars with optional pass or appended bars. |
 | location | A tag’s tracks and section identities, numeric occurrence and performed bar range. |

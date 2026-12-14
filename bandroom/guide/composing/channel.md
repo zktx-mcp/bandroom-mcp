@@ -1,6 +1,6 @@
 # Channel settings: tuning, GS part settings and mode messages
 
-Each track plays on its own MIDI channel. Besides the instrument, the mix and the bend range (see `mix`), a track can tune its channel, change the GS settings of the part it plays on, and send channel mode messages. All are `set_track` settings; the tuning and GS settings can also be given to `create_track`.
+Each track that plays needs a MIDI channel. See `tools` for channel limits. Besides the instrument, the mix and the bend range (see `mix`), a track can tune its channel, change the GS settings of the part it plays on, and send channel mode messages. All are `set_track` settings. The tuning and GS settings can also be given to `create_track`.
 
 ## Tuning
 
@@ -16,8 +16,8 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.
-- In the MIDI file they are registered parameters at the start of the track: fine tuning (RPN 1), coarse tuning (RPN 2) and modulation depth range (RPN 5), next to the bend range (RPN 0). Fine tuning is a 14-bit number, so 100 cents comes out a hair under (99.99).
-- They hold for the whole song.
+- In the MIDI file, explicit settings are sent at the start of the track as registered parameters. Fine tuning uses RPN 1, coarse tuning RPN 2 and modulation depth range RPN 5. The export sends bend range (RPN 0) when it differs from 2 semitones. Fine tuning uses 14 bits, so 100 cents comes out just under 100.
+- Check the performed values after a system reset. Bandroom does not resend these settings after `reset_all_controllers`.
 - Drum channels commonly ignore channel tuning. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
 
 ## GS part settings
@@ -35,7 +35,7 @@ What a channel message already sets is set that way instead (instrument, `mix`, 
 | `scale_tuning` | twelve numbers, −64 to 63 cents | Each note name C, C#, ... B tuned in every octave: just intonation, maqam and other scales. All 0 is equal temperament. |
 | `velocity_sense_depth` | 0–127 | How much velocity changes the loudness; 64 is the sound's own. |
 | `velocity_sense_offset` | 0–127 | Moves every velocity up or down; 64 is none. |
-| `assign_mode` | `single`, `limited_multi`, `full_multi` | What a repeated note does to the one still sounding: cut it, let it ring a little, or let it ring fully. A GS synthesizer starts with `limited_multi`, `single` on a drum part. |
+| `assign_mode` | `single`, `limited_multi`, `full_multi` | How repeated notes of the same pitch overlap. The studio engine starts at `full_multi`. The receiving synthesizer and later messages determine what you hear. |
 | `cc1_controller`, `cc2_controller` | 0–95 | Which controller numbers act as the part's two free controllers (default 16 and 17). |
 | `<source>_to_<destination>` | see below | How far a controller moves a part of the sound. |
 | `eq` | `true`, `false` | Whether the song's equalizer (see `mix`) works on this track; on by default. |
@@ -44,7 +44,7 @@ What a channel message already sets is set that way instead (instrument, `mix`, 
 Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure`, `cc1` or `cc2`; a destination is `pitch` (semitones, −24 to 24), `filter_cutoff`, `amplitude`, `lfo1_rate`, `lfo2_rate` (−64 to 63, 0 is no change) or `lfo1_pitch`, `lfo1_filter`, `lfo1_amplitude`, `lfo2_pitch`, `lfo2_filter`, `lfo2_amplitude` (vibrato, wah and tremolo depth: 0–127, 0 is none). For example `channel_pressure_to_lfo1_pitch: 40` brings in vibrato as the player presses harder, and `cc1_to_filter_cutoff: 36` opens the filter with controller 16. Bend to pitch is the track's own `bend_range` instead. `modulation_to_lfo1_pitch` is GS's own vibrato depth for the modulation wheel, beside the track's `modulation_depth_range`; set one of them.
 
 - A setting you never set is not sent; the synthesizer keeps its own. `null` returns one to it.
-- In the MIDI file they are GS messages at the start of the track, after its instrument and registered parameters; they hold for the whole song.
+- The MIDI file sends these GS messages at the start of the track after its instrument and registered parameters. A later system reset can change what the synthesizer holds.
 - A synthesizer that does not follow GS ignores them.
 
 ## Mode messages
@@ -66,5 +66,5 @@ Channel mode messages change how the channel plays from a position in the song o
 
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
 - Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (see `song_info`).
-- Every section already starts with the controllers the track uses back at their defaults (see `automation`); `reset_all_controllers` is for anything else, such as a file meant for a device.
+- Bandroom writes section starting values for controllers used in clips (see `automation`). A `reset_all_controllers` message is a separate event on the channel.
 - `get_state` with `detail="track"` shows `mode_messages`; the studio marks them under the piano roll.

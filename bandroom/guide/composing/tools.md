@@ -7,7 +7,7 @@ Read `words` first if a term here is new to you.
 | Tool | Use |
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
-| `get_state` | Read the song: in brief, a level down (the song, a track, a section), or one clip (see "Reading the song"). |
+| `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here"; see `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
@@ -21,9 +21,9 @@ Read `words` first if a term here is new to you.
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
-| `export_midi` | Write the song as it was after an earlier change (`at_revision`) to a file. The latest song is always in `common.mid` already. |
+| `export_midi` | Write the current song to `common.mid` or give `at_revision` to write a particular revision to a separate file. |
 
-Every change is recorded in order; each result carries its `revision`, and `changes_by_others` when someone else changed the song (see `history`). Never edit `.bandroom/`.
+A successful write returns its `revision`. A result may also carry `changes_by_others` (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
 
 **Your role.** `join` returns `role`. Only `main` can change the song. With the `player` role you can read, and tell the person what you would change. Every track is owned by the main agent until the person locks it in the studio; a locked track (owner `human`) refuses content edits with `NOT_OWNER`. Rebar is a structure edit and can preserve performance ticks on any track.
 
@@ -37,7 +37,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `not_played`. |
 | `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
-| `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: those it plays. On a drum track the pitch is the drum number. |
+| `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
 | `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
 
@@ -53,7 +53,7 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip in a call is wrong, nothing from that call is written; fix what the error points at and send the call again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
 
-`common.mid` in the project folder is rewritten after every change. If the song cannot be exported (more than 15 tracks that play besides the first drum track), the change is still recorded and the result carries an `export_warning`.
+Bandroom tries to update `common.mid` after a song edit. Tags and memos do not trigger an export. An `export_warning` means the edit was recorded but the file may still reflect an earlier state. Check the warning and retry with `export_midi` once the problem is resolved.
 
 ## Writing notes
 
@@ -74,9 +74,9 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 | `release_velocity` | Optional, 0–127 (default 64, the neutral release): how the note is let go. |
 | `lyric` | Optional: the syllable sung on the note. End it with a space when a word ends there, and with a newline when a line ends there. |
 
-**Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick, down to one tick short of a beat back (−479), places a note just before a beat without arithmetic: `2:1:-6` is six ticks before bar 2. See `performance`.
+**Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick can move the start back by up to one tick less than a beat (−479 in 4/4 or −239 in 6/8). For example, `2:1:-6` is six ticks before bar 2. See `performance`.
 
-**Whole numbers.** Ticks, velocities, controller values and mix settings are whole numbers; round them. Only `bend` and `parameters` values, `bpm`, tuning and `bend_range` take decimals.
+**Whole numbers.** Use integers for ticks, velocities, controller values and mix settings. For fractional values check the field rules in `automation`, `channel`, `tempo` and `mix`. For instance, `fine_tuning` accepts fractional cents and `coarse_tuning` takes whole semitones.
 
 Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick is about 1 ms.
 

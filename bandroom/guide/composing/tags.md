@@ -20,22 +20,22 @@ A tag is kept by track and section: which section, which occurrence of it (`occu
 
 `get_tags` says where each tag is now: `location` with `bars` and `labels` such as `Piano@9-12` (`location` is null for a tag on the whole song). When its sections no longer sit side by side, `bars` lists each stretch (`5-6, 9`), and `ranges` gives them as `[first, last]` pairs. When its section, that occurrence of it or its track is no longer in the song, `location` has `missing: true` (and `missing_tracks`, with the names they had when tagged). The tag is kept; move it with `set_tag` or delete it. A section left out and given again under its name is the same section, and its tags find it again.
 
-Every tag and memo tool returns `revision`, the change it recorded, and the tag as `get_tags` shows it, with `created_at_revision`: the change that made the tag, which stays when the tag is renamed.
+A successful tag or memo write returns its `revision` and the tag, with `created_at_revision` identifying the change that created the tag. Renaming preserves this ID.
 
 ## Memos
 
 `write_memo(tag, text)` adds a memo under a tag: a reply when there are memos already. Anyone may reply.
 
 - `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters), `written_as` when the memo composes the name's letters otherwise, and `deleted: true` for a tag that was deleted.
-- `@agent_id` (such as `@ai.main`) calls an agent. That agent sees the memo with `mentions_you: true`.
+- To mention an agent, write its ID, such as `@ai.main`, followed by a space or the end of the memo. A period directly after the ID can be read as part of the name. A recognized mention by someone else is marked `mentions_you` for that agent.
 - `status` is `open` for a memo that asks for something, `done` when it is answered.
 - `write_memo(tag, text, memo=N)` changes memo N. You change or delete only what you wrote (`NOT_AUTHOR`); reply instead. The person may change anything.
 
 ## Reading them
 
 - `get_state` (summary) says how many live tags there are (`tag_count`); `get_tags` lists them.
-- `get_tags()` lists every tag, those on the whole song too; `get_tags(tag)`, `get_tags(track)` (tags that include that track; not those on the whole song), `get_tags(author)`: each tag with `author`, `location` and all its `memos` (`memo` number, `text`, `author`, `revision`, `status`). `deleted=true` includes deleted tags and memos, marked `deleted: true`.
-- New memos by others come in any tool's `changes_by_others` by their tag (`target`) and `mentions_you`, not their text; those that call you are chosen first. Read the memo with `get_tags(tag)` before acting on it.
+- `get_tags()` lists live tags, including whole-song tags. Filter by name with `get_tags(tag)`, by track with `get_tags(track=...)` or by author with `get_tags(author=...)`. A track filter omits whole-song tags. Each tag has an `author`, a `location` and `memos`. Each memo gives its `memo` number, `text`, original `author`, `revision` and optional `status`. Use `deleted=true` to include deleted tags and memos, marked `deleted: true`.
+- A `changes_by_others` notice identifies a memo by its tag (`target` or the renamed `tag`). Mentions take priority. Use `get_history` for the record and `get_tags(tag)` for the text.
 
 ## Changing and deleting
 

@@ -18,9 +18,9 @@ Use `set_structure` to edit sections and the order in which they play.
 
 Each row in `occurrence_settings` uses an `occurrence` selector of `{id}` or `{last: section}`. A setting on an id follows that id. A `last` setting follows the final occurrence of the section, including an insertion in the same call. Each setting on the id takes precedence over the corresponding `last` setting.
 
-- `transpose` shifts pitched notes, key pressure and key signatures by a whole number of semitones. Drums keep their pitches. Out-of-range material is reported in `not_played` with its `occurrence_id`.
+- `transpose` shifts pitched notes, key pressure and key signatures by a whole number of semitones. Drums keep their pitches. Look in `not_played` in track detail for out-of-range material, identified by occurrence.
 - `repeat_bars` traverses `from_bar` through `to_bar` inclusively, `count` times total. Bars are counted inside the section from 1.
-- Set `appended_bars` to `{"bars": 1}` to add one bar with no new clip starts. It stores the `time_sig` of the last bar the section plays when first set and keeps it through further edits. Use `unset` and write it again to take the current signature.
+- Set `appended_bars` to `{"bars": 1}` to add one bar with no new clip starts. It stores the `time_sig` of the last bar the section plays when first set and keeps it through further edits. Use `unset` and write it again to take the current signature. Giving a different `time_sig` inside `appended_bars` does not set the signature.
 - `tempo_map` and `key_changes` address section `bar`, optional `pass` (default 1), or `appended_bar`, with optional `beat` and `tick`. See `tempo`.
 
 ## Written and played lengths
@@ -54,10 +54,10 @@ Separate bars with `|`. An opening or closing barline is optional. An empty bar 
 
 ## Editing signatures
 
-Ordinary edits and `delete` keep surviving items at their written bar, beat and tick. Changing the beat unit can shift when they sound. Untimed chords share the changed bar, and surviving timed starts keep their written beats. An edit that would lose something gives `TIME_SIG_RESOLUTION_REQUIRED`. Read its `affected` sections, `items` and `choices`. If you don't resend, the song stays as it is.
+Ordinary edits and `delete` keep surviving items at their written bar, beat and tick. Changing the beat unit or the lengths of earlier bars can shift when they sound. Untimed chords share the changed bar, and surviving timed starts keep their written beats. An edit that would lose something gives `TIME_SIG_RESOLUTION_REQUIRED`. Read its `affected` sections, `items` and `choices`. If you don't resend, the song stays as it is.
 
 - With `time_sig_resolution` give a row of `{section, choice}` for each affected section. Choose `delete` when offered to discard affected items and apply the new signature. The result lists `deleted`. The caller needs write authority on every affected track for deletion.
-- Choose `rebar` to redraw barlines and preserve the sound, even if no addresses would be lost. Include only matching signature edits in `sections` and their `time_sig_resolution` rows. Invalid, duplicate or mixed resolutions give `BAD_TIME_SIG`. Read the new grid before further edits.
+- Choose `rebar` to redraw barlines and preserve the sound, even if no addresses would be lost. Include only matching signature edits in `sections` and their `time_sig_resolution` rows. Omit other fields, even unchanged bar counts. Invalid, duplicate or mixed resolutions give `BAD_TIME_SIG`. Read the new grid before further edits.
 - Rebar keeps song and track entries that were already silent at their written song bar, beat and tick. They stay silent even when the new grid has that address. In song or track detail, use the list index in `not_played` to find the address. A later ordinary structure edit returns an entry when that exact address changes from unavailable to available. An instrument change also needs the address to itself.
 - Rebar stores short bars and the signatures that resume after them in `time_sig_changes`, including a change beyond the section end when needed. It keeps the section's written end and its played end at their ticks, so `written_bars` may appear. A later edit that leaves out `time_sig_changes` keeps those changes. To start from a single signature on the next edit or rebar, give `time_sig` and `unset: ["time_sig_changes"]` in the same section row.
 - Rebar can update addresses on any track, including locked tracks, while preserving the clip's author. It leaves tags on their written bar numbers and gives `warnings` if they cover different ticks. Use `set_tag` to relocate one.
