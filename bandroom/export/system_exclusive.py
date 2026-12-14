@@ -2,7 +2,7 @@
 track's GS part settings.
 
 A GS message addresses a part of the synthesizer by the channel it plays on. Tracks get their channels when the song is
-exported (see ``smf.track_channels``), so a track's GS part settings are kept by name and addressed to its channel there.
+exported (see ``smf.sending``), so a track's GS part settings are kept by name and addressed to its channel there.
 System exclusive given as bytes is sent exactly as given.
 """
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.jsonutil import is_whole, whole_range
-from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_VALUES, DRUM_CHANNEL, SIGNED_7_BIT
+from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES, DRUM_CHANNEL, SIGNED_7_BIT
 
 # Reset messages, which set the whole synthesizer to a format's basic settings, that a song sends by name: their bytes
 # between F0 and F7.
@@ -45,7 +45,7 @@ class Parameter:
 
     address: tuple[int, int, int]
     kind: str = "number"
-    low: int = 0
+    low: int = DATA_BYTE_MIN
     high: int = DATA_BYTE_MAX
     offset: int = 0
     choices: tuple[str | int, ...] = ()

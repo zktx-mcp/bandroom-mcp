@@ -3,10 +3,12 @@
 The held state's types are here, apart from the run that makes them (``bandroom.engine``), so the reads that use them
 do no input or output.
 
-Every value here is the engine's (``Held``); this module only names its fields and lists the ticks where each one
+Every value here comes from the engine (``Held``); this module names its fields and lists the ticks where each one
 changes. A channel's controllers are named as clips name them (``curve_name``) and their 14-bit values are given on
 the 0-127 scale with the low byte as a fraction; its pitch wheel is given as a bend in semitones over the bend range
-it holds; its other fields keep the engine's own names. Controllers that choose what a later message changes (bank
+it holds; both are rounded to three decimal places before the changes are found, so two values that round alike are
+one value here and a change between them is not listed (a wheel step is under 0.001 semitone at a bend range under
+8.192 semitones). Its other fields keep the engine's own names and values. Controllers that choose what a later message changes (bank
 select, data entry, parameter numbers) and channel mode messages hold no value of their own and are left out
 (``RESERVED``). The sound a channel plays is the preset the engine assigned, with the bank it came from.
 """
@@ -18,7 +20,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bandroom.dsl.automation import RESERVED, curve_name
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PRESSURE
 from bandroom.export.mix import MIX_LEVELS
+from bandroom.jsonutil import canonical_json
 from bandroom.midi.numbers import CENTER_14_BIT, DATA_BYTE_VALUES, DATA_BYTES, EXPRESSION
 
 Point = tuple[int, Any]  # (tick, value): the value held after the events of that tick, a span of ``bandroom.spans``
@@ -29,7 +33,7 @@ BANK_ID = {"id": "bank_id"}  # the name a bank's id has where it stands beside a
 
 # What the reads always show of a track's channel, held or not: its mix levels and expression, by their controllers'
 # order (volume, pan, expression, reverb, chorus, delay).
-TRACK_ALWAYS = tuple(curve_name("controller", number, drums=False) for number in sorted({*MIX_LEVELS.values(), EXPRESSION}))
+TRACK_ALWAYS = tuple(curve_name(CONTROLLER, number, drums=False) for number in sorted({*MIX_LEVELS.values(), EXPRESSION}))
 # What the reads always show of the song, by the start of each name: the system and the GS reverb, chorus, delay and
 # equalizer settings.
 SONG_ALWAYS = ("system", "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ")
@@ -52,6 +56,11 @@ class Bank:
         """The bank as an answer gives it: the ``fields`` chosen, in that order, each under its own name unless
         ``names`` gives it another."""
         return {(names or {}).get(name, name): getattr(self, name) for name in fields}
+
+    def mark(self, name: str, program: int, bank: int, drums: bool) -> str:
+        """A sound of this bank as the studio's sound picker knows the one a track plays (``HeldSeries.mark``): by
+        this bank's id, the sound's name, its program, whether it is a drum kit and, unless it is one, its bank."""
+        return canonical_json([self.id, name, program, drums, None if drums else bank])
 
 
 @dataclass(frozen=True)
@@ -101,9 +110,20 @@ class HeldSeries:
             out["bank_lsb"] = preset["bankLSB"]
         return out
 
-    def sounds(self, channel: int) -> list[Point]:
-        """The sound a channel plays from each tick it changes on, as ``sound`` gives it."""
-        return [(tick, self.sound(preset)) for tick, preset in self.presets.get(channel, [])]
+    def mark(self, preset: dict[str, Any]) -> str | None:
+        """A preset the engine assigned as ``Bank.mark`` gives a sound of its bank: None when it came from no bank the
+        performance names, or from the default soundfont's bank at another bank LSB than 0 (a preset there keeps its
+        own bank LSB, and a soundfont lists its sounds by program and bank only)."""
+        bank = self.bank(preset)
+        if bank is None or bank.bank_lsb == 0 and preset["bankLSB"]:
+            return None
+        return bank.mark(preset["name"], preset["program"], preset["bankMSB"], preset["isGMGSDrum"])
+
+    def sounds(self, channel: int, *, marked: bool = False) -> list[Point]:
+        """The sound a channel plays from each tick it changes on, as ``sound`` gives it; ``marked``: with its ``mark``
+        too, for the studio's sound picker (the reads give none)."""
+        return [(tick, self.sound(preset) if preset is None or not marked else {**self.sound(preset), "mark": self.mark(preset)})
+                for tick, preset in self.presets.get(channel, [])]
 
     def shown(self, channel: int | None = None) -> dict[str, list[Point]]:
         """The values that the reads show, the AI's and the studio's alike, of a track's channel or of the whole song
@@ -178,13 +198,13 @@ def _number(value: Any) -> Any:
 def _channel_values(state: dict[str, Any], *, drums: bool) -> dict[str, Any]:
     controllers = state["midiControllers"]
     out: dict[str, Any] = {
-        curve_name("controller", number, drums=drums): round(controllers[number] / DATA_BYTE_VALUES, 3) for number in DATA_BYTES if number not in RESERVED
+        curve_name(CONTROLLER, number, drums=drums): round(controllers[number] / DATA_BYTE_VALUES, 3) for number in DATA_BYTES if number not in RESERVED
     }
     parameters = state["midiParameters"]
-    out["bend"] = round((parameters["pitchWheel"] - CENTER_14_BIT) / CENTER_14_BIT * parameters["pitchWheelRange"], 3)
-    out["pressure"] = parameters["pressure"]
+    out[curve_name(BEND, None, drums=drums)] = round((parameters["pitchWheel"] - CENTER_14_BIT) / CENTER_14_BIT * parameters["pitchWheelRange"], 3)
+    out[curve_name(PRESSURE, None, drums=drums)] = parameters["pressure"]
     for key, value in enumerate(state.get("polyPressures") or ()):
-        out[curve_name("key_pressure", key, drums=drums)] = value
+        out[curve_name(KEY_PRESSURE, key, drums=drums)] = value
     out.update({field: _number(value) for field, value in parameters.items() if field not in ("pitchWheel", "pressure")})
     for key, fields in enumerate(state.get("drumParams") or ()):
         out.update({f"drum {key} {field}": _number(value) for field, value in fields.items()})

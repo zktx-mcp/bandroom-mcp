@@ -198,6 +198,56 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None
     assert "[warn] soundfont" in capsys.readouterr().out
 
 
+def test_a_default_soundfont_gone_during_a_write_refuses_what_needs_its_sounds(fonts, monkeypatch) -> None:
+    import bandroom.soundfont as soundfont_module
+
+    found, moved = fonts["ws"].soundfonts_dir / "Test.sf2", fonts["ws"].root / "Test.sf2"
+    looked = soundfont_module.soundfont_folder
+
+    def seen_then_moved(ws):
+        seen = looked(ws)
+        if found.exists():
+            found.rename(moved)  # the person moves the default away once the folder has been looked at
+        return seen
+
+    monkeypatch.setattr(soundfont_module, "soundfont_folder", seen_then_moved)
+    refused = error(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))
+    assert (refused["code"], refused["where"]) == ("SOUNDFONT_MISSING", "soundfont") and "'Test.sf2'" in refused["message"]
+    moved.rename(found)
+    # what needs nothing of the default is decided without it: a General MIDI name, numbers as they are given
+    assert payload(tool(fonts, "create_track", {"track": "Flute", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
+    moved.rename(found)
+    assert payload(tool(fonts, "create_track", {"track": "Pad", "instrument": {"program": 0, "bank": 8}}))["instrument"] == "sound.program_0_bank_8@1"
+    moved.rename(found)
+    assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Bright Grand", "soundfont": "piano/Concert.sf2"}))["soundfont"] == "piano/Concert.sf2"
+    moved.rename(found)
+    refused = error(tool(fonts, "set_track", {"track": "Flute", "instrument": "Mellow Grand Piano", "soundfont": "Test.sf2"}))
+    assert (refused["code"], refused["where"]) == ("SOUNDFONT_MISSING", "soundfont")
+
+
+def test_a_default_soundfont_found_changed_is_not_read_again_by_its_path(fonts, monkeypatch) -> None:
+    import bandroom.soundfont as soundfont_module
+
+    found = fonts["ws"].soundfonts_dir / "Test.sf2"
+    replacement = soundfont_file([("Mellow Grand Piano", 0, 9)])  # the same name, at another bank
+    read = soundfont_module._read_lists
+
+    def read_then_replaced(path):
+        lists = read(path)
+        if path == found and found.read_bytes() != replacement:
+            found.write_bytes(replacement)  # the person replaces the default once its list has been read
+        return lists
+
+    monkeypatch.setattr(soundfont_module, "_read_lists", read_then_replaced)
+    before = fonts["store"].state
+    revision, tracks, library = before["revision"], set(before["tracks"]), dict(before["library"])
+    # the default named by its path is the file this request found changed: refused as found, not read again
+    refused = error(tool(fonts, "create_track", {"track": "EP", "instrument": "Mellow Grand Piano", "soundfont": "Test.sf2"}))
+    assert (refused["code"], refused["where"]) == ("SOUNDFONT_CHANGED", "soundfont") and "Test.sf2" in refused["message"]
+    after = fonts["store"].state
+    assert (after["revision"], set(after["tracks"]), after["library"]) == (revision, tracks, library)
+
+
 def test_what_is_listed_can_be_chosen_and_a_track_whose_soundfont_is_gone_can_be_changed(fonts) -> None:
     folder = fonts["ws"].soundfonts_dir
     (folder / "a\\b.sf2").write_bytes(soundfont_file(OTHER))  # a backslash is a character of a file name on macOS and Linux

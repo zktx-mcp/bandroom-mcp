@@ -9,6 +9,7 @@ from pathlib import Path
 from bandroom import __version__
 from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import json_number
 from bandroom.studio import DEFAULT_PORT, HOST
 
 
@@ -68,8 +69,7 @@ def _parser() -> argparse.ArgumentParser:
 def _init(args: argparse.Namespace) -> int:
     from bandroom.core.project import create_project
 
-    bpm = int(args.bpm) if float(args.bpm).is_integer() else args.bpm
-    result = create_project(args.path, title=args.title, key=args.key, bpm=bpm, time_sig=args.time_sig)
+    result = create_project(args.path, title=args.title, key=args.key, bpm=json_number(args.bpm), time_sig=args.time_sig)
     print(f"Created Bandroom project in {result.workspace.root}")
     if result.soundfont_error:
         print(f"warning: {result.soundfont_error.code}: {result.soundfont_error.message}", file=sys.stderr)

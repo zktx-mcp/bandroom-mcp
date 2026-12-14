@@ -9,11 +9,13 @@ const $ = (id) => document.getElementById(id);
 
 // The picker while it is open: the track (its id: what it is in the song as it is now), the soundfonts listed, the
 // one whose sounds are shown and the list shown (the sounds with the content they were read from: {soundfont, sha256,
-// bank_id, bank_lsb, sounds}), the sound picked there (not applied yet) and whether the choice is being sent. Reset in
-// one place, when the picker opens.
+// bank_id, bank_lsb, sounds}; a soundfont the studio gives no bank LSB has neither bank_id nor bank_lsb), the sound
+// picked there (not applied yet) and whether the choice is being sent. Reset in one place, when the picker opens.
 let picker = null;
-const soundsOf = new Map(); // a soundfont's content ("<path>@<sha256>") -> the list read from it, read once
-const contentOf = (f) => `${f.soundfont}@${f.sha256}`;
+// a soundfont as the synthesizer loads it, by its bank's id (its content and the bank LSB the studio gives it:
+// "<path>@<sha256>#<bank_lsb>") -> the list read from it, read once. The list carries both, so a soundfont given
+// another bank LSB is read again. A soundfont given no bank LSB has no id: its list is read each time it is shown.
+const soundsOf = new Map();
 const pickedTrack = () => trackWithId(picker.track);
 
 studio.openSoundPicker = async (t) => {
@@ -79,7 +81,7 @@ async function showSoundfont(soundfont) {
   renderUse();
   renderSoundfonts();
   const listed = picker.soundfonts.find((f) => f.soundfont === soundfont);
-  let read = listed && soundsOf.get(contentOf(listed));
+  let read = listed?.bank_id && soundsOf.get(listed.bank_id);
   if (!read) {
     $("sounds-list").textContent = "reading…";
     try {
@@ -88,20 +90,20 @@ async function showSoundfont(soundfont) {
       if (picker.shown === soundfont) $("sounds-list").textContent = err.message ?? String(err);
       return;
     }
-    soundsOf.set(contentOf(read), read);
-    if (listed) Object.assign(listed, { sha256: read.sha256, bank_id: read.bank_id }); // the content shown is the one read
+    if (read.bank_id) soundsOf.set(read.bank_id, read);
+    if (listed) Object.assign(listed, { sha256: read.sha256, bank_lsb: read.bank_lsb, bank_id: read.bank_id }); // the bank shown is the one read
   }
   if (picker.shown !== soundfont) return; // the picker moved on meanwhile
   picker.list = read;
   renderSounds();
 }
 
-// Whether a sound listed is the one the track plays where the playhead is: the preset the synthesizer assigned, from
-// the bank the list shown was read from (the same content), by its name and its numbers there.
+// Whether a sound listed is the one the track plays where the playhead is: the server marks the preset the synthesizer
+// assigned and each sound offered from a soundfont the studio gives a bank LSB alike (by the bank's id, the sound's
+// name and its numbers there), whether or not the performance loads that bank; a sound with no mark is never the one.
 function isCurrent(s) {
   const now = soundHere(pickedTrack()).sound;
-  if (!now) return false;
-  return now.bank_id === picker.list.bank_id && !now.bank_lsb && s.name === now.name && s.program === now.program && s.drums === now.drums && (s.drums || s.bank === now.bank);
+  return !!now?.mark && now.mark === s.mark;
 }
 
 // The sound the current mark is drawn for, as a key: the mark is redrawn when the playhead or the song changes it.
@@ -174,14 +176,14 @@ async function pick(s) {
   }
 }
 
-// The picked sound by its numbers in the soundfont it was picked from; the server decides what that sound is.
+// The picked sound by its numbers in the soundfont it was picked from, as the server lists them (``instrument``); the
+// server decides what that sound is.
 async function apply() {
   const { track, list: shown, picked } = picker;
   if (!picked || picker.sending) return;
   picker.sending = true;
   renderUse();
-  const instrument = picked.drums ? { program: picked.program, drums: true } : { program: picked.program, bank: picked.bank };
-  await change("/api/track", { track, instrument, soundfont: shown.soundfont }, "track", () => $("sounds-dialog").close()); // the track by its id
+  await change("/api/track", { track, instrument: picked.instrument, soundfont: shown.soundfont }, "track", () => $("sounds-dialog").close()); // the track by its id
   picker.sending = false;
   renderUse();
 }

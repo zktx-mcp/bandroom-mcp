@@ -61,6 +61,19 @@ def test_a_pending_memo_edit_stays_on_the_original_tag(song):
     assert tags["chorus"]["created_at_revision"] == original["created_at_revision"]
 
 
+def test_a_mention_links_the_tag_it_names_by_the_revision_it_was_made_at(song):
+    install(song)
+    hook = ask(song, "create_tag", tag="hook", text="the hook")
+    ask(song, "create_tag", tag="note", text="see #hook and #hook")
+    ask(song, "delete_tag", tag="hook")
+    rows = {row["tag"]: row for row in studio(song)["tags"]}
+    mention, = rows["note"]["memos"][0]["mentions"]
+    assert (mention["tag"], mention["at"], mention["created_at_revision"], mention["deleted"]) == ("hook", [4, 14], hook["created_at_revision"], True)
+    # the tools' reply is as it was
+    note, = (row for row in ask(song, "get_tags")["tags"] if row["tag"] == "note")
+    assert note["memos"][0]["mentions"] == [{"tag": "hook", "at": [4, 14], "deleted": True}]
+
+
 def test_the_studio_gets_the_authors_that_match_visible_memos(song):
     install(song)
     tag = ask(song, "create_tag", tag="solo", text="lift here")
@@ -72,6 +85,20 @@ def test_the_studio_gets_the_authors_that_match_visible_memos(song):
     assert not ask(song, "get_tags", author="human")["tags"]
     assert set(first.get("authors", [])) == {"ai.main", "human"}
     assert set(later.get("authors", [])) == {"ai.main"}
+
+
+def test_the_studio_shows_the_tags_and_memos_get_tags_shows(song):
+    install(song)
+    kept = ask(song, "create_tag", tag="solo", text="lift here")
+    studio(song, "memos/write", tag_request(kept, text="softer"))
+    studio(song, "memos/delete", tag_request(kept, memo=2))
+    ask(song, "create_tag", tag="intro", text="quiet")
+    ask(song, "delete_tag", tag="intro")
+    rows = studio(song)["tags"]
+    for deleted, field in ((False, "shown"), (True, "shown_with_deleted")):
+        listed = {row["created_at_revision"]: [m["memo"] for m in row["memos"]] for row in ask(song, "get_tags", deleted=deleted)["tags"]}
+        assert {row["created_at_revision"]: [m["memo"] for m in row["memos"] if m[field]] for row in rows if row[field]} == listed
+    assert len(listed) == 2 and sum(map(len, listed.values())) == 3
 
 
 def test_written_overlap_is_not_reported_as_sounding_notes(song):

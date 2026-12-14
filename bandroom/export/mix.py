@@ -16,9 +16,9 @@ from fractions import Fraction
 from typing import Any
 
 from bandroom.dsl.automation import MIX_CONTROLLERS
-from bandroom.dsl.parse import Grid, chord_bars, chord_ticks
+from bandroom.dsl.parse import Grid, chord_bars, chord_ticks, shifted
 from bandroom.core.gm import family
-from bandroom.core.layout import among, shifted
+from bandroom.core.layout import among
 from bandroom.core.state import body_drums
 from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX
 
@@ -110,7 +110,7 @@ def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
     for bar in range(1, bars + 1):
         start = grid.bar_start(bar)
         time_sig = grid.time_sig(bar)
-        for _, first, _ in chord_ticks(written[bar - 1] if among(len(written), bar) else [], time_sig):
+        for _, first, _ in chord_ticks(written[shifted(bar, 1, 0)] if among(len(written), bar) else [], time_sig):
             out.add(shifted(math.floor(first + Fraction(1, 2)), 0, start))
     return sorted(tick for tick in out if tick < grid.bar_end(bars))
 

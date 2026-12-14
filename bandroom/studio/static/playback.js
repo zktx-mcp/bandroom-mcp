@@ -1,9 +1,11 @@
 // Playback: the song as the studio performs it, through SpessaSynth and the project's soundfonts.
 //
-// A track may play from any soundfont under soundfonts/. The synthesizer holds
-// them side by side: the server sends each one but the default with its presets
-// moved to a bank LSB of its own, and the MIDI the studio plays selects that
-// bank LSB on the track (see studio/server.py). The server decides the
+// A track may name any soundfont under soundfonts/. The synthesizer holds several
+// side by side: the server gives soundfonts other than the default one bank LSBs
+// of their own, as far as it assigns them, and a performance holds the default
+// one and each readable one the song names that has a bank LSB, sent with its
+// presets moved there; the MIDI the studio plays selects that bank LSB on the
+// track (see studio/server.py). The server decides the
 // performance, the MIDI and the banks it is played with, and hands both over
 // with the song, from the same read (song.playback); it is loaded with each
 // song the studio reads.
@@ -90,20 +92,29 @@ async function holdBanks(target, banks) {
 async function loadPerformance(target, played) {
   if (!(await syncBanks(target, (t) => holdBanks(t, played.banks))))
     throw { code: "SOUNDFONT_CHANGED", message: "A soundfont changed while the studio loaded it", hint: "The studio loads it again on its next check of the song." };
-  const { missing } = played;
-  showError(missing.length ? { code: "SOUNDFONT_MISSING", message: `Soundfont ${missing.join(", ")} is not in soundfonts/ or cannot be read; those tracks play from the default one`, hint: "Put it back, or choose another sound for the track." } : null, "soundfont");
+  // what the server found when it decided this performance (its missing and unassigned soundfonts), shown with it
+  const { missing, unassigned } = played;
+  showError(missing.length ? { code: "SOUNDFONT_MISSING", message: `Soundfont ${missing.join(", ")} was not in soundfonts/ or could not be read, so this performance holds no bank for it`, hint: "Put it back, or choose another sound for the track." } : null, "soundfont");
+  showError(
+    unassigned.length
+      ? { code: "SOUNDFONT_UNASSIGNED", message: `Soundfont ${unassigned.join(", ")} was given no bank LSB in the studio, so this performance holds no bank for it`, hint: "Choose another sound for the track." }
+      : null,
+    "soundfont bank",
+  );
   status(played.banks[0].name);
   return { binary: fromBase64(played.midi), fileName: "common.mid" };
 }
 
-// The bank a sound tried in the picker plays from: the bank the picker's list was read from, as the server named it
-// ({id, soundfont, sha256, bank_lsb}); the default soundfont's (bank LSB 0) is held by every performance. Its bank
-// LSB, or null when the soundfont's content is no longer the one listed.
+// Hold the bank a sound tried in the picker is listed from, as the server named it ({id, soundfont, sha256, bank_lsb}).
+// One at another bank LSB than 0 is loaded unless held; false when the soundfont's content is no longer the one listed.
+// Nothing is loaded for the default soundfont's position (bank LSB 0), whose bank every performance holds, nor for a
+// soundfont the studio gives no bank LSB (no id): its sound is sent as the studio's route sends it, at bank LSB 0.
+// Neither checks which content the performance holds there.
 const previewBank = (bank) => async (target) => {
-  if (!bank.bank_lsb) return 0;
+  if (!bank.id || bank.bank_lsb === 0) return true;
   const held = await addBank(target, bank);
   status(target.performance.banks[0].name); // the loading line gives way to the song's soundfont again
-  return held ? bank.bank_lsb : null;
+  return held;
 };
 
 // The one decision whether the engine holds the performance the studio asks for (song.playback). Every path that
@@ -150,26 +161,29 @@ async function start() {
 }
 
 // Play a few notes with a sound, to hear it before choosing it: on a channel the song does not use, or, when the
-// song uses all 16, on a 17th (the synthesizer has more than 16 channels; the song's MIDI uses only the first 16).
+// song uses all of a MIDI file's channels (song.channels), on the next one (the synthesizer has more; the song's MIDI
+// uses only those).
 let previewOff = null;
 function previewChannel() {
-  const used = new Set((studio.song?.tracks ?? []).map((t) => t.channel));
-  for (let channel = 15; channel >= 0; channel--) if (!used.has(channel)) return channel;
-  return 16;
+  const used = new Set(studio.song.tracks.map((t) => t.channel));
+  for (let channel = studio.song.channels - 1; channel >= 0; channel--) if (!used.has(channel)) return channel;
+  return studio.song.channels;
 }
-studio.previewSound = async ({ source, program, bank, drums }) => {
+// The sound is sent by the numbers the server gives for it (``patch``: program, bank MSB and bank LSB on the studio's
+// route) and as a drum kit or not.
+studio.previewSound = async ({ source, patch, drums }) => {
   await ensureEngine();
   await holdRequested(engine);
-  const lsb = await syncBanks(engine, previewBank(source));
-  if (lsb == null) throw { code: "SOUNDFONT_CHANGED", message: `Soundfont ${source.soundfont} changed since its sounds were listed`, hint: "Open the sound picker again." };
+  if (!(await syncBanks(engine, previewBank(source))))
+    throw { code: "SOUNDFONT_CHANGED", message: `Soundfont ${source.soundfont} changed since its sounds were listed`, hint: "Open the sound picker again." };
   const { synth } = engine;
   if (previewOff) previewOff();
   const channel = previewChannel();
   while (synth.midiChannels.length <= channel) synth.addNewChannel();
   synth.midiChannels[channel].setDrums(!!drums);
-  synth.controllerChange(channel, MIDIControllers.bankSelect, drums ? 0 : (bank ?? 0));
-  synth.controllerChange(channel, MIDIControllers.bankSelectLSB, lsb);
-  synth.programChange(channel, program);
+  synth.controllerChange(channel, MIDIControllers.bankSelect, patch.bank);
+  synth.controllerChange(channel, MIDIControllers.bankSelectLSB, patch.bank_lsb);
+  synth.programChange(channel, patch.program);
   const notes = drums ? [36, 42, 38, 42] : [60, 64, 67];
   notes.forEach((note, i) => setTimeout(() => synth.noteOn(channel, note, 100), drums ? i * 180 : 0));
   const stop = () => notes.forEach((note) => synth.noteOff(channel, note));

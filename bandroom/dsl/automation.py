@@ -19,16 +19,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any
 
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.clip_fields import CURVE_KEYS, SINGLE_CURVES
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVES, KEY_PRESSURE, PARAMETER, PRESSURE, clip_curves
 from bandroom.dsl.parse import Grid, parse_pitch, pitch_name, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import is_number, is_whole, whole_range
+from bandroom.spans import steps_between
 from bandroom.midi.numbers import (
-    BALANCE, BREATH, CENTS_PER_SEMITONE, CENTER_7_BIT, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DELAY, EXPRESSION, LEGATO, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
+    BALANCE, BREATH, CENTS_PER_SEMITONE, CENTER_7_BIT, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DATA_BYTE_MIN, DELAY, EXPRESSION, LEGATO, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
     PORTAMENTO_TIME, REVERB, SELECTING, SOFT, SOSTENUTO, SOUND_CONTROLLERS, SUSTAIN, VOLUME, data_entry_in_128ths, join_14_bit, rounded_within,
     split_14_bit,
 )
@@ -60,7 +61,11 @@ _NAME_OF_CONTROLLER = {number: name for name, number in CONTROLLER_NAMES.items()
 # Controllers a clip may not write: bank select, data entry and parameter numbers, channel mode messages. The export writes
 # them from the instrument, the track's tuning and bend range, the clip's parameters and the track's mode messages.
 RESERVED = {*SELECTING, *MODE_RANGE}
-SHAPES = ("linear", "step", "smooth")
+# The shapes a move from a point to the next may take, by name, with how far the move has gone at each fraction of
+# the way, filled in between the points (``sample``): a straight line, a hold until the next point (not filled in), or
+# one that starts and ends gently (smoothstep).
+_MOVES: dict[str, Callable[[float], float] | None] = {"linear": lambda x: x, "step": None, "smooth": lambda x: x * x * (3 - 2 * x)}
+SHAPES = tuple(_MOVES)
 # The widest bend range a MIDI file can set (RPN 0: data entry MSB in semitones, 0-127, LSB in cents, 0-99).
 MAX_BEND_RANGE = DATA_BYTE_MAX + (CENTS_PER_SEMITONE - 1) / CENTS_PER_SEMITONE
 DEFAULT_BEND_RANGE = 2
@@ -73,11 +78,11 @@ def bend_range_of(track: dict[str, Any]) -> int | float:
 def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
     """The one name of a curve, the same in tool results and in the studio: "expression", "cc 3", "bend", "pressure",
     "key_pressure C5" (a drum number on a drum track), "nrpn 1:32"."""
-    if kind == "controller":
+    if kind == CONTROLLER:
         return _NAME_OF_CONTROLLER.get(number, f"cc {number}")
-    if kind == "key_pressure":
+    if kind == KEY_PRESSURE:
         return f"key_pressure {number if drums else pitch_name(number)}"
-    if kind == "parameter":
+    if kind == PARAMETER:
         msb, lsb = split_14_bit(number)
         return f"nrpn {msb}:{lsb}"
     return kind
@@ -98,13 +103,14 @@ CONTROLLER_STEP = 20
 BEND_STEP = 10
 
 
-# The kinds of curve, in the order a clip's curves are listed.
-CURVE_KINDS = ("controller", "bend", "pressure", "key_pressure", "parameter")
+# The kinds of curve (``clip_fields``), in the order a clip's compiled curves are listed and sent; the order a clip's
+# fields are read in is ``CURVES``'.
+CURVE_KINDS = (CONTROLLER, BEND, PRESSURE, KEY_PRESSURE, PARAMETER)
 
 
 @dataclass(frozen=True)
 class Curve:
-    kind: str  # "controller", "bend", "pressure", "key_pressure" or "parameter"
+    kind: str  # one of ``CURVE_KINDS``
     number: int | None  # the controller number, the pitch for key pressure, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
     shapes: tuple[str, ...]  # the shape of the move from each point to the next
@@ -113,13 +119,13 @@ class Curve:
     @property
     def fine(self) -> bool:
         """A parameter curve with a fraction somewhere: it sends the data entry LSB as well."""
-        return self.kind == "parameter" and any(value != int(value) for _, value in self.points)
+        return self.kind == PARAMETER and any(value != int(value) for _, value in self.points)
 
 
 def controller_number(value: Any, *, where: str) -> int:
     if isinstance(value, str) and value in CONTROLLER_NAMES:
         return CONTROLLER_NAMES[value]
-    if is_whole(value, 0, DATA_BYTE_MAX):
+    if is_whole(value, DATA_BYTE_MIN, DATA_BYTE_MAX):
         if value in RESERVED:
             raise BandroomError(
                 "COMPILE_ERROR",
@@ -133,7 +139,7 @@ def controller_number(value: Any, *, where: str) -> int:
         "COMPILE_ERROR",
         f"Unknown controller {value!r}",
         where=where,
-        hint=f"Use a controller number, {whole_range(0, DATA_BYTE_MAX)}, or one of: {', '.join(CONTROLLER_NAMES)}.",
+        hint=f"Use a controller number, {whole_range(DATA_BYTE_MIN, DATA_BYTE_MAX)}, or one of: {', '.join(CONTROLLER_NAMES)}.",
     )
 
 
@@ -144,36 +150,27 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
     Raises COMPILE_ERROR pointing at the wrong part."""
     out: list[Curve] = []
     kept: list[tuple[Place, NotPlayedError]] = []
-    for field, key in CURVE_KEYS.items():
-        kind, low, high, values, example, _ = _LISTED_CURVES[field]
-        curves = clip.get(field, [])
-        if not isinstance(curves, list):
-            raise BandroomError("COMPILE_ERROR", f"'{field}' must be a list of curves", where=f"{where}.{field}", hint=f"For example [{example}].")
+    for field, form in CURVES.items():
+        low, high, values = _VALUES[field]
+        if form.key is None and clip.get(field) is not None and not isinstance(clip[field], dict):
+            raise BandroomError("COMPILE_ERROR", f"'{field}' must be an object with 'points'", where=f"{where}.{field}")
+        if form.key is not None and not isinstance(clip.get(field, []), list):
+            raise BandroomError("COMPILE_ERROR", f"'{field}' must be a list of curves", where=f"{where}.{field}", hint=f"For example [{form.example}].")
         seen: set[int] = set()
-        for i, item in enumerate(curves):
-            at = f"{where}.{field}[{i}]"
-            if not isinstance(item, dict):
-                raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {example}.")
-            _no_unknown(item, {key, "points", "shape"}, where=at)
-            number = curve_number(field, item, where=f"{at}.{key}")
-            if number in seen:
-                raise BandroomError("COMPILE_ERROR", f"{key} {item.get(key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
-            seen.add(number)
-            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=Place(field, i))
+        for i, item in clip_curves(clip, field):
+            place = Place(field, i)
+            at = f"{where}.{place.path}"
+            if not isinstance(item, dict):  # a curve in a list (a field of one curve is checked above)
+                raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {form.example}.")
+            _no_unknown(item, {"points", "shape", *([form.key] if form.key is not None else [])}, where=at)
+            number = curve_number(field, item, where=f"{at}.{form.key}")
+            if number is not None:
+                if number in seen:
+                    raise BandroomError("COMPILE_ERROR", f"{form.key} {item.get(form.key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
+                seen.add(number)
+            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=place)
             if points:
-                out.append(Curve(kind, number, points, shapes, Place(field, i)))
-    for kind in SINGLE_CURVES:
-        low, high, values = _SINGLE_CURVES[kind]
-        item = clip.get(kind)
-        if item is None:
-            continue
-        at = f"{where}.{kind}"
-        if not isinstance(item, dict):
-            raise BandroomError("COMPILE_ERROR", f"'{kind}' must be an object with 'points'", where=at)
-        _no_unknown(item, {"points", "shape"}, where=at)
-        points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=Place(kind, None))
-        if points:
-            out.append(Curve(kind, None, points, shapes))
+                out.append(Curve(form.kind, number, points, shapes, place if i is not None else None))
     return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind)), kept
 
 
@@ -182,18 +179,17 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
 def curve_number(field: str, curve: dict[str, Any], *, where: str) -> int | None:
     """What a curve of a clip's ``field`` moves, as a number: the controller, the pitch, the NRPN (MSB * 128 + LSB); None
     for ``bend`` and ``pressure``, of which a clip has one curve each."""
-    if field not in CURVE_KEYS:
-        return None
-    return _LISTED_CURVES[field].number_of(curve.get(CURVE_KEYS[field]), where=where)
+    key = CURVES[field].key
+    return None if key is None else _NUMBER_OF[key](curve.get(key), where=where)
 
 
 def _nrpn_number(value: Any, *, where: str) -> int:
     """An NRPN as [MSB, LSB] (CC99, CC98), each 0-127: MSB * 128 + LSB."""
-    ok = isinstance(value, list) and len(value) == 2 and all(is_whole(v, 0, DATA_BYTE_MAX) for v in value)
+    ok = isinstance(value, list) and len(value) == 2 and all(is_whole(v, DATA_BYTE_MIN, DATA_BYTE_MAX) for v in value)
     if not ok or tuple(value) == NULL_PARAMETER:
         raise BandroomError(
             "COMPILE_ERROR",
-            f"An NRPN is [MSB, LSB], each {whole_range(0, DATA_BYTE_MAX)}, and not {list(NULL_PARAMETER)} (which selects none), got {value!r}",
+            f"An NRPN is [MSB, LSB], each {whole_range(DATA_BYTE_MIN, DATA_BYTE_MAX)}, and not {list(NULL_PARAMETER)} (which selects none), got {value!r}",
             where=where,
             hint="For example [1, 32] for the GS filter cutoff, or [26, 38] for the level of drum note 38.",
         )
@@ -224,26 +220,17 @@ SEMITONES = (False, "Bends are in semitones within the bend range; decimals are 
 DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LSB in 128ths (64.5 is MSB 64, LSB 64).")
 
 
-class _Listed(NamedTuple):
-    """How a clip's list of curves is read: the kind of its curves, the range and kind of their values, an example
-    curve, and what turns its key into the number a curve moves."""
-
-    kind: str
-    low: float
-    high: float
-    values: tuple[bool, str]
-    example: str
-    number_of: Callable[..., int]
-
-
-# Each list of curves a clip carries (``CURVE_KEYS``), and each curve it carries one of (``SINGLE_CURVES``) with the
-# range and kind of its values.
-_LISTED_CURVES = {
-    "controllers": _Listed("controller", 0, DATA_BYTE_MAX, WHOLE, '{"controller": "expression", "points": [["1:1:0", 60]]}', controller_number),
-    "key_pressure": _Listed("key_pressure", 0, DATA_BYTE_MAX, WHOLE, '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}', parse_pitch),
-    "parameters": _Listed("parameter", 0, DATA_BYTE_MAX, DATA_ENTRY, '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}', _nrpn_number),
+# The values of each automation field's curves (``CURVES``): their range, and whether they are whole numbers with the
+# hint for one that does not fit.
+_VALUES: dict[str, tuple[float, float, tuple[bool, str]]] = {
+    "controllers": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
+    "key_pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
+    "parameters": (DATA_BYTE_MIN, DATA_BYTE_MAX, DATA_ENTRY),
+    "bend": (-MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES),
+    "pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
 }
-_SINGLE_CURVES = {"bend": (-MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES), "pressure": (0, DATA_BYTE_MAX, WHOLE)}
+# What turns a curve's key (``CurveField.key``) into the number the curve moves.
+_NUMBER_OF: dict[str, Callable[..., int]] = {"controller": controller_number, "pitch": parse_pitch, "nrpn": _nrpn_number}
 
 
 def _points(
@@ -289,12 +276,9 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
     """
     out: list[tuple[int, float]] = [curve.points[0]]
     for ((t0, v0), (t1, v1)), shape in zip(zip(curve.points, curve.points[1:]), curve.shapes):
-        if shape != "step" and v0 != v1:
-            for tick in range(t0 + step, t1, step):
-                x = (tick - t0) / (t1 - t0)
-                if shape == "smooth":
-                    x = x * x * (3 - 2 * x)
-                out.append((tick, v0 + (v1 - v0) * x))
+        move = _MOVES[shape]
+        if move is not None and v0 != v1:
+            out.extend(steps_between(t0, v0, t1, v1, step, move))
         out.append((t1, v1))
     return out
 
@@ -302,10 +286,10 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
 def midi_value(curve: Curve, value: float, bend_range: float) -> Any:
     """A curve's value as MIDI carries it: bend in its 14 bits, a fine NRPN value as data entry MSB and LSB, an NRPN
     value as the MSB alone (LSB None), the rest as whole numbers."""
-    if curve.kind == "bend":
+    if curve.kind == BEND:
         return rounded_within(value / bend_range * CENTER_14_BIT, -CENTER_14_BIT, CENTER_14_BIT - 1) if value else 0
     if curve.fine:
         return data_entry_in_128ths(value)
-    if curve.kind == "parameter":
+    if curve.kind == PARAMETER:
         return round(value), None
     return round(value)

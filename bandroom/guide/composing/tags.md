@@ -34,7 +34,8 @@ A successful tag or memo write returns its `revision` and the tag, with `created
 ## Reading them
 
 - `get_state` (summary) says how many live tags there are (`tag_count`); `get_tags` lists them.
-- `get_tags()` lists live tags, including whole-song tags. Filter by name with `get_tags(tag)`, by track with `get_tags(track=...)` or by author with `get_tags(author=...)`. A track filter omits whole-song tags. Each tag has an `author`, a `location` and `memos`. Each memo gives its `memo` number, `text`, original `author`, `revision` and optional `status`. Use `deleted=true` to include deleted tags and memos, marked `deleted: true`.
+- `get_tags()` lists live tags, including whole-song tags. Filter the list by track with `get_tags(track=...)` or by author with `get_tags(author=...)`. A track filter omits whole-song tags. Each tag has an `author`, a `location` and `memos`. Each memo gives its `memo` number, `text`, original `author`, `revision` and optional `status`. Use `deleted=true` to include deleted tags and memos, marked `deleted: true`.
+- `get_tags(tag)` reads one tag by its name, even a deleted one (marked `deleted: true`). `track` and `author` do not apply to it, and its deleted memos come only with `deleted=true`.
 - A `changes_by_others` notice identifies a memo by its tag (`target` or the renamed `tag`). Mentions take priority. Use `get_history` for the record and `get_tags(tag)` for the text.
 
 ## Changing and deleting

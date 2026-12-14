@@ -2,11 +2,43 @@
 
 from __future__ import annotations
 
-# The lists of curves a clip carries, each with the key that names what a curve of it moves: a controller, a pitch (key
-# pressure), an NRPN.
-CURVE_KEYS = {"controllers": "controller", "key_pressure": "pitch", "parameters": "nrpn"}
-# The curves a clip carries one of each.
-SINGLE_CURVES = ("bend", "pressure")
-# Every automation field of a clip, in the order a clip's automation is read.
-CURVE_FIELDS = (*CURVE_KEYS, *SINGLE_CURVES)
+from typing import Any, NamedTuple
+
+
+# The kinds of curve a clip carries, each by its one name (``Curve.kind``), wherever a curve of that kind is read,
+# compiled, listed or sent.
+CONTROLLER, KEY_PRESSURE, PARAMETER, BEND, PRESSURE = "controller", "key_pressure", "parameter", "bend", "pressure"
+
+
+class CurveField(NamedTuple):
+    """An automation field of a clip: the kind of curve it holds and, for a list of curves, the key that names what a
+    curve of it moves (a controller, a pitch for key pressure, an NRPN) and an example curve for its errors. A field
+    without a key holds one curve."""
+
+    kind: str
+    key: str | None = None
+    example: str = ""
+
+
+# Every automation field of a clip, by its name, in the order a clip's automation is read: the one place that says
+# which fields are lists of curves, what names each curve of them, and what kind of curve each holds.
+CURVES: dict[str, CurveField] = {
+    "controllers": CurveField(CONTROLLER, "controller", '{"controller": "expression", "points": [["1:1:0", 60]]}'),
+    "key_pressure": CurveField(KEY_PRESSURE, "pitch", '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
+    "parameters": CurveField(PARAMETER, "nrpn", '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
+    "bend": CurveField(BEND),
+    "pressure": CurveField(PRESSURE),
+}
+CURVE_FIELDS = tuple(CURVES)
+# The lists of curves a clip carries, each with its key; the curves a clip carries one of.
+CURVE_KEYS = {field: curve.key for field, curve in CURVES.items() if curve.key is not None}
+SINGLE_CURVES = tuple(field for field, curve in CURVES.items() if curve.key is None)
 CLIP_FIELDS = frozenset({"section", "kind", "notes", *CURVE_FIELDS})
+
+
+def clip_curves(clip: dict[str, Any], field: str) -> list[tuple[int | None, Any]]:
+    """The curves a clip's automation ``field`` holds, as written, in clip order: each with its index in the field's
+    list, or None in a field of one curve. A field the clip does not give holds none."""
+    if CURVES[field].key is None:
+        return [] if clip.get(field) is None else [(None, clip[field])]
+    return list(enumerate(clip.get(field, [])))

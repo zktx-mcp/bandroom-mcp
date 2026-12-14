@@ -7,6 +7,7 @@ import pytest
 
 from bandroom.dsl.automation import Curve, sample
 from bandroom.export.mix import PEDAL_GAP_TICKS as GAP
+from bandroom.export.smf import sending
 from bandroom.midi.numbers import PAN, REVERB, SUSTAIN, VOLUME
 
 from .conftest import new_occurrences, error, payload, tool
@@ -127,8 +128,13 @@ def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:
     payload(write(empty, {"notes": [NOTE]}))
     automatic = [(t, v) for t, v in controller(empty, SUSTAIN) if t < 3840]
     assert automatic == [(0, 0), (GAP, 127), (1920, 0), (1920 + GAP, 127)]  # follows the chords C | G
+    def pedal_only() -> bool:  # what the studio's sustain lane is marked automatic by
+        return sending(empty["store"].state).tracks["Lead"].automation.pedalled_without_curve
+
+    assert pedal_only()
     payload(write(empty, {"notes": [NOTE], "controllers": [{"controller": "sustain", "points": [["1:1:0", 127], ["2:3:0", 0]], "shape": "step"}]}))
     assert [(t, v) for t, v in controller(empty, SUSTAIN) if t < 3840] == [(0, 127), (2880, 0)]
+    assert not pedal_only()  # the pedal sent is the written one, though CC64 still moves
 
 
 @pytest.mark.parametrize(
@@ -142,6 +148,7 @@ def test_a_sustain_curve_replaces_the_automatic_pedal(empty) -> None:
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]], "shape": "wavy"}]}, "Lead@A.controllers[0].shape"),
         ({"pressure": {"points": []}}, "Lead@A.pressure.points"),
         ({"notes": [{**NOTE, "release_velocity": 200}]}, "Lead@A.notes[0].release_velocity"),
+        ({"notes": [{**NOTE, "release_velocity": -1}]}, "Lead@A.notes[0].release_velocity"),
     ],
 )
 def test_wrong_curves_are_refused_with_the_place(empty, clip, where) -> None:

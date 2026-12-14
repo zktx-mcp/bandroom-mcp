@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.events import Appended, EventStore
-from bandroom.core.state import ANNOTATION_EVENTS, FIRST_MEMO, created_at_revision, find_memo
+from bandroom.core.state import ANNOTATION_EVENTS, FIRST_MEMO, MEMO_WRITTEN, REVERTED, TAG_CREATED, created_at_revision, find_memo
 from bandroom.core.tags import mentions_agent, shown as tag_shown, tags_by_revision
 from bandroom.errors import BandroomError
 
@@ -47,7 +47,7 @@ def _trace(events: list[Any]) -> tuple[list[Any], dict[int, int], list[int]]:
             last = event.revision
             continue
         last = event.revision
-        if event.type != "reverted":
+        if event.type != REVERTED:
             point[event.revision] = event.revision
             redo = []
             continue
@@ -70,7 +70,7 @@ def in_effect(events: list[Any]) -> set[int]:
     revision = last_revision(events)
     while revision >= 1:
         event = events_at[revision]
-        if event.type == "reverted":
+        if event.type == REVERTED:
             revision = event.payload["to_revision"]
         elif event.type in ANNOTATION_EVENTS:  # not part of the song: a revert leaves it as it is
             revision -= 1
@@ -121,7 +121,7 @@ def undo(store: EventStore, author: str) -> Appended:
         if not at.can_undo:
             raise BandroomError("NOTHING_TO_UNDO", "There is no change to undo", hint="The song is as it was created.")
         return {"to_revision": at.here - 1, "step": "undo"}
-    return store.append(author, "reverted", choose)
+    return store.append(author, REVERTED, choose)
 
 
 def redo(store: EventStore, author: str) -> Appended:
@@ -130,7 +130,7 @@ def redo(store: EventStore, author: str) -> Appended:
         if not at.can_redo:
             raise BandroomError("NOTHING_TO_REDO", "There is no undo to redo", hint="A redo is possible only right after an undo, before anything else changes.")
         return {"to_revision": at.redo_to, "step": "redo"}
-    return store.append(author, "reverted", choose)
+    return store.append(author, REVERTED, choose)
 
 
 def revert_to(store: EventStore, author: str, to_revision: int) -> Appended:
@@ -138,7 +138,7 @@ def revert_to(store: EventStore, author: str, to_revision: int) -> Appended:
         # Going to where the last undo came from is a redo: the undos before it can still be undone one by one.
         step = "redo" if position(log, state).redo_to == to_revision else None
         return {"to_revision": to_revision, **({"step": step} if step else {})}
-    return store.append(author, "reverted", choose)
+    return store.append(author, REVERTED, choose)
 
 
 def reverted(log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -158,7 +158,7 @@ def reverted(log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
 
 def _memo_text(event: Any) -> str | None:
     """The memo an event wrote, if it wrote one."""
-    return event.payload.get("text") if event.type in ("memo_written", "tag_created") else None
+    return event.payload.get("text") if event.type in (MEMO_WRITTEN, TAG_CREATED) else None
 
 
 def _address(event: Any) -> tuple[int, int | None] | None:
@@ -166,7 +166,7 @@ def _address(event: Any) -> tuple[int, int | None] | None:
     ``created_at_revision`` and the memo's number (none for a change to the tag itself)."""
     if event.type not in ANNOTATION_EVENTS:
         return None
-    if event.type == "tag_created":
+    if event.type == TAG_CREATED:
         return event.revision, FIRST_MEMO if event.payload.get("text") else None
     return event.payload["created_at_revision"], event.payload.get("memo")
 
@@ -211,7 +211,7 @@ def history(store: EventStore, limit: int = HISTORY_PAGE, before: int | None = N
     rows = []
     for event in page:
         row = _told({**_brief(event), "time": event.ts}, written[event.revision], reader, tags_now)
-        if event.type == "reverted":
+        if event.type == REVERTED:
             row["reverted_to"] = event.payload["to_revision"]
             if event.payload.get("step"):
                 row["step"] = event.payload["step"]

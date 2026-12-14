@@ -15,6 +15,7 @@ from bandroom.core import tags
 from bandroom.core.answers import write_answer
 from bandroom.core.events import EventStore
 from bandroom.core.inputs import track_named
+from bandroom.core.state import MEMO_DELETED, MEMO_RESTORED, MEMO_WRITTEN, TAG_CREATED, TAG_DELETED, TAG_RESTORED, TAG_UPDATED
 from bandroom.core.tool_input import supplied
 
 
@@ -42,7 +43,7 @@ def create_tag(
         named = tracks if track_ids is None else [track_named(state, track, where="tracks") for track in track_ids]
         return {"location": _location(named, from_bar, to_bar), **supplied({"tag": tag, "text": text, "status": status})}
 
-    appended = store.append(author, "tag_created", decide)
+    appended = store.append(author, TAG_CREATED, decide)
     return write_answer(appended)
 
 
@@ -73,7 +74,7 @@ def set_tag(
             payload["new_name"] = new_name
         return payload
 
-    appended = store.append(author, "tag_updated", decide)
+    appended = store.append(author, TAG_UPDATED, decide)
     return write_answer(appended)
 
 
@@ -83,11 +84,11 @@ def _named_change(store: EventStore, author: str, type_: str, tag: str | None, t
 
 
 def delete_tag(store: EventStore, author: str, tag: str | None, *, tag_id: int | None = None) -> dict[str, Any]:
-    return _named_change(store, author, "tag_deleted", tag, tag_id)
+    return _named_change(store, author, TAG_DELETED, tag, tag_id)
 
 
 def restore_tag(store: EventStore, author: str, tag: str | None, *, tag_id: int | None = None) -> dict[str, Any]:
-    return _named_change(store, author, "tag_restored", tag, tag_id)
+    return _named_change(store, author, TAG_RESTORED, tag, tag_id)
 
 
 def write_memo(store: EventStore, author: str, tag: str | None, text: str, *, tag_id: int | None = None,
@@ -95,16 +96,16 @@ def write_memo(store: EventStore, author: str, tag: str | None, text: str, *, ta
     def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
         return {"tag": _named(tag, tag_id)(state), "text": text, **supplied({"memo": memo, "status": status})}
 
-    appended = store.append(author, "memo_written", decide)
+    appended = store.append(author, MEMO_WRITTEN, decide)
     return write_answer(appended)
 
 
 def delete_memo(store: EventStore, author: str, tag: str | None, memo: int, *, tag_id: int | None = None) -> dict[str, Any]:
-    return _named_change(store, author, "memo_deleted", tag, tag_id, memo=memo)
+    return _named_change(store, author, MEMO_DELETED, tag, tag_id, memo=memo)
 
 
 def restore_memo(store: EventStore, author: str, tag: str | None, memo: int, *, tag_id: int | None = None) -> dict[str, Any]:
-    return _named_change(store, author, "memo_restored", tag, tag_id, memo=memo)
+    return _named_change(store, author, MEMO_RESTORED, tag, tag_id, memo=memo)
 
 
 def create_tag_in_studio(

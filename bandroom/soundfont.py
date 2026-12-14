@@ -22,9 +22,11 @@ import http.client
 import io
 import os
 import urllib.request
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import IO, TypeVar
 
 from bandroom.core.sounds import PRESET_BANK_AT, Sound, is_soundfont_name, parse_presets, preset_records, soundfont_text
@@ -59,21 +61,72 @@ def fetch(url: str) -> IO[bytes]:
 
 
 def default_soundfont(ws: Workspace) -> Path | None:
-    """The default soundfont, which a track plays from when it names none: the first soundfont, in alphabetical
-    order, directly in ``soundfonts/``. None when there is none there."""
+    """The default soundfont, which a track plays from when it names none (``_default_of``). None when there is none
+    there."""
+    folder = ws.soundfonts_dir
+    return _default_of(ws, [p for p in folder.iterdir() if _is_soundfont(ws, p)]) if folder.is_dir() else None
+
+
+def _default_of(ws: Workspace, soundfonts: Iterable[Path]) -> Path | None:
+    """The default soundfont among ``soundfonts`` (files already found to be soundfonts, ``_is_soundfont``): the
+    first, in alphabetical order, directly in ``soundfonts/``."""
+    return min((p for p in soundfonts if p.parent == ws.soundfonts_dir), default=None)
+
+
+@dataclass(frozen=True)
+class FileLists:
+    """A soundfont's own description (INFO) and preset list, read without its samples, and the state of its file
+    (``_file_state``) they were read from: or why the file cannot be read as a soundfont (BAD_SOUNDFONT)."""
+
+    state: tuple[int, ...]
+    info: dict[str, str]
+    sounds: list[Sound]
+    error: BandroomError | None = None
+
+
+@dataclass(frozen=True)
+class Folder:
+    """What ``soundfonts/`` holds, seen once for one request: every soundfont by its name there (``soundfont_name``),
+    folders included, the default first, then by path; which one is the default (``_default_of``); and what the
+    request read of each file's own lists (``_lists_of``), read once. What one request decides from the folder (the
+    default, the order, the bank LSBs, the listing, a soundfont found by its name, its sounds and the content its
+    digest names) is decided from the same files and, for each file, from one state of it. A file the request found
+    gone or changed (``failed``) stays so for the whole request, by whatever name it is asked for again
+    (``_observed``): it is never read again as another choice."""
+
+    paths: dict[str, Path]
+    default: Path | None
+    lists: dict[Path, FileLists] = field(default_factory=dict, compare=False, repr=False)
+    failed: dict[Path, BandroomError] = field(default_factory=dict, compare=False, repr=False)
+
+
+def soundfont_folder(ws: Workspace) -> Folder:
+    """One look at ``soundfonts/`` (``Folder``)."""
     folder = ws.soundfonts_dir
     if not folder.is_dir():
-        return None
-    return min((p for p in folder.iterdir() if _is_soundfont(ws, p)), default=None)
+        return Folder({}, None)
+    found = [p for p in folder.rglob("*") if _is_soundfont(ws, p)]
+    default = _default_of(ws, found)
+    ordered = sorted(found, key=lambda p: (p != default, soundfont_name(ws, p).lower()))
+    return Folder({soundfont_name(ws, p): p for p in ordered}, default)
+
+
+def request_sounds(ws: Workspace) -> Callable[[str | None], tuple[str, list[Sound]]]:
+    """What a write reads of the soundfonts, for one request (``core.tracks.Soundfonts``): a soundfont's path and its
+    sounds (the default one without a name, ``soundfont_sounds``), all from one look at the folder, taken when first
+    needed, and each file read once."""
+    seen = cache(lambda: soundfont_folder(ws))
+    return lambda soundfont=None: soundfont_sounds(ws, soundfont, seen())
+
+
+def _seen(ws: Workspace, folder: Folder | None) -> Folder:
+    """The look at ``soundfonts/`` a caller took already, or one taken now."""
+    return soundfont_folder(ws) if folder is None else folder
 
 
 def all_soundfonts(ws: Workspace) -> list[Path]:
     """Every soundfont under ``soundfonts/``, folders included: the default first, then by path."""
-    folder = ws.soundfonts_dir
-    if not folder.is_dir():
-        return []
-    default = default_soundfont(ws)
-    return sorted((p for p in folder.rglob("*") if _is_soundfont(ws, p)), key=lambda p: (p != default, soundfont_name(ws, p).lower()))
+    return list(soundfont_folder(ws).paths.values())
 
 
 def _is_soundfont(ws: Workspace, path: Path) -> bool:
@@ -87,23 +140,88 @@ def soundfont_name(ws: Workspace, path: Path) -> str:
     return path.relative_to(ws.soundfonts_dir).as_posix()
 
 
-def soundfont_path(ws: Workspace, name: str) -> Path:
-    """A soundfont by its path inside ``soundfonts/``; refused if it is not one of them."""
-    known = {soundfont_name(ws, p): p for p in all_soundfonts(ws)}
+def soundfont_path(ws: Workspace, name: str, folder: Folder | None = None) -> Path:
+    """A soundfont by its path inside ``soundfonts/`` (as ``folder`` saw it, when given); refused if it is not one of
+    them."""
+    known = _seen(ws, folder).paths
     if name not in known:
-        raise BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=_listing(ws))
+        raise _missing(ws, name)
     return known[name]
 
 
-def chosen_soundfont(ws: Workspace, name: str | None) -> Path:
-    """A soundfont by its path inside ``soundfonts/``, or the default one without a name. Refused when there is none,
-    with the soundfonts there are."""
+def _missing(ws: Workspace, name: str) -> BandroomError:
+    """SOUNDFONT_MISSING: ``soundfonts/`` has no soundfont ``name``, whether none was there when it was looked for or
+    the one found there was moved or deleted before it was read (``_present``). The request is refused; nothing is
+    put in its place."""
+    return BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in soundfonts/", where="soundfont", hint=_listing(ws))
+
+
+@contextmanager
+def _present(ws: Workspace, path: Path) -> Iterator[None]:
+    """Reading a soundfont found in ``soundfonts/``: a file no longer there when it is read (moved or deleted after the
+    folder was seen) refuses the request as one not there at all (``_missing``). Every read of a found soundfont's
+    file goes through here. Any other failure to read it is left as it is."""
+    try:
+        yield
+    except FileNotFoundError as exc:
+        raise _missing(ws, soundfont_name(ws, path)) from exc
+
+
+def _changed(ws: Workspace, path: Path) -> BandroomError:
+    """SOUNDFONT_CHANGED: a soundfont's file changed while one request read it, so what it read is not of one file."""
+    return BandroomError("SOUNDFONT_CHANGED", f"Soundfont {soundfont_name(ws, path)} changed while it was read", where="soundfont",
+                         hint="Ask again: the soundfont is read as it is then.")
+
+
+def _lists_of(ws: Workspace, folder: Folder, path: Path) -> FileLists:
+    """A found soundfont's own lists (``FileLists``), read once for the request that took ``folder``: what its listing
+    row, its sounds and its digest (``soundfont_digest``) are all of. SOUNDFONT_MISSING when the file is gone,
+    SOUNDFONT_CHANGED when it changed while they were read; and so again whenever the request asks for it after that
+    (``_observed``)."""
+    found = folder.lists.get(path)
+    if found is None:
+        with _observed(ws, folder, path):
+            state = _file_state(path)
+            try:
+                info, phdr, _ = _read_lists(path)
+                found = FileLists(state, info, parse_presets(phdr))
+            except BandroomError as exc:
+                found = FileLists(state, {}, [], exc)
+            if _file_state(path) != state:
+                raise _changed(ws, path)
+        folder.lists[path] = found
+    return found
+
+
+@contextmanager
+def _observed(ws: Workspace, folder: Folder, path: Path) -> Iterator[None]:
+    """Reading a found soundfont's file for ``folder``'s request (``_present``): a file the request already found gone
+    or changed is refused again with that same error, not read again; one found so now is kept as found
+    (``Folder.failed``)."""
+    if path in folder.failed:
+        raise folder.failed[path]
+    try:
+        with _present(ws, path):
+            yield
+    except BandroomError as exc:
+        if exc.code in _OBSERVED_LOSS:
+            folder.failed[path] = exc
+        raise
+
+
+# What one read can find of a file that was there when the folder was seen: it is gone, or it changed.
+_OBSERVED_LOSS = frozenset({"SOUNDFONT_MISSING", "SOUNDFONT_CHANGED"})
+
+
+def chosen_soundfont(ws: Workspace, name: str | None, folder: Folder | None = None) -> Path:
+    """A soundfont by its path inside ``soundfonts/``, or the default one without a name (as ``folder`` saw them,
+    when given). Refused when there is none, with the soundfonts there are."""
     if name:
-        return soundfont_path(ws, name)
-    default = default_soundfont(ws)
+        return soundfont_path(ws, name, folder)
+    default = default_soundfont(ws) if folder is None else folder.default
     if default is not None:
         return default
-    if all_soundfonts(ws):  # only in folders, so none is the default
+    if _seen(ws, folder).paths:  # only in folders, so none is the default
         raise BandroomError(
             "NO_SOUNDFONT",
             "No soundfont directly in soundfonts/, so none is the default one",
@@ -197,18 +315,25 @@ def _file_state(path: Path) -> tuple[int, ...]:
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def content_hash(path: Path) -> str:
-    """The soundfont's SHA-256 as the file is now."""
-    state = _file_state(path)
+def soundfont_digest(ws: Workspace, folder: Folder, name: str) -> str:
+    """The SHA-256 of soundfont ``name`` as ``folder``'s request read it: of the same state of the file as its
+    listing row and its sounds (``_lists_of``), never of another one. SOUNDFONT_MISSING when it is gone before that
+    content is read, SOUNDFONT_CHANGED when the file is no longer in that state."""
+    path = soundfont_path(ws, name, folder)
+    state = _lists_of(ws, folder, path).state
     known = _HASHES.get(path)
     if known is not None and known[0] == state:
         return known[1]
     digest = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(CHUNK):
-            digest.update(chunk)
-    if _file_state(path) == state:  # not changed while it was read
-        _HASHES[path] = (state, digest.hexdigest())
+    with _observed(ws, folder, path):
+        if _file_state(path) != state:
+            raise _changed(ws, path)
+        with path.open("rb") as f:
+            while chunk := f.read(CHUNK):
+                digest.update(chunk)
+        if _file_state(path) != state:
+            raise _changed(ws, path)
+    _HASHES[path] = (state, digest.hexdigest())
     return digest.hexdigest()
 
 
@@ -280,57 +405,73 @@ def _chunks(f: IO[bytes], end: int) -> Iterator[tuple[bytes, int, int]]:
         f.seek(at + size + (size & 1))
 
 
-def soundfont_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str, list[Sound]]:
-    """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named."""
-    return _read(ws, soundfont, lambda path: parse_presets(read_presets(path)))
+def soundfont_sounds(ws: Workspace, soundfont: str | None = None, folder: Folder | None = None) -> tuple[str, list[Sound]]:
+    """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named. Read once for
+    ``folder``'s request (``_lists_of``): its listing row says the same of it."""
+    seen = _seen(ws, folder)
+    path = chosen_soundfont(ws, soundfont, seen)
+    lists = _lists_of(ws, seen, path)
+    if lists.error is not None:
+        raise _unreadable(ws, path, lists.error)
+    return soundfont_name(ws, path), lists.sounds
 
 
-def soundfont_offer(ws: Workspace, soundfont: str | None = None) -> tuple[str, list[Sound], str]:
+def soundfont_offer(ws: Workspace, soundfont: str | None = None, folder: Folder | None = None) -> tuple[str, list[Sound], str]:
     """``soundfont_sounds`` with what they are of: the path, the sounds, and the SHA-256 of the content they were
     read from, all from one read (``_content``)."""
     def offer(path: Path) -> tuple[list[Sound], str]:
         data, digest = _content(path)
         return parse_presets(_lists(io.BytesIO(data), path.name)[1]), digest
 
-    name, (sounds, digest) = _read(ws, soundfont, offer)
+    name, (sounds, digest) = _read(ws, soundfont, offer, folder)
     return name, sounds, digest
 
 
-def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tuple[str, T]:
-    """Read the chosen soundfont (``chosen_soundfont``). Refused, with the other soundfonts, when it is missing or
-    cannot be read."""
-    path = chosen_soundfont(ws, soundfont)
-    try:
-        return soundfont_name(ws, path), read(path)
-    except BandroomError as exc:
-        raise BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}") from exc
-
-
-def studio_bank_lsb(ws: Workspace) -> dict[str, int]:
-    """The bank LSB the studio gives each soundfont but the default one (which keeps 0): 1, 2, ... in list order. The
-    one assignment: the studio's MIDI, the banks the page loads and the engine run all take it from here."""
-    default = default_soundfont(ws)
-    others = [soundfont_name(ws, p) for p in all_soundfonts(ws) if p != default]
-    return {name: n for n, name in enumerate(others[:DATA_BYTE_MAX], start=1)}  # bank LSBs 1 to 127
-
-
-def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
-    """Every soundfont under ``soundfonts/`` as the tools and the studio show it: path, folder, its own name,
-    size, how many sounds and drum kits, and which one is the default. One that cannot be read says so."""
-    out: list[dict[str, object]] = []
-    default = default_soundfont(ws)
-    for path in all_soundfonts(ws):
-        name = soundfont_name(ws, path)
-        row: dict[str, object] = {"soundfont": name, "folder": name.rpartition("/")[0], "size": path.stat().st_size}
-        if path == default:
-            row["default"] = True
+def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T], folder: Folder | None = None) -> tuple[str, T]:
+    """Read the chosen soundfont (``chosen_soundfont``). Refused, with the other soundfonts, when it is missing (also
+    when it is gone by the time it is read: ``_present``) or cannot be read."""
+    path = chosen_soundfont(ws, soundfont, folder)
+    with _present(ws, path):
         try:
-            info, phdr, _ = _read_lists(path)
-            sounds = parse_presets(phdr)
-            row.update({"name": info.get("name") or path.stem, "sounds": sum(1 for s in sounds if not s.drums), "drum_kits": sum(1 for s in sounds if s.drums)})
-            if info.get("copyright"):
-                row["copyright"] = info["copyright"]
+            return soundfont_name(ws, path), read(path)
         except BandroomError as exc:
-            row.update({"name": path.stem, "error": exc.message})
+            raise _unreadable(ws, path, exc) from exc
+
+
+def _unreadable(ws: Workspace, path: Path, exc: BandroomError) -> BandroomError:
+    """A chosen soundfont that cannot be read as one (BAD_SOUNDFONT), refused with the other soundfonts."""
+    return BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}")
+
+
+def studio_bank_lsb(ws: Workspace, folder: Folder | None = None) -> dict[str, int]:
+    """The bank LSB the studio gives each soundfont (as ``folder`` saw them, when given): the default one 0, the others
+    1, 2, ... in list order up to 127. A soundfont past the 127th other one has none: it is left out, never given 0,
+    which is the default one's. The one assignment: the studio's MIDI, the banks the page loads, the picker's lists
+    and the engine run all take it from here."""
+    seen = _seen(ws, folder)
+    others = [name for name, p in seen.paths.items() if p != seen.default]
+    default = {soundfont_name(ws, seen.default): 0} if seen.default is not None else {}
+    return {**default, **{name: n for n, name in enumerate(others[:DATA_BYTE_MAX], start=1)}}  # bank LSBs 1 to 127
+
+
+def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str, object]]:
+    """Every soundfont under ``soundfonts/`` (as ``folder`` saw them, when given) as the tools and the studio show
+    it: path, folder, its own name, size, how many sounds and drum kits, and which one is the default, each row of
+    one state of its file (``_lists_of``). One that cannot be read says so; one gone by the time it is read refuses
+    the list (SOUNDFONT_MISSING), as does one that changed while it was read (SOUNDFONT_CHANGED)."""
+    out: list[dict[str, object]] = []
+    seen = _seen(ws, folder)
+    for name, path in seen.paths.items():
+        lists = _lists_of(ws, seen, path)
+        row: dict[str, object] = {"soundfont": name, "folder": name.rpartition("/")[0], "size": lists.state[2]}
+        if path == seen.default:
+            row["default"] = True
+        if lists.error is None:
+            sounds = lists.sounds
+            row.update({"name": lists.info.get("name") or path.stem, "sounds": sum(1 for s in sounds if not s.drums), "drum_kits": sum(1 for s in sounds if s.drums)})
+            if lists.info.get("copyright"):
+                row["copyright"] = lists.info["copyright"]
+        else:
+            row.update({"name": path.stem, "error": lists.error.message})
         out.append(row)
     return out

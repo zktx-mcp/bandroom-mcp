@@ -27,10 +27,11 @@ from bandroom.dsl.clip_fields import CLIP_FIELDS, CURVE_KEYS, SINGLE_CURVES
 from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError, require_whole
-from bandroom.midi.numbers import DATA_BYTE_MAX, NEUTRAL_RELEASE_VELOCITY
+from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, NEUTRAL_RELEASE_VELOCITY
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
+MIN_VELOCITY = 1  # the softest note: a note-on of velocity 0 is read as a note-off
 NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric")
 
 
@@ -97,7 +98,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         refuse_unknown(note, NOTE_FIELDS, "COMPILE_ERROR", "note fields", where=at, hint=f"Notes take {', '.join(NOTE_FIELDS)}.")
         if "release_velocity" in note:
             off = note["release_velocity"]
-            require_whole(off, 0, DATA_BYTE_MAX, "COMPILE_ERROR", "release_velocity", where=f"{at}.release_velocity", hint="Leave release_velocity out for the usual release.")
+            require_whole(off, DATA_BYTE_MIN, DATA_BYTE_MAX, "COMPILE_ERROR", "release_velocity", where=f"{at}.release_velocity", hint="Leave release_velocity out for the usual release.")
         if "lyric" in note:
             _check_lyric(note["lyric"], where=f"{at}.lyric")
         for key in ("position", "pitch", "duration"):
@@ -106,7 +107,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
-        require_whole(velocity, 1, DATA_BYTE_MAX, "COMPILE_ERROR", "velocity", where=f"{at}.velocity")
+        require_whole(velocity, MIN_VELOCITY, DATA_BYTE_MAX,"COMPILE_ERROR", "velocity", where=f"{at}.velocity")
         try:
             start, inside = section_tick(note["position"], grid, section_ticks, where=f"{at}.position")
             if not inside:

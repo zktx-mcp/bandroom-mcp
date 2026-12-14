@@ -21,9 +21,13 @@ import unicodedata
 from collections.abc import Callable, Hashable, Iterator
 from typing import Any
 
-from bandroom.core.layout import Layout, Occurrence, among, bar_labels, shifted, bars_text, section_names_by_id, song_layout
+from bandroom.core.layout import Layout, Occurrence, among, bar_labels, bars_text, section_names_by_id, song_layout
 from bandroom.core.inputs import find_name, name_key, require_new_name, song_bars, track_names
-from bandroom.core.state import find_memo, next_memo_number, track_names_by_id
+from bandroom.core.state import (
+    MEMO_DELETED, MEMO_RESTORED, MEMO_WRITTEN, TAG_CREATED, TAG_DELETED, TAG_RESTORED, TAG_UPDATED, find_memo, next_memo_number,
+    track_names_by_id,
+)
+from bandroom.dsl.parse import shifted
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
@@ -165,7 +169,7 @@ def located(state: dict[str, Any], layout: Layout, entry: dict[str, Any]) -> tup
     occurrences = layout.of(name) if name else []
     if not among(len(occurrences), entry["occurrence"]):
         return None
-    occurrence = occurrences[entry["occurrence"] - 1]
+    occurrence = occurrences[shifted(entry["occurrence"], 1, 0)]
     return (occurrence, entry["from_bar"], min(entry["to_bar"], occurrence.bars)) if among(occurrence.bars, entry["from_bar"]) else None
 
 
@@ -320,13 +324,13 @@ def memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str,
 
 
 PREPARERS = {
-    "tag_created": tag_created,
-    "tag_updated": tag_updated,
-    "tag_deleted": _deletion(True, of_memo=False),
-    "tag_restored": _deletion(False, of_memo=False),
-    "memo_written": memo_written,
-    "memo_deleted": _deletion(True, of_memo=True),
-    "memo_restored": _deletion(False, of_memo=True),
+    TAG_CREATED: tag_created,
+    TAG_UPDATED: tag_updated,
+    TAG_DELETED: _deletion(True, of_memo=False),
+    TAG_RESTORED: _deletion(False, of_memo=False),
+    MEMO_WRITTEN: memo_written,
+    MEMO_DELETED: _deletion(True, of_memo=True),
+    MEMO_RESTORED: _deletion(False, of_memo=True),
 }
 
 

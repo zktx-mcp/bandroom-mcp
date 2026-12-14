@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.core.layout import Layout, Span, among, bar_labels, bars_text, song_layout
-from bandroom.core.state import track_names_by_id
+from bandroom.core.state import ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.inputs import song_bars, track_named
 from bandroom.core.events import utc_now
@@ -66,9 +66,8 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     decided = sending(state)  # where the notes are placed, as the build places them
     layout = decided.layout
     chosen = set(selection.get("tracks", []))
-    # in song order (the order of the ids); a track deleted since is gone from it
-    names = track_names_by_id(state)
-    picked = [(id_, names[id_]) for id_ in sorted(names) if id_ in chosen]
+    # in song order (the order the tracks were created); a track deleted since is gone from it
+    picked = [(track["id"], name) for name, track in ordered_tracks(state) if track["id"] in chosen]
     ids, tracks = [id_ for id_, _ in picked], [name for _, name in picked]
     first, last = selection.get("from_bar"), selection.get("to_bar")
     if not tracks or not isinstance(first, int) or not isinstance(last, int) or not among(layout.total_bars, first):

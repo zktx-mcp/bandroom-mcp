@@ -9,7 +9,7 @@ from pathlib import Path
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
-from bandroom.soundfont import all_soundfonts, soundfont_sounds
+from bandroom.soundfont import soundfont_folder, soundfont_sounds
 from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
@@ -93,9 +93,10 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
 
 def _soundfonts(ws: Workspace) -> Check:
     """The default soundfont, which tracks play from unless they name another, must be there and readable."""
+    folder = soundfont_folder(ws)  # one look at soundfonts/ for the default and the count
     try:
-        default, _ = soundfont_sounds(ws)
+        default, _ = soundfont_sounds(ws, None, folder)
     except BandroomError as exc:
         return Check("soundfont", WARN, f"{exc.message}; the studio needs one to play the song. {exc.hint}")
-    count = len(all_soundfonts(ws))
+    count = len(folder.paths)
     return Check("soundfont", OK, f"plays with {default}" + (f" ({count} in soundfonts/)" if count > 1 else ""))

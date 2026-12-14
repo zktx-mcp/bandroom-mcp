@@ -25,7 +25,7 @@ Read `words` first if a term here is new to you.
 
 A successful write returns its `revision`. A result may also carry `changes_by_others` (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
 
-**Your role.** `join` returns `role`. Only `main` can change the song. With the `player` role you can read, and tell the person what you would change. Every track is owned by the main agent until the person locks it in the studio; a locked track (owner `human`) refuses content edits with `NOT_OWNER`. Rebar is a structure edit and can preserve performance ticks on any track.
+**Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 **Errors** are `{code, message, where, hint}`: `where` points at the clip, note or field. Read `errors` for the ones you are likely to meet.
 

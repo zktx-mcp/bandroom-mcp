@@ -18,10 +18,13 @@ from typing import Any
 from bandroom.core import tags
 from bandroom.core.events import Appended
 from bandroom.core.history import reverted
-from bandroom.core.layout import song_layout
+from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
-from bandroom.core.state import ANNOTATION_EVENTS, ordered_tracks
-from bandroom.core.views import NotPlayed, clip_brief, describe_track, effects_view, lines, not_played_items, occurrence_list, returned_items, song_view
+from bandroom.core.state import (
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, MEMO_DELETED, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED, TRACK_CREATED,
+    TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
+)
+from bandroom.core.views import NotPlayed, classified, clip_brief, describe_track, effects_view, lines, occurrence_list, returned_items, song_written
 from bandroom.jsonutil import json_text
 
 ANSWER_BYTES = 2048  # what a write answers stays within 2 KB on the reference song (``reference_song`` in tests/conftest.py)
@@ -30,14 +33,15 @@ ANSWER_BYTES = 2048  # what a write answers stays within 2 KB on the reference s
 def write_answer(appended: Appended) -> dict[str, Any]:
     """The answer of a write to the song: its revision, what it changed, and what it keeps and brought back."""
     before, after = appended.before, appended.after
-    out: dict[str, Any] = {"revision": appended.revision, **_CHANGED[appended.type](appended)}
-    layout = song_layout(after)
-    kept = not_played_items(after, layout)
-    if appended.type != "structure_set":  # the structure decides where everything plays, so all that is kept is its answer
-        kept_before = {item.key for item in not_played_items(before, song_layout(before))}
+    layout = song_layout(after)  # the song as the write left it, laid out once for the whole answer
+    out: dict[str, Any] = {"revision": appended.revision, **_CHANGED[appended.type](appended, layout)}
+    now, then = classified(after, layout), classified(before, song_layout(before))
+    kept = now.kept
+    if appended.type != STRUCTURE_SET:  # the structure decides where everything plays, so all that is kept is its answer
+        kept_before = {item.key for item in then.kept}
         within = appended.reached
         kept = [item for item in kept if item.key not in kept_before or (within is not None and within(item.key))]
-    back = returned_items(before, after)
+    back = returned_items(then, now)
     listed = {name: items for name, items in (("not_played", kept), ("returned", back)) if items}
     out.update({name: lines(items) for name, items in listed.items()})
     if _size(out) > ANSWER_BYTES:
@@ -73,55 +77,53 @@ def _by_owner(items: list[NotPlayed], read: str) -> dict[str, Any]:
     }
 
 
-def _structure(appended: Appended) -> dict[str, Any]:
-    layout = song_layout(appended.after)
+def _structure(appended: Appended, layout: Layout) -> dict[str, Any]:
     return {"occurrences": occurrence_list(layout.occurrences), "bar_count": layout.total_bars,
             **{field: appended.payload[field] for field in ("deleted", "warnings") if field in appended.payload}}
 
 
-def _song_info(appended: Appended) -> dict[str, Any]:
-    song = song_view(appended.after)
+def _song_info(appended: Appended, layout: Layout) -> dict[str, Any]:
+    song = song_written(appended.after, layout)  # what it keeps is the answer's own (``write_answer``)
     return {k: song[k] for k in (*SONG_INFO_FIELDS, "starting_values", "bar_count", "seconds") if k in song}
 
 
-def _effects(appended: Appended) -> dict[str, Any]:
+def _effects(appended: Appended, layout: Layout) -> dict[str, Any]:
     return {"effects": effects_view(appended.after)}
 
 
-def _track(appended: Appended) -> dict[str, Any]:
+def _track(appended: Appended, layout: Layout) -> dict[str, Any]:
     return describe_track(appended.after, appended.payload.get("new_name", appended.payload["track"]))
 
 
-def _track_deleted(appended: Appended) -> dict[str, Any]:
+def _track_deleted(appended: Appended, layout: Layout) -> dict[str, Any]:
     return {"deleted": appended.payload["track"], "tracks": [name for name, _ in ordered_tracks(appended.after)]}
 
 
-def _clips(appended: Appended) -> dict[str, Any]:
+def _clips(appended: Appended, layout: Layout) -> dict[str, Any]:
     after = appended.after
-    layout = song_layout(after)
     track = appended.payload["track"]  # as the song keeps it
     return {"track": track, "written": [{"section": entry["clip"]["section"], **clip_brief(after, layout, track, entry["clip"])} for entry in appended.payload["clips"]]}
 
 
-def _reverted(appended: Appended) -> dict[str, Any]:
+def _reverted(appended: Appended, layout: Layout) -> dict[str, Any]:
     return reverted(appended.log, appended.after)
 
 
-def _tag(appended: Appended) -> dict[str, Any]:
+def _tag(appended: Appended, layout: Layout) -> dict[str, Any]:
     """The tag the write was to, by its name as the song keeps it now (with its deleted memos after a deletion)."""
     name = appended.payload.get("new_name", appended.payload["tag"])
-    return tags.view(appended.after, name, with_deleted=appended.type in ("tag_deleted", "memo_deleted"))
+    return tags.view(appended.after, name, with_deleted=appended.type in (TAG_DELETED, MEMO_DELETED))
 
 
-# What each write to the song changed, from what the event store handed on.
-_CHANGED: dict[str, Callable[[Appended], dict[str, Any]]] = {
-    "structure_set": _structure,
-    "song_info_set": _song_info,
-    "effects_set": _effects,
-    "track_created": _track,
-    "track_updated": _track,
-    "track_deleted": _track_deleted,
-    "clips_written": _clips,
-    "reverted": _reverted,
+# What each write to the song changed, from what the event store handed on and the song it left (laid out).
+_CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
+    STRUCTURE_SET: _structure,
+    SONG_INFO_SET: _song_info,
+    EFFECTS_SET: _effects,
+    TRACK_CREATED: _track,
+    TRACK_UPDATED: _track,
+    TRACK_DELETED: _track_deleted,
+    CLIPS_WRITTEN: _clips,
+    REVERTED: _reverted,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

@@ -135,7 +135,7 @@ def test_an_instrument_by_its_numbers(empty) -> None:
     assert payload(tool(empty, "get_state"))["tracks"][1]["instrument"] == "sound.brush@1"
     kit = payload(tool(empty, "set_track", {"track": "Kit", "instrument": {"program": 25, "drums": True, "bank_lsb": 2}}))
     assert kit["instrument"] == "sound.drums_program_25_bank_lsb_2@1" and kit["drums"]
-    for numbers, where in (({"program": 128}, "instrument.program"), ({"program": 1, "voice": 2}, "instrument"), ({"program": 25, "drums": True, "bank": 1}, "instrument.bank")):
+    for numbers, where in (({"program": 128}, "instrument.program"), ({"program": -1}, "instrument.program"), ({"program": 1, "voice": 2}, "instrument"), ({"program": 25, "drums": True, "bank": 1}, "instrument.bank")):
         failed = error(tool(empty, "set_track", {"track": "Kit" if numbers.get("drums") else "Lead", "instrument": numbers}))
         assert (failed["code"], failed["where"]) == ("BAD_INSTRUMENT", where), numbers
     changed = payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": {"program": 16, "bank_lsb": 5}}]}))
@@ -153,6 +153,11 @@ def test_the_studio_plays_a_bank_lsb_as_the_sound_its_soundfont_has(empty) -> No
     played = track(read_midi(export_bytes(state, route="studio", bank_lsb_of={}).data), 1)
     assert [(m.control, m.value) for _, m in played if m.type == "control_change" and m.control in (0, 32)] == [(0, 8), (32, 0)]
     assert timeline(state, nothing_held(state["revision"]))["tracks"][0]["bank_lsb"] == 3
+    payload(tool(empty, "set_track", {"track": "Lead", "instrument": 73}))
+    state = empty["store"].state
+    row = timeline(state, nothing_held(state["revision"]))["tracks"][0]
+    assert (row["program"], row["bank"], row["bank_lsb"]) == (73, 0, 0)  # the studio is given each written number
+    assert "bank" not in payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))  # the tools, a bank only when not 0
 
 
 def test_the_studio_shows_the_fine_tuning_and_the_mode_messages_played(empty) -> None:

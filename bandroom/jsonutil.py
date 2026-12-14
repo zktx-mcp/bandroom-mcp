@@ -38,14 +38,18 @@ def same_value(obj: Any) -> str:
     return canonical_json(_numbers(obj))
 
 
+def json_number(value: Any) -> Any:
+    """A value with a number as JSON reads it: a float with no fraction is that whole number (120.0 is 120); anything
+    else (a whole number, a fraction, true or false, text) stays as it is."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def _numbers(obj: Any) -> Any:
-    if isinstance(obj, float) and obj.is_integer():
-        return int(obj)
     if isinstance(obj, dict):
         return {key: _numbers(value) for key, value in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [_numbers(value) for value in obj]
-    return obj
+    return json_number(obj)
 
 
 def sha256_hex(obj: Any) -> str:
@@ -69,6 +73,11 @@ def within(value: float, low: float | None, high: float | None) -> bool:
 def whole_range(low: int, high: int | None = None) -> str:
     """How every message names the whole numbers ``is_whole`` takes: "a whole number from 0 to 127"."""
     return f"a whole number from {low}" + ("" if high is None else f" to {high}")
+
+
+def either(values: tuple[Any, ...]) -> str:
+    """How a message or a tool's description names the values to choose one from: "a, b or c"."""
+    return f"{', '.join(map(str, values[:-1]))} or {values[-1]}"
 
 
 def is_whole(value: Any, low: int | None = None, high: int | None = None) -> bool:

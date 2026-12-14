@@ -4,7 +4,7 @@ Errors include `{code, message, where, hint}`. Signature resolution can also giv
 
 | Code | Means | Do |
 |---|---|---|
-| `NOT_MAIN` | Your role is not `main`; only the main agent changes the song. | Read, and tell the person what you would change. |
+| `NOT_MAIN` | Your role is not `main`; structure, song info, effects, track changes and `revert` are the main agent's. | Read, and tell the person what you would change. |
 | `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Do not change it; tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
 | `TRACK_MISSING` | No track with that name. | Check capitalization. Bandroom ignores surrounding whitespace and compares names in Unicode NFC. See `words`. |

@@ -16,7 +16,7 @@ from bandroom.core.keys import transpose_key
 from bandroom.core.layout import Layout, Occurrence, address_order, lane_changes, played_events
 from bandroom.dsl.parse import PPQ, TimeSig, parse_time_sig
 from bandroom.jsonutil import is_number
-from bandroom.spans import from_start, span_at
+from bandroom.spans import from_start, span_at, steps_between
 
 # A gradual change is written as a small step this often, in ticks (480 per quarter note).
 RAMP_STEP = 120
@@ -73,10 +73,7 @@ def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float
         events = [(anchor, bpm, False)]
         for tick, target, ramp in marks[1:]:
             if ramp:
-                events.extend(
-                    (step, bpm + (target - bpm) * (step - anchor) / (tick - anchor), True)
-                    for step in range(anchor + RAMP_STEP, tick, RAMP_STEP)
-                )
+                events.extend((step, value, True) for step, value in steps_between(anchor, bpm, tick, target, RAMP_STEP))
             events.append((tick, target, ramp))
             anchor, bpm = tick, target
         return events

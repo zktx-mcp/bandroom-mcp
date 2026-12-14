@@ -66,6 +66,8 @@ def test_the_last_tick_is_observed_before_pedal_cleanup(empty, reader):
     assert max(states) == end and states[end]["cc"][64] == 127
     view = studio(empty) if reader == "studio" else bar(empty, 4)
     assert at(lane(view, "sustain"), end) == states[end]["cc"][64]
+    if reader == "studio":  # the export added the pedal and no clip writes one: the lane says so
+        assert next(c for c in track_row(view)["lanes"] if c["name"] == "sustain").get("automatic") is True
 
 
 def test_pressure_bend_pedal_reset_and_system_reads_are_what_the_engine_held(empty):

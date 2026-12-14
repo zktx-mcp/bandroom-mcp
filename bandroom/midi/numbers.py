@@ -8,9 +8,12 @@ from __future__ import annotations
 # and F7, 7 bits: 0 to 127. Where Bandroom writes this range it reads it from here; a range that has the same bounds
 # for another reason (a soundfont's drum bank, a time signature's largest beat note) is its own.
 DATA_BYTE_VALUES = 128  # how many values a data byte has
-DATA_BYTES = range(DATA_BYTE_VALUES)  # every data byte value, in order: 0 to DATA_BYTE_MAX
-DATA_BYTE_MAX = DATA_BYTE_VALUES - 1
+DATA_BYTES = range(DATA_BYTE_VALUES)  # every data byte value, in order: DATA_BYTE_MIN to DATA_BYTE_MAX
+DATA_BYTE_MIN, DATA_BYTE_MAX = DATA_BYTES[0], DATA_BYTES[-1]  # the range's two ends, for checks of a value within it
 CENTER_7_BIT = DATA_BYTE_VALUES // 2  # a 7-bit value's middle: pan in the centre, coarse tuning in tune, a sound controller changing nothing
+# A whole byte, 8 bits: what a meta event carries in each byte of its data (a sequencer-specific event's bytes, a time
+# signature's numerator), 0 to 255. Not a data byte: a channel message and a system exclusive carry 7 bits.
+BYTE_MAX = 255
 # A 7-bit value counted from its middle (sent plus CENTER_7_BIT): -64 to 63.
 SIGNED_7_BIT = (-CENTER_7_BIT, DATA_BYTE_MAX - CENTER_7_BIT)
 # What a note-off carries when no release velocity is given: the middle, as the MIDI specification asks of a device

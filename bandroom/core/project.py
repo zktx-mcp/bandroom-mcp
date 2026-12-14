@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.state import NEW_SONG
+from bandroom.core.state import LIBRARY_ADDED, NEW_SONG, PROJECT_CREATED
 from bandroom.errors import BandroomError
 from bandroom.core.exports import write_midi
 from bandroom.soundfont import install_default
@@ -83,12 +83,12 @@ def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: 
     with EventStore.open(db_path) as store:
         store.append(
             "human",
-            "project_created",
+            PROJECT_CREATED,
             {"title": title, "key": key, "bpm": bpm, "time_sig": time_sig, "template": None},
         )
         store.append(
             "system",
-            "library_added",
+            LIBRARY_ADDED,
             {
                 "item_id": MAIN_AGENT_ID,
                 "kind": "agent",

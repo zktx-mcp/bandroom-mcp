@@ -90,7 +90,8 @@ def rmidi_plan(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
         sounds.append({
             "name": preset["name"],
             "bank": bank.describe(tuple(name for name in BANK_FIELDS if name != "name")),
-            "preset": {key: preset[key] for key in ("name", "program", "bankMSB", "bankLSB", "isGMGSDrum")},
+            # the preset as the engine captured it (``engine/held.mjs``), but for its bank's id: the bank is given above
+            "preset": {key: value for key, value in preset.items() if key != "bank"},
             "drums": copy["drums"], **{key: copy[key] for key in ("to_program", "to_bank", "to_bank_lsb")},
         })
     title = (state.get("song") or {}).get("title") or ws.root.name

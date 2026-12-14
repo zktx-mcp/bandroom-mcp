@@ -34,6 +34,13 @@ class Sound:
     def drums(self) -> bool:
         return self.bank == DRUM_BANK
 
+    @property
+    def numbers(self) -> dict[str, Any]:
+        """The sound as an instrument given by its numbers (``core.tracks``): a drum kit by its program, any other
+        sound by its program and bank. Numbers given for an instrument name this sound when they agree with each of
+        these; a drum kit's is the drum flag, not bank 128."""
+        return {"program": self.program, "drums": True} if self.drums else {"program": self.program, "bank": self.bank, "drums": False}
+
 
 def has_soundfont_suffix(name: str) -> bool:
     """Whether a file name ends as a soundfont's does: .sf2 or .sf3, in any case."""

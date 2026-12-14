@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.core.layout import OCCURRENCE_POSITIONED, POSITION_FIELDS, beat_and_tick, shifted, clip_label, Layout, occurrence_position_key, packed_address, section_grid, selector_key, selector_text, set_form, setting_rows, signature_schedule, song_position_key, written_of
+from bandroom.core.layout import OCCURRENCE_POSITIONED, POSITION_FIELDS, beat_and_tick, clip_label, Layout, occurrence_position_key, packed_address, section_grid, selector_key, selector_text, set_form, setting_rows, signature_schedule, song_position_key, written_of
 from bandroom.core.state import SONG_PLACED, TRACK_PLACED, hold, written_entry
 from bandroom.core.tags import located
 from bandroom.dsl.compile import clip_positions, rewrite_clip
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.parse import Grid, TimeSig, chord_bars, chord_intervals, chord_text, chord_ticks, chords_timed, format_position, parse_position, position_numbers, position_ticks
+from bandroom.dsl.parse import Grid, TimeSig, chord_bars, chord_intervals, chord_text, chord_ticks, chords_timed, format_position, parse_position, position_numbers, position_ticks, shifted
 from bandroom.errors import NotPlayedError
 from bandroom.export.mix import section_lifts
 
@@ -147,7 +147,7 @@ def resize_chords(section: dict, before: Grid, after: Grid, removed: dict[int, s
             continue
         intervals = chord_intervals(tokens, before.time_sig(bar).numerator)
         kept = [(name, start) for i, (name, start, _) in enumerate(intervals) if i not in removed.get(bar, ())]
-        chart[bar - 1] = _timed_bar(kept, beats, exact=True)
+        chart[shifted(bar, 1, 0)] = _timed_bar(kept, beats, exact=True)
     section["chords"] = chord_text(chart)
 
 
@@ -223,7 +223,7 @@ def _rebar_chords(text: str, old: Grid, new: Grid) -> str:
         for name, first, last in chord_ticks(tokens, old.time_sig(bar)):
             intervals.append((name, shifted(first, 0, at), shifted(last, 0, at)))
     song = []
-    for bar in range(1, new.bars_in(intervals[-1][2] - 1) + 2):
+    for bar in range(1, shifted(new.bars_in(intervals[-1][2] - 1), 0, 1) + 1):
         start, end = new.bar_start(bar), new.bar_end(bar)
         sig = new.time_sig(bar)
         starts = [(name, Fraction(shifted(max(start, first), start, 0), sig.ticks_per_beat)) for name, first, last in intervals if first < end and last > start]
@@ -245,7 +245,7 @@ def rebar(state: dict, payload: dict, settings: dict, names: set[str]) -> dict:
             fields = settings[selector_key(row["occurrence"])]
             if "repeat_bars" in fields:
                 repeat = fields["repeat_bars"]
-                fields["repeat_bars"] = {**repeat, "from_bar": new.bars_in(old.bar_start(repeat["from_bar"])) + 1,
+                fields["repeat_bars"] = {**repeat, "from_bar": shifted(new.bars_in(old.bar_start(repeat["from_bar"])), 0, 1),
                                          "to_bar": new.bars_in(old.bar_end(repeat["to_bar"]))}
             for field in OCCURRENCE_POSITIONED:
                 if field in fields:
@@ -306,7 +306,7 @@ def tag_coverage(state: dict, layout: Layout, location: dict | None) -> tuple:
         if found is None:
             return ()
         occurrence, first, last = found
-        start = occurrence.rows[first - 1].start
-        end = occurrence.rows[last - 1].end
+        start = occurrence.rows[shifted(first, 1, 0)].start
+        end = occurrence.rows[shifted(last, 1, 0)].end
         ranges.append((row["id"], row["occurrence"], shifted(start, occurrence.start_tick, 0), shifted(end, occurrence.start_tick, 0)))
     return tuple(ranges)

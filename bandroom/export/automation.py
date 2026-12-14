@@ -20,6 +20,7 @@ from typing import Any
 from bandroom.core.layout import Layout, curve_events
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of, controller_rest
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
 from bandroom.export.mix import pedal_changes, section_lifts, track_mix
 from bandroom.core.state import body_drums
 from bandroom.midi.numbers import SUSTAIN
@@ -36,6 +37,13 @@ class Automation:
     written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
 
+    @property
+    def pedalled_without_curve(self) -> bool:
+        """Whether the sustain pedal is added automatically somewhere and no clip the track compiles has a sustain
+        curve (one turns the automatic pedal off in its clip, a point kept but not played included). One indication
+        for the whole track: it does not tell which occurrence's pedal is the automatic one."""
+        return self.pedalled and SUSTAIN not in self.written
+
 
 def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: dict[str, Any], layout: Layout, compiled: dict[str, Compiled]) -> Automation:
     """``compiled`` holds the track's clips, compiled, by section (``Layout.compile_track``). A curve sends what
@@ -51,14 +59,14 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     out.controllers = {(0, number): value for number, value in defaults.items()}
 
     automation = {section: clip.curves for section, clip in compiled.items()}
-    out.written = {c.number for found in automation.values() for c in found if c.kind == "controller" and c.number is not None}
-    uses_bend = any(c.kind == "bend" for found in automation.values() for c in found)
-    uses_pressure = any(c.kind == "pressure" for found in automation.values() for c in found)
+    out.written = {c.number for found in automation.values() for c in found if c.kind == CONTROLLER and c.number is not None}
+    uses_bend = any(c.kind == BEND for found in automation.values() for c in found)
+    uses_pressure = any(c.kind == PRESSURE for found in automation.values() for c in found)
     drums = body_drums(instrument)
     pressed = sorted({
         pitch for occurrence in layout.occurrences if occurrence.section in compiled
         for curve, pitch, outside in layout.standing(compiled[occurrence.section], occurrence, drums=drums).curves
-        if curve.kind == "key_pressure" and not outside
+        if curve.kind == KEY_PRESSURE and not outside
     })
     sections = (state.get("structure") or {}).get("sections", {})
     parameters: dict[int, tuple[int, int | None]] = {}
@@ -83,7 +91,7 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
         standing = layout.standing(compiled[occurrence.section], occurrence, drums=drums)
         grid = layout.grids[occurrence.section]
         spans = layout.spans(occurrence)
-        if mix.pedal and standing.plays_notes and not any(c.kind == "controller" and c.number == SUSTAIN for c in here):
+        if mix.pedal and standing.plays_notes and not any(c.kind == CONTROLLER and c.number == SUSTAIN for c in here):
             lifts = section_lifts(sections[occurrence.section], grid)
             changes = []
             for span in spans:
@@ -99,18 +107,18 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
             if outside:
                 continue
             rest = (
-                rest_of(number) if curve.kind == "controller"
-                else parameters.get(number) if curve.kind == "parameter"
+                rest_of(number) if curve.kind == CONTROLLER
+                else parameters.get(number) if curve.kind == PARAMETER
                 else 0
             )
             for at, value in curve_events(curve, occurrence, layout.end, rest, out.bend_range):
-                if curve.kind == "controller":
+                if curve.kind == CONTROLLER:
                     out.controllers[at, number] = value
-                elif curve.kind == "bend":
+                elif curve.kind == BEND:
                     out.bends[at] = value
-                elif curve.kind == "pressure":
+                elif curve.kind == PRESSURE:
                     out.pressures[at] = value
-                elif curve.kind == "key_pressure":
+                elif curve.kind == KEY_PRESSURE:
                     out.key_pressures[at, number] = value
                 else:
                     out.parameters[at, number] = parameters[number] = value

@@ -16,10 +16,13 @@ from typing import Any
 
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
+from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MAX, DATA_BYTE_MIN, SIGNED_7_BIT
 
 SPECIAL_AUTHORS = ("human", "system")
 # What a new song starts with where its creator gives nothing else: its key, tempo and time signature.
 NEW_SONG = {"key": "C", "bpm": 120, "time_sig": "4/4"}
+# Song info every song has, from its creation on, and `unset` never takes away: its title and starting values.
+SONG_ALWAYS_SET = ("title", "key", "bpm", "time_sig")
 # Lists of things placed on the song's bars. A rebar records not_played on a kept entry so that its written address
 # can stay the same even when the new grid would play it.
 SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
@@ -28,7 +31,14 @@ TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusiv
 # Track fields held only when the track has them, shown only then, and taken away by `unset` (they have no default
 # value): its tunings and GS part settings, and the names it sends. One membership; a track shows the settings first,
 # and `unset` lists the names first.
-TRACK_TUNINGS = ("fine_tuning", "coarse_tuning", "modulation_depth_range")  # sent as registered parameters
+# A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): each by its name, with
+# (lowest, highest, whole numbers only). Their order is the order a track holds and shows them (``TRACK_TUNINGS``).
+TUNING_SETTINGS = {
+    "fine_tuning": (-CENTS_PER_SEMITONE, CENTS_PER_SEMITONE, False),
+    "coarse_tuning": (*SIGNED_7_BIT, True),
+    "modulation_depth_range": (DATA_BYTE_MIN, DATA_BYTE_MAX, False),
+}
+TRACK_TUNINGS = tuple(TUNING_SETTINGS)
 _TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, "gs")
 TRACK_NAMES_HELD = ("program_name", "device_name")
 TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
@@ -90,11 +100,18 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 # --- reducer --------------------------------------------------------------
 
 
+# The kinds of event, each by its one name: every table and check that handles a kind (its reducer here, its rule, its
+# reply, whether it must change the song, whether its payload is read with the log's outline) names it from here.
+PROJECT_CREATED, LIBRARY_ADDED = "project_created", "library_added"
+SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "effects_set"
+TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
 REVERTED = "reverted"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos). A revert leaves them as they are.
 ANNOTATION_KEYS = ("tags",)
 # The events that write that part. Undo and redo step over them: they change nothing a revert would take back.
-ANNOTATION_EVENTS = ("tag_created", "tag_updated", "tag_deleted", "tag_restored", "memo_written", "memo_deleted", "memo_restored")
+TAG_CREATED, TAG_UPDATED, TAG_DELETED, TAG_RESTORED = "tag_created", "tag_updated", "tag_deleted", "tag_restored"
+MEMO_WRITTEN, MEMO_DELETED, MEMO_RESTORED = "memo_written", "memo_deleted", "memo_restored"
+ANNOTATION_EVENTS = (TAG_CREATED, TAG_UPDATED, TAG_DELETED, TAG_RESTORED, MEMO_WRITTEN, MEMO_DELETED, MEMO_RESTORED)
 
 
 def apply_event(
@@ -131,15 +148,12 @@ def apply_event(
 
 
 def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["song"] = {k: p[k] for k in ("title", "key", "bpm", "time_sig", "template")}
+    state["song"] = {k: p[k] for k in (*SONG_ALWAYS_SET, "template")}
 
 
 def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     song = state["song"]
-    for key in ("title", "key", "bpm", "time_sig"):
-        if key in p:
-            song[key] = p[key]
-    for key in SONG_UNSETTABLE:
+    for key in (*SONG_ALWAYS_SET, *SONG_UNSETTABLE):
         if key in p:
             song[key] = p[key]
     for key in SONG_PLACED:  # held only while there are some
@@ -302,22 +316,22 @@ def _memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str
 
 
 _HANDLERS = {
-    "project_created": _project_created,
-    "song_info_set": _song_info_set,
-    "library_added": add_to_library,
-    "structure_set": _structure_set,
-    "effects_set": _effects_set,
-    "track_created": _track_created,
-    "track_updated": _track_updated,
-    "track_deleted": _track_deleted,
-    "tag_created": _tag_created,
-    "tag_updated": _tag_updated,
-    "tag_deleted": _deleted(True),
-    "tag_restored": _deleted(False),
-    "memo_written": _memo_written,
-    "memo_deleted": _deleted(True),
-    "memo_restored": _deleted(False),
-    "clips_written": _clips_written,
+    PROJECT_CREATED: _project_created,
+    SONG_INFO_SET: _song_info_set,
+    LIBRARY_ADDED: add_to_library,
+    STRUCTURE_SET: _structure_set,
+    EFFECTS_SET: _effects_set,
+    TRACK_CREATED: _track_created,
+    TRACK_UPDATED: _track_updated,
+    TRACK_DELETED: _track_deleted,
+    TAG_CREATED: _tag_created,
+    TAG_UPDATED: _tag_updated,
+    TAG_DELETED: _deleted(True),
+    TAG_RESTORED: _deleted(False),
+    MEMO_WRITTEN: _memo_written,
+    MEMO_DELETED: _deleted(True),
+    MEMO_RESTORED: _deleted(False),
+    CLIPS_WRITTEN: _clips_written,
 }
 
 EVENT_TYPES = (*_HANDLERS, REVERTED)
@@ -388,6 +402,11 @@ def body_drums(body: dict[str, Any]) -> bool:
 def written_patch(body: dict[str, Any]) -> tuple[int, int, int]:
     """An instrument body's program, bank and bank LSB as written, a bank it leaves out being 0."""
     return body["program"], body.get("bank", 0), body.get("bank_lsb", 0)
+
+
+def patch_numbers(patch: tuple[int, int, int]) -> dict[str, int]:
+    """A patch (program, bank, bank LSB: ``written_patch`` or a route's) under its numbers' names (``PATCH_NUMBERS``)."""
+    return dict(zip(PATCH_NUMBERS, patch))
 
 
 def agents(state: dict[str, Any]) -> dict[str, dict[str, Any]]:

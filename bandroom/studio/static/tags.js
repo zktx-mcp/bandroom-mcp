@@ -2,7 +2,7 @@
 // under each tag, and see which strip on the lanes a memo belongs to. Every edit
 // goes to the server as the person; the rules live in Python.
 
-import { change, studio, trackColorOf } from "./app.js";
+import { change, isLive, studio, trackColorOf } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const expanded = new Set(); // tags whose memos are shown whole, by revision (as studio.focusTag and studio.hoverTag)
@@ -19,7 +19,7 @@ const act = (path, body, done) => change(path, body, "tags", done);
 // person or the AI keeps it; it is sent by that revision too, and the server finds the tag inside the write.
 let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
 let renaming = null; // a tag's name: {created}
-const tagNamed = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created && !t.deleted)?.tag ?? null;
+const tagNamed = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created && isLive(t))?.tag ?? null;
 const draftOn = (draft, tag) => draft?.created === tag.created_at_revision;
 
 function openDraft(draft) {
@@ -85,7 +85,7 @@ function memoText(text, mentions) {
     link.className = "mention" + (m.deleted ? " gone" : "");
     link.textContent = `#${m.written_as ?? m.tag}`;
     link.title = m.deleted ? "This tag was deleted" : "Show this tag";
-    const mentioned = studio.song.tags.find((t) => t.tag === m.tag)?.created_at_revision ?? null;
+    const mentioned = m.created_at_revision ?? null; // the server's: the tag the mention names
     link.addEventListener("mouseenter", () => hover(mentioned));
     link.addEventListener("mouseleave", () => hover(null));
     link.addEventListener("click", (e) => {
@@ -260,7 +260,9 @@ function tagCard(tag) {
 }
 
 const showDeleted = () => $("memos-deleted").checked;
-const shownMemos = (tag) => tag.memos.filter((m) => showDeleted() || !m.deleted);
+// A tag or memo shown, as the server shows it with or without the deleted ones (as get_tags does).
+const shownNow = (item) => (showDeleted() ? item.shown_with_deleted : isLive(item));
+const shownMemos = (tag) => tag.memos.filter(shownNow);
 
 // Memos are grouped under the track the tag is on (its first track), in track order; tags on every track or on the
 // whole song come last. A draft being typed keeps its cursor across the redraw.
@@ -271,14 +273,14 @@ function render() {
   const typingIn = [editing, renaming].find((draft) => draft?.field && draft.field === document.activeElement);
   // Whose each tag is comes from the server, as get_tags filters by author (with or without the deleted memos shown):
   // the authors offered are those of the tags shown, and one no longer among them falls back to everyone.
-  const shownTags = (song.tags || []).filter((t) => showDeleted() || !t.deleted);
+  const shownTags = (song.tags || []).filter(shownNow);
   const whose = (t) => (showDeleted() ? t.authors_with_deleted : t.authors);
   const authors = [...new Set(shownTags.flatMap(whose))].sort();
   const pickAuthor = $("memos-author");
   const chosen = authors.includes(pickAuthor.value) ? pickAuthor.value : "";
   pickAuthor.replaceChildren(new Option("everyone", ""), ...authors.map((a) => new Option(a === "human" ? "you" : a, a, false, a === chosen)));
   const tags = shownTags.filter((t) => !chosen || whose(t).includes(chosen));
-  const live = (song.tags || []).filter((t) => !t.deleted).length;
+  const live = (song.tags || []).filter(isLive).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
   const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.created_at_revision));
   $("memos-collapse").textContent = all ? "Collapse all" : "Expand all";

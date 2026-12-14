@@ -106,7 +106,7 @@ def track_names(state: dict[str, Any], tracks: Any, *, code: str, where: str = "
 
 def in_song(total_bars: int, from_bar: Any, to_bar: Any) -> bool:
     """Whether a stretch of bars counted over the whole song is in it: 1 <= from_bar <= to_bar <= the song's last bar."""
-    return is_whole(from_bar, 1) and is_whole(to_bar, 1, total_bars) and from_bar <= to_bar
+    return is_whole(from_bar, 1) and is_whole(to_bar, from_bar, total_bars)
 
 
 def song_bars(total_bars: int, from_bar: Any, to_bar: Any, *, code: str) -> None:

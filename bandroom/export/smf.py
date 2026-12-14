@@ -75,9 +75,9 @@ class ExportResult:
     revision: int  # the state the bytes were built from
     route: str
     copies: list[dict[str, Any]] | None = None  # the RMIDI route: each sound the file selects, from where, to where
-    # The studio route: each soundfont an instrument the bytes play names, and the bank LSB the bytes select for it
-    # (0, the default soundfont's bank, for one with no bank LSB of its own: past the 127th, or not in soundfonts/).
-    selected: dict[str, int] | None = None
+    # The studio route: each soundfont an instrument the bytes play names by its path, in path order. What the studio
+    # holds of each is the assignment's (``soundfont.studio_bank_lsb``), not the bank LSB the bytes send for it.
+    selected: tuple[str, ...] | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -98,7 +98,8 @@ def own_patch(body: dict[str, Any]) -> tuple[int, int, int]:
 def soundfont_patch(bank_lsb_of: dict[str, int]) -> PatchOf:
     """The studio's numbers: its synthesizer holds several soundfonts side by side, each moved to its own bank LSB
     (``bank_lsb_of``, by soundfont path, the one assignment ``soundfont.studio_bank_lsb`` makes; the default
-    soundfont keeps 0).
+    soundfont keeps 0). An instrument from the default soundfont, which names no path, and one from a soundfont the
+    assignment gives no bank LSB are sent at 0 too: for the second that is the default one's position, not its own.
 
     A soundfont lists its sounds by program and bank only (an SF2 preset has one bank number), so the bank LSB
     position is free to tell the soundfonts apart. An instrument's own bank LSB selects nothing in a soundfont; there
@@ -160,14 +161,13 @@ def _free_number(own: int, taken: Callable[[int], bool]) -> int | None:
 
 def _route_patch(route: str, decided: Sending, bank_lsb_of: dict[str, int] | None) -> tuple[PatchOf, dict[str, Any]]:
     """The sound numbers the build sends on ``route``, and what they select there (``ExportResult``): for the RMIDI
-    route the copies, for the studio the soundfonts by bank LSB."""
+    route the copies, for the studio the soundfonts it names."""
     played = [(sent.channel, tick, body) for sent in decided.tracks.values() for tick, body in sent.instruments]
     if route == "file":
         return own_patch, {}
     if route == "studio":
-        patch = soundfont_patch(bank_lsb_of or {})
-        # each soundfont the song selects, at the bank LSB the patch sends for it
-        return patch, {"selected": {body["soundfont"]: patch(body)[2] for _, _, body in played if body.get("soundfont")}}
+        # each soundfont the song selects by its path
+        return soundfont_patch(bank_lsb_of or {}), {"selected": tuple(sorted({body["soundfont"] for _, _, body in played if body.get("soundfont")}))}
     if route == "rmidi":
         copies = _rmidi_copies(played)
         placed = {key: (c["to_program"], c["to_bank"], c["to_bank_lsb"]) for key, c in copies.items()}

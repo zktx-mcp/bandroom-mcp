@@ -46,8 +46,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | revision | The number of a change. Every change gets the next number. |
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
 | main agent | The agent the person talks to. It can edit the song, subject to track ownership. The person can also make changes in the studio. |
-| role | What an agent may do: `main` changes the song; `player` reads it. |
-| owner | Who may edit a track’s content. `human` is a locked track. Rebar can rewrite addresses while keeping performance ticks fixed. |
+| role | What an agent may do: `main` changes the song, a track's content only as its owner; `player` reads it. |
+| owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the project was created). |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |

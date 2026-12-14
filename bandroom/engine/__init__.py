@@ -25,7 +25,7 @@ from bandroom.core.held import Bank, Held
 from bandroom.jsonutil import base64_text, json_text
 from bandroom.errors import BandroomError
 from bandroom.export.smf import ExportResult, export_bytes
-from bandroom.soundfont import chosen_soundfont, content_hash, soundfont_bytes, soundfont_list, soundfont_name, soundfont_path, studio_bank_lsb
+from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_name, studio_bank_lsb
 from bandroom.workspace import Workspace
 
 HELPER = Path(__file__).with_name("held.mjs")
@@ -43,7 +43,12 @@ class Performance:
     revision: int  # the song's revision the bytes were built from
     midi: bytes
     banks: tuple[Bank, ...]
-    missing: tuple[str, ...] = ()  # soundfonts the song names that are not in soundfonts/ or cannot be read
+    # Soundfonts the song names that this performance holds no bank for: those not in soundfonts/ or that cannot be
+    # read (``missing``), and readable ones the studio gives no bank LSB of their own (``unassigned``:
+    # ``soundfont.studio_bank_lsb``). The performance is known by its bytes and banks (``id``); these say what was
+    # found when it was decided.
+    missing: tuple[str, ...] = ()
+    unassigned: tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
@@ -60,30 +65,38 @@ class Performance:
             "midi": base64_text(self.midi),
             "banks": [bank.describe() for bank in self.banks],
             "missing": list(self.missing),
+            "unassigned": list(self.unassigned),
         }
 
 
 def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     """The song as the studio performs it now. Refused when there is none: the build refused, or no default
-    soundfont can be played. A soundfont the song names that cannot be played is listed as missing; the bytes select
-    the default soundfont's bank for it, so it plays from there."""
-    built = _studio_bytes(ws, state, studio_bank_lsb(ws))
-    default = soundfont_name(ws, chosen_soundfont(ws, None))
-    readable = {str(row["soundfont"]): row for row in soundfont_list(ws) if "error" not in row}
+    soundfont can be played. Each readable soundfont the song names is held at the bank LSB the studio gives it, the
+    default one being held already; one that is not there or cannot be read is reported as missing, and a readable one
+    given no bank LSB as unassigned. The bytes select what the assignment gives (``soundfont_patch``): a soundfont's
+    own bank LSB when it has one, one that cannot be read included, and 0, the default soundfont's position, when it
+    has none (one not in soundfonts/, or past the assigned ones). Which preset the synthesizer then assigns is its own
+    choice (``held``)."""
+    folder = soundfont_folder(ws)  # one look at soundfonts/: the bank LSBs, the default and the banks are of the same files
+    assigned = studio_bank_lsb(ws, folder)
+    built = _studio_bytes(ws, state, assigned)
+    default = soundfont_name(ws, chosen_soundfont(ws, None, folder))
+    readable = {str(row["soundfont"]): row for row in soundfont_list(ws, folder) if "error" not in row}
     if default not in readable:
         raise BandroomError(
             "BAD_SOUNDFONT", f"The default soundfont {default} cannot be played", where="soundfont",
             hint="get_sounds says why. Put a readable .sf2 or .sf3 soundfont directly in soundfonts/.",
         )
-    selected = built.selected or {}
-    named = sorted((lsb, name) for name, lsb in selected.items() if lsb and name in readable)
+    selected = built.selected or ()
+    held_here = [name for name in selected if name in readable and name in assigned]
 
-    def bank(name: str, lsb: int) -> Bank:
-        return Bank(name, content_hash(soundfont_path(ws, name)), lsb, str(readable[name].get("name", "")))
+    def bank(name: str) -> Bank:
+        return Bank(name, soundfont_digest(ws, folder, name), assigned[name], str(readable[name].get("name", "")))  # of the row's read
 
-    banks = (bank(default, 0), *(bank(name, lsb) for lsb, name in named))
-    missing = tuple(sorted(name for name in selected if name not in readable))
-    return Performance(built.revision, built.data, banks, missing)
+    banks = (bank(default), *sorted((bank(name) for name in held_here if name != default), key=lambda b: b.bank_lsb))
+    missing = tuple(name for name in selected if name not in readable)
+    unassigned = tuple(name for name in selected if name in readable and name not in assigned)
+    return Performance(built.revision, built.data, banks, missing, unassigned)
 
 
 _BUILT: dict[tuple[str, int, tuple[tuple[str, int], ...]], ExportResult] = {}  # the last studio build, by what it is of

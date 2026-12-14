@@ -51,14 +51,14 @@ function spanAt(spans, tick) {
   return spans[lastStartAt(spans, tick)] ?? null;
 }
 
-// The index of the last of `rows` (each with its start in `column`, in order of their start) that starts at or before
-// `value`; -1 when none does.
+// The index of the last of `rows` (each with its start in `column`, or each a start itself when `column` is null, in
+// order of their start) that starts at or before `value`; -1 when none does.
 function lastStartAt(rows, value, column = 0) {
   let lo = -1;
   let hi = rows.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (rows[mid][column] <= value) lo = mid;
+    if ((column === null ? rows[mid] : rows[mid][column]) <= value) lo = mid;
     else hi = mid - 1;
   }
   return lo;
@@ -229,32 +229,37 @@ const sectionColor = (name) => {
   return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
 };
 const pitchName = (p) => studio.song.pitch_names[p]; // named by the server, as the AI's reads name it
+// A tag or memo shown when the deleted ones are not: the server's `shown`, read in this one place.
+export const isLive = (item) => item.shown;
 const totalTicks = () => studio.song.total_ticks || studio.song.ppq * 32; // a song with no bars yet is drawn eight 4/4 bars wide
 
 // --- bars ------------------------------------------------------------------
-// song.bars holds every bar as [start tick, beats in the bar, beat note value, ticks per beat, start in seconds],
-// sent by the server. All bar and beat arithmetic goes through it, so a song
-// whose time signature changes is drawn and counted right.
+// song.bars holds every bar as [start tick, beats in the bar, beat note value, ticks per beat, start in seconds], and
+// song.bar_beats, row for row, where each of the bar's beats starts and then where the bar ends, both sent by the
+// server. The page looks bars and beats up there and works none of them out, so a song whose time signature changes
+// is drawn and counted right.
 
 const rollScale = () => PX_PER_QUARTER / studio.song.ppq; // ppq, as the server hands it, is only the drawing scale here, never time
 const barCount = () => studio.song?.bars?.length ?? 0;
-const beatTicks = (bar) => bar[3];
 
 // Index (0-based) of the bar a tick falls in; the last bar for ticks at or past the end.
 function barIndexAt(tick) {
   return Math.max(0, lastStartAt(studio.song.bars, tick));
 }
+const barAt = (tick) => studio.song.bars[barIndexAt(tick)];
+// Where the beats of the bar a tick falls in start, then where that bar ends (the last bar for ticks at or past the end).
+const beatsAt = (tick) => studio.song.bar_beats[barIndexAt(tick)];
 // Start tick of bar n (1-based); bar count + 1 is the end of the song.
 const barStart = (n) => (n <= barCount() ? studio.song.bars[n - 1][0] : totalTicks());
 studio.barTicksAt = (tick) => {
   if (!barCount()) return studio.song.ppq * 4; // no bars yet: the width of one drawn 4/4 bar
-  const bar = studio.song.bars[barIndexAt(tick)];
-  return bar[1] * beatTicks(bar);
+  const beats = beatsAt(tick);
+  return beats[beats.length - 1] - beats[0];
 };
 
 const timeSigAt = (tick) => {
   if (!barCount()) return studio.song.info.time_sig;
-  const bar = studio.song.bars[barIndexAt(tick)];
+  const bar = barAt(tick);
   return `${bar[1]}/${bar[2]}`;
 };
 const keyAt = (tick) => spanAt(studio.song.keys, tick)?.[1];
@@ -263,9 +268,7 @@ const keyAt = (tick) => spanAt(studio.song.keys, tick)?.[1];
 function beatLines() {
   const out = [];
   if (!barCount()) return out;
-  studio.song.bars.forEach((bar, i) => {
-    for (let beat = 0; beat < bar[1]; beat++) out.push({ tick: bar[0] + beat * beatTicks(bar), isBar: beat === 0 });
-  });
+  for (const beats of studio.song.bar_beats) beats.slice(0, -1).forEach((tick, beat) => out.push({ tick, isBar: beat === 0 }));
   out.push({ tick: totalTicks(), isBar: true });
   return out;
 }
@@ -299,10 +302,10 @@ function fitText(ctx, text, width) {
 
 function formatPosition(tick) {
   if (!barCount()) return "1 : 1";
-  const i = barIndexAt(tick);
-  const bar = studio.song.bars[i];
-  const beat = Math.min(bar[1], Math.floor((tick - bar[0]) / beatTicks(bar)) + 1);
-  return `${i + 1} : ${Math.max(1, beat)}`;
+  const beats = beatsAt(tick);
+  // the beat it is in, counted from 1: the last start at or before it; the bar's last beat at or past its end
+  const beat = Math.min(lastStartAt(beats, tick, null) + 1, beats.length - 1);
+  return `${barIndexAt(tick) + 1} : ${Math.max(1, beat)}`;
 }
 
 // --- drawing ---------------------------------------------------------------
@@ -371,7 +374,7 @@ function channelNote(t) {
         ? "finds no channel: the song has more playing tracks than a MIDI file carries, so the file is not rewritten until tracks are emptied, deleted or combined"
         : "plays nothing, so it gave its channel up: its sound settings are not sent",
     );
-  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank ?? 0}, bank LSB ${t.bank_lsb ?? 0}`);
+  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`); // the written numbers, each given
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
@@ -538,7 +541,7 @@ function drawArrange() {
   tagMarks = [];
   for (const tag of studio.song.tags || []) {
     const at = tag.location;
-    if (tag.deleted || !at || at.missing) continue;
+    if (!isLive(tag) || !at || at.missing) continue;
     const lit = studio.focusTag === tag.created_at_revision || studio.hoverTag === tag.created_at_revision;
     const lanes = at.track_ids.length ? at.track_ids.map(trackRow).filter((i) => i >= 0) : [-1]; // by id
     for (const [first, last] of at.ranges) {
@@ -857,13 +860,11 @@ function centerRollVertically() {
 
 const HEAD_GRAB_PX = 8; // how close to the line a press grabs it
 
-const snapTo = (tick, step) => Math.max(0, Math.min(totalTicks(), Math.round(tick / step) * step));
-// The nearest beat line, counting beats in the bar the tick is in.
+const inSong = (tick) => Math.max(0, Math.min(totalTicks(), tick)); // held within the song
+const snapTo = (tick, step) => inSong(Math.round(tick / step) * step);
+// The nearest beat line of the bar the tick is in, its end included; halfway between two, the later one.
 function snapBeat(tick) {
-  const bar = studio.song.bars[barIndexAt(tick)];
-  const step = beatTicks(bar);
-  const snapped = bar[0] + Math.round((tick - bar[0]) / step) * step;
-  return Math.max(0, Math.min(totalTicks(), snapped));
+  return inSong(beatsAt(tick).reduce((near, line) => (Math.abs(line - tick) <= Math.abs(near - tick) ? line : near)));
 }
 const snapLine = (tick) => snapTo(tick, studio.song.ppq / 4); // sixteenths of the drawing scale: smooth enough to aim
 

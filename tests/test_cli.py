@@ -19,6 +19,7 @@ def test_init_and_export(tmp_path, capsys):
     store = EventStore.open(root / ".bandroom" / "project.db")
     try:
         assert store.state["song"] == {"title": "Blue", "key": "Dm", "bpm": 88, "time_sig": "6/8", "template": None}
+        assert type(store.state["song"]["bpm"]) is int  # --bpm 88 is read as 88.0 and stored as JSON reads it: 88
         build_song(store)
         latest = store.latest_revision()
     finally:

@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 from functools import cached_property
 from itertools import accumulate
 from fractions import Fraction
 
 from bandroom.errors import BandroomError, NotPlayedError
-from bandroom.jsonutil import is_whole, whole_range
-from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTES
+from bandroom.jsonutil import either, is_whole, whole_range, within
+from bandroom.midi.numbers import BYTE_MAX, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 from bandroom.spans import last_at
 
 PPQ = 480
@@ -40,9 +40,9 @@ def note_ticks(division: int) -> int:
 
 @dataclass(frozen=True)
 class TimeSig:
-    # A MIDI time signature: a numerator of 1-255 over a power of two; up to 128, where a beat is still a whole number
-    # of ticks.
-    MAX_NUMERATOR: ClassVar[int] = 255
+    # A MIDI time signature: a numerator of 1-255 (one byte of the meta event) over a power of two; up to 128, where a
+    # beat is still a whole number of ticks.
+    MAX_NUMERATOR: ClassVar[int] = BYTE_MAX
     DENOMINATORS: ClassVar[tuple[int, ...]] = (1, 2, 4, 8, 16, 32, 64, 128)
 
     numerator: int
@@ -59,7 +59,7 @@ class TimeSig:
     def offset(self, beat: int = 1, tick: int = 0) -> int:
         """Where beat ``beat`` (1-based) and ``tick`` ticks after it fall in a bar of this signature, in ticks from
         the bar's start."""
-        return (beat - 1) * self.ticks_per_beat + tick
+        return shifted(beat, 1, 0) * self.ticks_per_beat + tick
 
     @property
     def beats(self) -> tuple[int, int]:
@@ -75,7 +75,7 @@ class TimeSig:
         """Which of ``beat`` and ``tick`` a bar of this signature does not have ("beat" before "tick"), or None when it
         has both: the one decision whether a beat and tick exist in a bar."""
         for name, value, (low, high) in (("beat", beat, self.beats), ("tick", tick, self.ticks)):
-            if not low <= value <= high:
+            if not within(value, low, high):
                 return name
         return None
 
@@ -88,6 +88,16 @@ class TimeSig:
 
 
 _TIME_SIG_RE = re.compile(rf"(\d{{1,3}})/({'|'.join(map(str, TimeSig.DENOMINATORS))})")
+
+T = TypeVar("T", int, Fraction)
+
+
+def shifted(place: T, origin: int | T, to: int | T) -> T:
+    """``place`` in a stretch counted from ``origin``, counted from ``to`` instead: the one translation between the
+    origins the same music is counted from. Ticks (from the section, the written form, the occurrence, the bar or the
+    song: 0 where a stretch starts), beats (1 in a written position, 0 in a bar's arithmetic) and bars (song bars, an
+    occurrence's own bars, a row's index: 1 or 0 where it starts) alike; an exclusive end is the caller's."""
+    return to + place - origin  # type: ignore[return-value]
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,7 @@ class Grid:
 
     def time_sig(self, bar: int) -> TimeSig:
         """The time signature of bar ``bar`` (1-based)."""
-        return self.time_sigs[min(bar, len(self.time_sigs)) - 1]
+        return self.time_sigs[shifted(min(bar, len(self.time_sigs)), 1, 0)]
 
     @cached_property
     def _starts(self) -> list[int]:
@@ -111,8 +121,9 @@ class Grid:
 
     def bar_start(self, bar: int) -> int:
         """The tick where bar ``bar`` (1-based) starts."""
-        listed = min(bar - 1, len(self.time_sigs))
-        return self._starts[listed] + (bar - 1 - listed) * self.time_sigs[-1].ticks_per_bar
+        row = shifted(bar, 1, 0)
+        listed = min(row, len(self.time_sigs))
+        return self._starts[listed] + (row - listed) * self.time_sigs[-1].ticks_per_bar
 
     def bar_end(self, bar: int) -> int:
         """The tick where bar ``bar`` (1-based) ends: where the next one starts."""
@@ -121,7 +132,7 @@ class Grid:
     def tick(self, bar: int, beat: int = 1, tick: int = 0) -> int:
         """Where an address (bar, beat, tick after the beat) falls on the grid, in ticks from its start: the one
         place an address becomes a tick. Callers check the address first when they need it to be one the bar has."""
-        return self.bar_start(bar) + self.time_sig(bar).offset(beat, tick)
+        return shifted(self.time_sig(bar).offset(beat, tick), 0, self.bar_start(bar))
 
     def bars_in(self, ticks: int) -> int:
         """How many whole bars fit in ``ticks``."""
@@ -138,13 +149,13 @@ class Grid:
 
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     m = _TIME_SIG_RE.fullmatch(str(text))
-    if not m or not 1 <= int(m.group(1)) <= TimeSig.MAX_NUMERATOR:
+    if not m or not within(int(m.group(1)), 1, TimeSig.MAX_NUMERATOR):
         raise BandroomError(
             "BAD_TIME_SIG",
             f"Invalid time signature {text!r}",
             where=where,
             hint=(f"Use numerator/denominator, for example 4/4, 3/4 or 6/8: a numerator of 1-{TimeSig.MAX_NUMERATOR} over "
-                  f"{', '.join(map(str, TimeSig.DENOMINATORS[:-1]))} or {TimeSig.DENOMINATORS[-1]}."),
+                  f"{either(TimeSig.DENOMINATORS)}."),
         )
     return TimeSig(int(m.group(1)), int(m.group(2)))
 
@@ -281,12 +292,12 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
                 "BAD_PITCH",
                 f"Invalid pitch {value!r}",
                 where=where,
-                hint=f"Use a note name with octave where C4 = 60 (C4, F#3, Bb5) or a MIDI number 0-{DATA_BYTE_MAX}.",
+                hint=f"Use a note name with octave where C4 = 60 (C4, F#3, Bb5) or a MIDI number {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.",
             )
         letter, accidental, octave = m.group(1).upper(), m.group(2), int(m.group(3))
         number = (octave + 1) * 12 + _STEP[letter] + (1 if accidental == "#" else -1 if accidental == "b" else 0)
     if number not in DATA_BYTES:
-        raise BandroomError("BAD_PITCH", f"A pitch must be {whole_range(0, DATA_BYTE_MAX)} (C-1 to G9), got {value!r}", where=where)
+        raise BandroomError("BAD_PITCH", f"A pitch must be {whole_range(DATA_BYTE_MIN, DATA_BYTE_MAX)} (C-1 to G9), got {value!r}", where=where)
     return number
 
 
@@ -317,7 +328,7 @@ def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
     _, last_tick = time_sig.ticks
     total = _ticks(bar, beat, tick, grid)
     # a negative tick, back to the beat before, is the clip's own way to write a place just before a beat
-    if bar < 1 or not first_beat <= beat <= last_beat or not -last_tick <= tick <= last_tick or total < 0:
+    if bar < 1 or not within(beat, first_beat, last_beat) or not within(tick, -last_tick, last_tick) or total < 0:
         # a beat or tick the bar does not have now, or a place before the section on its beats now, may be one it had
         # when the position was written: that is kept
         kept = bar >= 1 and beat >= 1
@@ -354,6 +365,6 @@ def _ticks(bar: int, beat: int, tick: int, grid: Grid) -> int:
 
 
 def format_position(ticks: int, grid: Grid) -> str:
-    bar = grid.bars_in(ticks) + 1
-    beat, tick = divmod(ticks - grid.bar_start(bar), grid.time_sig(bar).ticks_per_beat)
-    return f"{bar}:{beat + 1}:{tick}"
+    bar = shifted(grid.bars_in(ticks), 0, 1)
+    beat, tick = divmod(shifted(ticks, grid.bar_start(bar), 0), grid.time_sig(bar).ticks_per_beat)
+    return f"{bar}:{shifted(beat, 0, 1)}:{tick}"

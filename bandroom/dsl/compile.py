@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.dsl.automation import Curve, curve_number, parse_curves
-from bandroom.dsl.clip_fields import CURVE_KEYS, SINGLE_CURVES
+from bandroom.dsl.clip_fields import CURVES, clip_curves
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
 from bandroom.dsl.parse import Grid
@@ -78,20 +78,16 @@ def rewrite_clip(clip: dict[str, Any], transform: Callable[[Place, str], str | N
         return {**source, "points": points} if points else None
 
     out = {**clip, "notes": list(notes())}
-    for field in CURVE_KEYS:
-        if field in clip:
-            curves = [changed for i, source in enumerate(clip[field]) if (changed := curve(field, i, source))]
-            if curves or not clip[field]:
-                out[field] = curves
-            else:
-                out.pop(field)
-    for field in SINGLE_CURVES:
-        if clip.get(field) is not None:
-            changed = curve(field, None, clip[field])
-            if changed:
-                out[field] = changed
-            else:
-                out.pop(field)
+    for field, form in CURVES.items():
+        if clip.get(field) is None:
+            continue
+        curves = [changed for i, source in clip_curves(clip, field) if (changed := curve(field, i, source))]
+        if form.key is not None and (curves or not clip[field]):
+            out[field] = curves
+        elif form.key is None and curves:
+            out[field] = curves[0]
+        else:
+            out.pop(field)
     return out
 
 

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 
+from bandroom import engine as engine_module
 from bandroom.core import exports
 from bandroom.engine import held as engine_held, performance
+from bandroom.soundfont import soundfont_folder
 from bandroom.studio import server as studio_server
 
 from .authority_reads import at, bar, check_sound, check_unavailable, lane, performed, sound
-from .authority_support import BAR, DEFAULT, SOUNDS, ask, bank, download, events, install, play, start, studio, studio_midi, track_row, write
+from .authority_support import BAR, DEFAULT, SOUNDS, ask, bank, download, events, install, play, request, start, studio, studio_midi, track_row, write
 from .conftest import error, new_occurrences, opened, tool
 
 
@@ -235,8 +238,58 @@ def test_the_listing_the_offer_and_the_performance_name_one_bank_for_one_content
     offered = studio(empty, f"sounds?soundfont={DEFAULT}")
     assert offered["sha256"] == hashlib.sha256((folder / DEFAULT).read_bytes()).hexdigest() == listed["sha256"]
     assert offered["bank_id"] == listed["bank_id"] == sound(bar(empty, 1))["bank_id"]
+    # the studio marks the sound the track plays as the picker marks the sound it offers; the AI's read has no mark
+    playing = track_row(studio(empty))["sounds"][0][1]
+    assert playing["mark"] == next(s["mark"] for s in offered["sounds"] if s["name"] == playing["name"] == "Air Flute")
+    assert "mark" not in sound(bar(empty, 1))
     (folder / DEFAULT).write_bytes(bank(tuple(("Sea Flute" if p == 73 else name, p, b) for name, p, b in SOUNDS)))
     assert sound(bar(empty, 1))["bank_id"] != offered["bank_id"]  # the list shown is of content that no longer plays
+
+
+def test_a_soundfont_moved_away_after_the_folder_was_seen_is_refused_as_missing(empty, monkeypatch):
+    folder = install(empty)
+    start(empty)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    found, moved = folder / DEFAULT, empty["ws"].root / DEFAULT
+
+    def seen_then_moved(ws):
+        seen = soundfont_folder(ws)
+        if found.exists():
+            found.rename(moved)  # the person moves the file away once the folder has been looked at
+        return seen
+
+    monkeypatch.setattr(studio_server, "soundfont_folder", seen_then_moved)
+    monkeypatch.setattr(engine_module, "soundfont_folder", seen_then_moved)
+    for path in ("soundfonts", f"sounds?soundfont={DEFAULT}", "sounds"):
+        status, data, _ = request(empty, path)
+        refused = json.loads(data)["error"]
+        assert (status, refused["code"], refused["where"]) == (400, "SOUNDFONT_MISSING", "soundfont"), (path, data[:300])
+        assert repr(DEFAULT) in refused["message"]
+        moved.rename(found)
+    assert studio(empty, "status")["performance"] is None  # no performance, rather than a failed poll
+    moved.rename(found)
+    assert studio(empty)["playback"]["unavailable"]["code"] == "SOUNDFONT_MISSING"
+
+
+def test_a_soundfont_row_and_its_content_are_of_one_state_of_the_file(empty, monkeypatch):
+    folder = install(empty)
+    before, after = (folder / DEFAULT).read_bytes(), bank((*SOUNDS, ("Night Kit", 8, 128)))
+    listing = studio_server.soundfont_list
+
+    def listed_then_replaced(ws, seen):
+        rows = listing(ws, seen)
+        if (folder / DEFAULT).read_bytes() == before:
+            (folder / DEFAULT).write_bytes(after)  # the person replaces the file once its row has been read
+        return rows
+
+    monkeypatch.setattr(studio_server, "soundfont_list", listed_then_replaced)
+    status, data, _ = request(empty, "soundfonts")
+    refused = json.loads(data)["error"]
+    assert (status, refused["code"], refused["where"]) == (400, "SOUNDFONT_CHANGED", "soundfont"), data[:300]
+    row = studio(empty, "soundfonts")["soundfonts"][0]  # asked again: every field of the file as it is then
+    assert (row["sha256"], row["size"], row["drum_kits"]) == (hashlib.sha256(after).hexdigest(), len(after), 2)
+    assert len(after) != len(before)
 
 
 def test_an_uncached_run_refuses_a_soundfont_replaced_after_the_decision(empty, monkeypatch):

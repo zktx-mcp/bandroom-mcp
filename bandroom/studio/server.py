@@ -5,10 +5,13 @@ this server, so other web pages cannot read or change the song. It serves the
 studio's files, the song as JSON and MIDI, and the soundfonts, so the browser
 never talks to anything else.
 
-A track may play from any soundfont under ``soundfonts/``. The studio's
-synthesizer holds them side by side: each soundfont but the default one is
-sent with its presets moved to a bank LSB of its own, and the MIDI the studio
-plays selects that bank LSB on the track. The song (``/api/song``) comes as one
+A track may name any soundfont under ``soundfonts/``. The studio's synthesizer
+holds several side by side: ``studio_bank_lsb`` gives soundfonts other than the
+default one bank LSBs of their own in list order, as far as it assigns them,
+and leaves the rest without one. A performance (``engine.performance``) holds
+the default soundfont and each readable soundfont the song names that has a
+bank LSB, sent with its presets moved there, and the MIDI the studio plays
+selects that bank LSB on the track. The song (``/api/song``) comes as one
 answer from one read: the picture, what the synthesizer holds over it (the
 engine's, ``engine.held``), and what the studio plays (``playback``, decided by
 ``engine.performance``): that MIDI and the banks it is played with, each known
@@ -52,11 +55,12 @@ from bandroom.engine import held, performance
 from bandroom.core.held import BANK_ID, Bank
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_text, whole_range
-from bandroom.midi.numbers import DATA_BYTE_MAX
+from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 from bandroom.core.sounds import Sound
-from bandroom.export.smf import ExportResult, export_bytes
+from bandroom.core.state import patch_numbers, written_patch
+from bandroom.export.smf import ExportResult, export_bytes, soundfont_patch
 from bandroom.soundfont import (
-    content_hash, soundfont_bytes, soundfont_list, soundfont_offer, soundfont_path, soundfont_sounds, studio_bank_lsb,
+    request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer, studio_bank_lsb,
 )
 from bandroom.workspace import Workspace
 from bandroom.studio import DEFAULT_PORT, HOST
@@ -151,17 +155,21 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif path == "/api/rmidi":
             self._json(rmidi_plan(self.server.ws, self.server.store.state))
         elif path == "/api/soundfonts":
-            lsb = studio_bank_lsb(self.server.ws)
-            listed = soundfont_list(self.server.ws)
-            # each with its bank LSB and its content (sha256), so the page loads a soundfont replaced under the same path again
+            folder = soundfont_folder(self.server.ws)  # one look at soundfonts/ for the list, the bank LSBs and the files
+            lsb = studio_bank_lsb(self.server.ws, folder)
+            listed = soundfont_list(self.server.ws, folder)
+            # each with its bank LSB and its content (sha256), so the page loads a soundfont replaced under the same path
+            # again: the content the row was read from (``soundfont_digest``)
             self._json({"soundfonts": [
-                _bank_row(str(row["soundfont"]), content_hash(soundfont_path(self.server.ws, str(row["soundfont"]))), lsb, row)
+                _bank_row(str(row["soundfont"]), soundfont_digest(self.server.ws, folder, str(row["soundfont"])), lsb, row)
                 for row in listed
             ]})
         elif path == "/api/sounds":
             # the sounds with the content they were read from, from one read: the picker keeps them by it
-            name, sounds, digest = soundfont_offer(self.server.ws, query.get("soundfont"))
-            self._json({**_bank_row(name, digest, studio_bank_lsb(self.server.ws)), "sounds": [_sound_row(s) for s in sounds]})
+            folder = soundfont_folder(self.server.ws)
+            name, sounds, digest = soundfont_offer(self.server.ws, query.get("soundfont"), folder)
+            lsb = studio_bank_lsb(self.server.ws, folder)
+            self._json({**_bank_row(name, digest, lsb), "sounds": [_sound_row(s, name, digest, lsb) for s in sounds]})
         elif path == "/api/soundfont":
             self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
         elif path == "/api/selection":
@@ -188,7 +196,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             return select
         if path == "/api/track":
-            change = functools.partial(set_track_in_studio, sounds=functools.partial(soundfont_sounds, ws))
+            change = functools.partial(set_track_in_studio, sounds=request_sounds(ws))  # one look at soundfonts/ for this edit
             return lambda: call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
         if path in TAG_ACTIONS:
             return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._body())
@@ -236,8 +244,8 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _soundfont(self, name: str | None, bank_lsb: str) -> None:
         """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
-        if not bank_lsb.isdigit() or int(bank_lsb) > DATA_BYTE_MAX:
-            raise BandroomError("BAD_ARGUMENT", f"bank_lsb must be {whole_range(0, DATA_BYTE_MAX)}, got {bank_lsb!r}", where="bank_lsb")
+        if not bank_lsb.isdigit() or int(bank_lsb) not in DATA_BYTES:
+            raise BandroomError("BAD_ARGUMENT", f"bank_lsb must be {whole_range(DATA_BYTE_MIN, DATA_BYTE_MAX)}, got {bank_lsb!r}", where="bank_lsb")
         try:
             font, data, digest = soundfont_bytes(self.server.ws, name, int(bank_lsb))
         except BandroomError as exc:  # no such soundfont, or not one that can be played: not found
@@ -328,10 +336,23 @@ def listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
 
 def _bank_row(soundfont: str, sha256: str, lsb: dict[str, int], row: dict[str, Any] | None = None) -> dict[str, Any]:
     """A soundfont as the page names it: its path, its content, the bank LSB the studio gives it and the bank it is
-    loaded as (``Bank.id``, the one place a bank's id is made)."""
-    return {**(row or {}), **Bank(soundfont, sha256, lsb.get(soundfont, 0)).describe(("soundfont", "bank_lsb", "sha256", "id"), BANK_ID)}
+    loaded as when a performance loads it (``Bank.id``, the one place a bank's id is made). One the studio gives no
+    bank LSB (``studio_bank_lsb``) has no bank id: its path and content only."""
+    if soundfont not in lsb:
+        return {**(row or {}), "soundfont": soundfont, "sha256": sha256}
+    return {**(row or {}), **Bank(soundfont, sha256, lsb[soundfont]).describe(("soundfont", "bank_lsb", "sha256", "id"), BANK_ID)}
 
 
-def _sound_row(s: Sound) -> dict[str, Any]:
-    """A sound as the sound picker lists it, grouped by its General MIDI family (drum kits by themselves)."""
-    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[family(s.program)]}
+def _sound_row(s: Sound, soundfont: str, sha256: str, lsb: dict[str, int]) -> dict[str, Any]:
+    """A sound as the sound picker lists it, grouped by its General MIDI family (drum kits by themselves), from
+    ``soundfont`` as read (``sha256``) with the bank LSBs the studio gives (``lsb``): ``instrument``, the numbers a
+    track change names it by (``Sound.numbers``), with its ``program`` and ``bank`` as written from them
+    (``written_patch``: a drum kit's bank is 0); ``patch``, the numbers the studio's route sends for it
+    (``soundfont_patch``), which its preview sends; and ``mark``, how the picker knows it as the sound a track plays
+    (``Bank.mark``), only from a soundfont the studio gives a bank LSB, whether or not a performance loads it."""
+    written = patch_numbers(written_patch(s.numbers))
+    row = {"name": s.name, "program": written["program"], "bank": written["bank"], "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[family(s.program)],
+           "instrument": s.numbers, "patch": patch_numbers(soundfont_patch(lsb)({**s.numbers, "soundfont": soundfont}))}
+    if soundfont in lsb:
+        row["mark"] = Bank(soundfont, sha256, lsb[soundfont]).mark(s.name, s.program, s.bank, s.drums)
+    return row

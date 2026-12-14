@@ -4,24 +4,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cached_property
-from fractions import Fraction
-from typing import Any, TypeVar
+from typing import Any
 
 from bisect import bisect_left, bisect_right
 
 from bandroom.core.inputs import find_name
 from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, Curve, midi_value, sample
+from bandroom.dsl.clip_fields import BEND, KEY_PRESSURE
 from bandroom.dsl.compile import Compiled, compile_clip
-from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
+from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig, shifted
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import same_value, within
 from bandroom.midi.numbers import DATA_BYTES
-
-T = TypeVar("T", int, Fraction)
 from bandroom.spans import last_at
 
-OCCURRENCE_POSITIONED = ("tempo_map", "key_changes")
-OCCURRENCE_FIELDS = ("transpose", "repeat_bars", "appended_bars", *OCCURRENCE_POSITIONED)
+ADDRESS_FIELDS = ("bar", "appended_bar", "pass", "beat", "tick")
+
+# Each setting of one occurrence, by its name, with the names its value is written with (an object's fields; for a
+# list of positioned entries, one entry's), in the order the settings are read and shown in.
+OCCURRENCE_SHAPES: dict[str, Any] = {
+    "transpose": None,
+    "repeat_bars": {"from_bar": None, "to_bar": None, "count": None, "written_count": None},
+    "appended_bars": {"bars": None, "written_bars": None, "time_sig": None},
+    "tempo_map": [dict.fromkeys((*ADDRESS_FIELDS, "bpm", "ramp"))],
+    "key_changes": [dict.fromkeys((*ADDRESS_FIELDS, "key"))],
+}
+OCCURRENCE_FIELDS = tuple(OCCURRENCE_SHAPES)
+# The settings that are lists of entries at positions in the occurrence; the others are one value for all of it.
+OCCURRENCE_POSITIONED = tuple(name for name, shape in OCCURRENCE_SHAPES.items() if isinstance(shape, list))
+OCCURRENCE_WHOLE = tuple(name for name in OCCURRENCE_FIELDS if name not in OCCURRENCE_POSITIONED)
+OCCURRENCE_FORM = ("repeat_bars", "appended_bars")  # the whole settings that give an occurrence its bars (``written_rows``)
 
 
 @dataclass(frozen=True)
@@ -81,14 +93,6 @@ class Run:
 
     def song_tick(self, written_tick: int) -> int:
         return shifted(written_tick, self.written_start, self.start)
-
-
-def shifted(place: T, origin: int | T, to: int | T) -> T:
-    """``place`` in a stretch counted from ``origin``, counted from ``to`` instead: the one translation between the
-    origins the same music is counted from. Ticks (from the section, the written form, the occurrence, the bar or the
-    song: 0 where a stretch starts) and bars (song bars, an occurrence's own bars, a row's index: 1 or 0 where it
-    starts) alike; an exclusive end is the caller's."""
-    return to + place - origin  # type: ignore[return-value]
 
 
 def source_ticks(grid: Grid, rows: tuple[Any, ...] | list[Any]) -> tuple[int, int]:
@@ -158,7 +162,7 @@ def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any 
     which a later pass returns to: the controller's default, or for a parameter the value last sent, as sent; None
     when not known."""
     found: dict[int, Any] = {}
-    for tick, value in sample(curve, BEND_STEP if curve.kind == "bend" else CONTROLLER_STEP):
+    for tick, value in sample(curve, BEND_STEP if curve.kind == BEND else CONTROLLER_STEP):
         found[tick] = midi_value(curve, value, bend_range)
     laid = occurrence.lay(list(found.items()), rest)
     restarts = occurrence.restarts()
@@ -295,7 +299,7 @@ class Occurrence:
         number, pass_ = written_address(item)
         appended = pass_ is None
         if (row := self.written_bar(item)) is not None:
-            return address_tick(self.written_grid, self.written.index(row) + 1, item)
+            return address_tick(self.written_grid, shifted(self.written.index(row), 0, 1), item)
         written = self.written_appended if appended else self.written_bars
         if not written or pass_ not in (None, 1) or among(written, number):
             return None
@@ -540,9 +544,6 @@ def address_tick(grid: Grid, bar: int, item: dict[str, Any]) -> int | None:
     return grid.tick(bar, beat, tick) if grid.time_sig(bar).holds(beat, tick) else None
 
 
-ADDRESS_FIELDS = ("bar", "appended_bar", "pass", "beat", "tick")
-
-
 def stored_address(item: dict[str, Any]) -> dict[str, Any]:
     """An address as it is stored, the one normal form: its bar (``bar`` or ``appended_bar``), and its pass, beat and
     tick only where they are not what leaving them out means (``ADDRESS_DEFAULTS``). Two spellings of one position
@@ -700,8 +701,8 @@ def occurrence_rows(written: tuple[WrittenBar, ...], start_bar: int = 1, start: 
     """The bars of an occurrence that play, numbered and timed in the song."""
     played = [row for row in written if row.plays]
     grid = Grid(tuple(row.time_sig for row in played))  # where each played bar starts, from the occurrence's start
-    return tuple(Bar(number, shifted(grid.bar_start(i), 0, start), row.time_sig, row.source_bar, row.pass_, row.start)
-                 for i, (number, row) in enumerate(enumerate(played, start_bar), 1))
+    return tuple(Bar(shifted(i, 1, start_bar), shifted(grid.bar_start(i), 0, start), row.time_sig, row.source_bar, row.pass_, row.start)
+                 for i, row in enumerate(played, 1))
 
 
 def selector_key(selector: dict[str, str]) -> tuple[str, str]:
@@ -776,7 +777,7 @@ def layout_of(structure: dict[str, Any]) -> Layout:
         sources.update({field: ("id", id_) for field in settings.get(("id", id_), {})})
         effective = {field: settings[source][field] for field, source in sources.items()}
         written = written_rows(sections[name], grids[name], effective)
-        rows = occurrence_rows(written, len(bars) + 1, bars[-1].end if bars else 0)
+        rows = occurrence_rows(written, shifted(len(bars), 0, 1), bars[-1].end if bars else 0)
         seen[name] = seen.get(name, 0) + 1
         appended = effective.get("appended_bars")
         occurrences.append(Occurrence(i, id_, name, seen[name], rows, effective, written, grids[name], sources,
@@ -797,7 +798,7 @@ def transposed_pitch(pitch: int, occurrence: Occurrence, *, drums: bool) -> int 
 def curve_in(curve: Curve, occurrence: Occurrence, *, drums: bool) -> tuple[int | None, bool]:
     """What a curve moves in an occurrence, and whether the occurrence's transposition takes it out of MIDI: a key
     pressure's pitch, transposed; any other curve its own number."""
-    if curve.kind != "key_pressure":
+    if curve.kind != KEY_PRESSURE:
         return curve.number, False
     pitch = transposed_pitch(curve.number, occurrence, drums=drums)
     return pitch, pitch is None

@@ -13,7 +13,7 @@ this module, and it decides nothing either.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 Span = tuple[Any, ...]  # (start tick, value, ...): what holds from that tick until the next span starts
@@ -52,3 +52,18 @@ def value_at(spans: list[Span], tick: int) -> Any:
 def starts_in(spans: list[Span], start: int, end: int) -> list[Span]:
     """The spans that start after ``start`` and before ``end``: where the value changes inside that stretch."""
     return [span for span in spans if start < span[0] < end]
+
+
+def steps_between(t0: int, v0: float, t1: int, v1: float, step: int, shape: Callable[[float], float] | None = None) -> Iterator[tuple[int, float]]:
+    """The values every ``step`` ticks after ``t0`` and before ``t1`` on the way from ``v0`` to ``v1``, unrounded, one
+    at a time as the caller takes them: the one filling-in of a gradual move between two points (a curve's, a tempo
+    ramp's). Whether the two points are filled in between at all is the caller's.
+
+    Each reader keeps the arithmetic it has always had, which can differ in the last bit: given a ``shape`` (the
+    fraction of the move made at a fraction of the way, as a curve's shape bends it), the fraction of the way is
+    worked out first and shaped; without one, the move is multiplied by the ticks gone before it is divided (a tempo
+    ramp's straight line)."""
+    ticks = range(t0 + step, t1, step)
+    if shape is None:
+        return ((tick, v0 + (v1 - v0) * (tick - t0) / (t1 - t0)) for tick in ticks)
+    return ((tick, v0 + (v1 - v0) * shape((tick - t0) / (t1 - t0))) for tick in ticks)
