@@ -6,13 +6,30 @@ that is hashed or compared goes through :func:`canonical_json`.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from typing import Any
 
 
+def base64_text(data: bytes) -> str:
+    """Bytes as Base64 text, for a JSON answer."""
+    return base64.b64encode(data).decode("ascii")
+
+
+def json_text(
+    obj: Any, *, sort_keys: bool = False, compact: bool = False, indent: int | None = None, ensure_ascii: bool = True,
+    allow_nan: bool = True, end: str = "",
+) -> str:
+    """A JSON value as text, in the form each reader asks for: keys sorted or as they are, compact (no space after ','
+    and ':') or with them, indented or on one line, other than ASCII escaped or kept, NaN and infinity allowed or
+    refused, and what follows the value (a line end, for a file). The defaults are JSON's own."""
+    separators = (",", ":") if compact else None
+    return json.dumps(obj, sort_keys=sort_keys, separators=separators, indent=indent, ensure_ascii=ensure_ascii, allow_nan=allow_nan) + end
+
+
 def canonical_json(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return json_text(obj, sort_keys=True, compact=True, ensure_ascii=False, allow_nan=False)
 
 
 def same_value(obj: Any) -> str:
@@ -35,10 +52,17 @@ def sha256_hex(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 
 
-def is_number(value: Any, low: float | None = None, high: float | None = None) -> bool:
-    """A number, whole or not (JSON's true and false are not; NaN is not), within ``low``-``high`` when they are given."""
+def is_number(value: Any, low: float | None = None, high: float | None = None, *, integral: bool = False) -> bool:
+    """A number, whole or not (JSON's true and false are not; NaN is not), within ``low``-``high`` when they are given.
+    ``integral``: one with no fraction, written as 12.0 or 12 (``is_whole`` takes only a whole number written as one)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
         return False
+    return (not integral or float(value).is_integer()) and within(value, low, high)
+
+
+def within(value: float, low: float | None, high: float | None) -> bool:
+    """Whether ``value`` is from ``low`` to ``high``, both included (a bound not given is open): the one inclusive
+    comparison of a value with its limits. The number checks here read it, and so does ``layout.among``."""
     return (low is None or value >= low) and (high is None or value <= high)
 
 
@@ -51,4 +75,4 @@ def is_whole(value: Any, low: int | None = None, high: int | None = None) -> boo
     """A whole number (JSON's true and false are not), within ``low``-``high`` when they are given."""
     if not isinstance(value, int) or isinstance(value, bool):
         return False
-    return (low is None or value >= low) and (high is None or value <= high)
+    return within(value, low, high)

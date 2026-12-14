@@ -18,13 +18,31 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import sha256_hex
 
 SPECIAL_AUTHORS = ("human", "system")
-# Track fields held only when the track has them, shown only then.
+# What a new song starts with where its creator gives nothing else: its key, tempo and time signature.
+NEW_SONG = {"key": "C", "bpm": 120, "time_sig": "4/4"}
 # Lists of things placed on the song's bars. A rebar records not_played on a kept entry so that its written address
 # can stay the same even when the new grid would play it.
 SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
 SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `unset` takes it away
 TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusive", "sequencer_specific")
-TRACK_EXTRAS = ("fine_tuning", "coarse_tuning", "modulation_depth_range", "gs", "program_name", "device_name")
+# Track fields held only when the track has them, shown only then, and taken away by `unset` (they have no default
+# value): its tunings and GS part settings, and the names it sends. One membership; a track shows the settings first,
+# and `unset` lists the names first.
+TRACK_TUNINGS = ("fine_tuning", "coarse_tuning", "modulation_depth_range")  # sent as registered parameters
+_TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, "gs")
+TRACK_NAMES_HELD = ("program_name", "device_name")
+TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
+TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
+# The numbers in an instrument's body that choose its sound: program, bank (bank select MSB, CC0), bank LSB (CC32), and
+# whether it is a drum kit.
+PATCH_NUMBERS = ("program", "bank", "bank_lsb")
+PATCH_FIELDS = (*PATCH_NUMBERS, "drums")
+
+
+def require_project(state: dict[str, Any]) -> None:
+    """Refuse a state whose project has not been created yet (NO_PROJECT)."""
+    if state.get("song") is None:
+        raise BandroomError("NO_PROJECT", "The project has not been created yet")
 
 
 def written_entry(item: dict[str, Any]) -> dict[str, Any]:
@@ -45,6 +63,24 @@ def empty_state() -> dict[str, Any]:
 
 def state_hash(state: dict[str, Any]) -> str:
     return sha256_hex(state)
+
+
+def hold(holder: dict[str, Any], key: str, value: Any) -> None:
+    """Keep ``value`` at ``key`` while it holds something; an empty one takes the key away, as if never set."""
+    if value:
+        holder[key] = value
+    else:
+        holder.pop(key, None)
+
+
+def merged_settings(current: dict[str, Any], changed: dict[str, Any]) -> dict[str, Any]:
+    """Settings with ``changed`` laid over ``current``; a setting given as None goes back to its default (is dropped)."""
+    return {k: v for k, v in {**current, **changed}.items() if v is not None}
+
+
+def next_revision(state: dict[str, Any]) -> int:
+    """The revision the next event recorded on ``state`` gets."""
+    return state["revision"] + 1
 
 
 def clone(state: dict[str, Any]) -> dict[str, Any]:
@@ -108,10 +144,7 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
             song[key] = p[key]
     for key in SONG_PLACED:  # held only while there are some
         if key in p:
-            if p[key]:
-                song[key] = p[key]
-            else:
-                song.pop(key, None)
+            hold(song, key, p[key])
     for key in p.get("unset", []):
         song.pop(key, None)
 
@@ -138,71 +171,53 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
         for section, update in by_section.items():
             state["clips"][track][section].update(update)
     for field, entries in p.get("song_positions", {}).items():
-        if entries:
-            state["song"][field] = entries
-        else:
-            state["song"].pop(field, None)
+        hold(state["song"], field, entries)
     for track, fields in p.get("track_positions", {}).items():
         for field, entries in fields.items():
-            if entries:
-                state["tracks"][track][field] = entries
-            else:
-                state["tracks"][track].pop(field, None)
+            hold(state["tracks"][track], field, entries)
 
 
 def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     effects = {name: dict(settings) for name, settings in (state.get("effects") or {}).items() if name not in p.get("unset", [])}
     for effect, changed in p.items():
-        if effect == "unset":
-            continue
-        merged = {**effects.get(effect, {}), **changed}
-        merged = {k: v for k, v in merged.items() if v is not None}  # null takes a setting back to its default
-        if merged:
-            effects[effect] = merged
-        else:
-            effects.pop(effect, None)
-    if effects:
-        state["effects"] = effects
-    else:  # nothing set: the state is as if effects had never been touched
-        state.pop("effects", None)
+        if effect != "unset":
+            hold(effects, effect, merged_settings(effects.get(effect, {}), changed))
+    hold(state, "effects", effects)  # nothing set: the state is as if effects had never been touched
+
+
+def _library_entries(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """The library items a track event brings with it, added first."""
+    for entry in p.get("library", []):
+        add_to_library(state, revision, author, entry)
 
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    for entry in p.get("library", []):
-        add_to_library(state, revision, author, entry)
+    _library_entries(state, revision, author, p)
     state["tracks"][p["track"]] = {
         "instrument": p["instrument"],
         "style": p["style"],
         "owner": p["owner"],
         "id": revision,
     }
-    for key in ("mix", "bend_range", "fine_tuning", "coarse_tuning", "modulation_depth_range", "gs"):  # held only when given
+    for key in ("mix", "bend_range", *_TRACK_SETTINGS_HELD):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
 
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    for entry in p.get("library", []):
-        add_to_library(state, revision, author, entry)
+    _library_entries(state, revision, author, p)
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner", "program_name", "device_name", "fine_tuning", "coarse_tuning", "modulation_depth_range"):
+    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, *TRACK_TUNINGS):
         if key in p:
             track[key] = p[key]
     for key in TRACK_PLACED:  # held only while there are some
         if key in p:
-            if p[key]:
-                track[key] = p[key]
-            else:
-                track.pop(key, None)
+            hold(track, key, p[key])
     for key in p.get("unset", []):
         track.pop(key, None)
     for key in ("mix", "gs"):  # null takes a mix level back to the instrument's default, a GS setting to the synthesizer's
         if key in p:
-            merged = {k: v for k, v in {**track.get(key, {}), **p[key]}.items() if v is not None}
-            if merged:
-                track[key] = merged
-            else:
-                track.pop(key, None)
+            hold(track, key, merged_settings(track.get(key, {}), p[key]))
     if "new_name" in p:  # the track keeps its id, so its order among the tracks and its tags
         state["tracks"][p["new_name"]] = state["tracks"].pop(p["track"])
         if p["track"] in state["clips"]:
@@ -230,10 +245,25 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
 # --- tags and memos: about the song, kept apart from what a revert changes ----
 
 
+FIRST_MEMO = 1  # the number of a tag's first memo: the one written with the tag, or else its first reply
+
+
+def next_memo_number(memos: list[dict[str, Any]]) -> int:
+    """The number a new memo under a tag gets."""
+    return max((m["memo"] for m in memos), default=FIRST_MEMO - 1) + 1
+
+
+def find_memo(memos: list[dict[str, Any]], number: Any) -> dict[str, Any] | None:
+    """The memo with this number among ``memos``; None when there is none."""
+    return next((m for m in memos if m["memo"] == number), None)
+
+
+def _new_memo(number: int, p: dict[str, Any], author: str, revision: int) -> dict[str, Any]:
+    return {"memo": number, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False}
+
+
 def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    memos = []
-    if p.get("text"):
-        memos.append({"memo": 1, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
+    memos = [_new_memo(FIRST_MEMO, p, author, revision)] if p.get("text") else []
     state.setdefault("tags", {})[p["tag"]] = {
         "location": p["location"],
         "author": author,
@@ -252,31 +282,23 @@ def _tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str,
         tags[p["new_name"]] = tags.pop(p["tag"])
 
 
-def _tag_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["tags"][p["tag"]]["deleted"] = True
-
-
-def _tag_restored(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["tags"][p["tag"]]["deleted"] = False
+def _deleted(deleted: bool) -> Callable[[dict[str, Any], int, str, dict[str, Any]], None]:
+    """The handler that deletes (or restores) the tag an event names, or its memo when it names one."""
+    def apply(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+        tag = state["tags"][p["tag"]]
+        (find_memo(tag["memos"], p["memo"]) if "memo" in p else tag)["deleted"] = deleted
+    return apply
 
 
 def _memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     memos = state["tags"][p["tag"]]["memos"]
-    memo = next((m for m in memos if m["memo"] == p["memo"]), None)  # the rule numbered a new one
+    memo = find_memo(memos, p["memo"])  # the rule numbered a new one
     if memo is not None:
         memo.update({"text": p["text"], "revision": revision})
         if "status" in p:
             memo["status"] = p["status"]
     else:
-        memos.append({"memo": p["memo"], "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False})
-
-
-def _memo_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    next(m for m in state["tags"][p["tag"]]["memos"] if m["memo"] == p["memo"])["deleted"] = True
-
-
-def _memo_restored(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    next(m for m in state["tags"][p["tag"]]["memos"] if m["memo"] == p["memo"])["deleted"] = False
+        memos.append(_new_memo(p["memo"], p, author, revision))
 
 
 _HANDLERS = {
@@ -290,11 +312,11 @@ _HANDLERS = {
     "track_deleted": _track_deleted,
     "tag_created": _tag_created,
     "tag_updated": _tag_updated,
-    "tag_deleted": _tag_deleted,
-    "tag_restored": _tag_restored,
+    "tag_deleted": _deleted(True),
+    "tag_restored": _deleted(False),
     "memo_written": _memo_written,
-    "memo_deleted": _memo_deleted,
-    "memo_restored": _memo_restored,
+    "memo_deleted": _deleted(True),
+    "memo_restored": _deleted(False),
     "clips_written": _clips_written,
 }
 
@@ -320,6 +342,16 @@ def split_ref(ref: str) -> tuple[str, int | None]:
     return ref, None
 
 
+def library_ref(item_id: str, version: int) -> str:
+    """A library reference pinned to one version."""
+    return f"{item_id}@{version}"
+
+
+def pinned_version(state: dict[str, Any], item_id: str, version: int | None) -> int | None:
+    """The version a reference names; the latest when it names none."""
+    return version if version is not None else latest_version(state, item_id)
+
+
 def resolve_ref(state: dict[str, Any], ref: str, kind: str, *, where: str) -> str:
     """Pin a library reference to ``id@version`` or raise LIBRARY_MISSING."""
     item_id, version = split_ref(str(ref))
@@ -334,18 +366,28 @@ def resolve_ref(state: dict[str, Any], ref: str, kind: str, *, where: str) -> st
         )
     if item["kind"] != kind:
         raise BandroomError("LIBRARY_KIND", f"{item_id!r} is a {item['kind']}, not a {kind}", where=where)
-    return f"{item_id}@{version if version is not None else latest_version(state, item_id)}"
+    return library_ref(item_id, pinned_version(state, item_id, version))
 
 
 def library_body(state: dict[str, Any], ref: str) -> dict[str, Any]:
     item_id, version = split_ref(ref)
     item = state["library"][item_id]
-    return item["versions"][str(version if version is not None else latest_version(state, item_id))]["body"]
+    return item["versions"][str(pinned_version(state, item_id, version))]["body"]
 
 
 def is_drums(state: dict[str, Any], ref: str) -> bool:
     """Whether the library's instrument ``ref`` is a drum kit."""
-    return bool(library_body(state, ref).get("drums", False))
+    return body_drums(library_body(state, ref))
+
+
+def body_drums(body: dict[str, Any]) -> bool:
+    """Whether an instrument's body is a drum kit."""
+    return bool(body.get("drums", False))
+
+
+def written_patch(body: dict[str, Any]) -> tuple[int, int, int]:
+    """An instrument body's program, bank and bank LSB as written, a bank it leaves out being 0."""
+    return body["program"], body.get("bank", 0), body.get("bank_lsb", 0)
 
 
 def agents(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -382,3 +424,8 @@ def role_of(state: dict[str, Any], author: str) -> str | None:
 def ordered_tracks(state: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """The tracks in the order they were created."""
     return sorted(state["tracks"].items(), key=lambda kv: kv[1]["id"])
+
+
+def track_names_by_id(state: dict[str, Any]) -> dict[int, str]:
+    """Each track's name now, by its id (what holds a track across renames)."""
+    return {track["id"]: name for name, track in state["tracks"].items()}

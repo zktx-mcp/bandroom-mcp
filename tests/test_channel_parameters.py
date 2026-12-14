@@ -7,6 +7,7 @@ from bandroom.core.views import timeline
 from bandroom.export.smf import export_bytes, own_patch, soundfont_patch
 from bandroom.midi.read import read_midi
 
+from .conftest import nothing_held
 from .conftest import new_occurrences, error, payload, tool, use_soundfonts
 from .midi_view import exported, track, written
 
@@ -149,38 +150,17 @@ def test_the_studio_plays_a_bank_lsb_as_the_sound_its_soundfont_has(empty) -> No
     assert soundfont_patch({"other.sf2": 1})(body) == (0, 8, 0)  # the studio: the default soundfont's place, where its sound is
     assert soundfont_patch({"other.sf2": 1})({**body, "soundfont": "other.sf2"}) == (0, 8, 1)
     state = empty["store"].state
-    played = track(read_midi(export_bytes(state, patch=soundfont_patch({})).data), 1)
+    played = track(read_midi(export_bytes(state, route="studio", bank_lsb_of={}).data), 1)
     assert [(m.control, m.value) for _, m in played if m.type == "control_change" and m.control in (0, 32)] == [(0, 8), (32, 0)]
-    assert timeline(state)["tracks"][0]["bank_lsb"] == 3
+    assert timeline(state, nothing_held(state["revision"]))["tracks"][0]["bank_lsb"] == 3
 
 
-def test_the_studio_sees_every_curve_and_mode_message(empty) -> None:
+def test_the_studio_shows_the_fine_tuning_and_the_mode_messages_played(empty) -> None:
     lead_song(empty)
-    payload(tool(empty, "create_track", {"track": "Kit", "instrument": "drums"}))
     payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": -5, "mode_messages": [{"bar": 2, "message": "all_notes_off"}]}))
-    lead_clip = {"section": "A", "kind": "notes", "notes": [], "key_pressure": [{"pitch": "C5", "points": [["1:1:0", 10]]}], "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64.5]]}]}
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [lead_clip]}))
-    payload(tool(empty, "write_clips", {"track": "Kit", "clips": [{"section": "B", "kind": "notes", "notes": [], "parameters": [{"nrpn": [26, 38], "points": [["1:1:0", 100]]}]}]}))
-    lead_row, kit_row = timeline(empty["store"].state)["tracks"]
-    assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages_played"] == [[BAR, "all_notes_off"]]
-    curves = {c["name"]: c for c in lead_row["automation"]}
-    assert curves["key_pressure C5"]["points"] == [[0, 10], [BAR, 0], [2 * BAR, 10]]
-    assert curves["nrpn 1:32"]["points"] == [[0, 64.5], [2 * BAR, 64.5]] and curves["nrpn 1:32"]["description"] == "cutoff"
-    assert [(c["name"], c["description"]) for c in kit_row["automation"]] == [("nrpn 26:38", "drum 38 level")]
-
-
-def test_a_curve_has_the_same_name_in_tool_results_and_in_the_studio(empty) -> None:
-    lead_song(empty)
-    clip = {
-        "section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "4n", "velocity": 90}],
-        "controllers": [{"controller": 11, "points": [["1:1:0", 90]]}, {"controller": 3, "points": [["1:1:0", 5]]}],
-        "key_pressure": [{"pitch": 72, "points": [["1:1:0", 10]]}],
-        "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 70]]}],
-    }  # fmt: skip
-    written = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))["written"][0]["automation"]
-    studio = [c["name"] for c in timeline(empty["store"].state)["tracks"][0]["automation"]]
-    assert written == ["expression", "cc 3", "key_pressure C5", "nrpn 1:32"]
-    assert sorted(written) == sorted(studio)
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 72, "duration": "4n"}]}]}))
+    [lead_row] = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"]
+    assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages_played"] == [[0, None], [BAR, ["all_notes_off"]]]
 
 
 def test_a_reset_of_all_controllers_leaves_the_registered_parameters(empty) -> None:

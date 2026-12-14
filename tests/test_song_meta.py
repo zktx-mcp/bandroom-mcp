@@ -134,6 +134,8 @@ def test_writing_a_whole_list_keeps_what_the_song_does_not_play_until_unset_name
     assert twice["code"] == "BAD_META"
     assert error(tool(empty, "set_structure", {"occurrence_settings": section["occurrence_settings"]}))["code"] == "NO_CHANGE"
     gone = payload(tool(empty, "set_song_info", {"unset": ["markers"]}))
-    assert "markers" not in gone and gone["not_played"] == ["occurrence_settings[last=B]: key_changes[0]", "Lead.instrument_changes[1] at bar 4"]
+    # a write answers what it keeps in what it wrote; what else is kept stays where get_state lists it
+    assert "markers" not in gone and "not_played" not in gone
     track_gone = payload(tool(empty, "set_track", {"track": "Lead", "unset": ["instrument_changes"]}))
-    assert "instrument_changes" not in track_gone and track_gone["not_played"] == ["occurrence_settings[last=B]: key_changes[0]"]
+    assert "instrument_changes" not in track_gone and "not_played" not in track_gone
+    assert payload(tool(empty, "get_state", {"detail": "song"}))["not_played"] == ["occurrence_settings[last=B]: key_changes[0]"]

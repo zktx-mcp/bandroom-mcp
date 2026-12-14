@@ -8,8 +8,15 @@ never talks to anything else.
 A track may play from any soundfont under ``soundfonts/``. The studio's
 synthesizer holds them side by side: each soundfont but the default one is
 sent with its presets moved to a bank LSB of its own, and the MIDI the studio
-plays (``/api/playback.mid``) selects that bank LSB on the track. The MIDI
-file the person downloads (``/api/song.mid``) is the standard one.
+plays selects that bank LSB on the track. The song (``/api/song``) comes as one
+answer from one read: the picture, what the synthesizer holds over it (the
+engine's, ``engine.held``), and what the studio plays (``playback``, decided by
+``engine.performance``): that MIDI and the banks it is played with, each known
+by its content. The status the page polls names the performance too, so a
+soundfont replaced with no change to the song is noticed. The MIDI file the
+person downloads (``/api/song.mid``) is the standard one. Both come from the
+one build (``export_bytes``), which chooses each route's numbers, and name the
+revision they were built from.
 
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
@@ -31,27 +38,29 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
+from bandroom.core.answers import write_answer
 from bandroom.core.events import EventStore
-from bandroom.core.gm import FAMILIES
+from bandroom.core.gm import FAMILIES, family
 from bandroom.core import history
-from bandroom.core.exports import with_common_mid
+from bandroom.core.exports import rmidi_plan, with_common_mid
 from bandroom.core.selection import load_selection, save_selection
-from bandroom.core.tracks import set_track
+from bandroom.core.tracks import set_track_in_studio
 from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
+from bandroom.engine import held, performance
+from bandroom.core.held import BANK_ID, Bank
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import whole_range
+from bandroom.jsonutil import json_text, whole_range
+from bandroom.midi.numbers import DATA_BYTE_MAX
 from bandroom.core.sounds import Sound
-from bandroom.export.rmidi import rmidi_patch, rmidi_sounds
-from bandroom.export.smf import export_bytes, soundfont_patch
+from bandroom.export.smf import ExportResult, export_bytes
 from bandroom.soundfont import (
-    chosen_soundfont, soundfont_bytes, soundfont_list, soundfont_name, soundfont_sounds, studio_bank_lsb,
+    content_hash, soundfont_bytes, soundfont_list, soundfont_offer, soundfont_path, soundfont_sounds, studio_bank_lsb,
 )
 from bandroom.workspace import Workspace
+from bandroom.studio import DEFAULT_PORT, HOST
 
-HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
 PORT_TRIES = 20
 STATIC = Path(__file__).parent / "static"
 TYPES = {
@@ -65,15 +74,16 @@ TYPES = {
 
 
 # The person's tag and memo edits: each path calls the same core function as the MCP tool of that name, with the
-# arguments that function takes after the store and the author.
+# arguments that function takes after the store and the author. An existing tag is named by the revision it was made
+# at (``tagging.in_studio``): the tag the person saw, whatever it is called now.
 TAG_ACTIONS = {
-    "/api/tags/create": tagging.create_tag,
-    "/api/tags/set": tagging.set_tag,
-    "/api/tags/delete": tagging.delete_tag,
-    "/api/tags/restore": tagging.restore_tag,
-    "/api/memos/write": tagging.write_memo,
-    "/api/memos/delete": tagging.delete_memo,
-    "/api/memos/restore": tagging.restore_memo,
+    "/api/tags/create": tagging.create_tag_in_studio,
+    "/api/tags/set": tagging.in_studio(tagging.set_tag),
+    "/api/tags/delete": tagging.in_studio(tagging.delete_tag),
+    "/api/tags/restore": tagging.in_studio(tagging.restore_tag),
+    "/api/memos/write": tagging.in_studio(tagging.write_memo),
+    "/api/memos/delete": tagging.in_studio(tagging.delete_memo),
+    "/api/memos/restore": tagging.in_studio(tagging.restore_memo),
 }
 
 
@@ -128,34 +138,30 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _get(self, path: str, query: dict[str, str]) -> None:
         if path in ("/", "/index.html"):
-            self._file(STATIC / "index.html")
+            page = (STATIC / "index.html").read_text(encoding="utf-8").replace("IMPORTS", (STATIC / "vendor" / "imports.json").read_text(encoding="utf-8"), 1)
+            self._bytes(page.encode("utf-8"), TYPES[".html"])
         elif path.startswith("/static/"):
             self._static(path.removeprefix("/static/"))
         elif path == "/api/status":
-            self._json(history.status(self.server.store))
+            self._json(self._status())
         elif path == "/api/song":
-            self._json(timeline(self.server.store.state))
+            self._json(self._song())
         elif path == "/api/song.mid":
-            self._bytes(export_bytes(self.server.store.state).data, "audio/midi")
-        elif path == "/api/playback.mid":
-            patch = soundfont_patch(studio_bank_lsb(self.server.ws))
-            self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
-        elif path == "/api/rmidi.mid":
-            patch = rmidi_patch(rmidi_sounds(self.server.store.state))
-            self._bytes(export_bytes(self.server.store.state, patch=patch).data, "audio/midi")
+            self._midi(export_bytes(self.server.store.state))
         elif path == "/api/rmidi":
-            self._json(self._rmidi())
+            self._json(rmidi_plan(self.server.ws, self.server.store.state))
         elif path == "/api/soundfonts":
             lsb = studio_bank_lsb(self.server.ws)
             listed = soundfont_list(self.server.ws)
-            # modified: when the file last changed, so the page reads a soundfont replaced under the same path again
+            # each with its bank LSB and its content (sha256), so the page loads a soundfont replaced under the same path again
             self._json({"soundfonts": [
-                {**row, "bank_lsb": lsb.get(str(row["soundfont"]), 0), "modified": str((self.server.ws.soundfonts_dir / str(row["soundfont"])).stat().st_mtime_ns)}
+                _bank_row(str(row["soundfont"]), content_hash(soundfont_path(self.server.ws, str(row["soundfont"]))), lsb, row)
                 for row in listed
             ]})
         elif path == "/api/sounds":
-            name, sounds = soundfont_sounds(self.server.ws, query.get("soundfont"))
-            self._json({"soundfont": name, "sounds": [_sound_row(s) for s in sounds]})
+            # the sounds with the content they were read from, from one read: the picker keeps them by it
+            name, sounds, digest = soundfont_offer(self.server.ws, query.get("soundfont"))
+            self._json({**_bank_row(name, digest, studio_bank_lsb(self.server.ws)), "sounds": [_sound_row(s) for s in sounds]})
         elif path == "/api/soundfont":
             self._soundfont(query.get("soundfont"), query.get("bank_lsb", "0"))
         elif path == "/api/selection":
@@ -182,12 +188,12 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             return select
         if path == "/api/track":
-            change = functools.partial(set_track, sounds=functools.partial(soundfont_sounds, ws))
+            change = functools.partial(set_track_in_studio, sounds=functools.partial(soundfont_sounds, ws))
             return lambda: call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
         if path in TAG_ACTIONS:
             return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._body())
         if path in ("/api/undo", "/api/redo"):
-            return lambda: (history.undo if path == "/api/undo" else history.redo)(store, "human")
+            return lambda: write_answer((history.undo if path == "/api/undo" else history.redo)(store, "human"))
         return None
 
     def _body(self) -> dict[str, Any]:
@@ -230,41 +236,54 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _soundfont(self, name: str | None, bank_lsb: str) -> None:
         """A soundfont by its path (default: the default one), moved to ``bank_lsb`` for the synthesizer."""
-        if not bank_lsb.isdigit() or int(bank_lsb) > 127:
-            raise BandroomError("BAD_ARGUMENT", f"bank_lsb must be {whole_range(0, 127)}, got {bank_lsb!r}", where="bank_lsb")
+        if not bank_lsb.isdigit() or int(bank_lsb) > DATA_BYTE_MAX:
+            raise BandroomError("BAD_ARGUMENT", f"bank_lsb must be {whole_range(0, DATA_BYTE_MAX)}, got {bank_lsb!r}", where="bank_lsb")
         try:
-            font, data = soundfont_bytes(self.server.ws, name, int(bank_lsb))
+            font, data, digest = soundfont_bytes(self.server.ws, name, int(bank_lsb))
         except BandroomError as exc:  # no such soundfont, or not one that can be played: not found
             self._error(404, exc)
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")  # the song's sound stays in the project folder, not in the browser
-        self.send_header("X-Soundfont-Name", quote(font))  # percent-encoded: headers are Latin-1
-        self.end_headers()
-        self.wfile.write(data)
+        # Not kept by the browser (``_bytes``): the song's sound stays in the project folder. The name is percent-encoded,
+        # since headers are Latin-1; the hash is of the content these bytes were made from.
+        self._bytes(data, "application/octet-stream", headers={"X-Soundfont-Name": quote(font), "X-Soundfont-Sha256": digest})
 
-    def _rmidi(self) -> dict[str, Any]:
-        """What the studio needs to build the RMIDI file: the sounds to copy and from which soundfont, and a file name."""
+    def _status(self) -> dict[str, Any]:
+        """Where the song is in its history, and the performance the studio plays now (null when there is none): what
+        the page polls to know whether its picture and its sound are still current."""
+        log, state = self.server.store.read()
+        try:
+            played = performance(self.server.ws, state).id
+        except BandroomError:
+            played = None
+        return {**history.position(log, state).status(), "performance": played}
+
+    def _song(self) -> dict[str, Any]:
+        """The song from one read: the picture with what the synthesizer holds over it, and the performance the
+        studio plays (``playback``), or why there is none."""
         ws, state = self.server.ws, self.server.store.state
-        sounds = rmidi_sounds(state)
-        for sound in sounds:  # each refused if it is gone; the default one stands for a sound that names none
-            sound["soundfont"] = soundfont_name(ws, chosen_soundfont(ws, sound["soundfont"]))
-        title = (state.get("song") or {}).get("title") or ws.root.name
-        return {"sounds": sounds, "title": title}
+        try:
+            played = performance(ws, state)  # decided once for the picture and the playback alike
+        except BandroomError as exc:
+            return {**timeline(state, held(ws, state, exc)), "playback": {"unavailable": exc.to_dict()}}
+        return {**timeline(state, held(ws, state, played)), "playback": played.to_dict()}
+
+    def _midi(self, built: ExportResult) -> None:
+        """MIDI bytes with the revision they were built from (``X-Revision``), so the page knows which song it plays."""
+        self._bytes(built.data, "audio/midi", headers={"X-Revision": str(built.revision)})
 
     def _json(self, data: Any, status: int = 200) -> None:
-        self._bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
+        self._bytes(json_text(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
 
     def _error(self, status: int, exc: BandroomError) -> None:
         self._json({"error": exc.to_dict()}, status)
 
-    def _bytes(self, data: bytes, content_type: str, status: int = 200) -> None:
+    def _bytes(self, data: bytes, content_type: str, status: int = 200, *, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -279,8 +298,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 def run_studio(ws: Workspace, port: int | None = None) -> None:
     """Serve until Ctrl+C. Without a port, use the first free one from DEFAULT_PORT."""
-    store = EventStore.open(ws.db_path)
-    try:
+    with EventStore.open(ws.db_path) as store:
         server = listen(ws, store, port)
         print(f"Bandroom studio for {ws.root}", flush=True)
         print(f"Open {server.url}  (Ctrl+C to stop)", flush=True)
@@ -290,8 +308,6 @@ def run_studio(ws: Workspace, port: int | None = None) -> None:
             pass
         finally:
             server.server_close()
-    finally:
-        store.close()
 
 
 def listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
@@ -310,6 +326,12 @@ def listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
     )
 
 
+def _bank_row(soundfont: str, sha256: str, lsb: dict[str, int], row: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A soundfont as the page names it: its path, its content, the bank LSB the studio gives it and the bank it is
+    loaded as (``Bank.id``, the one place a bank's id is made)."""
+    return {**(row or {}), **Bank(soundfont, sha256, lsb.get(soundfont, 0)).describe(("soundfont", "bank_lsb", "sha256", "id"), BANK_ID)}
+
+
 def _sound_row(s: Sound) -> dict[str, Any]:
     """A sound as the sound picker lists it, grouped by its General MIDI family (drum kits by themselves)."""
-    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[s.program // 8]}
+    return {"name": s.name, "program": s.program, "bank": 0 if s.drums else s.bank, "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[family(s.program)]}

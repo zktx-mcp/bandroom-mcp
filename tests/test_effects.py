@@ -11,7 +11,7 @@ from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track
 
 
-DEFAULTS = {"reverb": {"type": "hall2"}, "chorus": {"type": "chorus3"}, "delay": {"type": "delay1"}, "eq": {}}
+DEFAULTS = {"reverb": {}, "chorus": {}, "delay": {}, "eq": {}}  # nothing written: the synthesizer's own
 
 
 def patch(address: int, value: int) -> list[int]:

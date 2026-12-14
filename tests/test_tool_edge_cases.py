@@ -5,8 +5,9 @@ from __future__ import annotations
 from bandroom.core.events import EventStore
 from bandroom.core.gm import close_programs
 from bandroom.core.views import timeline
-from bandroom.export.smf import export_bytes, track_channels
+from bandroom.export.smf import export_bytes, sending
 
+from .conftest import nothing_held
 from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, named
 
@@ -360,6 +361,19 @@ def test_get_state_counts_and_lists_each_thing_kept_a_tag_too(empty) -> None:
     assert payload(tool(empty, "get_state", {"detail": "song"}))["not_played"] == ["chords.A: bar 2", "chords.B: all (section B is out of the song)", "tag cue"]
 
 
+def test_a_deleted_tag_is_neither_kept_nor_returned(empty) -> None:
+    # Whether a tag is live is the tag module's rule: a deleted tag whose bars left the song is not counted as kept, and
+    # does not come back when they do.
+    build(empty)
+    payload(tool(empty, "create_tag", {"tag": "cue", "text": "cue here", "from_bar": 3, "to_bar": 4}))  # on B
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    assert "tag cue" in payload(tool(empty, "get_state", {"detail": "song"}))["not_played"]
+    payload(tool(empty, "delete_tag", {"tag": "cue"}))
+    assert "tag cue" not in payload(tool(empty, "get_state", {"detail": "song"}))["not_played"]
+    back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
+    assert "tag cue" not in back.get("returned", [])
+
+
 def test_returned_lists_only_what_plays_again(empty) -> None:
     build(empty)
     payload(tool(empty, "set_song_info", {"markers": [{"bar": 1, "text": "in"}, {"bar": 4, "text": "end"}]}))
@@ -417,7 +431,7 @@ def test_a_track_whose_clips_are_all_out_of_the_song_plays_nothing(empty) -> Non
     payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 1 (new age)"}))
     payload(tool(empty, "write_clips", {"track": "Pad", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE]}]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
-    plays = {track["track"]: track["plays"] for track in timeline(empty["store"].state)["tracks"]}
+    plays = {track["track"]: track["plays"] for track in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"]}
     assert plays == {"Lead": True, "Pad": False}
 
 
@@ -430,11 +444,11 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
         made = payload(tool(empty, "create_track", {"track": f"T{i}", "instrument": i}))
         assert "export_warning" not in made
     state = empty["store"].state
-    assert [name for name, channel in track_channels(state).items() if channel is None] == [f"T{i}" for i in range(15)]
+    assert [name for name, sent in sending(state).tracks.items() if sent.channel is None] == [f"T{i}" for i in range(15)]
     assert export_bytes(state).tracks == 2  # the conductor and Lead
     # One that plays nothing but carries what needs no channel is still in the file, with just that.
     payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [{"bar": 1, "data": [125, 1]}], "texts": [{"bar": 1, "text": "x"}]}))
-    row = next(t for t in timeline(empty["store"].state)["tracks"] if t["track"] == "T0")
+    row = next(t for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T0")
     assert (row["channel"], row["plays"]) == (None, False)
     t0 = named(exported(empty), "T0")
     assert [m.type for _, m in t0 if m.type not in ("track_name", "end_of_track")] == ["text", "sysex"]
@@ -443,7 +457,7 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
         written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
     assert written["export_warning"]["code"] == "TOO_MANY_TRACKS" and "automation" in written["export_warning"]["hint"]
     # The studio is told why a track has no channel: here it plays and none is left.
-    assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state)["tracks"] if t["track"] == "T14"} == {(None, True)}
+    assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T14"} == {(None, True)}
     assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
     # Emptying one track is the way out the guide gives.
     emptied = payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))

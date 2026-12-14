@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.automation import CURVE_KEYS, Curve, curve_number, parse_curves
+from bandroom.dsl.automation import Curve, curve_number, parse_curves
+from bandroom.dsl.clip_fields import CURVE_KEYS, SINGLE_CURVES
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
 from bandroom.dsl.parse import Grid
@@ -58,18 +60,46 @@ def compile_clip(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
     )
 
 
-def clip_positions(clip: dict[str, Any]):
-    """Each written address, with the path to its note or curve point."""
-    for i, note in enumerate(clip.get("notes", [])):
-        yield Place("notes", i), note["position"]
-    for field in (*CURVE_KEYS, "bend", "pressure"):
-        if field not in clip:
-            continue
-        curves = enumerate(clip[field]) if field in CURVE_KEYS else [(None, clip[field])]
-        for i, curve in curves:
-            if curve is not None:
-                for point, value in enumerate(curve["points"]):
-                    yield Place(field, i, point), value[0]
+def rewrite_clip(clip: dict[str, Any], transform: Callable[[Place, str], str | None]) -> dict[str, Any]:
+    """The clip with the position of each note and curve point, in clip order, as ``transform(place, position)`` gives
+    it: None drops it, and a curve left with no points is dropped (an empty list of curves stays)."""
+    def notes():
+        for i, note in enumerate(clip.get("notes", [])):
+            position = transform(Place("notes", i), note["position"])
+            if position is not None:
+                yield note if position == note["position"] else {**note, "position": position}
+
+    def curve(field, index, source):
+        points = []
+        for i, (position, *value) in enumerate(source["points"]):
+            at = transform(Place(field, index, i), position)
+            if at is not None:
+                points.append([at, *value])
+        return {**source, "points": points} if points else None
+
+    out = {**clip, "notes": list(notes())}
+    for field in CURVE_KEYS:
+        if field in clip:
+            curves = [changed for i, source in enumerate(clip[field]) if (changed := curve(field, i, source))]
+            if curves or not clip[field]:
+                out[field] = curves
+            else:
+                out.pop(field)
+    for field in SINGLE_CURVES:
+        if clip.get(field) is not None:
+            changed = curve(field, None, clip[field])
+            if changed:
+                out[field] = changed
+            else:
+                out.pop(field)
+    return out
+
+
+def clip_positions(clip: dict[str, Any]) -> list[tuple[Place, str]]:
+    """Each written address, with the path to its note or curve point, in clip order (``rewrite_clip``)."""
+    found: list[tuple[Place, str]] = []
+    rewrite_clip(clip, lambda place, position: found.append((place, position)) or position)
+    return found
 
 
 def part_at(clip: dict[str, Any], place: Place) -> Any:

@@ -18,7 +18,7 @@ Each track has five mix settings: volume, pan, and the reverb, chorus and delay 
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 | `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a vocal line. 0 unless you set it. |
 
-- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows a track's `mix` as it actually plays; a track's own result also lists `own_mix`, the mix settings the track sets itself.
+- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; at the next section the track returns to its mix.
 - `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
@@ -35,7 +35,7 @@ Reverb:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` | The space. Rooms are small and close, halls large (hall2 is the default), plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. |
+| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` | The space. Rooms are small and close, halls large (a GS synthesizer starts with hall2), plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. |
 | `time` | 0–127 | How long the tail rings. Each type has its own: room1 80, room2 56, room3 72, hall1 72, hall2 64, plate 88. |
 | `level` | 0–127 | How loud the reverb returns overall. Every type starts at 64. |
 | `damping` | 0–7 | How much of the highs are removed before the reverb; higher is darker and softer. Room1 3, room2 and hall1 4, the others 0. |
@@ -47,7 +47,7 @@ Chorus:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `chorus1` `chorus2` `chorus3` `chorus4` `feedback_chorus` `flanger` `short_delay` `short_delay_feedback` | Chorus 1–4 go from light to deep (chorus3 is the default). |
+| `type` | `chorus1` `chorus2` `chorus3` `chorus4` `feedback_chorus` `flanger` `short_delay` `short_delay_feedback` | Chorus 1–4 go from light to deep (a GS synthesizer starts with chorus3). |
 | `level` | 0–127 | How loud the chorus returns. Every type starts at 64. |
 | `rate`, `depth` | 0–127 | How fast and how far the pitch wavers. |
 | `feedback`, `delay` | 0–127 | Feedback makes it more metallic; delay sets the offset of the doubled sound. |
@@ -58,7 +58,7 @@ Delay:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `delay1` `delay2` `delay3` `delay4` `pan_delay1` `pan_delay2` `pan_delay3` `pan_delay4` `delay_to_reverb` `pan_repeat` | Plain echoes (delay1 is the default), echoes that move between left and right, echoes fed into the reverb. |
+| `type` | `delay1` `delay2` `delay3` `delay4` `pan_delay1` `pan_delay2` `pan_delay3` `pan_delay4` `delay_to_reverb` `pan_repeat` | Plain echoes (a GS synthesizer starts with delay1), echoes that move between left and right, echoes fed into the reverb. |
 | `time` | 1–115 | The center echo's time: 0.1 ms at 1 up to 1 s at 115, in growing steps (97 is 340 ms). |
 | `left_ratio`, `right_ratio` | 1–120 | The left and right echoes' times, in 24ths of `time`: 24 is the same time, 12 half, 120 five times. |
 | `center_level`, `left_level`, `right_level` | 0–127 | How loud each echo is. |
@@ -79,7 +79,7 @@ Equalizer, for the whole song:
 - A type brings its own value for every setting you have not set. **Settings you set stay when you change the type**: after `time: 90`, switching to `plate` still plays with `time: 90`. Give `null` for a setting to return it to the type's own value.
 - Give only what should change. `unset: ["reverb"]` (or `"chorus"`, `"delay"`, `"eq"`) returns the whole effect to the default (a flat `eq`); settings given for it in the same call are applied after that. Passing `reverb: null` does nothing; use `unset`.
 - A call that would change nothing is refused with `NO_CHANGE`.
-- `get_state` with `detail="song"` shows the type in use and the settings you made; a setting you have not made is at the type's own value above.
+- `get_state` with `detail="song"` shows the settings you made; `detail="performed"` shows what the studio's synthesizer holds (`gsReverb`, `gsChorus`, `gsDelay`, `gsEq`; see `performed`), and the person sees the same values in the studio's view of the whole song.
 - A track hears no chorus or delay until its own `chorus` or `delay` send is above 0. The equalizer works on every track whose `gs.eq` is not turned off (see `channel`).
 - The settings travel in the MIDI file as Roland GS messages. A synthesizer that does not follow GS uses its own effects instead.
 

@@ -1,0 +1,6 @@
+{
+  "spessasynth_lib": "/static/vendor/spessasynth_lib/index.js",
+  "spessasynth_core": "/static/vendor/spessasynth_core/index.js",
+  "fflate": "/static/vendor/fflate/browser.js",
+  "stb-vorbis": "/static/vendor/stb-vorbis/index.js"
+}

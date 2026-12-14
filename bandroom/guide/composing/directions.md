@@ -8,9 +8,9 @@ The person can drag over tracks and bars in the studio and then say "make this p
 
 - `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
 - `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
-- `ringing_in` when notes that start before the selection still sound in it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. To change them, change that section's clip;
+- `written_into` when notes written to start before the selection last into it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
 - `song_changed_since`: true if the song changed after the selection was made (`selected_at_revision` is the change it was made at); check that it still points at what they mean;
-- `warning` when a selected section repeats elsewhere: its clip is shared, so a change applies to every occurrence. Ask whether they mean every occurrence or only this one; for only this one, use `copy_of` (see `structure`).
+- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): its clip is shared, so a change applies to every one. Ask whether they mean every one or only this one; for only this occurrence, use `copy_of` (see `structure`); for only one pass, write the repeat out as bars of its own.
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
@@ -21,7 +21,7 @@ The tables below give the usual musical terms and a few plain ways of saying the
 ## Before changing anything
 
 1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
-2. If a selected section repeats elsewhere, its clip is shared. Ask whether the change is for every occurrence or only this one. For only this one, first give that occurrence its own name with `copy_of` in `set_structure` (see `structure`): the new section starts with every track's clip and the chords, so nothing goes silent.
+2. If the selected bars play more than once (another occurrence, or another pass of a repeat), their clip is shared. Ask whether the change is for every occurrence or only this one. For only this one, first give that occurrence its own name with `copy_of` in `set_structure` (see `structure`): the new section starts with every track's clip and the chords, so nothing goes silent.
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 
 ## Loudness

@@ -15,10 +15,17 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.dsl.parse import Grid, chord_bars, chord_intervals
+from bandroom.dsl.automation import MIX_CONTROLLERS
+from bandroom.dsl.parse import Grid, chord_bars, chord_ticks
+from bandroom.core.gm import family
+from bandroom.core.layout import among, shifted
+from bandroom.core.state import body_drums
+from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX
 
-VOLUME, PAN, SUSTAIN, REVERB, CHORUS, DELAY = 7, 10, 64, 91, 93, 94
-CENTER = 64
+# A track's mix levels by name, in order, each with the controller that carries it: the controllers the one
+# declaration marks as mix levels (``dsl.automation.CONTROLLERS``).
+MIX_LEVELS = MIX_CONTROLLERS
+
 # How long after a chord change the pedal goes back down, so the new chord is
 # caught and the old one is not.
 PEDAL_GAP_TICKS = 30
@@ -35,29 +42,33 @@ class Mix:
 
     def settings(self) -> dict[str, int]:
         """The levels as a track reports them; a chorus or delay send never set is 0."""
-        return {"volume": self.volume, "pan": self.pan, "reverb": self.reverb, "chorus": self.chorus or 0, "delay": self.delay or 0}
+        return {name: getattr(self, name) or 0 for name in MIX_LEVELS}
+
+    def levels(self) -> dict[int, int]:
+        """The levels the track starts with, by controller (``MIX_LEVELS``); a chorus or delay send never set sends none."""
+        return {number: level for name, number in MIX_LEVELS.items() if (level := getattr(self, name)) is not None}
 
 
-DRUMS = Mix(volume=96, pan=CENTER, reverb=25)
+DRUMS = Mix(volume=96, pan=CENTER_7_BIT, reverb=25)
 
 # One entry per General MIDI family (program // 8).
 _FAMILIES = (
-    Mix(100, CENTER, 45),  # piano (the acoustic and electric pianos pedal: see PEDALLED)
+    Mix(100, CENTER_7_BIT, 45),  # piano (the acoustic and electric pianos pedal: see PEDALLED)
     Mix(84, 84, 65),  # chromatic percussion
     Mix(84, 54, 50),  # organ
     Mix(88, 40, 40),  # guitar
-    Mix(100, CENTER, 10),  # bass
+    Mix(100, CENTER_7_BIT, 10),  # bass
     Mix(92, 60, 60),  # solo strings
-    Mix(86, CENTER, 70),  # ensemble
+    Mix(86, CENTER_7_BIT, 70),  # ensemble
     Mix(88, 72, 60),  # brass
     Mix(90, 58, 55),  # reed
-    Mix(96, CENTER, 55),  # pipe
-    Mix(92, CENTER, 45),  # synth lead
-    Mix(80, CENTER, 70),  # synth pad
-    Mix(80, CENTER, 60),  # synth effects
+    Mix(96, CENTER_7_BIT, 55),  # pipe
+    Mix(92, CENTER_7_BIT, 45),  # synth lead
+    Mix(80, CENTER_7_BIT, 70),  # synth pad
+    Mix(80, CENTER_7_BIT, 60),  # synth effects
     Mix(88, 50, 50),  # ethnic
     Mix(90, 76, 45),  # percussive
-    Mix(80, CENTER, 40),  # sound effects
+    Mix(80, CENTER_7_BIT, 40),  # sound effects
 )
 
 # Instruments that sit somewhere else than the rest of their family.
@@ -68,7 +79,7 @@ _PROGRAMS = {
     43: Mix(94, 84, 55),  # contrabass
     46: Mix(88, 38, 65),  # harp
     47: Mix(96, 72, 65),  # timpani
-    52: Mix(84, CENTER, 75),  # choir
+    52: Mix(84, CENTER_7_BIT, 75),  # choir
     60: Mix(88, 48, 65),  # french horn
 }
 
@@ -78,10 +89,10 @@ PEDALLED = range(0, 6)
 
 
 def mix_for(instrument: dict[str, Any]) -> Mix:
-    if instrument.get("drums"):
+    if body_drums(instrument):
         return DRUMS
     program = instrument["program"]
-    base = _PROGRAMS.get(program) or _FAMILIES[program // 8]
+    base = _PROGRAMS.get(program) or _FAMILIES[family(program)]
     return Mix(base.volume, base.pan, base.reverb, pedal=program in PEDALLED, chorus=base.chorus)
 
 
@@ -89,14 +100,7 @@ def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
     """The instrument's default mix with the track's own levels on top."""
     base = mix_for(instrument)
     own = own or {}
-    return Mix(
-        volume=own.get("volume", base.volume),
-        pan=own.get("pan", base.pan),
-        reverb=own.get("reverb", base.reverb),
-        pedal=base.pedal,
-        chorus=own.get("chorus", base.chorus),
-        delay=own.get("delay", base.delay),
-    )
+    return Mix(**{name: own.get(name, getattr(base, name)) for name in MIX_LEVELS}, pedal=base.pedal)
 
 
 def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
@@ -106,16 +110,15 @@ def chord_starts(text: str | None, bars: int, grid: Grid) -> list[int]:
     for bar in range(1, bars + 1):
         start = grid.bar_start(bar)
         time_sig = grid.time_sig(bar)
-        intervals = chord_intervals(written[bar - 1] if bar <= len(written) else [], time_sig.numerator)
-        for _, beat, _ in intervals:
-            out.add(start + math.floor(beat * time_sig.ticks_per_beat + Fraction(1, 2)))
-    return sorted(tick for tick in out if tick < grid.bar_start(bars + 1))
+        for _, first, _ in chord_ticks(written[bar - 1] if among(len(written), bar) else [], time_sig):
+            out.add(shifted(math.floor(first + Fraction(1, 2)), 0, start))
+    return sorted(tick for tick in out if tick < grid.bar_end(bars))
 
 
 def section_lifts(section: dict[str, Any], grid: Grid) -> list[int]:
     """The automatic pedal in source ticks, including saved coverage."""
     saved = section.get("pedal_lifts", {})
-    end = grid.bar_start(section["bars"] + 1)
+    end = grid.bar_end(section["bars"])
     coverage = saved.get("end_tick", 0)
     return [
         *(tick for tick in saved.get("lift_ticks", []) if tick < end),
@@ -129,5 +132,5 @@ def pedal_changes(changes: list[int], end: int) -> list[tuple[int, int]]:
     The pedal lifts at every chord change and goes down again a moment later,
     and lifts for good at the end.
     """
-    events = [(tick, 0) for tick in changes] + [(tick + PEDAL_GAP_TICKS, 127) for tick in changes if tick + PEDAL_GAP_TICKS < end]
+    events = [(tick, 0) for tick in changes] + [(tick + PEDAL_GAP_TICKS, DATA_BYTE_MAX) for tick in changes if tick + PEDAL_GAP_TICKS < end]
     return sorted([*events, (end, 0)])

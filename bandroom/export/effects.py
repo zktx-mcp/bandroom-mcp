@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from bandroom.export.system_exclusive import Parameter
+from bandroom.export.system_exclusive import Parameter, table_messages
+from bandroom.midi.numbers import CENTER_7_BIT, SIGNED_7_BIT
 
 
 REVERB_TYPES = ("room1", "room2", "room3", "hall1", "hall2", "plate", "delay", "panning_delay")
 CHORUS_TYPES = ("chorus1", "chorus2", "chorus3", "chorus4", "feedback_chorus", "flanger", "short_delay", "short_delay_feedback")
 DELAY_TYPES = ("delay1", "delay2", "delay3", "delay4", "pan_delay1", "pan_delay2", "pan_delay3", "pan_delay4", "delay_to_reverb", "pan_repeat")
-DEFAULT_TYPES = {"reverb": "hall2", "chorus": "chorus3", "delay": "delay1"}
 
 
 def _patch(address: int, kind: str = "number", **takes: Any) -> Parameter:
@@ -45,11 +45,11 @@ SETTINGS: dict[str, dict[str, Parameter]] = {
         "type": _patch(0x50, "choice", choices=DELAY_TYPES),
         "damping": _patch(0x51, high=7), "time": _patch(0x52, low=1, high=0x73), "left_ratio": _patch(0x53, low=1, high=0x78),
         "right_ratio": _patch(0x54, low=1, high=0x78), "center_level": _patch(0x55), "left_level": _patch(0x56), "right_level": _patch(0x57),
-        "level": _patch(0x58), "feedback": _patch(0x59, low=-64, high=63, offset=64), "to_reverb": _patch(0x5A),
+        "level": _patch(0x58), "feedback": _patch(0x59, low=SIGNED_7_BIT[0], high=SIGNED_7_BIT[1], offset=CENTER_7_BIT), "to_reverb": _patch(0x5A),
     },
     "eq": {
-        "low_frequency": _eq(0x00, "choice", choices=(200, 400)), "low_gain": _eq(0x01, low=-12, high=12, offset=64),
-        "high_frequency": _eq(0x02, "choice", choices=(3000, 6000)), "high_gain": _eq(0x03, low=-12, high=12, offset=64),
+        "low_frequency": _eq(0x00, "choice", choices=(200, 400)), "low_gain": _eq(0x01, low=-12, high=12, offset=CENTER_7_BIT),
+        "high_frequency": _eq(0x02, "choice", choices=(3000, 6000)), "high_gain": _eq(0x03, low=-12, high=12, offset=CENTER_7_BIT),
     },
 }  # fmt: skip
 EFFECTS = tuple(SETTINGS)  # in the order their messages go out
@@ -57,10 +57,4 @@ EFFECTS = tuple(SETTINGS)  # in the order their messages go out
 
 def effect_messages(effects: dict[str, Any] | None) -> list[list[int]]:
     """System exclusive data for the song's effect settings, in the order they must be sent."""
-    return [
-        parameter.message(chosen[name])
-        for effect in EFFECTS
-        for chosen in [(effects or {}).get(effect) or {}]
-        for name, parameter in SETTINGS[effect].items()
-        if name in chosen
-    ]
+    return [message for effect in EFFECTS for message in table_messages(SETTINGS[effect], (effects or {}).get(effect))]

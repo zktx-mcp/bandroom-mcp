@@ -25,6 +25,7 @@ from typing import Any
 import mido
 
 from bandroom.errors import BandroomError
+from bandroom.midi.numbers import NEUTRAL_RELEASE_VELOCITY, PROGRAM_NAME
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,12 @@ def read_midi(data: bytes) -> MidiFile:
     return MidiFile(parsed.type, parsed.ticks_per_beat, len(parsed.tracks), tuple(events))
 
 
-_NAMED_METAS = {0x08: "program_name"}
+_NAMED_METAS = {PROGRAM_NAME: "program_name"}
+
+
+def _file_order(event: Event) -> tuple[int, int, int]:
+    """The order events stand in the file: by track, then tick, then their place in the track."""
+    return event.track, event.tick, event.order
 
 
 def _event(message: Any, tick: int, track: int, order: int) -> Event:
@@ -78,7 +84,7 @@ def _event(message: Any, tick: int, track: int, order: int) -> Event:
     kind = fields.pop("type")
     channel = fields.pop("channel", None)
     if kind == "note_on" and fields.get("velocity") == 0:
-        kind, fields["velocity"] = "note_off", 64
+        kind, fields["velocity"] = "note_off", NEUTRAL_RELEASE_VELOCITY
     if kind == "unknown_meta" and fields.get("type_byte") in _NAMED_METAS:  # meta events mido has no name for
         kind = _NAMED_METAS[fields["type_byte"]]
         fields = {"name": bytes(fields["data"]).decode("latin-1")}
@@ -108,7 +114,7 @@ def paired_notes(events: list[Event] | tuple[Event, ...]) -> tuple[list[PairedNo
     sounding: dict[tuple[int, int, int], list[Event]] = {}
     notes: list[PairedNote] = []
     left: list[Event] = []
-    for event in sorted(events, key=lambda e: (e.track, e.tick, e.order)):
+    for event in sorted(events, key=_file_order):
         if event.kind not in ("note_on", "note_off"):
             continue
         key = (event.track, event.channel or 0, event.get("note"))
@@ -121,7 +127,7 @@ def paired_notes(events: list[Event] | tuple[Event, ...]) -> tuple[list[PairedNo
             left.append(event)
     left += [event for waiting in sounding.values() for event in waiting]
     notes.sort(key=lambda n: (n.track, n.start, n.channel, n.pitch, n.duration))
-    left.sort(key=lambda e: (e.track, e.tick, e.order))
+    left.sort(key=_file_order)
     return notes, left
 
 

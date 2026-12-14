@@ -49,8 +49,5 @@ def resolve_workspace(project: Path | None) -> Workspace:
 def run_stdio(project: Path | None = None) -> None:
     """Serve one client on stdin/stdout. Nothing else may write to stdout."""
     ws = resolve_workspace(project)
-    store = EventStore.open(ws.db_path)
-    try:
+    with EventStore.open(ws.db_path) as store:
         create_server(store, ws, os.environ.get(TOKEN_ENV)).run("stdio")
-    finally:
-        store.close()

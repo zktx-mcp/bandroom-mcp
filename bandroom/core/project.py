@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
 from bandroom.core.events import EventStore
+from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
 from bandroom.core.exports import write_midi
 from bandroom.soundfont import install_default
@@ -17,8 +19,7 @@ from bandroom.workspace import (
     Workspace,
     atomic_write_text,
     check_ascii_path,
-    new_token,
-    save_config,
+    give_main_agent_token,
     write_mcp_json,
 )
 
@@ -37,9 +38,9 @@ def create_project(
     root: Path,
     *,
     title: str | None = None,
-    key: str = "C",
-    bpm: float = 120,
-    time_sig: str = "4/4",
+    key: str = NEW_SONG["key"],
+    bpm: float = NEW_SONG["bpm"],
+    time_sig: str = NEW_SONG["time_sig"],
     main_app: str = "mcp-client",
 ) -> InitResult:
     root = root.resolve()
@@ -53,16 +54,14 @@ def create_project(
             hint="Use this project as it is, or make a new folder for a new song.",
         )
     ws.cache_dir.mkdir(parents=True, exist_ok=True)
-    token = new_token()
-    save_config(ws, {"agents": {MAIN_AGENT_ID: {"token": token}}})
+    token = give_main_agent_token(ws, {"agents": {}})
 
     # The event log is written under another name and moved into place after every other file of the project: a
     # refused or broken init leaves no project, and running it again starts over. Only the soundfont download, which
     # `bandroom connect` repeats, comes after.
     draft = ws.db_path.with_name(f".{ws.db_path.name}.new")
     drafts = (draft, draft.with_name(f"{draft.name}-wal"), draft.with_name(f"{draft.name}-shm"))
-    for leftover in drafts:  # from an init that was cut off
-        leftover.unlink(missing_ok=True)
+    _remove(drafts)  # from an init that was cut off
     try:
         state = _first_events(draft, title=title or root.name, key=key, bpm=bpm, time_sig=time_sig, main_app=main_app)
         ws.exports_dir.mkdir(exist_ok=True)
@@ -71,8 +70,7 @@ def create_project(
         write_guide(ws)
         os.rename(draft, ws.db_path)  # closed, so SQLite has folded its write-ahead log into the file
     finally:
-        for leftover in drafts:
-            leftover.unlink(missing_ok=True)
+        _remove(drafts)
     try:
         install_default(ws)
     except BandroomError as exc:
@@ -82,8 +80,7 @@ def create_project(
 
 def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> dict[str, Any]:
     """Record the song and its main agent; the state they make."""
-    store = EventStore.open(db_path)
-    try:
+    with EventStore.open(db_path) as store:
         store.append(
             "human",
             "project_created",
@@ -100,12 +97,24 @@ def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: 
             },
         )
         return store.state
-    finally:
-        store.close()
+
+
+def _remove(paths: tuple[Path, ...]) -> None:
+    """Remove the files that are there of the event log's draft and SQLite's files beside it."""
+    for leftover in paths:
+        leftover.unlink(missing_ok=True)
+
+
+def guide_file(*parts: str) -> Traversable:
+    """A file or folder of the guide Bandroom ships (bandroom/guide)."""
+    found = resources.files("bandroom") / "guide"
+    for part in parts:
+        found = found / part
+    return found
 
 
 def guide_text() -> str:
-    return (resources.files("bandroom") / "guide" / "project.md").read_text(encoding="utf-8")
+    return guide_file("project.md").read_text(encoding="utf-8")
 
 
 def write_guide(ws: Workspace) -> None:

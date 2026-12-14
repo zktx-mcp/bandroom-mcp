@@ -6,7 +6,6 @@ const $ = (id) => document.getElementById(id);
 
 const TRACK_COLORS = ["#5aa9ff", "#f2a65a", "#7bd88f", "#c792ea", "#ff7a90", "#4fd1c5", "#e6c86e", "#9aa5ff"];
 const SECTION_COLORS = ["#2d4566", "#4b3866", "#2c5a48", "#66502c", "#66303a", "#2c5866"];
-const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const BLACK = new Set([1, 3, 6, 8, 10]);
 const RULER_H = 36;
 const ROW_H = 44;
@@ -25,53 +24,67 @@ let tagMarks = []; // where each tag is drawn (by its revision), for picking it 
 // The layout sizes the canvases are drawn at, given to the stylesheet so the track heads line up with the lanes.
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
-let song = null;
-let selected = null;
+let selected = null; // the id of the track shown in the piano roll
 // muted: ids of tracks switched off for listening. Only the studio's playback
 // changes; the song and its MIDI export are untouched.
+// The row of each of the current song's tracks by its id, made when the song is read (`load`).
+let trackRows = new Map();
+// The row of the current song's track with this id; -1 when the song has none.
+export const trackRow = (id) => trackRows.get(id) ?? -1;
+// The current song's track with this id; undefined when the song has none.
+export const trackWithId = (id) => studio.song?.tracks[trackRow(id)];
+
 export const studio = {
   song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null,
   // The tag picked in the memo pad or on the lanes, and the one under the pointer. A tag is known by its revision
   // (the change that made it), which a rename keeps.
   focusTag: null, hoverTag: null,
-  selectedTrack: () => selected, // the track shown in the piano roll
+  selectedTrack: () => selected, // the id of the track shown in the piano roll
 };
 
 // --- time ------------------------------------------------------------------
-// The song's tempo may change, so seconds and ticks are converted through a
-// table built from the tempo points the server sends (the same ones the MIDI
-// carries): each row is where a tempo starts, in ticks and in seconds.
-
-let tempoTable = [{ tick: 0, seconds: 0, perTick: 60 / (120 * 480) }];
-
-function buildTempoTable(points, ppq) {
-  const rows = [];
-  let seconds = 0;
-  points.forEach(([tick, micros], i) => {
-    if (i) seconds += (tick - points[i - 1][0]) * rows[i - 1].perTick;
-    rows.push({ tick, seconds, perTick: micros / 1e6 / ppq });
-  });
-  if (rows.length) tempoTable = rows;
+// Every series the server hands (held values, sounds, keys, mode messages, the time map) is a list of spans, [start
+// tick, value, ...] in time order from tick 0, each holding until the next one starts: what holds where, "none"
+// included, is decided where the series is made. The page only finds the span a tick falls in; null for an empty
+// series.
+function spanAt(spans, tick) {
+  return spans[lastStartAt(spans, tick)] ?? null;
 }
 
-function tempoRow(value, key) {
-  let row = tempoTable[0];
-  for (const next of tempoTable) {
-    if (next[key] > value) break;
-    row = next;
+// The index of the last of `rows` (each with its start in `column`, in order of their start) that starts at or before
+// `value`; -1 when none does.
+function lastStartAt(rows, value, column = 0) {
+  let lo = -1;
+  let hi = rows.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (rows[mid][column] <= value) lo = mid;
+    else hi = mid - 1;
   }
-  return row;
+  return lo;
 }
 
-studio.toSeconds = (tick) => {
-  const row = tempoRow(tick, "tick");
-  return row.seconds + (tick - row.tick) * row.perTick;
-};
-studio.toTick = (seconds) => {
-  const row = tempoRow(seconds, "seconds");
-  return row.tick + (seconds - row.seconds) / row.perTick;
-};
-studio.bpmAt = (tick) => 60 / (tempoRow(tick, "tick").perTick * (song?.ppq || 480));
+// The server hands the song's time map (song.time_map): [tick, seconds, BPM from there on] at every tempo change and at
+// the end. Between two of them seconds follow ticks in a straight line, so the page only interpolates, both ways, and
+// keeps the song's time without adding up a tempo of its own.
+
+// The two breakpoints around a value in a column (0: ticks, 1: seconds), the last span's for a value past the end.
+function span(value, column) {
+  const points = studio.song?.time_map ?? [];
+  const i = Math.max(0, Math.min(lastStartAt(points, value, column), points.length - 2));
+  return [points[i], points[i + 1]];
+}
+
+function interpolate(value, from, to) {
+  const [a, b] = span(value, from);
+  if (!a) return 0;
+  if (!b || b[from] === a[from]) return a[to];
+  return a[to] + ((value - a[from]) * (b[to] - a[to])) / (b[from] - a[from]);
+}
+
+studio.toSeconds = (tick) => interpolate(tick, 0, 1);
+studio.toTick = (seconds) => interpolate(seconds, 1, 0);
+studio.bpmAt = (tick) => spanAt(studio.song?.time_map ?? [], tick)?.[2]; // the BPM the time map gives from there on
 
 // --- data ------------------------------------------------------------------
 
@@ -94,6 +107,39 @@ export async function api(path, body) {
 export async function bytes(path) {
   return (await request(path, { cache: "no-store" })).arrayBuffer();
 }
+
+// A bank's soundfont as the studio server sends it for the bank ({soundfont, bank_lsb, sha256}: moved to its bank LSB),
+// read whole; `progress` is told the soundfont's name and the share read (0-1) when the size is known. Null when the
+// soundfont's content is no longer the one the bank names: replaced since it was read.
+export async function bankBytes(bank, progress = () => {}) {
+  const res = await request(`/api/soundfont?soundfont=${encodeURIComponent(bank.soundfont)}&bank_lsb=${bank.bank_lsb}`, { cache: "no-store" });
+  if (res.headers.get("X-Soundfont-Sha256") !== bank.sha256) {
+    await res.body?.cancel();
+    return null;
+  }
+  const total = Number(res.headers.get("Content-Length")) || 0;
+  const name = decodeURIComponent(res.headers.get("X-Soundfont-Name") || "soundfont");
+  const reader = res.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.length;
+    if (total) progress(name, loaded / total);
+  }
+  const buffer = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    buffer.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return buffer.buffer;
+}
+
+// Bytes the server sent inside a JSON answer (base64), so that they belong to that answer's one read.
+export const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
 
 // A change the person makes: sent to the studio server, then the song read again. What went wrong is shown under
 // source: the refusal, or the warning that common.mid did not follow the change. done(answer) runs before the song
@@ -135,27 +181,28 @@ export function showError(err, source) {
 }
 
 async function load() {
-  song = await api("/api/song");
-  studio.song = song;
-  buildTempoTable(song.tempo_points || [], song.ppq || 480);
+  studio.song = await api("/api/song");
+  trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
   const shownBefore = selected;
-  if (!song.tracks.some((t) => t.track === selected)) selected = song.tracks[0]?.track ?? null;
-  for (const id of studio.muted) if (!song.tracks.some((t) => t.track === id)) studio.muted.delete(id);
+  if (trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
+  for (const id of studio.muted) if (trackRow(id) < 0) studio.muted.delete(id);
   render();
   if (selected !== shownBefore) centerRollVertically();
   loadSelection();
-  document.dispatchEvent(new CustomEvent("song", { detail: song }));
+  document.dispatchEvent(new CustomEvent("song", { detail: studio.song }));
 }
 studio.reload = load;
 studio.selection = () => selection;
-studio.redraw = () => song && drawArrange();
+studio.redraw = () => studio.song && drawArrange();
 
 async function poll() {
   try {
-    const { revision, can_undo, can_redo } = await api("/api/status");
+    const { revision, can_undo, can_redo, performance } = await api("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
-    if (!song || revision !== song.revision) await load();
+    // the picture follows the log's revision; the sound and the held values follow the performance, which a
+    // soundfont replaced with no change to the song changes too
+    if (!studio.song || revision !== studio.song.revision || performance !== (studio.song.playback.performance ?? null)) await load();
     setLive(true);
     showError(null, "server");
   } catch (err) {
@@ -172,58 +219,51 @@ function setLive(live) {
 // --- helpers ---------------------------------------------------------------
 
 const trackColor = (i) => TRACK_COLORS[i % TRACK_COLORS.length];
-// A track's color by its name; grey for a name the song does not have.
-export const trackColorOf = (name) => {
-  const i = (song?.tracks ?? []).findIndex((t) => t.track === name);
+// A track's color by its id; grey for a track the song does not have.
+export const trackColorOf = (id) => {
+  const i = trackRow(id);
   return i < 0 ? "#8a909c" : trackColor(i);
 };
 const sectionColor = (name) => {
-  const names = [...new Set(song.occurrences.map((s) => s.section))];
+  const names = [...new Set(studio.song.occurrences.map((s) => s.section))];
   return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
 };
-const pitchName = (p) => `${NAMES[p % 12]}${Math.floor(p / 12) - 1}`;
-const totalTicks = () => song.total_ticks || (song.ppq || 480) * 32;
+const pitchName = (p) => studio.song.pitch_names[p]; // named by the server, as the AI's reads name it
+const totalTicks = () => studio.song.total_ticks || studio.song.ppq * 32; // a song with no bars yet is drawn eight 4/4 bars wide
 
 // --- bars ------------------------------------------------------------------
-// song.bars holds every bar as [start tick, beats in the bar, beat note value],
+// song.bars holds every bar as [start tick, beats in the bar, beat note value, ticks per beat, start in seconds],
 // sent by the server. All bar and beat arithmetic goes through it, so a song
 // whose time signature changes is drawn and counted right.
 
-const rollScale = () => PX_PER_QUARTER / (song?.ppq || 480);
-const barCount = () => song?.bars?.length ?? 0;
-const beatTicks = (bar) => ((song.ppq || 480) * 4) / bar[2];
+const rollScale = () => PX_PER_QUARTER / studio.song.ppq; // ppq, as the server hands it, is only the drawing scale here, never time
+const barCount = () => studio.song?.bars?.length ?? 0;
+const beatTicks = (bar) => bar[3];
 
 // Index (0-based) of the bar a tick falls in; the last bar for ticks at or past the end.
 function barIndexAt(tick) {
-  const bars = song.bars;
-  let lo = 0, hi = bars.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (bars[mid][0] <= tick) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
+  return Math.max(0, lastStartAt(studio.song.bars, tick));
 }
 // Start tick of bar n (1-based); bar count + 1 is the end of the song.
-const barStart = (n) => (n <= barCount() ? song.bars[n - 1][0] : totalTicks());
+const barStart = (n) => (n <= barCount() ? studio.song.bars[n - 1][0] : totalTicks());
 studio.barTicksAt = (tick) => {
-  if (!barCount()) return (song?.ppq || 480) * 4;
-  const bar = song.bars[barIndexAt(tick)];
+  if (!barCount()) return studio.song.ppq * 4; // no bars yet: the width of one drawn 4/4 bar
+  const bar = studio.song.bars[barIndexAt(tick)];
   return bar[1] * beatTicks(bar);
 };
 
 const timeSigAt = (tick) => {
-  if (!barCount()) return song.info.time_sig;
-  const bar = song.bars[barIndexAt(tick)];
+  if (!barCount()) return studio.song.info.time_sig;
+  const bar = studio.song.bars[barIndexAt(tick)];
   return `${bar[1]}/${bar[2]}`;
 };
-const keyAt = (tick) => (song.keys || []).filter(([at]) => at <= tick).pop()?.[1] ?? song.info.key;
+const keyAt = (tick) => spanAt(studio.song.keys, tick)?.[1];
 
 // Every beat line up to the end, with whether it starts a bar.
 function beatLines() {
   const out = [];
   if (!barCount()) return out;
-  song.bars.forEach((bar, i) => {
+  studio.song.bars.forEach((bar, i) => {
     for (let beat = 0; beat < bar[1]; beat++) out.push({ tick: bar[0] + beat * beatTicks(bar), isBar: beat === 0 });
   });
   out.push({ tick: totalTicks(), isBar: true });
@@ -260,7 +300,7 @@ function fitText(ctx, text, width) {
 function formatPosition(tick) {
   if (!barCount()) return "1 : 1";
   const i = barIndexAt(tick);
-  const bar = song.bars[i];
+  const bar = studio.song.bars[i];
   const beat = Math.min(bar[1], Math.floor((tick - bar[0]) / beatTicks(bar)) + 1);
   return `${i + 1} : ${Math.max(1, beat)}`;
 }
@@ -268,31 +308,30 @@ function formatPosition(tick) {
 // --- drawing ---------------------------------------------------------------
 
 function render() {
-  const p = song.info;
+  const p = studio.song.info;
   $("title").textContent = $("title").title = p.title; // shortened on screen, whole on hover
-  // The song's reset messages as [tick, system], in the order they go out: they change what every track plays.
-  const resets = p.reset_messages ?? [];
+  // The system the synthesizer plays in, as it holds it: [tick, system] where it changes.
   const named = { gm: "General MIDI 1", gm2: "General MIDI 2", gs: "GS", xg: "XG" };
-  $("revision").textContent = `revision ${song.revision}${resets.length ? ` · resets to ${resets.map(([, s]) => named[s]).join(", ")}` : ""}`;
-  // General MIDI 1 is heard when a reset to it is not followed by another at the same tick.
-  $("revision").title = resets.some(([tick, system], i) => system === "gm" && (resets[i + 1]?.[0] ?? Infinity) > tick)
-    ? "After a reset to General MIDI 1 the studio plays only what General MIDI has: no instrument variations, sounds from other soundfonts, second drum track, effects or GS part settings."
-    : "";
+  const systems = studio.song.systems.map(([tick, system], i) => (i ? `${named[system] ?? system} from bar ${barIndexAt(tick) + 1}` : named[system] ?? system));
+  $("revision").textContent = `revision ${studio.song.revision}${systems.length ? ` · ${systems.join(", then ")}` : ""}`;
+  $("revision").title = systems.length ? "The system the synthesizer plays the song in" : "";
+  showError(studio.song.held_unavailable ? { ...studio.song.held_unavailable, message: `What the synthesizer holds cannot be read: ${studio.song.held_unavailable.message}` } : null, "held");
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
   drawArrange();
   drawRoll();
+  updateSounding(); // the picker, if open, shows the song as it is now
   syncTransport();
 }
 
 function renderHeads() {
   const heads = $("heads");
   heads.replaceChildren(
-    ...song.tracks.map((t, i) => {
+    ...studio.song.tracks.map((t, i) => {
       const el = document.createElement("div");
-      el.className = "head" + (t.track === selected ? " selected" : "");
+      el.className = "head" + (t.id === selected ? " selected" : "");
       el.style.borderLeftColor = trackColor(i);
-      const muted = studio.muted.has(t.track);
+      const muted = studio.muted.has(t.id);
       el.classList.toggle("muted", muted);
       el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
       const button = el.querySelector(".mute");
@@ -301,7 +340,7 @@ function renderHeads() {
       button.setAttribute("aria-pressed", String(muted));
       button.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        toggleMute(t.track);
+        toggleMute(t.id);
       };
       const locked = t.owner === "human";
       const lock = el.querySelector(".lock");
@@ -310,16 +349,16 @@ function renderHeads() {
       lock.setAttribute("aria-pressed", String(locked));
       lock.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        setOwner(t.track, locked ? song.main_agent : "human", lock);
+        setOwner(t.id, locked ? studio.song.main_agent : "human", lock); // the track by its id: the row the person saw
       };
       el.querySelector(".name").textContent = t.track;
       el.querySelector(".detail").replaceChildren(instrumentPicker(t));
-      el.title = `${t.track}\n${t.instrument_name}${channelNote(t)}${locked ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
-      el.onclick = () => select(t.track);
+      el.title = headTitle(t);
+      el.onclick = () => select(t.id);
       return el;
     }),
   );
-  if (!song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
+  if (!studio.song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
 }
 
 // What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range,
@@ -350,25 +389,72 @@ async function setOwner(track, owner, button) {
   button.disabled = false;
 }
 
-// The track's sound: a button that opens the sound picker (sounds.js). A sound
-// from a soundfont other than the default one shows that soundfont's file.
+// The sound a track plays at a tick, as the synthesizer holds it: the preset it assigned, from the track's
+// sounds (a series of [tick, sound]). Null when there is none to read.
+export function soundingAt(t, tick) {
+  return spanAt(t.sounds ?? [], tick)?.[1] ?? null;
+}
+
+// The sound a track plays where the playhead is, chosen here for every display of it (the head's hover text, its
+// button, the piano roll's title, the picker's current mark): the preset the synthesizer assigned there, or, when the
+// synthesizer's sounds cannot be read, the written instrument. The two stay apart: ``sound`` is the assigned preset
+// (null when there is none to read), ``name`` and ``soundfont`` what is shown, the written ones in its place.
+export function soundHere(t) {
+  const sound = soundingAt(t, studio.playhead ?? 0);
+  return sound ? { sound, name: sound.name, soundfont: sound.soundfont } : { sound: null, name: t.instrument_name, soundfont: t.soundfont ?? null };
+}
+
+// A track head's hover text: the track, the sound it plays where the playhead is, and what it sets on its channel.
+function headTitle(t) {
+  return `${t.track}\n${soundHere(t).name}${channelNote(t)}${t.owner === "human" ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
+}
+
+// The track's sound: a button that opens the sound picker (sounds.js). It names the sound the track plays where
+// the playhead is; one from a soundfont other than the default one shows that soundfont's file.
 function instrumentPicker(t) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "instrument fits";
-  button.textContent = t.instrument_name;
-  if (t.soundfont) {
-    const font = document.createElement("span");
-    font.className = "instrument-font";
-    font.textContent = t.soundfont.split("/").pop();
-    button.append(font);
-  }
-  button.title = `${t.instrument_name}${t.soundfont ? ` from ${t.soundfont}` : ""}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
+  button.dataset.track = t.id;
+  fillPicker(button, t);
   button.addEventListener("click", (e) => {
     e.stopPropagation(); // do not select the track
     studio.openSoundPicker?.(t);
   });
   return button;
+}
+
+function fillPicker(button, t) {
+  const { sound, name, soundfont } = soundHere(t);
+  // the default soundfont is the bank the performance loads first; a sound from it shows no file
+  const file = sound && soundfont === studio.song.playback?.banks?.[0]?.soundfont ? null : soundfont;
+  const numbers = sound ? `program ${sound.program}${sound.drums ? "" : `, bank ${sound.bank}`}` : "";
+  const title = `${sound ? `Plays here: ${name}${file ? ` from ${file}` : ""} (${numbers})\nThe track's instrument: ${t.instrument_name}` : `${name}${file ? ` from ${file}` : ""}`}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
+  const shown = `${name}|${file ?? ""}|${title}`; // all the button shows
+  if (button.dataset.shown === shown) return;
+  button.dataset.shown = shown;
+  button.textContent = name;
+  if (file) {
+    const font = document.createElement("span");
+    font.className = "instrument-font";
+    font.textContent = file.split("/").pop();
+    button.append(font);
+  }
+  button.title = title;
+}
+
+// Every display of the sound a track plays where the playhead is, brought up to date: each head's button and hover
+// text, and the sound picker's current mark when it is open.
+function updateSounding() {
+  for (const button of document.querySelectorAll("#heads .instrument")) {
+    const t = trackWithId(Number(button.dataset.track));
+    if (!t) continue;
+    fillPicker(button, t);
+    const head = button.closest(".head");
+    const title = headTitle(t);
+    if (head && head.title !== title) head.title = title;
+  }
+  studio.onSounding?.();
 }
 
 function toggleMute(id) {
@@ -382,7 +468,7 @@ function toggleMute(id) {
 function drawArrange() {
   const canvas = $("arrange");
   const w = canvas.parentElement.clientWidth;
-  const rows = Math.max(song.tracks.length, 1);
+  const rows = Math.max(studio.song.tracks.length, 1);
   const ctx = canvas2d(canvas, w, RULER_H + rows * ROW_H);
   const total = totalTicks();
   const x = (t) => (t / total) * w;
@@ -390,14 +476,14 @@ function drawArrange() {
   ctx.fillStyle = "#1a1d22";
   ctx.fillRect(0, 0, w, RULER_H + rows * ROW_H);
 
-  if (!song.occurrences.length) {
+  if (!studio.song.occurrences.length) {
     ctx.fillStyle = "#8a909c";
     ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
     return;
   }
 
   // ruler: sections on top, bar numbers below
-  for (const s of song.occurrences) {
+  for (const s of studio.song.occurrences) {
     const x0 = x(s.start_tick);
     const x1 = x(s.start_tick + s.ticks);
     ctx.fillStyle = sectionColor(s.section);
@@ -405,28 +491,28 @@ function drawArrange() {
     ctx.fillStyle = "#e8eaee";
     ctx.fillText(fitText(ctx, `${s.section} · ${s.bars}`, x1 - x0 - 12), x0 + 6, 9);
   }
-  const narrowest = Math.min(...song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
+  const narrowest = Math.min(...studio.song.bars.map((bar, i) => x(barStart(i + 2)) - x(bar[0])));
   const step = narrowest >= 22 ? 1 : narrowest >= 8 ? 4 : 8;
   ctx.fillStyle = "#8a909c";
-  song.bars.forEach((bar, b) => {
+  studio.song.bars.forEach((bar, b) => {
     const bx = x(bar[0]);
     ctx.fillRect(bx, 18, 1, b % step === 0 ? 18 : 5);
     if (b % step === 0) ctx.fillText(String(b + 1), bx + 3, 28);
   });
 
   // lanes
-  song.tracks.forEach((t, i) => {
+  studio.song.tracks.forEach((t, i) => {
     const y = RULER_H + i * ROW_H;
-    ctx.fillStyle = t.track === selected ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
+    ctx.fillStyle = t.id === selected ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
     ctx.fillRect(0, y, w, ROW_H);
     ctx.fillStyle = "#2c3038";
     ctx.fillRect(0, y + ROW_H - 1, w, 1);
     const color = trackColor(i);
-    ctx.globalAlpha = studio.muted.has(t.track) ? 0.3 : 1;
+    ctx.globalAlpha = studio.muted.has(t.id) ? 0.3 : 1;
     const pitches = t.notes.map((n) => n[2]);
     const lo = Math.min(...pitches);
     const span = Math.max(Math.max(...pitches) - lo, 1);
-    for (const s of song.occurrences) {
+    for (const s of studio.song.occurrences) {
       if (!t.clips[s.section]) continue;
       const x0 = x(s.start_tick) + 1;
       const x1 = x(s.start_tick + s.ticks) - 2;
@@ -446,15 +532,15 @@ function drawArrange() {
 
   // section boundaries over the lanes
   ctx.fillStyle = "#3a404b";
-  for (const s of song.occurrences) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
+  for (const s of studio.song.occurrences) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
 
   // tags: a strip along the top of each tagged lane (or under the ruler for a tag on every track)
   tagMarks = [];
-  for (const tag of song.tags || []) {
+  for (const tag of studio.song.tags || []) {
     const at = tag.location;
     if (tag.deleted || !at || at.missing) continue;
     const lit = studio.focusTag === tag.created_at_revision || studio.hoverTag === tag.created_at_revision;
-    const lanes = at.tracks.length ? at.tracks.map((n) => song.tracks.findIndex((t) => t.track === n)).filter((i) => i >= 0) : [-1];
+    const lanes = at.track_ids.length ? at.track_ids.map(trackRow).filter((i) => i >= 0) : [-1]; // by id
     for (const [first, last] of at.ranges) {
       const x0 = x(barStart(first));
       const x1 = x(barStart(last + 1));
@@ -524,9 +610,9 @@ function rollRows(track) {
 }
 
 function drawRoll() {
-  const track = song.tracks.find((t) => t.track === selected);
-  const index = song.tracks.indexOf(track);
-  $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${track.instrument_name}` : "Piano roll";
+  const index = trackRow(selected);
+  const track = studio.song.tracks[index];
+  $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${soundHere(track).name}` : "Piano roll";
   const rows = rollRows(track);
   const kh = track?.drums ? DRUM_KEY_H : KEY_H;
   const rowOf = new Map(rows.map((p, i) => [p, i]));
@@ -543,7 +629,7 @@ function drawRoll() {
     keys.fillRect(0, y, HEAD_W, kh);
     keys.fillStyle = "#2c3038";
     keys.fillRect(0, y + kh - 1, HEAD_W, 1);
-    const label = track.drums ? `${song.drum_names[p] ?? ""} ${pitchName(p)}` : p % 12 === 0 ? pitchName(p) : "";
+    const label = track.drums ? `${studio.song.drum_names[p] ?? ""} ${pitchName(p)}` : p % 12 === 0 ? pitchName(p) : "";
     if (label) {
       keys.fillStyle = "#aab0bb";
       keys.fillText(label.trim(), 8, y + kh / 2);
@@ -562,7 +648,7 @@ function drawRoll() {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#262a31";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of song.occurrences) {
+  for (const s of studio.song.occurrences) {
     ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
@@ -585,95 +671,100 @@ function drawRoll() {
 }
 
 // --- automation ------------------------------------------------------------------
-// Under the piano roll: what the selected track sends besides its notes
-// (controllers, pitch bend, channel and key pressure, NRPN values), exactly as
-// the MIDI carries it. Each value holds until the next one. Every curve is
-// drawn over the full height between its own lowest and highest possible
-// value. The track's channel mode messages are a last row of marks.
+// Under the piano roll: what the synthesizer holds on the selected track's
+// channel besides its notes, and under that, what it holds for the whole song:
+// the values the AI's performed read shows (the engine's), each as a lane, a
+// value that stays the same as a flat one; and on the track, the channel mode
+// messages the song sends there as a last row of marks. Each value holds until
+// the next one. Every lane is drawn over the full height between its lowest and
+// highest value; one with no range (a value that never changes, or that is not
+// a number, such as the system) sits in the middle, marked where it changes.
 
-const hiddenCurves = new Set(); // "track:name" of automation switched off in the list
+const hiddenCurves = new Set(); // "<owner>:<curve name>" of automation switched off in a list
 
-// The value in effect at a tick: the last point at or before it.
-function curveValueAt(points, tick) {
-  let lo = 0;
-  let hi = points.length - 1;
-  if (!points.length || points[0][0] > tick) return null;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (points[mid][0] <= tick) lo = mid;
-    else hi = mid - 1;
-  }
-  return points[lo][1];
-}
+// The two panels: a track's channel, and the whole song.
+const PANELS = {
+  track: { box: "automation", keys: "curve-keys", lane: "curve-lane", scroll: "automation-scroll" },
+  song: { box: "song-automation", keys: "song-keys", lane: "song-lane", scroll: "song-scroll" },
+};
+
+// A held value as the list shows it: a bend signed with two decimals, any other number to two decimals at most, a
+// word as it is, a list of numbers as written.
+const heldText = (name, value) =>
+  typeof value !== "number" ? (typeof value === "string" ? value : JSON.stringify(value))
+  : name === "bend" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}` : String(Math.round(value * 100) / 100);
 
 function drawCurves(track, w, scale, total) {
-  const automation = track?.automation ?? [];
-  const modes = []; // [tick, names]: messages on the same tick share one label
-  for (const [tick, message] of track?.mode_messages_played ?? []) {
-    const name = message.replaceAll("_", " ");
-    if (modes.length && modes.at(-1)[0] === tick) modes.at(-1)[1] += `, ${name}`;
-    else modes.push([tick, name]);
-  }
-  $("automation").hidden = !automation.length && !modes.length;
-  if (!automation.length && !modes.length) return;
-  const h = Math.max(CURVE_MIN_H, (automation.length + (modes.length ? 1 : 0)) * CURVE_ROW_H + 8);
+  drawLanes(PANELS.track, track?.id, track?.lanes ?? [], track?.mode_messages_played ?? [], w, scale, total);
+  drawLanes(PANELS.song, "song", studio.song.synthesizer?.lanes ?? [], [], w, scale, total);
+}
+
+// One panel's lanes: ``owner`` keys what is switched off, ``modes`` is a series of [tick, the messages sent there],
+// null where none are.
+function drawLanes(panel, owner, automation, modes, w, scale, total) {
+  const named = (messages) => messages.map((m) => m.replaceAll("_", " ")).join(", "); // one label for one tick's messages
+  const sent = modes.filter(([, messages]) => messages); // where messages are sent: a mark each
+  $(panel.box).hidden = !automation.length && !sent.length;
+  if (!automation.length && !sent.length) return;
+  const h = Math.max(CURVE_MIN_H, (automation.length + (sent.length ? 1 : 0)) * CURVE_ROW_H + 8);
   const pad = 6;
-  const share = (c, v) => (c.max > c.min ? (v - c.min) / (c.max - c.min) : 0.5); // a curve with no room (bend range 0) sits in the middle
+  const share = (c, v) => (c.max > c.min ? (v - c.min) / (c.max - c.min) : 0.5); // a curve with no room sits in the middle
   const y = (c, v) => pad + (1 - share(c, v)) * (h - 2 * pad);
 
-  // the list: color, name, and the value where the playhead is
-  const keys = canvas2d($("curve-keys"), HEAD_W, h);
+  // the list: color, name, and the value where the playhead is; the name takes the room the value leaves, and the
+  // whole name and value are given on hover (``curveAt``)
+  const keys = canvas2d($(panel.keys), HEAD_W, h);
   automation.forEach((c, i) => {
-    const off = hiddenCurves.has(`${track.track}:${c.name}`);
+    const off = hiddenCurves.has(`${owner}:${c.name}`);
     const cy = 4 + i * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.globalAlpha = off ? 0.35 : 1;
     keys.fillStyle = CURVE_COLORS[i % CURVE_COLORS.length];
     keys.fillRect(8, cy - 4, 8, 8);
+    const value = spanAt(c.points, studio.playhead ?? 0)?.[1];
+    const shown = value == null ? "" : fitText(keys, heldText(c.name, value), 54);
     keys.fillStyle = "#aab0bb";
     keys.textAlign = "left";
-    const label = c.description ? `${c.name} ${c.description}` : c.name;
-    keys.fillText(c.automatic ? `${label} (automatic)` : label, 22, cy);
-    const value = curveValueAt(c.points, studio.playhead ?? 0);
-    if (value != null) {
+    keys.fillText(fitText(keys, laneLabel(c), HEAD_W - 30 - (shown ? keys.measureText(shown).width + 8 : 0)), 22, cy);
+    if (shown) {
       keys.textAlign = "right";
       keys.fillStyle = "#d7dbe2";
-      const shown = c.kind === "bend" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}` : String(Math.round(value * 100) / 100);
       keys.fillText(shown, HEAD_W - 8, cy);
     }
   });
   keys.globalAlpha = 1;
-  if (modes.length) {
+  if (sent.length) {
     const cy = 4 + automation.length * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.fillStyle = "#e5e7eb";
     keys.fillRect(11, cy - 5, 2, 10);
     keys.fillStyle = "#aab0bb";
     keys.textAlign = "left";
     keys.fillText("mode messages", 22, cy);
-    const last = curveValueAt(modes, studio.playhead ?? 0);
+    const last = spanAt(modes, studio.playhead ?? 0)?.[1];
     if (last != null) {
       keys.textAlign = "right";
       keys.fillStyle = "#d7dbe2";
-      keys.fillText(last, HEAD_W - 8, cy);
+      keys.fillText(named(last), HEAD_W - 8, cy);
     }
   }
 
   // the lane
-  const ctx = canvas2d($("curve-lane"), w, h);
+  const ctx = canvas2d($(panel.lane), w, h);
   ctx.fillStyle = "#1a1c21";
   ctx.fillRect(0, 0, w, h);
   for (const line of beatLines()) {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of song.occurrences) {
+  for (const s of studio.song.occurrences) {
     ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
   ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
   ctx.fillRect(0, Math.round(h / 2), w, 1);
   automation.forEach((c, i) => {
-    if (hiddenCurves.has(`${track.track}:${c.name}`) || !c.points.length) return;
-    ctx.strokeStyle = CURVE_COLORS[i % CURVE_COLORS.length];
+    if (hiddenCurves.has(`${owner}:${c.name}`) || !c.points.length) return;
+    const color = CURVE_COLORS[i % CURVE_COLORS.length];
+    ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     let last = y(c, c.points[0][1]);
@@ -685,36 +776,58 @@ function drawCurves(track, w, scale, total) {
     }
     ctx.lineTo(total * scale, last);
     ctx.stroke();
+    if (c.min === undefined) { // not a number: a step cannot show it, so each change is marked
+      ctx.fillStyle = color;
+      for (const [tick] of c.points.slice(1)) ctx.fillRect(Math.round(tick * scale) - 1, Math.round(last) - 5, 2, 10);
+    }
   });
   // mode messages: a mark across the lane and the message's name
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  for (const [tick, names] of modes) {
+  for (const [tick, messages] of sent) {
     const x = Math.round(tick * scale);
     ctx.fillStyle = "rgba(229, 231, 235, 0.55)";
     ctx.fillRect(x, 0, 1, h);
     ctx.fillStyle = "#e5e7eb";
-    ctx.fillText(names, x + 3, 2 + automation.length * CURVE_ROW_H);
+    ctx.fillText(named(messages), x + 3, 2 + automation.length * CURVE_ROW_H);
   }
   if (studio.playhead != null) {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(Math.round(studio.playhead * scale), 0, 1, h);
   }
-  $("automation-scroll").scrollLeft = $("roll-scroll").scrollLeft;
+  $(panel.scroll).scrollLeft = $("roll-scroll").scrollLeft;
 }
 
 $("roll-scroll").addEventListener("scroll", () => {
-  $("automation-scroll").scrollLeft = $("roll-scroll").scrollLeft;
+  for (const panel of Object.values(PANELS)) $(panel.scroll).scrollLeft = $("roll-scroll").scrollLeft;
 });
 
-$("curve-keys").addEventListener("click", (e) => {
-  const track = song?.tracks.find((t) => t.track === selected);
-  const curve = track?.automation?.[Math.floor((e.clientY - $("curve-keys").getBoundingClientRect().top - 4) / CURVE_ROW_H)];
-  if (!curve) return;
-  const key = `${track.track}:${curve.name}`;
-  if (!hiddenCurves.delete(key)) hiddenCurves.add(key);
-  drawRoll();
-});
+const laneLabel = (c) => (c.automatic ? `${c.name} (automatic)` : c.name);
+
+// The lane whose name is under the pointer in a panel's list, and whose lanes they are.
+function curveAt(kind, e) {
+  const owner = kind === "song" ? "song" : selected;
+  const lanes = kind === "song" ? studio.song.synthesizer?.lanes : trackWithId(selected)?.lanes;
+  const curve = lanes?.[Math.floor((e.clientY - $(PANELS[kind].keys).getBoundingClientRect().top - 4) / CURVE_ROW_H)];
+  return curve ? { owner, curve } : null;
+}
+
+for (const [kind, panel] of Object.entries(PANELS)) {
+  // a click on a name switches its lane off or on
+  $(panel.keys).addEventListener("click", (e) => {
+    const hit = curveAt(kind, e);
+    if (!hit) return;
+    const key = `${hit.owner}:${hit.curve.name}`;
+    if (!hiddenCurves.delete(key)) hiddenCurves.add(key);
+    drawRoll();
+  });
+  // hovering a name gives it whole, with its value where the playhead is
+  $(panel.keys).addEventListener("mousemove", (e) => {
+    const hit = curveAt(kind, e);
+    const value = hit && spanAt(hit.curve.points, studio.playhead ?? 0)?.[1];
+    $(panel.keys).title = hit ? `${laneLabel(hit.curve)}${value == null ? "" : `: ${heldText(hit.curve.name, value)}`}` : "";
+  });
+}
 
 // --- interaction -------------------------------------------------------------
 
@@ -727,7 +840,7 @@ function select(id) {
 }
 
 function centerRollVertically() {
-  const track = song.tracks.find((t) => t.track === selected);
+  const track = trackWithId(selected);
   if (!track || !track.notes.length || track.drums) return;
   const rows = rollRows(track);
   const mid = track.notes.reduce((a, n) => a + n[2], 0) / track.notes.length;
@@ -747,12 +860,12 @@ const HEAD_GRAB_PX = 8; // how close to the line a press grabs it
 const snapTo = (tick, step) => Math.max(0, Math.min(totalTicks(), Math.round(tick / step) * step));
 // The nearest beat line, counting beats in the bar the tick is in.
 function snapBeat(tick) {
-  const bar = song.bars[barIndexAt(tick)];
+  const bar = studio.song.bars[barIndexAt(tick)];
   const step = beatTicks(bar);
   const snapped = bar[0] + Math.round((tick - bar[0]) / step) * step;
   return Math.max(0, Math.min(totalTicks(), snapped));
 }
-const snapLine = (tick) => snapTo(tick, (song.ppq || 480) / 4); // sixteenths: smooth enough to aim
+const snapLine = (tick) => snapTo(tick, studio.song.ppq / 4); // sixteenths of the drawing scale: smooth enough to aim
 
 // Page the piano roll so a tick is in view. The keys stay over the left of the scroller, so the notes in view are
 // those from scrollLeft to scrollLeft + clientWidth - HEAD_W.
@@ -802,32 +915,40 @@ $("redo").addEventListener("click", () => step("redo"));
 // Drag over the track lanes to select tracks and whole bars. The selection is
 // saved for the AI (`get_selection`), so the person can say "make this part …".
 
-let selection = null; // {tracks: [...], from_bar, to_bar} as the server has it
+let selection = null; // {tracks: [track ids], from_bar, to_bar} as the server has it
 let pending = null; // the box being dragged
 
 const laneAt = (e) => {
   const rect = $("arrange").getBoundingClientRect();
   const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
   const bar = barIndexAt(Math.max(0, views.arrange.tick(e))) + 1;
-  return { row: Math.max(0, Math.min(song.tracks.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
+  return { row: Math.max(0, Math.min(studio.song.tracks.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
 };
 
+// The box drawn for the box being dragged, else for the saved selection: over the rows its tracks (held by their ids)
+// are on in the song now.
 function selectionBox() {
-  if (pending) return pending;
-  if (!selection || !song) return null;
-  const rows = selection.tracks.map((id) => song.tracks.findIndex((t) => t.track === id)).filter((i) => i >= 0);
-  if (!rows.length) return null;
-  return { fromRow: Math.min(...rows), toRow: Math.max(...rows), fromBar: selection.from_bar, toBar: selection.to_bar };
+  if (pending) return boxOver(pending.tracks, pending.fromBar, pending.toBar);
+  if (!selection || !studio.song) return null;
+  return boxOver(selection.tracks, selection.from_bar, selection.to_bar);
 }
 
-function boxFrom(a, b) {
-  return { fromRow: Math.min(a.row, b.row), toRow: Math.max(a.row, b.row), fromBar: Math.min(a.bar, b.bar), toBar: Math.max(a.bar, b.bar) };
+function boxOver(ids, fromBar, toBar) {
+  const rows = ids.map(trackRow).filter((i) => i >= 0);
+  if (!rows.length) return null;
+  return { fromRow: Math.min(...rows), toRow: Math.max(...rows), fromBar, toBar };
+}
+
+// A box dragged from one lane to another, over the rows as the person saw them at the press (``ids``: the track ids of
+// the rows then): its tracks are held by those ids from the press to the save.
+function boxFrom(a, b, ids) {
+  const fromRow = Math.min(a.row, b.row);
+  const toRow = Math.max(a.row, b.row);
+  return { fromRow, toRow, fromBar: Math.min(a.bar, b.bar), toBar: Math.max(a.bar, b.bar), tracks: ids.slice(fromRow, toRow + 1) };
 }
 
 async function saveSelection(box) {
-  const body = box
-    ? { tracks: song.tracks.slice(box.fromRow, box.toRow + 1).map((t) => t.track), from_bar: box.fromBar, to_bar: box.toBar }
-    : null;
+  const body = box ? { tracks: box.tracks, from_bar: box.fromBar, to_bar: box.toBar } : null; // by id: the rows the person saw
   try {
     showSelection((await api("/api/selection", { selection: body })).selection);
     showError(null, "selection");
@@ -837,7 +958,7 @@ async function saveSelection(box) {
 }
 
 function showSelection(described) {
-  selection = described ? { tracks: described.tracks, from_bar: described.from_bar, to_bar: described.to_bar } : null;
+  selection = described ? { tracks: described.track_ids, from_bar: described.from_bar, to_bar: described.to_bar } : null;
   const bar = $("selection");
   bar.hidden = !described;
   if (described) {
@@ -899,6 +1020,7 @@ const views = {
   arrange: timelineView("arrange", (rect) => rect.width / totalTicks()),
   roll: timelineView("roll", rollScale),
   curves: timelineView("curve-lane", rollScale),
+  song: timelineView("song-lane", rollScale),
 };
 
 const nearHead = (view, e) => studio.playhead != null && Math.abs(e.clientX - view.rect().left - view.px(studio.playhead)) <= HEAD_GRAB_PX;
@@ -914,7 +1036,8 @@ function gestureAt(view, e) {
   const tag = tagAt(view, e);
   if (tag) return { kind: "tag", tag };
   if (onRuler(view, e)) return { kind: "ruler" };
-  if (view === views.arrange) return song.tracks.length ? { kind: "lane", from: laneAt(e) } : null;
+  // a lane: the track ids of the rows as shown at the press, which the gesture holds to its end
+  if (view === views.arrange) return studio.song.tracks.length ? { kind: "lane", from: laneAt(e), ids: studio.song.tracks.map((t) => t.id) } : null;
   return { kind: "beat" };
 }
 
@@ -923,7 +1046,7 @@ let gesture = null; // {kind, view, ...} from press to release
 for (const view of Object.values(views)) {
   const canvas = view.canvas;
   canvas.addEventListener("pointerdown", (e) => {
-    if (!song?.occurrences.length || !barCount() || e.button !== 0) return;
+    if (!studio.song?.occurrences.length || !barCount() || e.button !== 0) return;
     const started = gestureAt(view, e);
     if (!started) return;
     gesture = { ...started, view };
@@ -932,7 +1055,7 @@ for (const view of Object.values(views)) {
     if (gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!song?.occurrences.length) return;
+    if (!studio.song?.occurrences.length) return;
     if (gesture?.view !== view) {
       const hovered = gestureAt(view, e)?.kind;
       canvas.style.cursor = hovered === "head" || hovered === "ruler" ? "ew-resize" : "pointer";
@@ -942,7 +1065,7 @@ for (const view of Object.values(views)) {
     if (gesture.kind === "lane") {
       const here = laneAt(e);
       if (pending || here.bar !== gesture.from.bar || here.row !== gesture.from.row) {
-        pending = boxFrom(gesture.from, here);
+        pending = boxFrom(gesture.from, here, gesture.ids);
         drawArrange();
       }
     }
@@ -962,7 +1085,7 @@ for (const view of Object.values(views)) {
       saveSelection(box);
     } else if (done.kind === "lane") {
       clearUnlessInside(done.from);
-      select(song.tracks[done.from.row].track);
+      select(done.ids[done.from.row]);
       seekTo(barStart(done.from.bar));
     }
   });
@@ -977,9 +1100,10 @@ for (const view of Object.values(views)) {
 }
 
 export function redrawPlayhead({ follow = false } = {}) {
-  if (!song) return;
+  if (!studio.song) return;
   drawArrange();
   drawRoll();
+  updateSounding();
   syncTransport();
   if (studio.onPlayhead) studio.onPlayhead(studio.playhead ?? 0);
   if (follow && studio.playhead != null) keepInView(studio.playhead);
@@ -1009,7 +1133,7 @@ document.addEventListener("keyup", (e) => {
   if (e.code === "Space" && forSong(e)) e.preventDefault();
 });
 
-window.addEventListener("resize", () => song && render());
+window.addEventListener("resize", () => studio.song && render());
 
 await poll(); // the first song, before the other parts of the studio start
 setInterval(poll, 1000);

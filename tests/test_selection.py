@@ -15,24 +15,29 @@ from bandroom.studio.server import StudioServer
 from .conftest import new_occurrences, build_song, get, payload, post, tool
 
 
+def ids(state: dict, *names: str) -> list[int]:
+    """The tracks as the studio holds them in a selection: by their ids."""
+    return [state["tracks"][name]["id"] for name in names]
+
+
 def test_selection_is_described_in_song_bars_and_sections(project, store: EventStore) -> None:
     build_song(store)  # A2 B1 A2
-    sel = save_selection(project.workspace, store.state, {"tracks": ["Drums", "Piano"], "from_bar": 2, "to_bar": 3})
+    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Drums", "Piano"), "from_bar": 2, "to_bar": 3})
     assert sel["tracks"] == ["Piano", "Drums"]  # song order
     assert sel["bars"] == "2-3" and (sel["from_bar"], sel["to_bar"]) == (2, 3) and sel["labels"] == ["Piano@2-3", "Drums@2-3"]
-    ids = [o["id"] for o in store.state["structure"]["occurrences"]]
+    occurrence_ids = [o["id"] for o in store.state["structure"]["occurrences"]]
     assert sel["sections"] == [
-        {"section": "A", "occurrence": 1, "occurrence_id": ids[0], "pass": 1, "bars_in_section": "2", "whole_section": False},
-        {"section": "B", "occurrence": 1, "occurrence_id": ids[1], "pass": 1, "bars_in_section": "1", "whole_section": True},
+        {"section": "A", "occurrence": 1, "occurrence_id": occurrence_ids[0], "pass": 1, "bars_in_section": "2", "whole_section": False},
+        {"section": "B", "occurrence": 1, "occurrence_id": occurrence_ids[1], "pass": 1, "bars_in_section": "1", "whole_section": True},
     ]
-    assert "every occurrence" in sel["warning"]
+    assert "more than once" in sel["warning"]
     assert sel["song_changed_since"] is False
     assert load_selection(project.workspace, store.state) == sel
 
 
 def test_selection_notices_later_changes(project, store: EventStore) -> None:
     build_song(store)
-    save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
+    save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano", "Drums"), "from_bar": 3, "to_bar": 3})
     set_track(store, "ai.main", "Piano", style="louder")
     sel = load_selection(project.workspace, store.state)
     assert sel["song_changed_since"] is True and "warning" not in sel  # B appears once
@@ -45,7 +50,7 @@ def test_selection_splits_at_a_repeat_jump_and_at_appended_bars(project, store: 
         "occurrence": {"id": id_}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2},
         "appended_bars": {"bars": 1},
     }]})
-    selection = save_selection(project.workspace, store.state, {"tracks": ["Piano"], "from_bar": 1, "to_bar": 5})
+    selection = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 5})
     occurrence = {"section": "A", "occurrence": 1, "occurrence_id": id_}
     assert selection["sections"] == [
         {**occurrence, "bars_in_section": "1", "pass": 1, "whole_section": False},
@@ -63,13 +68,13 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
     five_bars = store.state["structure"]["occurrences"]
     store.append("ai.main", "structure_set", {"sections": [{"name": "C", "bars": 4}], "occurrences": [*five_bars, *new_occurrences("C")]})
     create_track(store, "ai.main", "Organ", "Drawbar Organ")
-    save_selection(ws, store.state, {"tracks": ["Piano", "Organ"], "from_bar": 4, "to_bar": 9})
+    save_selection(ws, store.state, {"tracks": ids(store.state, "Piano", "Organ"), "from_bar": 4, "to_bar": 9})
     delete_track(store, "ai.main", "Organ")
     store.append("ai.main", "structure_set", {"occurrences": five_bars})
     sel = load_selection(ws, store.state)
     assert sel["tracks"] == ["Piano"] and sel["bars"] == "4-5" and sel["to_bar"] == 5 and sel["song_changed_since"] is True
     create_track(store, "ai.main", "Organ", "Drawbar Organ")
-    save_selection(ws, store.state, {"tracks": ["Organ"], "from_bar": 1, "to_bar": 1})
+    save_selection(ws, store.state, {"tracks": ids(store.state, "Organ"), "from_bar": 1, "to_bar": 1})
     delete_track(store, "ai.main", "Organ")
     assert load_selection(ws, store.state) is None  # nothing of it is left
     selection_path(ws).write_text("not json", encoding="utf-8")  # a file damaged outside Bandroom
@@ -79,12 +84,12 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
 def test_clearing_and_bad_selections(project, store: EventStore) -> None:
     build_song(store)
     ws = project.workspace
-    save_selection(ws, store.state, {"tracks": ["Piano"], "from_bar": 1, "to_bar": 1})
+    save_selection(ws, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 1})
     assert save_selection(ws, store.state, None) is None and not selection_path(ws).exists()
     for bad, code in (
-        ({"tracks": ["Bass"], "from_bar": 1, "to_bar": 1}, "TRACK_MISSING"),
-        ({"tracks": ["Piano"], "from_bar": 3, "to_bar": 2}, "BAD_SELECTION"),
-        ({"tracks": ["Piano"], "from_bar": 1, "to_bar": 6}, "BAD_SELECTION"),
+        ({"tracks": [999], "from_bar": 1, "to_bar": 1}, "TRACK_MISSING"),
+        ({"tracks": ids(store.state, "Piano"), "from_bar": 3, "to_bar": 2}, "BAD_SELECTION"),
+        ({"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 6}, "BAD_SELECTION"),
         ({"tracks": [], "from_bar": 1, "to_bar": 1}, "BAD_SELECTION"),
     ):
         with pytest.raises(BandroomError) as err:
@@ -93,7 +98,7 @@ def test_clearing_and_bad_selections(project, store: EventStore) -> None:
 
 
 def test_studio_saves_and_reads_the_selection(studio: StudioServer) -> None:
-    status, body = post(studio, "/api/selection", {"selection": {"tracks": ["Piano"], "from_bar": 4, "to_bar": 5}})
+    status, body = post(studio, "/api/selection", {"selection": {"tracks": ids(studio.store.state, "Piano"), "from_bar": 4, "to_bar": 5}})
     assert status == 200 and body["selection"]["labels"] == ["Piano@4-5"]
     status, raw, _ = get(studio, "/api/selection")
     assert status == 200 and json.loads(raw)["selection"]["bars"] == "4-5"
@@ -101,30 +106,30 @@ def test_studio_saves_and_reads_the_selection(studio: StudioServer) -> None:
 
 
 def test_studio_refuses_foreign_pages_and_bad_input(studio: StudioServer) -> None:
-    status, body = post(studio, "/api/selection", {"selection": {"tracks": ["Piano"], "from_bar": 1, "to_bar": 1}}, {"Origin": "https://example.com"})
+    status, body = post(studio, "/api/selection", {"selection": {"tracks": ids(studio.store.state, "Piano"), "from_bar": 1, "to_bar": 1}}, {"Origin": "https://example.com"})
     assert status == 403 and body["error"]["code"] == "FORBIDDEN_ORIGIN"
-    status, body = post(studio, "/api/selection", {"selection": {"tracks": ["Nope"], "from_bar": 1, "to_bar": 1}})
+    status, body = post(studio, "/api/selection", {"selection": {"tracks": [999], "from_bar": 1, "to_bar": 1}})
     assert status == 400 and body["error"]["code"] == "TRACK_MISSING"
 
 
 def test_ai_reads_what_the_studio_selected(song) -> None:
     assert payload(tool(song, "get_selection"))["selection"] is None
-    save_selection(song["ws"], song["store"].state, {"tracks": ["Drums"], "from_bar": 3, "to_bar": 3})
+    save_selection(song["ws"], song["store"].state, {"tracks": ids(song["store"].state, "Drums"), "from_bar": 3, "to_bar": 3})
     assert payload(tool(song, "get_selection"))["selection"]["labels"] == ["Drums@3"]
 
 
-def test_selection_names_notes_ringing_in_from_an_earlier_section(project, store: EventStore) -> None:
+def test_selection_names_notes_written_into_it_from_an_earlier_section(project, store: EventStore) -> None:
     build_song(store)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1}], "occurrences": new_occurrences("A", "B", "A", "C")})
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "1n"}]}]})
-    sel = save_selection(project.workspace, store.state, {"tracks": ["Piano", "Drums"], "from_bar": 3, "to_bar": 3})
-    assert sel["ringing_in"] == [{"track": "Piano", "section": "A", "occurrence": 1, "occurrence_id": store.state["structure"]["occurrences"][0]["id"], "notes": 1}]
-    sel = save_selection(project.workspace, store.state, {"tracks": ["Piano"], "from_bar": 2, "to_bar": 3})
-    assert "ringing_in" not in sel  # the note starts inside the selection
+    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano", "Drums"), "from_bar": 3, "to_bar": 3})
+    assert sel["written_into"] == [{"track": "Piano", "section": "A", "occurrence": 1, "occurrence_id": store.state["structure"]["occurrences"][0]["id"], "notes": 1}]
+    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 2, "to_bar": 3})
+    assert "written_into" not in sel  # the note starts inside the selection
 
 
 def test_studio_refuses_a_field_it_does_not_take(studio: StudioServer) -> None:
-    status, body = post(studio, "/api/selection", {"selection": {"tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "bar": 3}})
+    status, body = post(studio, "/api/selection", {"selection": {"tracks": ids(studio.store.state, "Piano"), "from_bar": 1, "to_bar": 2, "bar": 3}})
     assert status == 400 and body["error"]["code"] == "UNKNOWN_ARGUMENT" and body["error"]["where"] == "bar"
     status, body = post(studio, "/api/selection", {"selection": None, "extra": 1})
     assert status == 400 and body["error"]["code"] == "UNKNOWN_ARGUMENT"

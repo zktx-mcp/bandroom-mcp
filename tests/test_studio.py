@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 
@@ -10,7 +11,7 @@ from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
 from bandroom.studio.server import StudioServer
 
-from .conftest import new_occurrences, OTHER, PRESETS, get, post, request, soundfont_file, use_soundfonts
+from .conftest import new_occurrences, OTHER, PRESETS, get, post, request, soundfont_file, studio_midi, use_soundfonts
 
 
 def test_song_is_laid_out_in_absolute_ticks(studio: StudioServer) -> None:
@@ -120,9 +121,11 @@ def test_song_tells_the_studio_each_tracks_midi_channel(studio: StudioServer) ->
 
 
 def test_the_studio_gets_every_bar(studio: StudioServer) -> None:
-    # The studio does all bar and beat arithmetic with this table: [start tick, beats, beat note value] per bar.
+    # The studio does all bar and beat arithmetic with this table: [start tick, beats, beat note value, ticks per beat,
+    # start in seconds] per bar. At 96 BPM a bar of four quarter notes lasts 4 * 60 / 96 = 2.5 seconds.
     song = json.loads(get(studio, "/api/song")[1])
-    assert song["bars"] == [[n * 1920, 4, 4] for n in range(5)] and song["total_ticks"] == 5 * 1920
+    assert song["info"]["bpm"] == 96
+    assert song["bars"] == [[n * 1920, 4, 4, 480, 2.5 * n] for n in range(5)] and song["total_ticks"] == 5 * 1920
 
 
 @pytest.mark.parametrize("length", ["abc", "-5"])
@@ -194,11 +197,16 @@ def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer
     assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 404  # not one of the soundfonts
     # A soundfont replaced under the same path is told apart, so the page reads its sounds and loads it again.
     replaced = studio.ws.soundfonts_dir / "piano" / "Other.sf2"
+    before = replaced.stat()
     replaced.write_bytes(soundfont_file(PRESETS))
-    os.utime(replaced, ns=(int(listed[2]["modified"]) + 1_000_000_000,) * 2)
+    os.utime(replaced, ns=(before.st_atime_ns, before.st_mtime_ns))  # even with its old times
     again = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
-    assert [f["modified"] == g["modified"] for f, g in zip(listed, again)] == [True, True, False]
-    playback = _picks(get(studio, "/api/playback.mid")[1])
+    assert [f["sha256"] == g["sha256"] for f, g in zip(listed, again)] == [True, True, False]
+    assert get(studio, "/api/soundfont?soundfont=piano/Other.sf2")[2]["X-Soundfont-Sha256"] == again[2]["sha256"]
+    played = json.loads(get(studio, "/api/song")[1])["playback"]
+    # the banks it is played with: the default soundfont at 0, and each soundfont the MIDI selects at its own bank LSB
+    assert [(b["soundfont"], b["bank_lsb"], b["sha256"]) for b in played["banks"]] == [(again[0]["soundfont"], 0, again[0]["sha256"]), ("piano/Other.sf2", 2, again[2]["sha256"])]
+    playback = _picks(base64.b64decode(played["midi"]))
     assert playback["Mellow Grand Piano"] == [("msb", 8), ("lsb", 0), ("program", 0)]
     assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 2), ("program", 0)]
     assert _picks(get(studio, "/api/song.mid")[1])["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
@@ -213,15 +221,15 @@ def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> N
     create_track(studio.store, "ai.main", "Kit", "drums", soundfont="piano/Concert.sf2", sounds=sounds)
     set_track(studio.store, "ai.main", "Keys", instrument_changes=[{"bar": 2, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}], sounds=sounds)
     plan = json.loads(get(studio, "/api/rmidi")[1])
-    placed = [(s["soundfont"], s["name"], s["to_program"], s["to_bank"]) for s in plan["sounds"]]
+    placed = [(s["bank"]["soundfont"], s["name"], s["to_program"], s["to_bank"]) for s in plan["sounds"]]
     assert placed == [
-        ("Default.sf2", "Acoustic Grand Piano", 0, 0),  # the song's Piano; Keys uses the same sound
-        ("Default.sf2", "Drum Kit", 0, 0),
+        ("Default.sf2", "Grand Piano", 0, 0),  # the song's Piano, as the synthesizer assigned it; Keys uses the same sound
+        ("Default.sf2", "Standard", 0, 0),
         ("piano/Concert.sf2", "Concert Grand", 0, 1),  # program 0, bank 0 is taken: the next free bank at the same program
         ("piano/Concert.sf2", "Studio Kit", 1, 0),  # drum kit program 0 is taken: a free program, since kits are chosen by program
     ]
-    assert plan["title"]
-    rmidi = _picks(get(studio, "/api/rmidi.mid")[1])
+    assert plan["title"] and plan["revision"] == studio.store.state["revision"]
+    rmidi = _picks(base64.b64decode(plan["midi"]))  # the MIDI those numbers are for, from the same build
     assert rmidi["Concert Grand (piano/Concert.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
     assert rmidi["Studio Kit (piano/Concert.sf2)"][-1] == ("program", 1)
     assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]
@@ -281,7 +289,8 @@ def test_a_track_takes_a_sound_by_its_numbers_in_the_soundfont_named(studio: Stu
     create_track(studio.store, "ai.main", "Kit", "drums", sounds=sounds)
 
     def pick(track: str, instrument: dict, soundfont: str) -> dict:
-        status, data = post(studio, "/api/track", {"track": track, "instrument": instrument, "soundfont": soundfont})
+        row = next(t for t in json.loads(get(studio, "/api/song")[1])["tracks"] if t["track"] == track)
+        status, data = post(studio, "/api/track", {"track": row["id"], "instrument": instrument, "soundfont": soundfont})
         assert status == 200, data
         return next(t for t in json.loads(get(studio, "/api/song")[1])["tracks"] if t["track"] == track)
 

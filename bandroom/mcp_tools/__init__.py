@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import contextvars
 import functools
-import json
 import logging
 from collections.abc import Callable
-from importlib import resources
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -16,20 +14,28 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
 from bandroom.core import tagging, tags, views
+from bandroom.core.answers import answer_text, write_answer
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import export_project, with_common_mid
+from bandroom.core.project import guide_file
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
-from bandroom.core.tool_input import check_argument_names
+from bandroom.core.tool_input import check_argument_names, supplied
+from bandroom.engine import held as engine_held
 from bandroom.soundfont import soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
-from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import agents
+from bandroom.core.rules import MODE_MESSAGES, TUNING_SETTINGS
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
+from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError
+from bandroom.export.effects import SETTINGS
+from bandroom.export.mix import MIX_LEVELS
+from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_VALUES
 from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
 
 
@@ -83,29 +89,36 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "detail='section': grid, chords, defaults, clips and occurrence_settings in one section (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
         "detail='clip': that clip exactly as written, with lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
-        "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here."
+        "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here. "
+        "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
+        "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
+        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed'))."
     )
     def get_state(
         detail: Literal[tuple(_GET_STATE)] = "summary",  # type: ignore[valid-type]
         section: str | None = None,
         track: str | None = None,
+        bars: str | None = None,
     ) -> dict[str, Any]:
-        given = {"section": section, "track": track}
-        view, takes = _GET_STATE[detail]
+        given = {"section": section, "track": track, "bars": bars}
+        view, takes, with_held = _GET_STATE[detail]
         for name, value in given.items():
             if value is None and name in takes:
                 raise BandroomError(
-                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint="Use a name from the song's occurrences or tracks."
+                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name,
+                    hint="Give song bars, such as bars='9' or bars='9-12'." if name == "bars" else "Use a name from the song's occurrences or tracks."
                 )
             if value is not None and name not in takes:
-                others = ", ".join(f"detail='{d}'" for d, (_, its) in _GET_STATE.items() if name in its)
+                others = ", ".join(f"detail='{d}'" for d, (_, its, _) in _GET_STATE.items() if name in its)
                 raise BandroomError(
                     "BAD_ARGUMENT",
                     f"detail='{detail}' takes no {name}",
                     where=name,
                     hint=f"Leave {name} out, or use a detail that takes it: {others}.",
                 )
-        return view(store.state, *(given[name] for name in takes))
+        state = store.state  # one read: a performed read's held values are of this state's performance
+        held = (engine_held(ws, state),) if with_held else ()
+        return view(state, *held, *(given[name] for name in takes))
 
     sounds = functools.partial(soundfont_sounds, ws)
 
@@ -126,12 +139,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         time_sig_resolution: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         given = {"sections": sections, "occurrences": occurrences, "occurrence_settings": occurrence_settings, "time_sig_resolution": time_sig_resolution}
-        appended = store.append(caller(), "structure_set", {k: v for k, v in given.items() if v is not None})
-        state = appended.after
-        layout = song_layout(state)
-        return {"revision": appended.revision, "occurrences": views.occurrence_list(layout.occurrences), "bar_count": layout.total_bars,
-                **views.not_played_answer(state, appended.before),
-                **{field: appended.payload[field] for field in ("deleted", "warnings") if field in appended.payload}}
+        return write_answer(store.append(caller(), "structure_set", supplied(given)))
 
     @tool(
         "Change the song's title, bpm, key, time_sig or MIDI metadata. Give only what should change. "
@@ -141,7 +149,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "{'frame_rate': 24|25|29.97|30, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}), and the whole lists of "
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
         "an empty list removes them; section names are already markers). "
-        "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each 0-127), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-255). "
+        "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each 0-" f"{DATA_BYTE_MAX}" "), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-255). "
         "A whole list replaces its playing entries; entries listed in not_played stay. "
         "unset: names of copyright, sequence_number or smpte_offset to take away, or of a list to take away whole, what is kept included. Main agent only."
     )
@@ -166,25 +174,21 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
             "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "unset": unset,
         }
-        appended = store.append(caller(), "song_info_set", {k: v for k, v in given.items() if v is not None})
-        state = appended.after
-        song = views.song_view(state)
-        shown = {k: song[k] for k in (*SONG_INFO_FIELDS, "starting_values", "bar_count", "seconds") if k in song}
-        return {"revision": appended.revision, **shown, **views.not_played_answer(state)}
+        return write_answer(store.append(caller(), "song_info_set", supplied(given)))
 
     @tool(
         "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
         "these are Roland GS effects. Give only what should change. "
-        "reverb: {'type': room1|room2|room3|hall1|hall2|plate|delay|panning_delay, 'time': 0-127 (length), 'level': 0-127, "
-        "'character': 0-7, 'damping': 0-7 (higher is darker), 'pre_delay', 'delay_feedback': 0-127}. "
-        "chorus: {'type': chorus1|chorus2|chorus3|chorus4|feedback_chorus|flanger|short_delay|short_delay_feedback, "
-        "'level', 'rate', 'depth', 'feedback', 'delay', 'to_reverb', 'to_delay': 0-127, 'damping': 0-7}. "
-        "delay: {'type': delay1-delay4|pan_delay1-pan_delay4|delay_to_reverb|pan_repeat, 'time': 1-115 (0.1 ms to 1 s), "
-        "'left_ratio', 'right_ratio': 1-120 (24ths of time), 'center_level', 'left_level', 'right_level', 'level', 'to_reverb': 0-127, "
-        "'feedback': -64 to 63, 'damping': 0-7}. eq: {'low_frequency': 200|400, 'low_gain': -12 to 12 (dB), 'high_frequency': 3000|6000, "
-        "'high_gain': -12 to 12}; it shapes the tracks whose gs.eq is on (the default). "
+        f"reverb: {{'type': {_choices('reverb', 'type')}, 'time': {_span('reverb', 'time')} (length), 'level': {_span('reverb', 'level')}, "
+        f"'character': {_span('reverb', 'character')}, 'damping': {_span('reverb', 'damping')} (higher is darker), 'pre_delay', 'delay_feedback': {_span('reverb', 'delay_feedback')}}}. "
+        f"chorus: {{'type': {_choices('chorus', 'type')}, "
+        f"'level', 'rate', 'depth', 'feedback', 'delay', 'to_reverb', 'to_delay': {_span('chorus', 'to_delay')}, 'damping': {_span('chorus', 'damping')}}}. "
+        f"delay: {{'type': {_choices('delay', 'type')}, 'time': {_span('delay', 'time')} (0.1 ms to 1 s), "
+        f"'left_ratio', 'right_ratio': {_span('delay', 'right_ratio')} (24ths of time), 'center_level', 'left_level', 'right_level', 'level', 'to_reverb': {_span('delay', 'to_reverb')}, "
+        f"'feedback': {_span('delay', 'feedback')}, 'damping': {_span('delay', 'damping')}}}. eq: {{'low_frequency': {_choices('eq', 'low_frequency')}, 'low_gain': {_span('eq', 'low_gain')} (dB), "
+        f"'high_frequency': {_choices('eq', 'high_frequency')}, 'high_gain': {_span('eq', 'high_gain')}}}; it shapes the tracks whose gs.eq is on (the default). "
         "A type brings its own values for every setting you have not set yourself; settings you set stay when the type changes. "
-        "null for a setting returns it to the type's own value. unset: names of effects to return whole to the default (hall2, chorus3, delay1, a flat eq); "
+        "null for a setting returns it to the type's own value. unset: names of effects to return whole to the synthesizer's own (a GS synthesizer starts with hall2, chorus3, delay1 and a flat eq; get_state detail='performed' shows the studio's); "
         "settings given for it in the same call are applied after it is unset. Main agent only."
     )
     def set_effects(
@@ -195,19 +199,18 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
         payload = {"reverb": reverb, "chorus": chorus, "delay": delay, "eq": eq, "unset": unset}
-        appended = store.append(caller(), "effects_set", payload)
-        return {"revision": appended.revision, "effects": views.effects_view(appended.after)}
+        return write_answer(store.append(caller(), "effects_set", payload))
 
     @tool(
         "Add a track. track: its name, any text but empty; a short one such as Piano or Drums is easiest to call it by. "
-        "instrument: a General MIDI program number (0-127) or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
+        "instrument: a General MIDI program number (0-" f"{DATA_BYTE_MAX}" ") or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
         "style: free text on how the track should be played, kept with the track (it does not change the sound). "
-        "mix: the track's own mix settings, any of {'volume','pan','reverb','chorus','delay'}, each 0-127 (pan 0 left, 64 center, 127 right; "
+        f"mix: the track's own mix settings, any of {_mix_names()}, each 0-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right; "
         "reverb, chorus and delay are how much it sends into the song's effects); "
-        "left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default 2, 0 to 127.99; a fraction is sent as cents). "
-        "fine_tuning (cents, -100 to 100), coarse_tuning (semitones, -64 to 63) and modulation_depth_range (semitones, how far full "
+        f"left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default {DEFAULT_BEND_RANGE}, 0 to {MAX_BEND_RANGE}; a fraction is sent as cents). "
+        f"fine_tuning (cents, {_tuning_span('fine_tuning')}), coarse_tuning (semitones, {_tuning_span('coarse_tuning')}) and modulation_depth_range (semitones, how far full "
         "modulation moves the pitch) tune the track's channel. "
         "gs: settings a Roland GS synthesizer keeps for the track's part (get_guide('channel')), e.g. {'scale_tuning': [0, -10, ...], 'eq': false}. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
@@ -235,32 +238,27 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section, except the notes and points it "
         "keeps on bars or beats the section does not have now (not_played), which stay. "
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
-        "position is bar:beat:tick from the section start (480 ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
-        "velocity 1-127; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
+        f"position is bar:beat:tick from the section start ({PPQ} ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
+        "velocity 1-" f"{DATA_BYTE_MAX}" "; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
         "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
         "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write (every track is owned by the main agent). Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
-        appended = store.append(caller(), "clips_written", {"track": track, "clips": clips})
-        state = appended.after
-        layout = song_layout(state)
-        track_name = appended.payload["track"]  # as the song keeps it
-        written = [{"section": entry["clip"]["section"], **views.clip_brief(state, layout, track_name, entry["clip"])} for entry in appended.payload["clips"]]
-        return {"revision": appended.revision, "track": track_name, "written": written}
+        return write_answer(store.append(caller(), "clips_written", {"track": track, "clips": clips}))
 
     @tool(
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
-        "mix: any of {'volume','pan','reverb','chorus','delay'}, each 0-127 (pan 0 left, 64 center, 127 right); null for a setting returns it to the instrument's default. "
-        "bend_range: how far pitch bends reach, in semitones (0 to 127.99). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
+        f"mix: any of {_mix_names()}, each 0-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right); null for a setting returns it to the instrument's default. "
+        f"bend_range: how far pitch bends reach, in semitones (0 to {MAX_BEND_RANGE}). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
         "the channel's tuning. gs: GS part settings, as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
         "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
         "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
         "a change may also name its own 'soundfont'. "
         "mode_messages: the whole list of channel mode messages, e.g. [{'bar': 1, 'message': 'mono_on'}, {'bar': 33, 'message': 'all_notes_off'}] "
-        "(all_sound_off, reset_all_controllers, all_notes_off, omni_off, omni_on, mono_on with optional channels, poly_on). "
+        f"({_mode_names()}). "
         "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
         "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
         "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track. "
@@ -305,7 +303,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
 
     @tool(
         "List the soundfonts in the project's soundfonts/ folder (subfolders too; the first is the default one tracks play from) "
-        "and the sounds one of them offers beyond the 128 General MIDI ones: variations of a program "
+        "and the sounds one of them offers beyond the " f"{DATA_BYTE_VALUES}" " General MIDI ones: variations of a program "
         "(another sound at the same program number, chosen with a bank) and drum kits. soundfont: which one (its path; default: the default one). "
         "Without program or search: how many sounds there are, which programs have variations, and the drum kits. program: every sound at that "
         "program number. search: sounds whose name contains the text. Give a sound's exact name as the instrument in create_track or set_track, "
@@ -413,8 +411,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
     )
     def revert(to_revision: int | None = None) -> dict[str, Any]:
         agent = caller()
-        result = song_history.undo(store, agent) if to_revision is None else song_history.revert_to(store, agent, to_revision)
-        return result
+        return write_answer(song_history.undo(store, agent) if to_revision is None else song_history.revert_to(store, agent, to_revision))
 
     @tool(
         "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
@@ -432,11 +429,38 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return export_project(store, ws, at_revision=at_revision)
 
 
+def _span(effect: str, setting: str) -> str:
+    """The values an effect setting takes, as a tool's description writes them: 0-127, or -64 to 63 across zero."""
+    parameter = SETTINGS[effect][setting]
+    return f"{parameter.low} to {parameter.high}" if parameter.low < 0 else f"{parameter.low}-{parameter.high}"
+
+
+def _choices(effect: str, setting: str) -> str:
+    """The choices of an effect setting, as a tool's description writes them: room1|room2|..."""
+    return "|".join(map(str, SETTINGS[effect][setting].choices))
+
+
+def _mix_names() -> str:
+    """A track's mix settings, as a tool's description writes them: {'volume','pan',...}."""
+    return "{" + ",".join(f"'{name}'" for name in MIX_LEVELS) + "}"
+
+
+def _mode_names() -> str:
+    """The channel mode messages a track may send, as a tool's description writes them."""
+    return ", ".join(f"{name} with optional channels" if name == "mono_on" else name for name in MODE_MESSAGES)
+
+
+def _tuning_span(setting: str) -> str:
+    """The values a track's tuning setting takes, as a tool's description writes them: -100 to 100."""
+    low, high, _ = TUNING_SETTINGS[setting]
+    return f"{low} to {high}"
+
+
 GUIDE_INDEX = "index"
 
 
 def guide_topics() -> list[str]:
-    folder = resources.files("bandroom") / "guide" / "composing"
+    folder = guide_file("composing")
     return sorted(p.name[:-3] for p in folder.iterdir() if p.name.endswith(".md") and p.name != f"{GUIDE_INDEX}.md")
 
 
@@ -446,7 +470,7 @@ def guide(topic: str | None) -> dict[str, Any]:
     name = topic or GUIDE_INDEX
     if name != GUIDE_INDEX and name not in topics:
         raise BandroomError("UNKNOWN_TOPIC", f"There is no guide topic {topic!r}", where="topic", hint=f"Topics: {', '.join(topics)}.")
-    text = (resources.files("bandroom") / "guide" / "composing" / f"{name}.md").read_text(encoding="utf-8")
+    text = guide_file("composing", f"{name}.md").read_text(encoding="utf-8")
     return {"topic": name, "topics": topics, "text": text}
 
 
@@ -468,22 +492,23 @@ def identify(token: str | None, ws: Workspace) -> str:
     return agent_id
 
 
-# Each level of get_state: its view, and what it is read with beside detail (passed to the view in this order).
-_GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...]]] = {
-    "summary": (views.summary, ()),
-    "song": (views.song_view, ()),
-    "track": (views.track_view, ("track",)),
-    "section": (views.section_view, ("section",)),
-    "notes": (views.notes_view, ("section", "track")),
-    "clip": (views.clip_view, ("section", "track")),
+# Each level of get_state: its view, what it is read with beside detail (passed to the view in this order), and
+# whether the view reads the engine's held state too (passed before them).
+_GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], bool]] = {
+    "summary": (views.summary, (), False),
+    "song": (views.song_view, (), False),
+    "track": (views.track_view, ("track",), False),
+    "section": (views.section_view, ("section",), False),
+    "notes": (views.notes_view, ("section", "track"), False),
+    "clip": (views.clip_view, ("section", "track"), False),
+    "performed": (views.performed_view, ("bars",), True),
 }
 
 
 def _answer(body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
     """Every answer of a tool, failure or not: the body as compact JSON text, and only that, so every client gives
     the agent the same thing once (the size of an answer is the size of this text)."""
-    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
-    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
+    return CallToolResult(content=[TextContent(type="text", text=answer_text(body))], is_error=is_error)
 
 
 class BandroomServer(MCPServer):

@@ -41,7 +41,8 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
             payload(tool(session, "revert"))
             with serving(session["ws"], session["store"]) as server:
                 assert get(server, "/api/song")[0] == 200 and get(server, "/api/soundfont")[0] == 200
-                assert post(server, "/api/selection", {"selection": {"tracks": ["Lead"], "from_bar": 1, "to_bar": 2}})[0] == 200
+                lead = session["store"].state["tracks"]["Lead"]["id"]  # the studio holds a track by its id
+                assert post(server, "/api/selection", {"selection": {"tracks": [lead], "from_bar": 1, "to_bar": 2}})[0] == 200
                 assert post(server, "/api/undo")[0] == 200
         assert main(["export", str(folder), "--at-revision", "4"]) == 0
         assert main(["doctor", str(folder)]) == 0

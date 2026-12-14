@@ -23,14 +23,14 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, parse_position
+from bandroom.dsl.clip_fields import CLIP_FIELDS, CURVE_KEYS, SINGLE_CURVES
+from bandroom.dsl.parse import Grid, parse_duration, parse_pitch, section_tick
+from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError, require_whole
+from bandroom.midi.numbers import DATA_BYTE_MAX, NEUTRAL_RELEASE_VELOCITY
 
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
-# A note's release velocity when it gives none: 64, what the MIDI specification asks of a keyboard that does not sense one.
-DEFAULT_RELEASE_VELOCITY = 64
-CLIP_FIELDS = frozenset({"section", "kind", "notes", "controllers", "bend", "pressure", "key_pressure", "parameters"})
 NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric")
 
 
@@ -56,22 +56,28 @@ class Note(NamedTuple):
     duration: int  # ticks
     pitch: int
     velocity: int
-    release_velocity: int = DEFAULT_RELEASE_VELOCITY
+    release_velocity: int = NEUTRAL_RELEASE_VELOCITY
     lyric: str | None = None  # the syllable sung on it
     index: int = 0  # index of the authored note
+
+
+def _quoted(names: tuple[str, ...]) -> str:
+    """Names as a sentence lists them: 'a', 'b' and 'c'."""
+    quoted = [repr(name) for name in names]
+    return " and ".join([", ".join(quoted[:-1]), quoted[-1]] if len(quoted) > 1 else quoted)
+
+
+# Where a clip's automation goes, as the hint for an unknown clip field says it.
+_AUTOMATION_FIELDS = f"{_quoted(tuple(CURVE_KEYS))} (lists of curves), {_quoted(SINGLE_CURVES)}"
 
 
 def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Note], list[tuple[Place, NotPlayedError]]]:
     """The notes that start inside the section (``section_ticks`` long), and the ones kept but not played: each by its
     place in the clip with the error a write of it gives."""
-    unknown = set(clip) - CLIP_FIELDS
-    if unknown:
-        raise BandroomError(
-            "COMPILE_ERROR",
-            f"Unknown clip fields: {sorted(unknown)}",
-            where=where,
-            hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Automation goes in 'controllers', 'key_pressure' and 'parameters' (lists of curves), 'bend' and 'pressure'.",
-        )
+    refuse_unknown(
+        clip, CLIP_FIELDS, "COMPILE_ERROR", "clip fields", where=where,
+        hint=f"A notes clip takes: {', '.join(sorted(CLIP_FIELDS))}. Automation goes in {_AUTOMATION_FIELDS}.",
+    )
     notes = clip.get("notes")
     if not isinstance(notes, list):
         raise BandroomError(
@@ -88,12 +94,10 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
                 where=at,
                 hint='Write a note as {"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90}. The lists from get_state detail="notes" are for reading only.',
             )
-        unknown = set(note) - set(NOTE_FIELDS)
-        if unknown:
-            raise BandroomError("COMPILE_ERROR", f"Unknown note fields: {sorted(unknown)}", where=at, hint=f"Notes take {', '.join(NOTE_FIELDS)}.")
+        refuse_unknown(note, NOTE_FIELDS, "COMPILE_ERROR", "note fields", where=at, hint=f"Notes take {', '.join(NOTE_FIELDS)}.")
         if "release_velocity" in note:
             off = note["release_velocity"]
-            require_whole(off, 0, 127, "COMPILE_ERROR", "release_velocity", where=f"{at}.release_velocity", hint="Leave release_velocity out for the usual release.")
+            require_whole(off, 0, DATA_BYTE_MAX, "COMPILE_ERROR", "release_velocity", where=f"{at}.release_velocity", hint="Leave release_velocity out for the usual release.")
         if "lyric" in note:
             _check_lyric(note["lyric"], where=f"{at}.lyric")
         for key in ("position", "pitch", "duration"):
@@ -102,10 +106,10 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         duration = parse_duration(note["duration"], where=f"{at}.duration")
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
-        require_whole(velocity, 1, 127, "COMPILE_ERROR", "velocity", where=f"{at}.velocity")
+        require_whole(velocity, 1, DATA_BYTE_MAX, "COMPILE_ERROR", "velocity", where=f"{at}.velocity")
         try:
-            start = parse_position(note["position"], grid, where=f"{at}.position")
-            if start >= section_ticks:
+            start, inside = section_tick(note["position"], grid, section_ticks, where=f"{at}.position")
+            if not inside:
                 raise NotPlayedError(
                     "COMPILE_ERROR",
                     f"Note at {note['position']} starts after the end of the {grid.bars_in(section_ticks)}-bar section",
@@ -115,7 +119,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         except NotPlayedError as exc:
             kept.append((Place("notes", i), exc))
             continue
-        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", DEFAULT_RELEASE_VELOCITY), note.get("lyric"), i))
+        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", NEUTRAL_RELEASE_VELOCITY), note.get("lyric"), i))
     return sorted(out, key=lambda n: n[:3]), kept  # notes of one start, length and pitch keep their clip order
 
 

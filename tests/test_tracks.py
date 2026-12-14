@@ -15,7 +15,7 @@ from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 from bandroom.studio.server import StudioServer
 
-from .conftest import build_song, error, payload, post, tool
+from .conftest import build_song, error, get, payload, post, tool
 from .midi_view import programs, written
 
 
@@ -74,8 +74,13 @@ def test_ai_changes_an_instrument_through_the_tool(song) -> None:
     assert error(tool(song, "set_track", {"track": "Drums", "instrument": "Clarinet"}))["code"] == "BAD_INSTRUMENT"
 
 
+def row_id(studio: StudioServer, name: str) -> int:
+    """The id the studio holds a track by: the one on its row in the song the page reads."""
+    return next(row["id"] for row in json.loads(get(studio, "/api/song")[1])["tracks"] if row["track"] == name)
+
+
 def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:
-    status, body = post(studio, "/api/track", {"track": "Piano", "instrument": 40})
+    status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": 40})
     assert status == 200 and body["instrument_name"] == "Violin"
     author, type_, payload = studio.store.conn.execute("SELECT author, type, payload FROM events ORDER BY revision DESC LIMIT 1").fetchone()
     assert (author, type_) == ("human", "track_updated") and json.loads(payload)["library"][0]["item_id"] == "gm.violin"
@@ -83,14 +88,14 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     assert os.path.getsize(project.workspace.common_mid) > 0
     assert programs(written(project.workspace.common_mid))[0] == 40
     # An instrument is a name, a number or numbers, as the tools take it.
-    status, body = post(studio, "/api/track", {"track": "Piano", "instrument": ["Flute"]})
+    status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": ["Flute"]})
     assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")
 
 
 def test_the_person_locks_a_track_of_any_name_length(studio: StudioServer) -> None:
     long_name = "Imported_" + "Strings" * 1000  # names have no length limit, so the studio takes them whole
     set_track(studio.store, "human", "Piano", new_name=long_name)
-    status, body = post(studio, "/api/track", {"track": long_name, "owner": "human"})
+    status, body = post(studio, "/api/track", {"track": row_id(studio, long_name), "owner": "human"})
     assert status == 200 and (body["track"], body["owner"]) == (long_name, "human")
 
 
@@ -127,7 +132,8 @@ def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:
 
 
 def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:
-    status, body = post(studio, "/api/track", {"track": "Piano", "owner": "human"})
+    piano = row_id(studio, "Piano")
+    status, body = post(studio, "/api/track", {"track": piano, "owner": "human"})
     assert status == 200 and body["owner"] == "human"
-    status, body = post(studio, "/api/track", {"track": "Piano", "owner": "ai.main"})
+    status, body = post(studio, "/api/track", {"track": piano, "owner": "ai.main"})
     assert status == 200 and body["owner"] == "ai.main"

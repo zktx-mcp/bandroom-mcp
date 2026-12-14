@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import is_whole
+from bandroom.jsonutil import is_whole, json_text
 
 BANDROOM_DIR = ".bandroom"
 MAIN_AGENT_ID = "ai.main"
@@ -139,7 +139,7 @@ def read_json(path: Path) -> Any:
 
 
 def write_json(path: Path, obj: Any, *, mode: int | None = None) -> None:
-    atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False) + "\n", mode=mode)
+    atomic_write_text(path, json_text(obj, indent=2, ensure_ascii=False, end="\n"), mode=mode)
 
 
 # --- config: machine-local settings, never part of the event log ----------
@@ -167,6 +167,14 @@ def load_config(ws: Workspace) -> dict[str, Any]:
 
 def save_config(ws: Workspace, config: dict[str, Any]) -> None:
     write_json(ws.config_path, config, mode=0o600)
+
+
+def give_main_agent_token(ws: Workspace, config: dict[str, Any]) -> str:
+    """Give the main agent a new token in the settings ``config`` (any other agent kept as it is) and save them."""
+    token = new_token()
+    config["agents"][MAIN_AGENT_ID] = {"token": token}
+    save_config(ws, config)
+    return token
 
 
 def agent_for_token(config: dict[str, Any], token: str) -> str | None:
@@ -217,8 +225,7 @@ def connect(ws: Workspace) -> dict[str, Any]:
         config = {"agents": {}}
     entry = config["agents"].get(MAIN_AGENT_ID)
     if not isinstance(entry, dict) or not isinstance(entry.get("token"), str):
-        config["agents"][MAIN_AGENT_ID] = {"token": new_token()}
-        save_config(ws, config)
+        give_main_agent_token(ws, config)
     token = config["agents"][MAIN_AGENT_ID]["token"]
     write_mcp_json(ws, token)
     return mcp_entry(ws, token)
@@ -227,25 +234,29 @@ def connect(ws: Workspace) -> dict[str, Any]:
 # --- what each agent has seen: machine-local, never part of the event log --
 
 
-def last_seen_revision(ws: Workspace, agent: str) -> int | None:
-    path = ws.cache_dir / "seen.json"
-    if not path.exists():
-        return None
+def _seen_path(ws: Workspace) -> Path:
+    return ws.cache_dir / "seen.json"
+
+
+def _seen(ws: Workspace) -> dict[str, Any]:
+    """The revision each agent has seen, as the file holds it; none when it is missing, cannot be read or holds no
+    object."""
+    path = _seen_path(ws)
     try:
-        value = read_json(path).get(agent)
-    except (OSError, ValueError, AttributeError):
-        return None
+        seen = read_json(path) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return seen if isinstance(seen, dict) else {}
+
+
+def last_seen_revision(ws: Workspace, agent: str) -> int | None:
+    value = _seen(ws).get(agent)
     return value if is_whole(value) else None
 
 
 def save_seen_revision(ws: Workspace, agent: str, revision: int) -> None:
-    path = ws.cache_dir / "seen.json"
-    try:
-        seen = read_json(path) if path.exists() else {}
-    except (OSError, ValueError):
-        seen = {}
-    if not isinstance(seen, dict):
-        seen = {}
+    seen = _seen(ws)
     seen[agent] = revision
+    path = _seen_path(ws)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, seen)

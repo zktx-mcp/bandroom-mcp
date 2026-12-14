@@ -7,36 +7,35 @@ cached state. Rejected events are never recorded.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from bandroom.core import replay
+from bandroom.core.replay import EventRow
 from bandroom.core.rules import prepare
-from bandroom.core.state import clone, state_hash
+from bandroom.core.state import REVERTED, clone, state_hash
 from bandroom.db import connect
+
+# The log as ``outline`` gives it keeps only these events' payloads: a revert's says which revision it went to.
+OUTLINE_PAYLOADS = (REVERTED,)
 
 @dataclass(frozen=True)
 class Appended:
     revision: int
+    type: str
     target: str | None
     payload: dict[str, Any]
     before: dict[str, Any]  # the state the event was applied to, and the state it made: an answer about the change
     after: dict[str, Any]  # reads these, since another process may record more right after it
+    log: list[EventRow]  # the log (``outline``) the event was decided on, with the event itself last
+    reached: Callable[[tuple[Any, ...]], bool] | None  # which kept things the call reached, as the rules decided it from what it gave
 
 
-@dataclass(frozen=True)
-class EventRow:
-    revision: int
-    ts: str
-    author: str
-    type: str
-    target: str | None
-    payload: dict[str, Any]
+Decide = Callable[[list[EventRow], dict[str, Any]], dict[str, Any]]
 
 
 class EventStore:
@@ -53,6 +52,12 @@ class EventStore:
 
     def close(self) -> None:
         self.conn.close()
+
+    def __enter__(self) -> EventStore:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
 
     # --- reading ---
 
@@ -74,36 +79,44 @@ class EventStore:
 
     def events(self, *, after: int = 0, until: int | None = None) -> list[EventRow]:
         """The events after revision ``after``, up to and including ``until`` when given."""
-        sql = "SELECT revision, ts, author, type, target, payload FROM events WHERE revision > ? AND (? IS NULL OR revision <= ?) ORDER BY revision"
-        return [
-            EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]))
-            for r in self.conn.execute(sql, (after, until, until))
-        ]
+        return replay.read_rows(self.conn, after=after, until=until)
 
-    def outline(self) -> list[EventRow]:
-        """Every event without what it wrote. Only revert events keep their payload: it says which revision they went to."""
-        sql = "SELECT revision, ts, author, type, target, CASE WHEN type = 'reverted' THEN payload END AS payload FROM events ORDER BY revision"
-        return [
-            EventRow(r["revision"], r["ts"], r["author"], r["type"], r["target"], json.loads(r["payload"]) if r["payload"] else {})
-            for r in self.conn.execute(sql)
-        ]
+    def outline(self, *, after: int = 0, until: int | None = None) -> list[EventRow]:
+        """The events after revision ``after`` (up to and including ``until`` when given) without what they wrote, but
+        for ``OUTLINE_PAYLOADS``."""
+        return replay.read_rows(self.conn, after=after, until=until, payload_of=OUTLINE_PAYLOADS)
+
+    def read(self) -> tuple[list[EventRow], dict[str, Any]]:
+        """The log (``outline``) and a copy of the state after it, from one read: an answer made of both reads them
+        here, so another process recording in between cannot set them apart."""
+        with self._lock:
+            self._catch_up()
+            return self.outline(until=self._state["revision"]), clone(self._state)
 
     def state_hash(self) -> str:
         return state_hash(self.state)
 
     # --- writing ---
 
-    def append(self, author: str, type_: str, payload: dict[str, Any], *, ts: str | None = None) -> Appended:
+    def append(self, author: str, type_: str, payload: dict[str, Any] | Decide, *, ts: str | None = None) -> Appended:
+        """Record an event. ``payload`` may be a function that decides it from the log (``outline``) and the state as
+        they are inside the transaction, for an event whose content depends on what was recorded before it (a step
+        through the history): nothing recorded meanwhile by another process can make it stale. What is handed back
+        (``Appended``) is of that one read: the log, the state before and the state after."""
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 self._catch_up()
+                log = self.outline()
+                if callable(payload):
+                    payload = payload(log, self._state)
                 state_at = lambda at: replay.replay(self.conn, upto=at)  # noqa: E731
                 prepared = prepare(self._state, author, type_, payload, state_at=state_at)
                 revision = prepared.after["revision"]
+                ts = ts or utc_now()
                 self.conn.execute(
                     "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
-                    (revision, ts or utc_now(), author, type_, prepared.target, prepared.recorded),
+                    (revision, ts, author, type_, prepared.target, prepared.recorded),
                 )
                 self.conn.execute("COMMIT")
             except BaseException:
@@ -111,7 +124,8 @@ class EventStore:
                 raise
             # ``prepare`` made the new state from its own copy, so the one replaced belongs to no one else now
             before, self._state = self._state, prepared.after
-            return Appended(revision, prepared.target, prepared.payload, before, clone(prepared.after))
+            recorded = self.outline(after=revision - 1, until=revision)  # the event as the log gives it
+            return Appended(revision, type_, prepared.target, prepared.payload, before, clone(prepared.after), [*log, *recorded], prepared.reached)
 
     def _catch_up(self) -> None:
         """Apply events another process recorded since our cached state."""

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from bandroom.core.state import state_hash
-from bandroom.export.mix import CHORUS, PAN, REVERB, VOLUME, mix_for
+from bandroom.export.mix import mix_for
+from bandroom.midi.numbers import CHORUS, PAN, REVERB, VOLUME
 
 from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track

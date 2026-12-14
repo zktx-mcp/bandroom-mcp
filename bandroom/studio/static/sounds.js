@@ -3,18 +3,21 @@
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
 
-import { api, change, showError, studio } from "./app.js";
+import { api, change, showError, soundHere, studio, trackWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
-// The picker while it is open: the track, the soundfonts listed, the one whose sounds are shown, the sound picked
-// there (not applied yet) and whether the choice is being sent. Reset in one place, when the picker opens.
+// The picker while it is open: the track (its id: what it is in the song as it is now), the soundfonts listed, the
+// one whose sounds are shown and the list shown (the sounds with the content they were read from: {soundfont, sha256,
+// bank_id, bank_lsb, sounds}), the sound picked there (not applied yet) and whether the choice is being sent. Reset in
+// one place, when the picker opens.
 let picker = null;
-const soundsOf = new Map(); // a soundfont as it is now (its path and when it changed) -> its sounds, read once
-const fileOf = (soundfont) => `${soundfont}@${picker.soundfonts.find((f) => f.soundfont === soundfont)?.modified}`;
+const soundsOf = new Map(); // a soundfont's content ("<path>@<sha256>") -> the list read from it, read once
+const contentOf = (f) => `${f.soundfont}@${f.sha256}`;
+const pickedTrack = () => trackWithId(picker.track);
 
 studio.openSoundPicker = async (t) => {
-  picker = { track: t, soundfonts: [], shown: null, picked: null, sending: false };
+  picker = { track: t.id, soundfonts: [], shown: null, list: null, picked: null, sending: false };
   $("sounds-title").textContent = $("sounds-title").title = `Sound for ${t.track}`;
   $("sounds-search").value = "";
   $("sounds-fonts").replaceChildren();
@@ -23,7 +26,10 @@ studio.openSoundPicker = async (t) => {
   $("sounds-dialog").showModal();
   try {
     picker.soundfonts = (await api("/api/soundfonts")).soundfonts;
-    const current = picker.soundfonts.find((f) => f.soundfont === t.soundfont) ?? picker.soundfonts.find((f) => f.default) ?? picker.soundfonts[0];
+    // the soundfont of the sound the track plays where the playhead is (the written one when that cannot be read)
+    const track = pickedTrack(); // as the song is now, after the wait
+    const font = track && soundHere(track).soundfont;
+    const current = picker.soundfonts.find((f) => font && f.soundfont === font) ?? picker.soundfonts.find((f) => f.default) ?? picker.soundfonts[0];
     renderSoundfonts();
     if (current) await showSoundfont(current.soundfont);
     $("sounds-search").focus();
@@ -68,34 +74,58 @@ function renderSoundfonts() {
 // Show a soundfont's sounds. A sound picked in another soundfont is let go: the pick is always one of the sounds shown.
 async function showSoundfont(soundfont) {
   picker.shown = soundfont;
+  picker.list = null;
   picker.picked = null;
   renderUse();
   renderSoundfonts();
-  const file = fileOf(soundfont); // before the wait: the picker may be another one after it
-  if (!soundsOf.has(file)) {
+  const listed = picker.soundfonts.find((f) => f.soundfont === soundfont);
+  let read = listed && soundsOf.get(contentOf(listed));
+  if (!read) {
     $("sounds-list").textContent = "reading…";
     try {
-      soundsOf.set(file, (await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}`)).sounds);
+      read = await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}`); // the sounds with the content they are of
     } catch (err) {
       if (picker.shown === soundfont) $("sounds-list").textContent = err.message ?? String(err);
       return;
     }
+    soundsOf.set(contentOf(read), read);
+    if (listed) Object.assign(listed, { sha256: read.sha256, bank_id: read.bank_id }); // the content shown is the one read
   }
-  if (picker.shown === soundfont) renderSounds();
+  if (picker.shown !== soundfont) return; // the picker moved on meanwhile
+  picker.list = read;
+  renderSounds();
 }
 
+// Whether a sound listed is the one the track plays where the playhead is: the preset the synthesizer assigned, from
+// the bank the list shown was read from (the same content), by its name and its numbers there.
 function isCurrent(s) {
-  const { track, shown } = picker;
-  const sameFont = shown === track.soundfont || (!track.soundfont && picker.soundfonts.find((f) => f.soundfont === shown)?.default);
-  // numbers with a bank LSB are never a soundfont's sound (the server's rule in tracks._instrument_item)
-  return sameFont && !track.bank_lsb && s.program === track.program && s.drums === track.drums && (s.drums || s.bank === (track.bank ?? 0));
+  const now = soundHere(pickedTrack()).sound;
+  if (!now) return false;
+  return now.bank_id === picker.list.bank_id && !now.bank_lsb && s.name === now.name && s.program === now.program && s.drums === now.drums && (s.drums || s.bank === now.bank);
 }
+
+// The sound the current mark is drawn for, as a key: the mark is redrawn when the playhead or the song changes it.
+const markedNow = () => {
+  const track = pickedTrack();
+  return JSON.stringify(track ? soundHere(track).sound : null);
+};
+
+studio.onSounding = () => {
+  if (picker?.list && $("sounds-dialog").open && markedNow() !== picker.marked) renderSounds();
+};
 
 function renderSounds() {
-  const { track, shown, picked } = picker;
-  const query = $("sounds-search").value.trim().toLowerCase();
-  const sounds = (soundsOf.get(fileOf(shown)) ?? []).filter((s) => s.drums === track.drums && (!query || s.name.toLowerCase().includes(query)));
+  const { list: shown, picked } = picker;
+  const track = pickedTrack();
+  picker.marked = markedNow();
   const list = $("sounds-list");
+  if (!track) {
+    list.textContent = "The track is no longer in the song.";
+    return;
+  }
+  if (!shown) return; // still reading
+  const query = $("sounds-search").value.trim().toLowerCase();
+  const sounds = shown.sounds.filter((s) => s.drums === track.drums && (!query || s.name.toLowerCase().includes(query)));
   list.replaceChildren();
   if (!sounds.length) {
     list.textContent = track.drums ? "No drum kits here." : "No sounds here.";
@@ -136,7 +166,8 @@ async function pick(s) {
   renderUse();
   renderSounds();
   try {
-    await studio.previewSound({ soundfont: picker.shown, ...s });
+    const { bank_id: id, soundfont, sha256, bank_lsb } = picker.list;
+    await studio.previewSound({ ...s, source: { id, soundfont, sha256, bank_lsb } }); // from the content the list was read from
     showError(null, "sound");
   } catch (err) {
     showError(err, "sound");
@@ -145,12 +176,12 @@ async function pick(s) {
 
 // The picked sound by its numbers in the soundfont it was picked from; the server decides what that sound is.
 async function apply() {
-  const { track, shown, picked } = picker;
+  const { track, list: shown, picked } = picker;
   if (!picked || picker.sending) return;
   picker.sending = true;
   renderUse();
   const instrument = picked.drums ? { program: picked.program, drums: true } : { program: picked.program, bank: picked.bank };
-  await change("/api/track", { track: track.track, instrument, soundfont: shown }, "track", () => $("sounds-dialog").close());
+  await change("/api/track", { track, instrument, soundfont: shown.soundfont }, "track", () => $("sounds-dialog").close()); // the track by its id
   picker.sending = false;
   renderUse();
 }

@@ -1,18 +1,22 @@
-// Playback: the server's MIDI through SpessaSynth and the project's soundfonts.
+// Playback: the song as the studio performs it, through SpessaSynth and the project's soundfonts.
 //
 // A track may play from any soundfont under soundfonts/. The synthesizer holds
 // them side by side: the server sends each one but the default with its presets
 // moved to a bank LSB of its own, and the MIDI the studio plays selects that
-// bank LSB on the track (see studio/server.py). Which soundfont has which bank
-// LSB follows the folder, so it is asked again before each MIDI the studio loads.
+// bank LSB on the track (see studio/server.py). The server decides the
+// performance, the MIDI and the banks it is played with, and hands both over
+// with the song, from the same read (song.playback); it is loaded with each
+// song the studio reads.
 
+import { MIDIControllers } from "spessasynth_core";
 import { Sequencer, WorkletSynthesizer } from "spessasynth_lib";
-import { api, bytes, redrawPlayhead, request, showError, studio } from "./app.js";
+import { bankBytes, fromBase64, redrawPlayhead, showError, studio } from "./app.js";
+import { workletModule } from "./engine/engine.js";
+import { SEQUENCER_START } from "./engine/sequencer.js";
 
 const $ = (id) => document.getElementById(id);
-const PROCESSOR = "/static/vendor/spessasynth_lib/spessasynth_processor.min.js";
 
-let engine = null; // { ctx, synth, sequencer, banks }, set once it can play the song
+let engine = null; // { ctx, synth, sequencer, performance }, set once it can play the song
 let starting = null;
 let frame = null;
 
@@ -27,34 +31,6 @@ const toSeconds = (tick) => studio.toSeconds(tick);
 
 function status(text) {
   $("sound").textContent = text;
-}
-
-// Fetch a soundfont (the default one without a path) moved to its bank LSB, showing how far it has come.
-async function fetchSoundfont(soundfont, bankLsb) {
-  const res = await request(`/api/soundfont?bank_lsb=${bankLsb}${soundfont ? `&soundfont=${encodeURIComponent(soundfont)}` : ""}`);
-  const total = Number(res.headers.get("Content-Length")) || 0;
-  const name = decodeURIComponent(res.headers.get("X-Soundfont-Name") || "soundfont");
-  const reader = res.body.getReader();
-  const chunks = [];
-  let loaded = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.length;
-    if (total) status(`loading ${name} ${Math.round((loaded / total) * 100)}%`);
-  }
-  const buffer = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return buffer.buffer;
-}
-
-async function songMidi() {
-  return { binary: await bytes("/api/playback.mid"), fileName: "common.mid" };
 }
 
 function loadInto(sequencer, midi) {
@@ -76,50 +52,81 @@ function loadInto(sequencer, midi) {
 }
 
 // --- soundfonts in the synthesizer ----------------------------------------------
-// Each soundfont is held as one bank named "<path>@<when it changed>#<bank LSB>". Before a MIDI is loaded the
-// banks are brought in line with the folder as it is now: the default soundfont at bank LSB 0,
-// each soundfont a track names (and one being previewed) at its own bank LSB. A bank whose
-// soundfont is gone or has another bank LSB now is removed. A soundfont without a bank LSB of
-// its own (past the 127th) plays from the default one, as the studio's MIDI selects it.
+// Each soundfont is held as one bank named "<path>@<its SHA-256>#<bank LSB>". The song is played with exactly the
+// banks of its performance, in its order: the synthesizer picks a preset across every bank it holds, so a bank the
+// performance does not name could change what plays. A sound tried in the picker loads its soundfont's bank too,
+// until the song is loaded again.
 
-let syncing = Promise.resolve(); // one sync at a time: two would load the same soundfont twice
+let syncing = Promise.resolve(); // one change of banks at a time: two would load the same soundfont twice
 
-function syncBanks(target, extra = null) {
-  syncing = syncing.catch(() => {}).then(() => alignBanks(target, extra));
+function syncBanks(target, change) {
+  syncing = syncing.catch(() => {}).then(() => change(target));
   return syncing;
 }
 
-// Returns the bank LSB `extra` plays at, or null when it cannot be played.
-async function alignBanks(target, extra) {
-  const listed = (await api("/api/soundfonts")).soundfonts;
-  const fallback = listed.find((f) => f.default);
-  if (!fallback || fallback.error) {
-    await fetchSoundfont(null, 0); // the server answers why the default soundfont cannot be played
-    throw { code: "NO_SOUNDFONT", message: "The default soundfont cannot be played" };
-  }
-  // A bank is a soundfont file as it is now at a bank LSB: one replaced under the same path is loaded again.
-  const bank = (f, lsb) => ({ id: `${f.soundfont}@${f.modified}#${lsb}`, soundfont: f.soundfont, lsb });
-  const fallbackBank = bank(fallback, 0);
-  const playable = listed.filter((f) => !f.error);
-  const bankOf = new Map(playable.map((f) => [f.soundfont, f.default || !f.bank_lsb ? fallbackBank : bank(f, f.bank_lsb)]));
-  const named = new Set((studio.song?.tracks ?? []).flatMap((t) => t.soundfonts ?? []).filter(Boolean));
-  const missing = [...named].filter((f) => !bankOf.has(f));
+// Load a bank unless the synthesizer holds it. False when the soundfont's content is not the one named: replaced since
+// it was read.
+async function addBank(target, bank) {
+  const manager = target.synth.soundBankManager;
+  if (manager.priorityOrder.includes(bank.id)) return true;
+  const buffer = await bankBytes(bank, (name, share) => status(`loading ${name} ${Math.round(share * 100)}%`));
+  if (buffer === null) return false;
+  await manager.addSoundBank(buffer, bank.id);
+  return true;
+}
+
+// Hold the banks of a performance, exactly and in its order.
+async function holdBanks(target, banks) {
+  for (const bank of banks) if (!(await addBank(target, bank))) return false;
+  const manager = target.synth.soundBankManager;
+  const named = banks.map((b) => b.id);
+  for (const id of manager.priorityOrder) if (!named.includes(id)) await manager.deleteSoundBank(id);
+  manager.priorityOrder = named;
+  return true;
+}
+
+// A performance (song.playback) with its banks held: the MIDI to load. A soundfont replaced while it loads makes
+// another performance, which the studio's next check of the song brings.
+async function loadPerformance(target, played) {
+  if (!(await syncBanks(target, (t) => holdBanks(t, played.banks))))
+    throw { code: "SOUNDFONT_CHANGED", message: "A soundfont changed while the studio loaded it", hint: "The studio loads it again on its next check of the song." };
+  const { missing } = played;
   showError(missing.length ? { code: "SOUNDFONT_MISSING", message: `Soundfont ${missing.join(", ")} is not in soundfonts/ or cannot be read; those tracks play from the default one`, hint: "Put it back, or choose another sound for the track." } : null, "soundfont");
-  const wanted = [fallback.soundfont, ...named, ...(extra ? [extra] : [])].filter((f) => bankOf.has(f));
-  for (const soundfont of wanted) {
-    const { id, soundfont: file, lsb } = bankOf.get(soundfont); // a soundfont without a bank LSB of its own is the default one's bank
-    if (target.banks.has(id)) continue;
-    await target.synth.soundBankManager.addSoundBank(await fetchSoundfont(file, lsb), id);
-    target.banks.add(id);
+  status(played.banks[0].name);
+  return { binary: fromBase64(played.midi), fileName: "common.mid" };
+}
+
+// The bank a sound tried in the picker plays from: the bank the picker's list was read from, as the server named it
+// ({id, soundfont, sha256, bank_lsb}); the default soundfont's (bank LSB 0) is held by every performance. Its bank
+// LSB, or null when the soundfont's content is no longer the one listed.
+const previewBank = (bank) => async (target) => {
+  if (!bank.bank_lsb) return 0;
+  const held = await addBank(target, bank);
+  status(target.performance.banks[0].name); // the loading line gives way to the song's soundfont again
+  return held ? bank.bank_lsb : null;
+};
+
+// The one decision whether the engine holds the performance the studio asks for (song.playback). Every path that
+// loads, starts or resumes the song goes through it: Play, the preview and the reload on a song event. It loads the
+// requested performance when the engine holds another one (a reload always loads it), and records the performance as
+// held only once the sequencer has loaded its MIDI. When the studio has no performance to play, it stops the engine
+// and refuses. True when it loaded.
+async function holdRequested(target, { reload = false } = {}) {
+  const played = studio.song.playback;
+  if (played.unavailable) {
+    target.performance = null;
+    if (!target.sequencer.paused) {
+      target.sequencer.pause();
+      setButton(false);
+    }
+    throw played.unavailable;
   }
-  const current = new Set([...bankOf.values()].map((b) => b.id));
-  for (const id of target.banks) {
-    if (current.has(id)) continue;
-    await target.synth.soundBankManager.deleteSoundBank(id);
-    target.banks.delete(id);
-  }
-  status(fallback.name);
-  return bankOf.get(extra)?.lsb ?? null;
+  if (!reload && target.performance?.performance === played.performance) return false;
+  target.performance = null; // nothing is held as the requested performance until it has loaded
+  await loadInto(target.sequencer, await loadPerformance(target, played));
+  target.performance = played;
+  applyMutes(target);
+  return true;
 }
 
 // --- the engine -------------------------------------------------------------------
@@ -128,17 +135,14 @@ async function start() {
   status("starting sound…");
   const ctx = new AudioContext();
   try {
-    await ctx.audioWorklet.addModule(PROCESSOR);
+    await ctx.audioWorklet.addModule(await workletModule());
     const synth = new WorkletSynthesizer(ctx);
-    const made = { ctx, synth, sequencer: null, banks: new Set() };
-    await syncBanks(made);
+    const made = { ctx, synth, sequencer: null, performance: null };
     await synth.isReady;
     synth.connect(ctx.destination);
-    made.sequencer = new Sequencer(synth, { skipToFirstNoteOn: false });
-    made.sequencer.loopCount = 0;
-    await loadInto(made.sequencer, await songMidi());
+    made.sequencer = Object.assign(new Sequencer(synth), SEQUENCER_START);
+    await holdRequested(made);
     engine = made;
-    applyMutes();
   } catch (err) {
     ctx.close();
     throw err;
@@ -153,17 +157,18 @@ function previewChannel() {
   for (let channel = 15; channel >= 0; channel--) if (!used.has(channel)) return channel;
   return 16;
 }
-studio.previewSound = async ({ soundfont, program, bank, drums }) => {
+studio.previewSound = async ({ source, program, bank, drums }) => {
   await ensureEngine();
-  const lsb = await syncBanks(engine, soundfont);
-  if (lsb == null) throw { code: "SOUNDFONT_MISSING", message: `No soundfont ${soundfont} in soundfonts/`, hint: "Choose another soundfont." };
+  await holdRequested(engine);
+  const lsb = await syncBanks(engine, previewBank(source));
+  if (lsb == null) throw { code: "SOUNDFONT_CHANGED", message: `Soundfont ${source.soundfont} changed since its sounds were listed`, hint: "Open the sound picker again." };
   const { synth } = engine;
   if (previewOff) previewOff();
   const channel = previewChannel();
   while (synth.midiChannels.length <= channel) synth.addNewChannel();
   synth.midiChannels[channel].setDrums(!!drums);
-  synth.controllerChange(channel, 0, drums ? 0 : (bank ?? 0));
-  synth.controllerChange(channel, 32, lsb);
+  synth.controllerChange(channel, MIDIControllers.bankSelect, drums ? 0 : (bank ?? 0));
+  synth.controllerChange(channel, MIDIControllers.bankSelectLSB, lsb);
   synth.programChange(channel, program);
   const notes = drums ? [36, 42, 38, 42] : [60, 64, 67];
   notes.forEach((note, i) => setTimeout(() => synth.noteOn(channel, note, 100), drums ? i * 180 : 0));
@@ -176,23 +181,21 @@ studio.previewSound = async ({ soundfont, program, bank, drums }) => {
 };
 
 // Track on/off for listening: mute the track's MIDI channel in the synthesizer.
-function applyMutes() {
-  if (!engine || !studio.song) return;
-  const off = new Set(studio.song.tracks.filter((t) => studio.muted.has(t.track)).map((t) => t.channel));
+function applyMutes(target = engine) {
+  if (!target || !studio.song) return;
+  const off = new Set(studio.song.tracks.filter((t) => studio.muted.has(t.id)).map((t) => t.channel));
   for (const t of studio.song.tracks) {
     if (t.channel == null) continue;
-    engine.synth.midiChannels[t.channel]?.setSystemParameter("isMuted", off.has(t.channel));
+    target.synth.midiChannels[t.channel]?.setSystemParameter("isMuted", off.has(t.channel));
   }
 }
-studio.onMute = applyMutes;
+studio.onMute = () => applyMutes();
 
 async function reloadSong() {
   const { sequencer } = engine;
   const wasPlaying = !sequencer.paused;
   const tick = studio.playhead ?? toTick(sequencer.currentTime); // stay at the same position in the music, even if its tempo changed
-  await syncBanks(engine);
-  await loadInto(sequencer, await songMidi());
-  applyMutes();
+  await holdRequested(engine, { reload: true }); // a song event reloads the song; what may play is the check's
   sequencer.currentTime = Math.min(toSeconds(tick), sequencer.duration);
   if (wasPlaying) sequencer.play();
   else sequencer.pause();
@@ -246,16 +249,18 @@ async function ensureEngine() {
 async function toggle() {
   if (!studio.song?.tracks.length) return;
   const first = !engine;
+  let loaded;
   try {
     await ensureEngine();
+    loaded = await holdRequested(engine);
   } catch (err) {
     showError(err, "sound");
     return;
   }
   showError(null, "sound");
   const { sequencer } = engine;
-  // A position picked before the sound engine existed still counts.
-  if (first && studio.playhead) sequencer.currentTime = toSeconds(studio.playhead);
+  // A position picked before the song was loaded still counts.
+  if ((first || loaded) && studio.playhead) sequencer.currentTime = toSeconds(studio.playhead);
   if (sequencer.paused) {
     if (sequencer.currentTime >= sequencer.duration - 0.05) sequencer.currentTime = 0;
     sequencer.play();

@@ -1,5 +1,5 @@
-"""System exclusive messages: the reset messages a song may send by name, which bytes reset the
-synthesizer, the Roland GS message frame, and a track's GS part settings.
+"""System exclusive messages: the reset messages a song may send by name, the Roland GS message frame, and a
+track's GS part settings.
 
 A GS message addresses a part of the synthesizer by the channel it plays on. Tracks get their channels when the song is
 exported (see ``smf.track_channels``), so a track's GS part settings are kept by name and addressed to its channel there.
@@ -12,46 +12,26 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.jsonutil import is_whole, whole_range
+from bandroom.midi.numbers import CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_VALUES, DRUM_CHANNEL, SIGNED_7_BIT
 
 # Reset messages, which set the whole synthesizer to a format's basic settings, that a song sends by name: their bytes
 # between F0 and F7.
-RESET_MESSAGES: dict[str, list[int]] = {
-    "gm_on": [0x7E, 0x7F, 0x09, 0x01],  # Universal Non-Real Time: General MIDI 1 System On
-    "gs_reset": [0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41],  # Roland GS Reset
-}
-
-
-def reset_system(data: list[int], now: str) -> str | None:
-    """The system the studio's synthesizer resets to ("gm", "gm2", "gs" or "xg") on these bytes between F0 and F7 while
-    it is in system ``now``, or None when they do not reset it. Any device number.
-
-    From the standards: General MIDI 1 System On (7E xx 09 01, MIDI 1.0), General MIDI 2 System On (09 03, GM2), GS
-    Reset (41 xx 42 12 40 00 7F 00) and the GS system mode set (00 00 7F 00 or 01, SC-8850 manual). As the studio's
-    synthesizer reads the rest: GM System Off (09 02) back to GS, 40 00 7F 7F to General MIDI, 50 00 7F as 40 00 7F, and
-    Yamaha XG System On or All Parameter Reset (43 xx 4C 00 00 7E or 7F with its data byte, except the parameter
-    requests 2x and 3x). In General MIDI 1 it reads no Roland message but the system mode set and those at 40 00 7F."""
-    match data:
-        case [0x7E, _, 0x09, 0x01 | 0x02 | 0x03 as message, *_]:
-            return {0x01: "gm", 0x02: "gs", 0x03: "gm2"}[message]
-        case [0x41, _, 0x42, 0x12, 0x40 | 0x50 as block, 0x00, 0x7F, 0x00 | 0x7F as value, *_] if now != "gm" or block == 0x40:
-            return "gs" if value == 0x00 else "gm"
-        case [0x41, _, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x00 | 0x01, *_]:
-            return "gs"
-        case [0x43, device, 0x4C, 0x00, 0x00, 0x7E | 0x7F, _, *_] if device >> 4 not in (2, 3):
-            return "xg"
-    return None
-
-
 def gs_data(address: tuple[int, int, int], values: int | list[int]) -> list[int]:
     """The bytes of a Roland GS "data set" message (device 10, model 42) for a three-byte address and its data, without
     the F0/F7 frame. The checksum makes the address and data add up to a multiple of 128."""
     body = [*address, *([values] if isinstance(values, int) else values)]
-    return [0x41, 0x10, 0x42, 0x12, *body, -sum(body) % 128]
+    return [0x41, 0x10, 0x42, 0x12, *body, -sum(body) % DATA_BYTE_VALUES]  # the checksum is a data byte
+
+
+RESET_MESSAGES: dict[str, list[int]] = {
+    "gm_on": [0x7E, 0x7F, 0x09, 0x01],  # Universal Non-Real Time: General MIDI 1 System On
+    "gs_reset": gs_data((0x40, 0x00, 0x7F), 0x00),  # Roland GS Reset: mode set to 0
+}
 
 
 def gs_part(channel: int) -> int:
     """The GS part number of a MIDI channel (0-15): parts 1-9 are channels 1-9, part 0 is channel 10, A-F are 11-16."""
-    return 0 if channel == 9 else channel + 1 if channel < 9 else channel
+    return 0 if channel == DRUM_CHANNEL else channel + 1 if channel < DRUM_CHANNEL else channel
 
 
 @dataclass(frozen=True)
@@ -66,7 +46,7 @@ class Parameter:
     address: tuple[int, int, int]
     kind: str = "number"
     low: int = 0
-    high: int = 127
+    high: int = DATA_BYTE_MAX
     offset: int = 0
     choices: tuple[str | int, ...] = ()
 
@@ -124,9 +104,9 @@ def _control(source: int, destination: int) -> Parameter:
     the LFO depths from 0 (none) to 127."""
     address = source * 16 + destination
     if destination == 0:
-        return _part(2, address, low=-24, high=24, offset=64)
+        return _part(2, address, low=-24, high=24, offset=CENTER_7_BIT)
     if CONTROL_DESTINATIONS[destination] in ("filter_cutoff", "amplitude", "lfo1_rate", "lfo2_rate"):
-        return _part(2, address, low=-64, high=63, offset=64)
+        return _part(2, address, low=SIGNED_7_BIT[0], high=SIGNED_7_BIT[1], offset=CENTER_7_BIT)
     return _part(2, address)
 
 
@@ -138,7 +118,7 @@ PART_SETTINGS: dict[str, Parameter] = {
     "velocity_sense_offset": _part(1, 0x1B),
     "cc1_controller": _part(1, 0x1F, high=95),
     "cc2_controller": _part(1, 0x20, high=95),
-    "scale_tuning": _part(1, 0x40, "scale", low=-64, high=63, offset=64),
+    "scale_tuning": _part(1, 0x40, "scale", low=SIGNED_7_BIT[0], high=SIGNED_7_BIT[1], offset=CENTER_7_BIT),
     **{
         name: _control(s, d)
         for s, source in enumerate(CONTROL_SOURCES)
@@ -150,10 +130,15 @@ PART_SETTINGS: dict[str, Parameter] = {
 }
 
 
+def table_messages(table: dict[str, Parameter], chosen: dict[str, Any] | None, part: int = 0) -> list[list[int]]:
+    """GS data set messages for the settings ``chosen`` of a table of parameters, in the table's order (on ``part``,
+    for a part's parameters)."""
+    return [parameter.message(chosen[name], part) for name, parameter in table.items() if name in (chosen or {})]
+
+
 def part_messages(channel: int, settings: dict[str, Any] | None) -> list[list[int]]:
     """GS data set messages for a track's part settings on its channel, in the order of ``PART_SETTINGS``."""
-    part = gs_part(channel)
-    return [parameter.message(settings[name], part) for name, parameter in PART_SETTINGS.items() if name in (settings or {})]
+    return table_messages(PART_SETTINGS, settings, gs_part(channel))
 
 
 # Use for Rhythm Part: 1 plays the part as drums (drum map 1).

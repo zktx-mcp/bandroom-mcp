@@ -225,8 +225,8 @@ def test_a_stored_meter_change_dates_both_targets_past_the_end(empty):
     assert {events[-1][0] for events in short.values()} == {end}
     with serving(empty["ws"], empty["store"]) as studio:
         timeline = studio_song(studio)
-    assert timeline["tempo_points"] == [list(point) for point in expected]
-    line = next(c for c in timeline["tracks"][0]["automation"] if c["name"] == "expression")
+    assert [[tick, us(bpm)] for tick, _, bpm in timeline["time_map"]] == [list(point) for point in expected]
+    line = next(c for c in timeline["tracks"][0]["lanes"] if c["name"] == "expression")  # as the synthesizer holds it
     assert at(line["points"], 2 * Q) == 52
     seconds = sum(value * STEP / Q / 1_000_000 for _, value in expected[:-1])
     assert call(empty, "get_state")["seconds"] == pytest.approx(seconds, abs=0.05)

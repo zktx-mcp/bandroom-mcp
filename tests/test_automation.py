@@ -6,7 +6,8 @@ from __future__ import annotations
 import pytest
 
 from bandroom.dsl.automation import Curve, sample
-from bandroom.export.mix import PAN, PEDAL_GAP_TICKS as GAP, REVERB, SUSTAIN, VOLUME
+from bandroom.export.mix import PEDAL_GAP_TICKS as GAP
+from bandroom.midi.numbers import PAN, REVERB, SUSTAIN, VOLUME
 
 from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, track
@@ -166,45 +167,6 @@ def test_a_clip_reads_back_exactly_as_written(empty) -> None:
     before = empty["store"].latest_revision()
     assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [back["clip"]]}))["code"] == "NO_CHANGE"
     assert empty["store"].latest_revision() == before
-
-
-def test_the_studio_gets_the_same_curves_as_the_midi(empty) -> None:
-    from bandroom.core.views import timeline
-
-    build(empty)
-    payload(
-        write(
-            empty,
-            {
-                "notes": [NOTE],
-                "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["1:3:0", 110], ["2:1:0", 80]]}],
-                "bend": {"points": [["1:1:0", -1], ["1:2:0", 0]]},
-                "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]], "shape": "step"},
-            },
-        )
-    )
-    automation = {c["name"]: c for c in timeline(empty["store"].state)["tracks"][0]["automation"]}
-    assert list(automation) == ["expression", "bend", "pressure"]
-    # Controllers: exactly the values in the file, in absolute ticks, both times the section plays.
-    assert [tuple(p) for p in automation["expression"]["points"]] == controller(empty, EXPRESSION)
-    assert (automation["expression"]["min"], automation["expression"]["max"]) == (0, 127)
-    # Bend in semitones over the track's range.
-    assert automation["bend"]["points"][0] == [0, -1.0] and (automation["bend"]["min"], automation["bend"]["max"]) == (-2, 2)
-    assert [0, 0] in automation["pressure"]["points"] and [960, 90] in automation["pressure"]["points"]
-
-
-def test_the_studio_shows_the_automatic_pedal_but_not_the_plain_mix(empty) -> None:
-    from bandroom.core.views import timeline
-
-    build(empty, instrument="Acoustic Grand Piano")
-    payload(write(empty, {"notes": [NOTE]}))
-    automation = timeline(empty["store"].state)["tracks"][0]["automation"]
-    assert [(c["name"], c.get("automatic")) for c in automation] == [("sustain", True)]
-    assert [tuple(p) for p in automation[0]["points"]] == controller(empty, SUSTAIN)
-    # A track with notes only and no pedal has nothing to show.
-    payload(tool(empty, "create_track", {"track": "Flute", "instrument": "Flute"}))
-    payload(tool(empty, "write_clips", {"track": "Flute", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
-    assert timeline(empty["store"].state)["tracks"][1]["automation"] == []
 
 
 def test_balance_returns_to_the_centre(empty) -> None:

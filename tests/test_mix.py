@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from bandroom.core.events import EventStore
 from bandroom.dsl.parse import Grid, parse_time_sig
-from bandroom.export.mix import PAN, PEDAL_GAP_TICKS as GAP, REVERB, SUSTAIN, VOLUME, chord_starts, mix_for, pedal_changes
+from bandroom.export.mix import PEDAL_GAP_TICKS as GAP, chord_starts, mix_for, pedal_changes
+from bandroom.midi.numbers import PAN, REVERB, SUSTAIN, VOLUME
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 

@@ -51,7 +51,7 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 
 - General MIDI 2 devices choose variations with bank 121 and the bank LSB; Yamaha XG devices with bank 0 and the bank LSB. A drum kit takes `program` and `bank_lsb`, not `bank`.
 - Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
-- The soundfonts know sounds by program and bank only. The studio plays such an instrument with the soundfont's sound at its program and bank (or the General MIDI one at its program), the way a synthesizer does with numbers it does not have; the MIDI file carries the numbers as given.
+- The soundfonts know sounds by program and bank only. A synthesizer chooses the sound it plays for numbers it does not have; the MIDI file carries the numbers as given, and the performed read shows the `sound` the studio's synthesizer plays (see `performed`).
 - The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
 
 ## In the MIDI file

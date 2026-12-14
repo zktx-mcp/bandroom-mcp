@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import mido
 import pytest
 
-from bandroom.core import views
 from bandroom.core.layout import song_layout
 from bandroom.export.tempo import tempo_points
 
@@ -67,15 +65,6 @@ def test_occurrence_tempo_tells_what_it_keeps_but_does_not_play(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))  # bar 4 is gone; its change is kept
     done = payload(write_tempo(empty, [{"bar": 1, "bpm": 72}]))
     assert done["not_played"] == ["occurrence_settings[last=A]: tempo_map[1]"]
-
-
-def test_the_studio_gets_the_same_tempo_points_as_the_midi(empty) -> None:
-    build(empty)
-    payload(write_tempo(empty, [{"bar": 3, "bpm": 96}, {"bar": 5, "bpm": 48, "ramp": True}]))
-    song = views.timeline(empty["store"].state)
-    in_midi = tempos(exported(empty))
-    assert [tick for tick, _ in song["tempo_points"]] == [tick for tick, _ in in_midi]
-    assert song["tempo_points"][0] == [0, mido.bpm2tempo(96)] and song["tempo_points"][-1] == [4 * BAR, mido.bpm2tempo(48)]
 
 
 def test_any_tempo_a_midi_file_holds_is_written(empty) -> None:

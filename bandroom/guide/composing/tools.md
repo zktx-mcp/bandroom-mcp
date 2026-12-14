@@ -35,9 +35,10 @@ Every change is recorded in order; each result carries its `revision`, and `chan
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `not_played`. |
-| `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` as it plays, `own_mix` its own keys), `owner`, its sections. |
+| `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | The notes as `[position, pitch, duration, velocity]` (duration in ticks), for checking: those it plays. On a drum track the pitch is the drum number. |
+| `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.

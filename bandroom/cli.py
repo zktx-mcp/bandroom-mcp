@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 from bandroom import __version__
+from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
+from bandroom.studio import DEFAULT_PORT, HOST
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,9 +35,9 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("init", help="create a project in a folder")
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.add_argument("--title", help="song title (default: folder name)")
-    p.add_argument("--key", default="C", help="key, e.g. C, Am, F#m, Bb (default: C)")
-    p.add_argument("--bpm", default=120, type=float, help="tempo (default: 120)")
-    p.add_argument("--time-sig", default="4/4", help="time signature (default: 4/4)")
+    p.add_argument("--key", default=NEW_SONG["key"], help=f"key, e.g. C, Am, F#m, Bb (default: {NEW_SONG['key']})")
+    p.add_argument("--bpm", default=NEW_SONG["bpm"], type=float, help=f"tempo (default: {NEW_SONG['bpm']})")
+    p.add_argument("--time-sig", default=NEW_SONG["time_sig"], help=f"time signature (default: {NEW_SONG['time_sig']})")
     p.set_defaults(handler=_init)
 
     p = sub.add_parser("connect", help="rewrite .mcp.json for this folder and this Python, and download the default soundfont again if the folder has none")
@@ -56,9 +58,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--project", type=Path, help="project folder to use when the working directory is not inside one")
     p.set_defaults(handler=_mcp)
 
-    p = sub.add_parser("studio", help="open the studio on 127.0.0.1")
+    p = sub.add_parser("studio", help=f"open the studio on {HOST}")
     p.add_argument("path", nargs="?", default=".", type=Path)
-    p.add_argument("--port", type=int, default=None, help="port to listen on (default: the first free port from 8765)")
+    p.add_argument("--port", type=int, default=None, help=f"port to listen on (default: the first free port from {DEFAULT_PORT})")
     p.set_defaults(handler=_studio)
     return parser
 
@@ -110,11 +112,8 @@ def _export(args: argparse.Namespace) -> int:
     from bandroom.workspace import find_workspace
 
     ws = find_workspace(args.path)
-    store = EventStore.open(ws.db_path)
-    try:
+    with EventStore.open(ws.db_path) as store:
         result = export_project(store, ws, at_revision=args.at_revision, out=args.output)
-    finally:
-        store.close()
     print(f"Wrote {result['path']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
     for warning in result["warnings"]:
         print(f"warning: {warning}", file=sys.stderr)

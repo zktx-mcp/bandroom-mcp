@@ -18,7 +18,7 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 |---|---|
 | `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
 | `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`). |
-| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it; the studio's synthesizer adds no effect of its own. |
+| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it. |
 | `key_pressure` | Polyphonic key pressure, on one key: a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. Like channel pressure, it changes the sound only where the sound uses it. |
 | `parameters` | NRPN values (non-registered parameters): a list of curves, one per `nrpn` (see below). |
 | `points` | `[position, value]` pairs in any input order, positions as for notes. Points play in time order. At a tied tick the first value defines the approach and the last defines the value and outgoing shape. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
@@ -67,14 +67,14 @@ Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers
 - Values are 0–127, the data entry MSB. A fraction adds the data entry LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
 - Each value selects its NRPN again, so curves of several NRPNs may run at once. `[127, 127]` selects none and cannot be written.
 - **A parameter is not reset at section starts**: its resting value belongs to the synthesizer. It keeps the last value sent until a clip sets it again. A value written in bars that do not play is not sent, unless it is carried to where the playing resumes in that occurrence (see `structure`) or is a point the curve moves to exactly where the song ends; a carried value reaches the next section too. Give a point at `1:1:0` in every clip where the value matters.
-- What an NRPN does depends on the synthesizer. The studio plays the Roland GS ones below. The part ones (`[1, n]`) take 64 as "as the sound is"; the drum ones set an absolute value: level and sends 0–127 (a drum's level starts at 120), pan 64 for the center, pitch 64 for as it is.
+- What an NRPN does depends on the synthesizer. Below are the Roland GS ones; the performed read shows the values the studio's synthesizer holds for them (see `performed`). The part ones (`[1, n]`) take 64 as "as the sound is"; the drum ones set an absolute value: level and sends 0–127 (a drum's level starts at 120), pan 64 for the center, pitch 64 for as it is.
 
 | `nrpn` | What it changes |
 |---|---|
 | `[1, 8]`, `[1, 9]`, `[1, 10]` | Vibrato rate, depth, delay |
 | `[1, 32]`, `[1, 33]` | Filter cutoff (brightness) and resonance |
 | `[1, 99]`, `[1, 100]`, `[1, 102]` | Envelope attack, decay, release |
-| `[24, n]`, `[25, n]` | Drum note *n*: coarse pitch (in half-semitone steps in the studio) and fine pitch (cents) |
+| `[24, n]`, `[25, n]` | Drum note *n*: coarse pitch and fine pitch (cents) |
 | `[26, n]`, `[28, n]`, `[29, n]`, `[30, n]`, `[31, n]` | Drum note *n*: level, pan, reverb, chorus and delay send |
 
 The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 42]` is the closed hi-hat's level.
@@ -85,4 +85,4 @@ The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 
 
 To take a whole field away, every curve in it and their kept points included, add `unset` to the clip with any of `controllers`, `key_pressure`, `parameters`, `bend` and `pressure`: `{"section": "A", "kind": "notes", "notes": [...], "unset": ["controllers"]}`. A field cannot be given and unset in one clip. Taking away `controllers` brings the automatic pedal back.
 
-The person sees a track's curves under its piano roll in the studio, with the automatic pedal, key pressure by pitch and NRPNs (GS ones by name) among them, so you can point at them ("the expression line in bars 5-8").
+Under a track's piano roll, the person sees the same values of the track that the performed read gives you (see `performed`). Each value is drawn as a line, with the automatic pedal and key pressure by pitch among them; one that stays the same for the whole song is a flat line. The lines use the synthesizer's names, as the performed read does, not the names the clip writes them by. For example, a GS NRPN shows as what it sets (`brightness`, `drum 42 level`). Point at them by those names ("the expression line in bars 5-8", "drum 42 level at 90").

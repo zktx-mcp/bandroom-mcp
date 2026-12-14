@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import http.client
 import io
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
+from bandroom.core.held import Held
 from bandroom import soundfont
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
@@ -44,7 +46,9 @@ def multibyte(template: str) -> str:
 
 def soundfont_file(presets: list[tuple[str, int, int]], *, name: str = "", copyright: str = "") -> bytes:
     """A soundfont laid out as real ones are (an INFO list, the samples, the preset data) with a preset list of
-    (name, program, bank) and no sounds in it, enough to be read. Text chunks end in a zero and pad to even sizes."""
+    (name, program, bank) and no sounds in it, enough for Bandroom and the synthesizer engine to read: the preset data
+    has every chunk the format requires, each with only its closing record. Text chunks end in a zero and pad to even
+    sizes."""
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
@@ -52,7 +56,12 @@ def soundfont_file(presets: list[tuple[str, int, int]], *, name: str = "", copyr
     texts = [(b"INAM", name), (b"ICOP", copyright)]
     info = b"INFO" + chunk(b"ifil", struct.pack("<HH", 2, 1)) + b"".join(chunk(kind, text.encode("latin-1") + b"\0") for kind, text in texts if text)
     records = b"".join(struct.pack("<20sHHHIII", preset.encode(), program, bank, 0, 0, 0, 0) for preset, program, bank in presets)
-    pdta = b"pdta" + chunk(b"phdr", records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0))
+    closing = [  # after the preset headers, the zones and instruments: none, each chunk its closing record only
+        (b"pbag", struct.pack("<HH", 0, 0)), (b"pmod", bytes(10)), (b"pgen", bytes(4)),
+        (b"inst", struct.pack("<20sH", b"EOI", 0)), (b"ibag", struct.pack("<HH", 0, 0)), (b"imod", bytes(10)), (b"igen", bytes(4)),
+        (b"shdr", struct.pack("<20sIIIIIBbHH", b"EOS", 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+    ]  # fmt: skip
+    pdta = b"pdta" + chunk(b"phdr", records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)) + b"".join(chunk(kind, data) for kind, data in closing)
     sdta = b"sdta" + chunk(b"smpl", b"\0\0\0\0")
     return chunk(b"RIFF", b"sfbk" + chunk(b"LIST", info) + chunk(b"LIST", sdta) + chunk(b"LIST", pdta))
 
@@ -230,6 +239,16 @@ def post(server: StudioServer, path: str, body: Any = None, headers: dict[str, s
 
 def studio_song(server: StudioServer) -> dict[str, Any]:
     return json.loads(get(server, "/api/song")[1])
+
+
+def nothing_held(revision: int) -> Held:
+    """No held state, for a read of what is written alone: the engine is not run."""
+    return Held(revision, None, unavailable={"code": "NOT_RUN", "message": "The engine is not run in this test"})
+
+
+def studio_midi(server: StudioServer) -> bytes:
+    """The MIDI the studio plays: the one in its performance."""
+    return base64.b64decode(json.loads(get(server, "/api/song")[1])["playback"]["midi"])
 
 
 # --- soundfonts ----------------------------------------------------------------------------------------------------

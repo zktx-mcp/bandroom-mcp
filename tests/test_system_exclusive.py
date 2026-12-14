@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from bandroom.core.state import state_hash
 from bandroom.core.views import timeline
-from bandroom.export.mix import DELAY
-from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages, reset_system
+from bandroom.midi.numbers import DELAY
+from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages
 
+from .conftest import nothing_held
 from .conftest import new_occurrences, error, payload, tool
 from .midi_view import exported, named, track
 
@@ -37,26 +38,6 @@ def test_system_messages_are_the_standard_bytes() -> None:
     # Parts 1-9 are channels 1-9, part 0 is channel 10 and parts A-F are channels 11-16.
     assert [part_messages(channel, {"eq": True})[0][5] for channel in (0, 8, 9, 10, 15)] == [0x41, 0x49, 0x40, 0x4A, 0x4F]
     assert drum_part_data(10) == gs_data((0x40, 0x1A, 0x15), 1)
-
-
-def test_reset_messages_are_told_by_their_bytes() -> None:
-    # The system each sets, on a device or in the studio's synthesizer, whatever the device number.
-    for data, system in (
-        (RESET_MESSAGES["gm_on"], "gm"), ([0x7E, 0x10, 0x09, 0x01], "gm"), ([0x7E, 0x7F, 0x09, 0x02], "gs"), (GM2_ON, "gm2"),
-        (RESET_MESSAGES["gs_reset"], "gs"), (gs_data((0x00, 0x00, 0x7F), 0x00), "gs"), (gs_data((0x00, 0x00, 0x7F), 0x01), "gs"),
-        (gs_data((0x40, 0x00, 0x7F), 0x7F), "gm"), (gs_data((0x50, 0x00, 0x7F), 0x00), "gs"),
-        (XG_ON, "xg"), ([0x43, 0x11, 0x4C, 0x00, 0x00, 0x7F, 0x00], "xg"), ([0x43, 0x00, 0x4C, 0x00, 0x00, 0x7E, 0x00], "xg"),
-    ):  # fmt: skip
-        assert reset_system(list(data), "gs") == system, data
-    for data in (
-        EFX_TYPE, gs_data((0x40, 0x11, 0x40), 0), gs_data((0x00, 0x00, 0x7F), 0x05), [0x7E, 0x7F, 0x08, 0x01],
-        [0x43, 0x30, 0x4C, 0x00, 0x00, 0x7E, 0x00], [0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E], [0x7D, 0x01],
-    ):  # fmt: skip
-        assert reset_system(list(data), "gs") is None, data
-    # In General MIDI 1 the studio's synthesizer reads no Roland message but the system mode set and those at 40 00 7F.
-    assert reset_system(gs_data((0x50, 0x00, 0x7F), 0x00), "gm") is None
-    for data, system in ((gs_data((0x00, 0x00, 0x7F), 0x01), "gs"), (RESET_MESSAGES["gs_reset"], "gs"), (XG_ON, "xg")):
-        assert reset_system(data, "gm") == system, data
 
 
 def test_the_song_sends_its_system_exclusive_first_on_the_conductor(empty) -> None:
@@ -221,15 +202,8 @@ def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:
     assert sysex(track(midi, 0))[:2] == [(0, (0x7E, 0x7F, 0x09, 0x01)), (0, GS_RESET)] and (2 * 1920, tuple(XG_ON)) in sysex(track(midi, 0))
     assert sysex(named(midi, "Keys")) == [(1920 + 480, GS_RESET)]
     assert empty["store"].state["tracks"]["Keys"]["system_exclusive"] == [{"bar": 2, "beat": 2, "message": "gs_reset"}]
-    # The studio is told the system each one the file sends resets to, in the order they go out; one past the end is not sent.
-    assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gm"], [0, "gs"], [1920 + 480, "gs"], [2 * 1920, "xg"]]
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
-    assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gm"], [0, "gs"], [1920 + 480, "gs"]]
-    # At one tick in list order, not by name; after General MIDI 1 a GS reset at 50 00 7F resets nothing.
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "gs_reset"}, {"bar": 1, "message": "gm_on"}]}))
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 2, "data": gs_data((0x50, 0x00, 0x7F), 0x00)}]}))
-    assert timeline(empty["store"].state)["info"]["reset_messages"] == [[0, "gs"], [0, "gm"]]
     # A track's events are counted where the file sends them: one kept past the end is not.
-    assert timeline(empty["store"].state)["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]]
+    assert timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]]
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
-    assert timeline(empty["store"].state)["tracks"][0]["exclusive_played"] == []
+    assert timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"][0]["exclusive_played"] == []

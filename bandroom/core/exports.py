@@ -7,8 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from bandroom.core.events import EventStore
+from bandroom.core.held import BANK_FIELDS
 from bandroom.core.state import ANNOTATION_EVENTS
+from bandroom.core.views import held_series
 from bandroom.errors import BandroomError, require_whole
+from bandroom.jsonutil import base64_text
+from bandroom.engine import held
+from bandroom.spans import value_at
 from bandroom.export.smf import ExportResult, export_bytes
 from bandroom.workspace import Workspace, atomic_write_bytes
 
@@ -63,3 +68,31 @@ def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None 
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{revision:06d}.mid"
     result = write_midi(store.state_at(at_revision), out)
     return {"path": str(out), "revision": revision, "tracks": result.tracks, "notes": result.notes, "warnings": result.warnings}
+
+
+def rmidi_plan(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
+    """What the studio needs to build the RMIDI download, from one read of the song: the MIDI inside it (the RMIDI
+    route's bytes), and for each sound it selects, the preset to copy and the numbers its copy takes there. The preset
+    is the one the engine assigned where the song first selects that sound in the studio's performance, with the bank
+    it came from (its soundfont, content and bank LSB as the engine held it): the page copies that preset and resolves
+    none. Refused without held state, which is what says which preset plays."""
+    built = export_bytes(state, route="rmidi")
+    engine = held(ws, state)
+    played = held_series(state, engine)
+    if played is None:
+        why = engine.unavailable or {}
+        raise BandroomError(why.get("code", "NO_ENGINE"), why.get("message", "The synthesizer's sounds cannot be read"), where=why.get("where"), hint=why.get("hint"))
+    sounds = []
+    for copy in built.copies or []:
+        channel, tick = copy["first_use"]  # where the song first selects the sound, as the build recorded it
+        preset = value_at(played.presets[channel], tick)
+        bank = played.bank(preset)
+        sounds.append({
+            "name": preset["name"],
+            "bank": bank.describe(tuple(name for name in BANK_FIELDS if name != "name")),
+            "preset": {key: preset[key] for key in ("name", "program", "bankMSB", "bankLSB", "isGMGSDrum")},
+            "drums": copy["drums"], **{key: copy[key] for key in ("to_program", "to_bank", "to_bank_lsb")},
+        })
+    title = (state.get("song") or {}).get("title") or ws.root.name
+    return {"revision": built.revision, "performance": engine.performance, "sounds": sounds, "title": title,
+            "midi": base64_text(built.data)}

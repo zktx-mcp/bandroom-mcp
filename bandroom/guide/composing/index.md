@@ -13,6 +13,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
 | `structure` | Edit section grids, occurrence order and settings, chords, or rebar. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
+| `performed` | After a change, you check what plays where you did not write: shared clips, moved `last` settings, starting values that reach later bars, transitions, kept points. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person or another agent wrote there, or answer them. |

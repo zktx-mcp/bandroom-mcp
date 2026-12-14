@@ -19,20 +19,21 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import os
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import IO, TypeVar
 
-from bandroom.core.sounds import PRESET_BANK_AT, PRESET_RECORD, Sound, parse_presets
+from bandroom.core.sounds import PRESET_BANK_AT, Sound, is_soundfont_name, parse_presets, preset_records, soundfont_text
 from bandroom.errors import BandroomError
+from bandroom.midi.numbers import DATA_BYTE_MAX
 from bandroom.workspace import Workspace
 
 T = TypeVar("T")
 
-SUFFIXES = (".sf2", ".sf3")
 TIMEOUT_S = 60
 CHUNK = 1024 * 1024
 
@@ -63,7 +64,7 @@ def default_soundfont(ws: Workspace) -> Path | None:
     folder = ws.soundfonts_dir
     if not folder.is_dir():
         return None
-    return min((p for p in folder.iterdir() if _is_soundfont(folder, p)), default=None)
+    return min((p for p in folder.iterdir() if _is_soundfont(ws, p)), default=None)
 
 
 def all_soundfonts(ws: Workspace) -> list[Path]:
@@ -72,12 +73,13 @@ def all_soundfonts(ws: Workspace) -> list[Path]:
     if not folder.is_dir():
         return []
     default = default_soundfont(ws)
-    return sorted((p for p in folder.rglob("*") if _is_soundfont(folder, p)), key=lambda p: (p != default, soundfont_name(ws, p).lower()))
+    return sorted((p for p in folder.rglob("*") if _is_soundfont(ws, p)), key=lambda p: (p != default, soundfont_name(ws, p).lower()))
 
 
-def _is_soundfont(folder: Path, path: Path) -> bool:
-    """A soundfont file under ``folder``: .sf2 or .sf3, and neither it nor a folder on its way hidden."""
-    return path.is_file() and path.suffix.lower() in SUFFIXES and not any(part.startswith(".") for part in path.relative_to(folder).parts)
+def _is_soundfont(ws: Workspace, path: Path) -> bool:
+    """A soundfont file under ``soundfonts/``: a file whose name there, as it is offered and looked up
+    (``soundfont_name``), is a soundfont's path (``is_soundfont_name``)."""
+    return path.is_file() and is_soundfont_name(soundfont_name(ws, path))
 
 
 def soundfont_name(ws: Workspace, path: Path) -> str:
@@ -181,65 +183,117 @@ def read_presets(path: Path) -> bytes:
     return _read_lists(path)[1]
 
 
-def soundfont_bytes(ws: Workspace, soundfont: str | None, bank_lsb: int = 0) -> tuple[str, bytes]:
-    """A soundfont's path inside ``soundfonts/`` and its file (the default one unless named), with every preset moved
+# --- what a soundfont is known by -------------------------------------------------
+# A soundfont is known by its content: its SHA-256, never its name, size or times. The hash is taken once for each
+# state of the file. On the systems Bandroom runs on (macOS, Linux) a write to a file, a file put in its place and a
+# change of its times each give it a new status-change time (``st_ctime_ns``), which no program can set back; so a
+# hash is used again only while the file's identity, size and times are all those it was taken under.
+
+_HASHES: dict[Path, tuple[tuple[int, ...], str]] = {}
+
+
+def _file_state(path: Path) -> tuple[int, ...]:
+    st = path.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def content_hash(path: Path) -> str:
+    """The soundfont's SHA-256 as the file is now."""
+    state = _file_state(path)
+    known = _HASHES.get(path)
+    if known is not None and known[0] == state:
+        return known[1]
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(CHUNK):
+            digest.update(chunk)
+    if _file_state(path) == state:  # not changed while it was read
+        _HASHES[path] = (state, digest.hexdigest())
+    return digest.hexdigest()
+
+
+def soundfont_bytes(ws: Workspace, soundfont: str | None, bank_lsb: int = 0) -> tuple[str, bytes, str]:
+    """A soundfont's path inside ``soundfonts/``, its file (the default one unless named) with every preset moved
     to bank LSB ``bank_lsb`` (the high byte of its bank number, as the studio's synthesizer reads it) so several
-    soundfonts can play side by side. 0 leaves the file as it is."""
-    return _read(ws, soundfont, lambda path: _moved_to_bank_lsb(path, bank_lsb))
+    soundfonts can play side by side (0 leaves the file as it is), and the SHA-256 of the file as it was read for
+    them: what those bytes are of."""
+    name, (data, digest) = _read(ws, soundfont, lambda path: _moved_to_bank_lsb(path, bank_lsb))
+    return name, data, digest
 
 
-def _moved_to_bank_lsb(path: Path, bank_lsb: int) -> bytes:
+def _content(path: Path) -> tuple[bytes, str]:
+    """One read of a soundfont: its bytes and their SHA-256. Every answer about the content it read (moved bytes,
+    preset list, hash) is made from these bytes, never from another read of the path."""
     data = path.read_bytes()
+    return data, hashlib.sha256(data).hexdigest()
+
+
+def _moved_to_bank_lsb(path: Path, bank_lsb: int) -> tuple[bytes, str]:
+    data, digest = _content(path)
     if not bank_lsb:
-        return data
-    _, phdr, at = _read_lists(path)
+        return data, digest
+    _, phdr, at = _lists(io.BytesIO(data), path.name)  # where the presets are in the bytes read, not in the file now
     out = bytearray(data)
-    for i in range(at, at + len(phdr) - PRESET_RECORD.size, PRESET_RECORD.size):  # each record but the end marker
-        out[i + PRESET_BANK_AT + 1] = bank_lsb  # the bank's high byte
-    return bytes(out)
+    for record, _ in preset_records(phdr):
+        out[at + record + PRESET_BANK_AT + 1] = bank_lsb  # the bank's high byte
+    return bytes(out), digest
 
 
 _INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright"}  # what the soundfont list shows of its own description
 
 
 def _read_lists(path: Path) -> tuple[dict[str, str], bytes, int]:
-    """Walk the soundfont's RIFF chunks: its INFO list, its preset list and where that list starts in the file,
-    skipping the samples."""
-    info: dict[str, str] = {}
+    """Walk the soundfont file's RIFF chunks (``_lists``), skipping the samples."""
     with path.open("rb") as f:
-        head = f.read(12)
-        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
-            raise BandroomError("BAD_SOUNDFONT", f"{path.name} is not a soundfont", hint="Use an .sf2 or .sf3 file.")
-        end = 8 + int.from_bytes(head[4:8], "little")
-        while f.tell() + 8 <= end:
-            chunk = f.read(8)
-            size = int.from_bytes(chunk[4:8], "little")
-            if chunk[:4] != b"LIST":
-                f.seek(size + (size & 1), os.SEEK_CUR)
-                continue
-            kind = f.read(4)
-            stop = f.tell() + size - 4
-            if kind not in (b"INFO", b"pdta"):
-                f.seek(stop + (size & 1))
-                continue
-            while f.tell() + 8 <= stop:
-                sub = f.read(8)
-                sub_size = int.from_bytes(sub[4:8], "little")
-                if kind == b"pdta" and sub[:4] == b"phdr":
-                    at = f.tell()
-                    return info, f.read(sub_size), at
-                if kind == b"INFO" and sub[:4] in _INFO_KEYS:
-                    info[_INFO_KEYS[sub[:4]]] = f.read(sub_size).split(b"\0", 1)[0].decode("latin-1").strip()
-                    f.seek(sub_size & 1, os.SEEK_CUR)
-                else:
-                    f.seek(sub_size + (sub_size & 1), os.SEEK_CUR)
-            f.seek(stop + (size & 1))
-    raise BandroomError("BAD_SOUNDFONT", f"{path.name} has no preset list", hint="Use another .sf2 or .sf3 file.")
+        return _lists(f, path.name)
+
+
+def _lists(f: IO[bytes], name: str) -> tuple[dict[str, str], bytes, int]:
+    """Walk a soundfont's RIFF chunks: its INFO list, its preset list and where that list starts, skipping the
+    samples."""
+    info: dict[str, str] = {}
+    head = f.read(12)
+    if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
+        raise BandroomError("BAD_SOUNDFONT", f"{name} is not a soundfont", hint="Use an .sf2 or .sf3 file.")
+    for chunk, size, at in _chunks(f, 8 + int.from_bytes(head[4:8], "little")):
+        if chunk != b"LIST":
+            continue
+        kind = f.read(4)
+        if kind not in (b"INFO", b"pdta"):
+            continue
+        for sub, sub_size, sub_at in _chunks(f, at + size):
+            if kind == b"pdta" and sub == b"phdr":
+                return info, f.read(sub_size), sub_at
+            if kind == b"INFO" and sub in _INFO_KEYS:
+                info[_INFO_KEYS[sub]] = soundfont_text(f.read(sub_size))
+    raise BandroomError("BAD_SOUNDFONT", f"{name} has no preset list", hint="Use another .sf2 or .sf3 file.")
+
+
+def _chunks(f: IO[bytes], end: int) -> Iterator[tuple[bytes, int, int]]:
+    """The RIFF chunks from where ``f`` stands up to ``end``: each one's id, size and where its data starts. After
+    each, ``f`` moves past it (its data and the pad byte an odd size has), whatever was read of it."""
+    while f.tell() + 8 <= end:
+        head = f.read(8)
+        size = int.from_bytes(head[4:8], "little")
+        at = f.tell()
+        yield head[:4], size, at
+        f.seek(at + size + (size & 1))
 
 
 def soundfont_sounds(ws: Workspace, soundfont: str | None = None) -> tuple[str, list[Sound]]:
     """A soundfont's path inside ``soundfonts/`` and the sounds it offers: the default one unless named."""
     return _read(ws, soundfont, lambda path: parse_presets(read_presets(path)))
+
+
+def soundfont_offer(ws: Workspace, soundfont: str | None = None) -> tuple[str, list[Sound], str]:
+    """``soundfont_sounds`` with what they are of: the path, the sounds, and the SHA-256 of the content they were
+    read from, all from one read (``_content``)."""
+    def offer(path: Path) -> tuple[list[Sound], str]:
+        data, digest = _content(path)
+        return parse_presets(_lists(io.BytesIO(data), path.name)[1]), digest
+
+    name, (sounds, digest) = _read(ws, soundfont, offer)
+    return name, sounds, digest
 
 
 def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tuple[str, T]:
@@ -253,10 +307,11 @@ def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T]) -> tu
 
 
 def studio_bank_lsb(ws: Workspace) -> dict[str, int]:
-    """The bank LSB the studio gives each soundfont but the default one (which keeps 0): 1, 2, ... in list order."""
+    """The bank LSB the studio gives each soundfont but the default one (which keeps 0): 1, 2, ... in list order. The
+    one assignment: the studio's MIDI, the banks the page loads and the engine run all take it from here."""
     default = default_soundfont(ws)
     others = [soundfont_name(ws, p) for p in all_soundfonts(ws) if p != default]
-    return {name: n for n, name in enumerate(others[:127], start=1)}
+    return {name: n for n, name in enumerate(others[:DATA_BYTE_MAX], start=1)}  # bank LSBs 1 to 127
 
 
 def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
@@ -265,8 +320,8 @@ def soundfont_list(ws: Workspace) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
     default = default_soundfont(ws)
     for path in all_soundfonts(ws):
-        relative = path.relative_to(ws.soundfonts_dir)
-        row: dict[str, object] = {"soundfont": relative.as_posix(), "folder": relative.parent.as_posix() if relative.parent.parts else "", "size": path.stat().st_size}
+        name = soundfont_name(ws, path)
+        row: dict[str, object] = {"soundfont": name, "folder": name.rpartition("/")[0], "size": path.stat().st_size}
         if path == default:
             row["default"] = True
         try:

@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
-from bandroom.core.state import ordered_tracks
+from bandroom.core.state import ordered_tracks, track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
@@ -43,6 +43,15 @@ def track_of(state: dict[str, Any], given: Any, *, where: str = "track") -> tupl
     if name is None:
         raise BandroomError("TRACK_MISSING", f"Track {given!r} does not exist", where=where, hint=_tracks_hint(state))
     return name, state["tracks"][name]
+
+
+def track_named(state: dict[str, Any], track_id: Any, *, where: str = "track") -> str:
+    """The name, now, of the track with this id (what the studio holds a track by); TRACK_MISSING when no track has
+    it: that track is gone."""
+    name = track_names_by_id(state).get(track_id)
+    if name is None:
+        raise BandroomError("TRACK_MISSING", f"The track (id {track_id!r}) is gone", where=where, hint="It was deleted or undone; read the song again.")
+    return name
 
 
 def require_new_name(names: Iterable[str], given: str, *, code: str, what: str, where: str, hint: str, keep: str | None = None) -> None:
@@ -95,10 +104,15 @@ def track_names(state: dict[str, Any], tracks: Any, *, code: str, where: str = "
     return [name for name in known if name in found.values()]
 
 
+def in_song(total_bars: int, from_bar: Any, to_bar: Any) -> bool:
+    """Whether a stretch of bars counted over the whole song is in it: 1 <= from_bar <= to_bar <= the song's last bar."""
+    return is_whole(from_bar, 1) and is_whole(to_bar, 1, total_bars) and from_bar <= to_bar
+
+
 def song_bars(total_bars: int, from_bar: Any, to_bar: Any, *, code: str) -> None:
-    """A stretch of bars counted over the whole song: 1 <= from_bar <= to_bar <= the song's last bar."""
+    """A stretch of bars counted over the whole song (``in_song``), or ``code``."""
     require(
-        is_whole(from_bar, 1) and is_whole(to_bar, 1, total_bars) and from_bar <= to_bar,
+        in_song(total_bars, from_bar, to_bar),
         code,
         f"Bars must satisfy 1 <= from_bar <= to_bar <= {total_bars}",
         where="from_bar",

@@ -119,9 +119,10 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* Curves under the piano roll: controllers, pitch bend, pressure. They stay in view when the roll scrolls up or
    down, and follow it left and right (app.js copies its scrollLeft). */
-.automation { flex: 0 0 auto; display: flex; border-top: 1px solid var(--line); background: #17191d; }
-#curve-keys { flex: 0 0 var(--head-w); width: var(--head-w); display: block; cursor: pointer; }
+.automation { flex: 0 0 auto; display: flex; align-items: flex-start; max-height: 22vh; overflow-y: auto; border-top: 1px solid var(--line); background: #17191d; } /* many values: the list and its lines, each its full height, scroll together */
+#curve-keys, #song-keys { flex: 0 0 var(--head-w); width: var(--head-w); display: block; cursor: pointer; }
 .automation-scroll { flex: 1; overflow: hidden; min-width: 0; }
+.song-automation { border-top: 2px solid var(--line); }
 .automation-scroll canvas, #roll { display: block; cursor: pointer; touch-action: none; }
 
 /* Karaoke caption. A syllable fills with the accent color as it is sung. */

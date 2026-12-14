@@ -1,0 +1,127 @@
+"""The answer of a write to the song, made in one place for the tools and the studio alike.
+
+A write answers its revision and a summary of what changed, made from what the event store hands on (``Appended``:
+the event's type, the state before and after it, the payload recorded, and which kept things the call reached as the
+rules decided it from what was given): what it changed, what it leaves kept but not
+played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
+lists and clips it wrote), and what it brought back. The answer
+has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
+are, with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
+is are the rules' (``rules.prepare``), from what was submitted.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from bandroom.core import tags
+from bandroom.core.events import Appended
+from bandroom.core.history import reverted
+from bandroom.core.layout import song_layout
+from bandroom.core.rules import SONG_INFO_FIELDS
+from bandroom.core.state import ANNOTATION_EVENTS, ordered_tracks
+from bandroom.core.views import NotPlayed, clip_brief, describe_track, effects_view, lines, not_played_items, occurrence_list, returned_items, song_view
+from bandroom.jsonutil import json_text
+
+ANSWER_BYTES = 2048  # what a write answers stays within 2 KB on the reference song (``reference_song`` in tests/conftest.py)
+
+
+def write_answer(appended: Appended) -> dict[str, Any]:
+    """The answer of a write to the song: its revision, what it changed, and what it keeps and brought back."""
+    before, after = appended.before, appended.after
+    out: dict[str, Any] = {"revision": appended.revision, **_CHANGED[appended.type](appended)}
+    layout = song_layout(after)
+    kept = not_played_items(after, layout)
+    if appended.type != "structure_set":  # the structure decides where everything plays, so all that is kept is its answer
+        kept_before = {item.key for item in not_played_items(before, song_layout(before))}
+        within = appended.reached
+        kept = [item for item in kept if item.key not in kept_before or (within is not None and within(item.key))]
+    back = returned_items(before, after)
+    listed = {name: items for name, items in (("not_played", kept), ("returned", back)) if items}
+    out.update({name: lines(items) for name, items in listed.items()})
+    if _size(out) > ANSWER_BYTES:
+        out.update({name: _by_owner(items, _READ[name]) for name, items in listed.items()})
+    return out
+
+
+def answer_text(answer: dict[str, Any]) -> str:
+    """An answer as the agent reads it: compact JSON text, other than ASCII kept."""
+    return json_text(answer, compact=True, ensure_ascii=False)
+
+
+def _size(answer: dict[str, Any]) -> int:
+    return len(answer_text(answer).encode("utf-8"))
+
+
+# Where the things of each list are read in full, when the answer gives them by whose they are.
+_READ = {
+    "not_played": "get_state lists what is kept: detail='song' the song's (not_played), detail='track' a track's, detail='clip' a clip's.",
+    "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
+}
+
+
+def _by_owner(items: list[NotPlayed], read: str) -> dict[str, Any]:
+    """Things kept or brought back, given by whose they are: how many, and where they are read."""
+    counts: dict[str | None, int] = {}
+    for item in items:
+        counts[item.owner] = counts.get(item.owner, 0) + 1
+    return {
+        "count": len(items),
+        "by_owner": {owner or "song": n for owner, n in counts.items()},
+        "read_more": read,
+    }
+
+
+def _structure(appended: Appended) -> dict[str, Any]:
+    layout = song_layout(appended.after)
+    return {"occurrences": occurrence_list(layout.occurrences), "bar_count": layout.total_bars,
+            **{field: appended.payload[field] for field in ("deleted", "warnings") if field in appended.payload}}
+
+
+def _song_info(appended: Appended) -> dict[str, Any]:
+    song = song_view(appended.after)
+    return {k: song[k] for k in (*SONG_INFO_FIELDS, "starting_values", "bar_count", "seconds") if k in song}
+
+
+def _effects(appended: Appended) -> dict[str, Any]:
+    return {"effects": effects_view(appended.after)}
+
+
+def _track(appended: Appended) -> dict[str, Any]:
+    return describe_track(appended.after, appended.payload.get("new_name", appended.payload["track"]))
+
+
+def _track_deleted(appended: Appended) -> dict[str, Any]:
+    return {"deleted": appended.payload["track"], "tracks": [name for name, _ in ordered_tracks(appended.after)]}
+
+
+def _clips(appended: Appended) -> dict[str, Any]:
+    after = appended.after
+    layout = song_layout(after)
+    track = appended.payload["track"]  # as the song keeps it
+    return {"track": track, "written": [{"section": entry["clip"]["section"], **clip_brief(after, layout, track, entry["clip"])} for entry in appended.payload["clips"]]}
+
+
+def _reverted(appended: Appended) -> dict[str, Any]:
+    return reverted(appended.log, appended.after)
+
+
+def _tag(appended: Appended) -> dict[str, Any]:
+    """The tag the write was to, by its name as the song keeps it now (with its deleted memos after a deletion)."""
+    name = appended.payload.get("new_name", appended.payload["tag"])
+    return tags.view(appended.after, name, with_deleted=appended.type in ("tag_deleted", "memo_deleted"))
+
+
+# What each write to the song changed, from what the event store handed on.
+_CHANGED: dict[str, Callable[[Appended], dict[str, Any]]] = {
+    "structure_set": _structure,
+    "song_info_set": _song_info,
+    "effects_set": _effects,
+    "track_created": _track,
+    "track_updated": _track,
+    "track_deleted": _track_deleted,
+    "clips_written": _clips,
+    "reverted": _reverted,
+    **dict.fromkeys(ANNOTATION_EVENTS, _tag),
+}

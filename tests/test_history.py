@@ -7,6 +7,7 @@ import json
 import pytest
 
 from bandroom.core import history, replay, tagging
+from bandroom.core.answers import write_answer
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
@@ -57,7 +58,7 @@ def test_redo_brings_changes_back_until_something_new_happens(empty) -> None:
     history.undo(store, "human")
     history.undo(store, "human")
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"] == own
-    back = history.redo(store, "human")
+    back = write_answer(history.redo(store, "human"))
     assert [c["type"] for c in back["redone"]] == ["track_updated"] and back["can_redo"] is True
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
     history.redo(store, "human")
@@ -108,7 +109,8 @@ def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:
 
 
 def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:
-    assert json.loads(get(studio, "/api/status")[1]) == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
+    status = json.loads(get(studio, "/api/status")[1])
+    assert {k: status[k] for k in ("revision", "can_undo", "can_redo")} == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
     assert status == 200 and body["undone"][0]["type"] == "clips_written" and body["can_redo"] is True
     assert "Drums" not in studio.store.state["clips"] or not studio.store.state["clips"]["Drums"]
@@ -184,7 +186,7 @@ def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: Stu
 def test_a_revert_to_the_song_as_it_already_is_is_refused_and_keeps_the_redo(store: EventStore) -> None:
     build_song(store)
     store.append("ai.main", "track_updated", {"track": "Piano", "style": "loud"})
-    undone_to = history.undo(store, "human")["reverted_to"]
+    undone_to = history.undo(store, "human").payload["to_revision"]
     tagging.create_tag(store, "human", text="a note about the song")
     before = store.latest_revision()
     with pytest.raises(BandroomError) as refused:

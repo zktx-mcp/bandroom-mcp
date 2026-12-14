@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.core.layout import OCCURRENCE_POSITIONED, Layout, address_tick, occurrence_position_key, section_grid, selector_text, setting_rows, song_position_key, written_bars
-from bandroom.core.state import SONG_PLACED, TRACK_PLACED, written_entry
-from bandroom.dsl.automation import CURVE_KEYS
-from bandroom.dsl.compile import clip_positions
+from bandroom.core.layout import OCCURRENCE_POSITIONED, POSITION_FIELDS, beat_and_tick, shifted, clip_label, Layout, occurrence_position_key, packed_address, section_grid, selector_key, selector_text, set_form, setting_rows, signature_schedule, song_position_key, written_of
+from bandroom.core.state import SONG_PLACED, TRACK_PLACED, hold, written_entry
+from bandroom.core.tags import located
+from bandroom.dsl.compile import clip_positions, rewrite_clip
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.parse import Grid, TimeSig, chord_bars, chord_beats, chord_intervals, chord_text, format_position, parse_position, parse_time_sig, position_ticks
+from bandroom.dsl.parse import Grid, TimeSig, chord_bars, chord_intervals, chord_text, chord_ticks, chords_timed, format_position, parse_position, position_numbers, position_ticks
 from bandroom.errors import NotPlayedError
 from bandroom.export.mix import section_lifts
 
@@ -29,13 +29,19 @@ class Loss:
 
 
 def position_parts(position: str) -> dict[str, int]:
-    bar, beat, tick = map(int, position.split(":"))
-    return {"bar": bar, **({"beat": beat} if beat != 1 else {}), **({"tick": tick} if tick else {})}
+    """A "bar:beat:tick" position as a stored address."""
+    return packed_address(position_numbers(position))
 
 
 def _replace_position(item: dict[str, Any], position: str) -> dict[str, Any]:
     address = position_parts(position)
-    return {**{key: val for key, val in item.items() if key not in ("bar", "beat", "tick")}, **address}
+    return {**{key: val for key, val in item.items() if key not in POSITION_FIELDS}, **address}
+
+
+def grid_loses(before: Grid, after: Grid, item: dict[str, Any]) -> bool:
+    """Whether a positioned entry's bar had its beat and tick on ``before`` and has lost them on ``after``."""
+    beat, tick = beat_and_tick(item)
+    return before.time_sig(item["bar"]).holds(beat, tick) and not after.time_sig(item["bar"]).holds(beat, tick)
 
 
 def _position_valid(position: str, grid: Grid) -> bool:
@@ -66,9 +72,9 @@ def find_losses(state: dict[str, Any], old: Layout, proposed: Layout, structure:
             if entry := clips.get(copies.get(name, name)):
                 for place, position in clip_positions(entry["clip"]):
                     if _position_valid(position, before) and not _position_valid(position, after):
-                        found.append(Loss(name, f"{track}@{name}: {place.path} at {position}", place.field, place.index, track, place))
+                        found.append(Loss(name, f"{clip_label(track, name)}: {place.path} at {position}", place.field, place.index, track, place))
         for bar, chords in enumerate(chord_bars(structure["sections"][name].get("chords")), 1):
-            if len(chords) < 2 or chord_beats(chords[0]) is None:
+            if not chords_timed(chords):
                 continue
             intervals = chord_intervals(chords, before.time_sig(bar).numerator)
             for i, (chord, start, _) in enumerate(intervals):
@@ -80,58 +86,22 @@ def find_losses(state: dict[str, Any], old: Layout, proposed: Layout, structure:
                 for i, item in enumerate(row.get(field, [])):
                     if "bar" not in item:
                         continue
-                    first, second = before.time_sig(item["bar"]), after.time_sig(item["bar"])
-                    if address_tick(0, first, item) is not None and address_tick(0, second, item) is None:
-                        found.append(Loss(name, f"{selector_text(selector)}: {field}[{i}] at bar {item['bar']}", field, i, selector=next(iter(selector.items()))))
+                    if grid_loses(before, after, item):
+                        found.append(Loss(name, f"{selector_text(selector)}: {field}[{i}] at bar {item['bar']}", field, i, selector=selector_key(selector)))
 
     if not old.bars:
         return found
-    old_grid, new_grid = old.song_grid(), proposed.song_grid()
-    sections = {bar.number: occurrence.section for occurrence in proposed.occurrences for bar in occurrence.rows}
+    old_grid, new_grid = old.song_grid, proposed.song_grid
     for track, field, entries in positioned_lists(state):
         for i, item in enumerate(entries):
             if item.get("not_played"):
                 continue
             bar = item["bar"]
-            name = sections.get(bar, proposed.occurrences[-1].section)
-            if name in changed and address_tick(0, old_grid.time_sig(bar), item) is not None and address_tick(0, new_grid.time_sig(bar), item) is None:
+            name = proposed.occurrence_of.get(bar, proposed.occurrences[-1]).section
+            if name in changed and grid_loses(old_grid, new_grid, item):
                 path = f"{track}." if track else ""
                 found.append(Loss(name, f"{path}{field}[{i}] at bar {bar}", field, i, track))
     return found
-
-
-def rewrite_clip(clip: dict[str, Any], transform) -> dict[str, Any]:
-    """Map note and curve point positions, dropping any selected items and empty curves."""
-    def notes():
-        for i, note in enumerate(clip["notes"]):
-            position = transform(Place("notes", i), note["position"])
-            if position is not None:
-                yield note if position == note["position"] else {**note, "position": position}
-
-    def curve(field, index, source):
-        points = []
-        for i, (position, *value) in enumerate(source["points"]):
-            at = transform(Place(field, index, i), position)
-            if at is not None:
-                points.append([at, *value])
-        return {**source, "points": points} if points else None
-
-    out = {**clip, "notes": list(notes())}
-    for field in CURVE_KEYS:
-        if field in clip:
-            curves = [changed for i, source in enumerate(clip[field]) if (changed := curve(field, i, source))]
-            if curves or not clip[field]:
-                out[field] = curves
-            else:
-                out.pop(field)
-    for field in ("bend", "pressure"):
-        if clip.get(field) is not None:
-            changed = curve(field, None, clip[field])
-            if changed:
-                out[field] = changed
-            else:
-                out.pop(field)
-    return out
 
 
 def delete_losses(state: dict, payload: dict, losses: list[Loss], settings: dict) -> dict:
@@ -150,11 +120,7 @@ def delete_losses(state: dict, payload: dict, losses: list[Loss], settings: dict
     for (_, selector, field), removed in indexes.items():
         if selector is not None:
             fields = settings[selector]
-            entries = [item for i, item in enumerate(fields[field]) if i not in removed]
-            if entries:
-                fields[field] = entries
-            else:
-                fields.pop(field)
+            hold(fields, field, [item for i, item in enumerate(fields[field]) if i not in removed])
     clips = {}
     for (track, section), places in clip_places.items():
         source = payload.get("copy_of", {}).get(section, section)
@@ -177,7 +143,7 @@ def resize_chords(section: dict, before: Grid, after: Grid, removed: dict[int, s
     chart = chord_bars(section["chords"])
     for bar, tokens in enumerate(chart, 1):
         beats = after.time_sig(bar).numerator
-        if len(tokens) < 2 or chord_beats(tokens[0]) is None or before.time_sig(bar).numerator == beats:
+        if not chords_timed(tokens) or before.time_sig(bar).numerator == beats:
             continue
         intervals = chord_intervals(tokens, before.time_sig(bar).numerator)
         kept = [(name, start) for i, (name, start, _) in enumerate(intervals) if i not in removed.get(bar, ())]
@@ -190,9 +156,9 @@ def _short_bars(ticks: int, requested: TimeSig) -> list[TimeSig]:
     beat = requested.ticks_per_beat
     if ticks % beat == 0:
         return [TimeSig(ticks // beat, requested.denominator)]
-    for denominator in (1, 2, 4, 8, 16, 32, 64, 128):
+    for denominator in TimeSig.DENOMINATORS:
         unit = TimeSig(1, denominator).ticks_per_beat
-        if ticks % unit == 0 and ticks // unit <= 255:
+        if ticks % unit == 0 and ticks // unit <= TimeSig.MAX_NUMERATOR:
             return [TimeSig(ticks // unit, denominator)]
     whole, fraction = divmod(ticks, beat)
     return [TimeSig(whole, requested.denominator), *_short_bars(fraction, requested)]
@@ -201,13 +167,12 @@ def _short_bars(ticks: int, requested: TimeSig) -> list[TimeSig]:
 def rebar_section(before: dict, after: dict, repeats: list[dict]) -> tuple[Grid, Grid]:
     """Redraw the source grid, pinning signature changes, end and repeat edges."""
     old = section_grid(before)
-    end = old.bar_start(before["bars"] + 1)
-    written_end = old.bar_start(written_bars(before) + 1)
-    desired = {0: parse_time_sig(after["time_sig"])}
-    desired.update({old.bar_start(row["bar"]): parse_time_sig(row["time_sig"]) for row in after.get("time_sig_changes", [])})
+    end = old.bar_end(before["bars"])
+    written_end = old.bar_end(written_of(before))
+    desired = {old.bar_start(bar): time_sig for bar, time_sig in signature_schedule(after).items()}
     pins = {end, written_end, *desired}
     for repeat in repeats:
-        pins.update((old.bar_start(repeat["from_bar"]), old.bar_start(repeat["to_bar"] + 1)))
+        pins.update((old.bar_start(repeat["from_bar"]), old.bar_end(repeat["to_bar"])))
     schedule: list[TimeSig] = []
     start, current = 0, desired[0]
     for pin in sorted(pins):
@@ -219,16 +184,10 @@ def rebar_section(before: dict, after: dict, repeats: list[dict]) -> tuple[Grid,
         start = pin
     schedule.append(current)  # resume the requested signature after the last pin
     new = Grid(tuple(schedule))
-    after["bars"] = new.bars_in(end)
-    after.pop("written_bars", None)
-    if written_end > end:
-        after["written_bars"] = new.bars_in(written_end)
+    set_form(after, "bars", new.bars_in(end), new.bars_in(written_end))
     after["time_sig"] = str(schedule[0])
     changes = [{"bar": n, "time_sig": str(second)} for n, (first, second) in enumerate(zip(schedule, schedule[1:]), 2) if first != second]
-    if changes:
-        after["time_sig_changes"] = changes
-    else:
-        after.pop("time_sig_changes", None)
+    hold(after, "time_sig_changes", changes)
 
     saved = before.get("pedal_lifts", {})
     after["pedal_lifts"] = {
@@ -260,17 +219,16 @@ def _timed_bar(starts: list[tuple[str, Fraction]], beats: int, *, exact: bool = 
 def _rebar_chords(text: str, old: Grid, new: Grid) -> str:
     intervals = []
     for bar, tokens in enumerate(chord_bars(text), 1):
-        signature = old.time_sig(bar)
-        at, unit = old.bar_start(bar), signature.ticks_per_beat
-        for name, first, last in chord_intervals(tokens, signature.numerator):
-            intervals.append((name, at + first * unit, at + last * unit))
+        at = old.bar_start(bar)
+        for name, first, last in chord_ticks(tokens, old.time_sig(bar)):
+            intervals.append((name, shifted(first, 0, at), shifted(last, 0, at)))
     song = []
     for bar in range(1, new.bars_in(intervals[-1][2] - 1) + 2):
-        start, end = new.bar_start(bar), new.bar_start(bar + 1)
+        start, end = new.bar_start(bar), new.bar_end(bar)
         sig = new.time_sig(bar)
-        starts = [(name, Fraction(max(start, first) - start, sig.ticks_per_beat)) for name, first, last in intervals if first < end and last > start]
+        starts = [(name, Fraction(shifted(max(start, first), start, 0), sig.ticks_per_beat)) for name, first, last in intervals if first < end and last > start]
         if intervals[-1][2] < end:
-            starts.append(("N.C.", Fraction(intervals[-1][2] - start, sig.ticks_per_beat)))
+            starts.append(("N.C.", Fraction(shifted(intervals[-1][2], start, 0), sig.ticks_per_beat)))
         song.append([] if len(starts) == 1 and starts[0][0] == "N.C." else _timed_bar(starts, sig.numerator))
     return chord_text(song)
 
@@ -284,15 +242,15 @@ def rebar(state: dict, payload: dict, settings: dict, names: set[str]) -> dict:
         repeats = [row["repeat_bars"] for row in rows if "repeat_bars" in row]
         old, new = rebar_section(previous[name], section, repeats)
         for row in rows:
-            fields = settings[next(iter(row["occurrence"].items()))]
+            fields = settings[selector_key(row["occurrence"])]
             if "repeat_bars" in fields:
                 repeat = fields["repeat_bars"]
                 fields["repeat_bars"] = {**repeat, "from_bar": new.bars_in(old.bar_start(repeat["from_bar"])) + 1,
-                                         "to_bar": new.bars_in(old.bar_start(repeat["to_bar"] + 1))}
+                                         "to_bar": new.bars_in(old.bar_end(repeat["to_bar"]))}
             for field in OCCURRENCE_POSITIONED:
                 if field in fields:
                     fields[field] = sorted([
-                        _replace_position(item, format_position(old.bar_start(item["bar"]) + (item.get("beat", 1) - 1) * old.time_sig(item["bar"]).ticks_per_beat + item.get("tick", 0), new))
+                        _replace_position(item, format_position(old.tick(item["bar"], *beat_and_tick(item)), new))
                         if "bar" in item else item for item in fields[field]
                     ], key=occurrence_position_key)
         for track, entries in state["clips"].items():
@@ -307,7 +265,7 @@ def rebar(state: dict, payload: dict, settings: dict, names: set[str]) -> dict:
 
 def remap_song_positions(state: dict, payload: dict, before: Layout, after: Layout) -> None:
     """Keep played ticks and keep every silent entry at its written song address."""
-    new_grid = after.song_grid()
+    new_grid = after.song_grid
 
     for track, field, entries in positioned_lists(state):
         remapped = [
@@ -342,16 +300,13 @@ def tag_coverage(state: dict, layout: Layout, location: dict | None) -> tuple:
     """The tick ranges of a tag relative to each written occurrence."""
     if location is None:
         return ()
-    sections = {section["id"]: name for name, section in state["structure"]["sections"].items()}
     ranges = []
     for row in location["sections"]:
-        occurrences = layout.of(sections.get(row["id"]))
-        if row["occurrence"] > len(occurrences):
+        found = located(state, layout, row)
+        if found is None:
             return ()
-        occurrence = occurrences[row["occurrence"] - 1]
-        if row["from_bar"] > occurrence.bars:
-            return ()
-        start = occurrence.rows[row["from_bar"] - 1].start
-        end = occurrence.rows[min(row["to_bar"], occurrence.bars) - 1].end
-        ranges.append((row["id"], row["occurrence"], start - occurrence.start_tick, end - occurrence.start_tick))
+        occurrence, first, last = found
+        start = occurrence.rows[first - 1].start
+        end = occurrence.rows[last - 1].end
+        ranges.append((row["id"], row["occurrence"], shifted(start, occurrence.start_tick, 0), shifted(end, occurrence.start_tick, 0)))
     return tuple(ranges)

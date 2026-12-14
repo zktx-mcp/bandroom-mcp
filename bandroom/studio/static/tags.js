@@ -16,7 +16,7 @@ const act = (path, body, done) => change(path, body, "tags", done);
 // kind ("memo" or "name"), text, request(text) (what to send, or null when there is nothing to send), fresh (just
 // opened: gets the focus) and sending (while it is sent).
 // A draft follows its tag by the tag's revision (the change that made the tag), not by its name, so a rename by the
-// person or the AI keeps it; the name is read from the song when the draft is sent.
+// person or the AI keeps it; it is sent by that revision too, and the server finds the tag inside the write.
 let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
 let renaming = null; // a tag's name: {created}
 const tagNamed = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created && !t.deleted)?.tag ?? null;
@@ -151,7 +151,7 @@ function editor(draft, placeholder) {
 
 // A memo draft: a change to memo `memo`, or a new memo under the tag made at revision `created`.
 function memoDraft(created, memo) {
-  const request = (text) => ({ path: "/api/memos/write", body: { tag: tagNamed(created), ...(memo ? { memo: memo.memo } : {}), text } });
+  const request = (text) => ({ path: "/api/memos/write", body: { tag: created, ...(memo ? { memo: memo.memo } : {}), text } });
   return memo ? { kind: "memo", created, memo: memo.memo, text: memo.text, request } : { kind: "memo", created, reply: true, text: "", request };
 }
 
@@ -165,11 +165,11 @@ function memoView(tag, memo) {
   head.textContent = `${memo.author === "human" ? "you" : memo.author}${memo.status ? " · " + memo.status : ""}`;
   if (!tag.deleted) {
     if (memo.deleted) {
-      head.append(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.tag, memo: memo.memo })));
+      head.append(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.created_at_revision, memo: memo.memo })));
     } else {
       head.append(
         button("Edit", "Change this memo", () => openDraft(memoDraft(tag.created_at_revision, memo))),
-        button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.tag, memo: memo.memo })),
+        button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.created_at_revision, memo: memo.memo })),
       );
     }
   }
@@ -188,7 +188,7 @@ function renameDraft(created, name) {
     const tag = tagNamed(created);
     const next = text.trim();
     if (!next || next === tag) return null;
-    return { path: "/api/tags/set", body: { tag, new_name: next } };
+    return { path: "/api/tags/set", body: { tag: created, new_name: next } };
   };
   return { kind: "name", created, text: name, request };
 }
@@ -221,11 +221,11 @@ function tagCard(tag) {
   locationLabel.textContent = locationLabel.title = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
   head.append(tagName(tag), locationLabel);
   if (tag.deleted) {
-    head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.tag })));
+    head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.created_at_revision })));
   } else {
     head.append(
       button("Rename", "Rename this tag", () => openDraft(renameDraft(tag.created_at_revision, tag.tag))),
-      button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.tag })),
+      button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.created_at_revision })),
     );
   }
   card.append(head);
@@ -269,28 +269,30 @@ function render() {
   const list = $("memo-list");
   if (!song) return;
   const typingIn = [editing, renaming].find((draft) => draft?.field && draft.field === document.activeElement);
-  // A tag is someone's when they made it or wrote one of its memos that are shown (as get_tags filters by author), so
-  // the authors offered are those of the tags and memos shown, and one no longer among them falls back to everyone.
+  // Whose each tag is comes from the server, as get_tags filters by author (with or without the deleted memos shown):
+  // the authors offered are those of the tags shown, and one no longer among them falls back to everyone.
   const shownTags = (song.tags || []).filter((t) => showDeleted() || !t.deleted);
-  const authors = [...new Set(shownTags.flatMap((t) => [t.author, ...shownMemos(t).map((m) => m.author)]))].sort();
+  const whose = (t) => (showDeleted() ? t.authors_with_deleted : t.authors);
+  const authors = [...new Set(shownTags.flatMap(whose))].sort();
   const pickAuthor = $("memos-author");
   const chosen = authors.includes(pickAuthor.value) ? pickAuthor.value : "";
   pickAuthor.replaceChildren(new Option("everyone", ""), ...authors.map((a) => new Option(a === "human" ? "you" : a, a, false, a === chosen)));
-  const tags = shownTags.filter((t) => !chosen || t.author === chosen || shownMemos(t).some((m) => m.author === chosen));
+  const tags = shownTags.filter((t) => !chosen || whose(t).includes(chosen));
   const live = (song.tags || []).filter((t) => !t.deleted).length;
   $("memos-count").textContent = live ? `${live} tag${live === 1 ? "" : "s"}` : "Select bars on the tracks, then Tag";
   const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.created_at_revision));
   $("memos-collapse").textContent = all ? "Collapse all" : "Expand all";
-  const groups = new Map(song.tracks.map((t) => [t.track, []]));
+  const groups = new Map(song.tracks.map((t) => [t.id, []])); // a tag joins its first track by id, whatever its name
   const rest = [];
   for (const tag of tags) {
-    const first = tag.location?.tracks?.[0];
-    (first && groups.has(first) ? groups.get(first) : rest).push(tag);
+    const first = tag.location?.track_ids?.[0];
+    (first != null && groups.has(first) ? groups.get(first) : rest).push(tag);
   }
   const blocks = [];
-  for (const [track, members] of groups) {
+  for (const t of song.tracks) {
+    const members = groups.get(t.id);
     if (!members.length) continue;
-    blocks.push(group(track, trackColorOf(track), members));
+    blocks.push(group(t.track, trackColorOf(t.id), members));
   }
   if (rest.length) blocks.push(group("Every track and the whole song", trackColorOf(null), rest));
   list.replaceChildren(...blocks);

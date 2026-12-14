@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bandroom.core.events import EventStore
+from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
 from bandroom.soundfont import all_soundfonts, soundfont_sounds
 from bandroom.workspace import (
@@ -51,11 +52,9 @@ def _project(path: Path) -> list[Check]:
 
     checks = [Check("project", OK, str(ws.root))]
     try:
-        store = EventStore.open(ws.db_path)
-        try:
-            checks.append(Check("event log", OK, f"{store.latest_revision()} events, state {store.state_hash()[:12]}"))
-        finally:
-            store.close()
+        with EventStore.open(ws.db_path) as store:
+            state = store.state  # one read: the revision and the hash are of the same state
+        checks.append(Check("event log", OK, f"{state['revision']} events, state {state_hash(state)[:12]}"))
     except BandroomError as exc:
         checks.append(Check("event log", FAIL, f"{exc.message}. {exc.hint or ''}".strip()))
     except Exception as exc:  # report, don't crash the doctor

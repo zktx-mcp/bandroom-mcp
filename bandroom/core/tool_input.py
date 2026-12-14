@@ -4,8 +4,27 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Iterable
+from typing import Any
 
 from bandroom.errors import BandroomError
+
+
+def supplied(given: dict[str, Any]) -> dict[str, Any]:
+    """The arguments a call gave, in their order: those that are not None. A None inside a value (a setting taken back
+    to its default) is that value's own and stays."""
+    return {name: value for name, value in given.items() if value is not None}
+
+
+def unknown_names(given: Iterable[str], known: Iterable[str]) -> list[str]:
+    """The names given that are not among ``known``, in sorted order."""
+    return sorted(set(given) - set(known))
+
+
+def refuse_unknown(given: Iterable[str], known: Iterable[str], code: str, what: str, *, where: str | None = None, hint: str | None = None, takes: str = "") -> None:
+    """Refuse fields or settings that are not known: "Unknown <what>: [names]", then ``takes`` when given."""
+    unknown = unknown_names(given, known)
+    if unknown:
+        raise BandroomError(code, f"Unknown {what}: {unknown}{takes}", where=where, hint=hint)
 
 
 def check_argument_names(tool: str, given: Iterable[str], accepted: Iterable[str], *, where: str = "") -> None:
@@ -15,7 +34,7 @@ def check_argument_names(tool: str, given: Iterable[str], accepted: Iterable[str
     as if it had not been given.
     """
     known = sorted(accepted)
-    unknown = sorted(set(given) - set(known))
+    unknown = unknown_names(given, known)
     if not unknown:
         return
     close = {name: difflib.get_close_matches(name, known, n=1) for name in unknown}

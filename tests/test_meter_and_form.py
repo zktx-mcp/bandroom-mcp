@@ -13,7 +13,7 @@ import pytest
 from bandroom.core.tracks import set_track
 from bandroom.workspace import read_json, write_json
 
-from .conftest import error, get, payload, registered_tools, serving, studio_song, tool
+from .conftest import error, payload, registered_tools, serving, studio_midi, studio_song, tool
 
 QUARTER = 480
 BAR = 4 * QUARTER  # a 4/4 bar
@@ -439,7 +439,7 @@ def test_the_studio_gets_the_occurrences_as_played(empty) -> None:
     payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 2, "to_bar": 2, "count": 2}}]}))
     with serving(empty["ws"], empty["store"]) as server:
         song = studio_song(server)
-        playback = in_time(mido.MidiFile(file=io.BytesIO(get(server, "/api/playback.mid")[1])))
+        playback = in_time(mido.MidiFile(file=io.BytesIO(studio_midi(server))))
     assert [(row["section"], row["start_bar"], row["bars"], row["start_tick"], row["ticks"]) for row in song["occurrences"]] == [("A", 1, 3, 0, 3 * BAR), ("W", 4, 1, 3 * BAR, WALTZ)]
     assert not {"sections", "tempo_map"} & set(song)
     assert time_sigs(playback) == time_sigs(midi(empty)) == [(0, 4, 4), (3 * BAR, 3, 4)]

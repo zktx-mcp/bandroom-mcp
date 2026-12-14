@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Hashable, Iterator
 from typing import Any
 
-from bandroom.core.layout import Layout, bars_text, song_layout
+from bandroom.core.layout import Layout, Occurrence, among, bar_labels, shifted, bars_text, section_names_by_id, song_layout
 from bandroom.core.inputs import find_name, name_key, require_new_name, song_bars, track_names
+from bandroom.core.state import find_memo, next_memo_number, track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
@@ -57,6 +58,26 @@ def _mentioned(text: str) -> Iterator[tuple[int, str]]:
 # --- checks shared by the rules -------------------------------------------
 
 
+def tags_by_revision(state: dict[str, Any]) -> dict[int, tuple[str, dict[str, Any]]]:
+    """Every tag (deleted ones too) by the revision it was made at (its id: what stays when it is renamed), with its
+    name now."""
+    return {tag["revision"]: (name, tag) for name, tag in state.get("tags", {}).items()}
+
+
+def tag_made_at(state: dict[str, Any], created_at_revision: Any) -> str | None:
+    """The name, now, of the tag made at ``created_at_revision``; None when no tag was made there."""
+    found = tags_by_revision(state).get(created_at_revision) if isinstance(created_at_revision, Hashable) else None
+    return found[0] if found else None
+
+
+def tag_named(state: dict[str, Any], created_at_revision: Any) -> str:
+    """The name, now, of the tag made at ``created_at_revision`` (``tag_made_at``); TAG_MISSING when no tag was made
+    there."""
+    name = tag_made_at(state, created_at_revision)
+    require(name is not None, "TAG_MISSING", f"No tag made at revision {created_at_revision!r}", where="tag", hint=_tag_hint(state))
+    return name
+
+
 def tag_of(state: dict[str, Any], given: Any, *, deleted_ok: bool = False) -> tuple[str, dict[str, Any]]:
     """The tag ``given`` calls (TAG_MISSING), by its name as the song keeps it, unless deleted (TAG_DELETED) where
     ``deleted_ok`` is false."""
@@ -76,8 +97,7 @@ def _recorded(name: str, tag: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tag_hint(state: dict[str, Any]) -> str:
-    live = [name for name, tag in state.get("tags", {}).items() if not tag["deleted"]]
-    return f"Tags: {', '.join(live[:30]) or 'none'}. get_tags lists them."
+    return f"Tags: {', '.join(live_tags(state)[:30]) or 'none'}. get_tags lists them."
 
 
 def _may_change(author: str, owner: str, what: str) -> None:
@@ -130,32 +150,45 @@ def location_from_bars(state: dict[str, Any], tracks: Any, from_bar: Any, to_bar
         "tracks": [{"id": state["tracks"][name]["id"], "name": name} for name in names],
         "sections": [
             {"id": sections[o.section]["id"], "name": o.section, "occurrence": o.number,
-             "from_bar": max(o.start_bar, from_bar) - o.start_bar + 1,
-             "to_bar": min(o.end_bar, to_bar) - o.start_bar + 1}
-            for o in layout.occurrences if o.start_bar <= to_bar and o.end_bar >= from_bar
+             "from_bar": shifted(first, o.start_bar, 1), "to_bar": shifted(last, o.start_bar, 1)}
+            for o, first, last in layout.crossing(from_bar, to_bar)
         ],
     }
+
+
+def located(state: dict[str, Any], layout: Layout, entry: dict[str, Any]) -> tuple[Occurrence, int, int] | None:
+    """The occurrence a location's section entry names (by its section's id and the occurrence's number), when the
+    song plays it and reaches the entry's first bar, with the first and last of the entry's bars it plays (counted in
+    the occurrence; the last as far as it reaches); None when that music is no longer in the song. Where the tag is
+    now and how its range moves under a rebar both start here."""
+    name = section_names_by_id((state.get("structure") or {}).get("sections", {})).get(entry["id"])
+    occurrences = layout.of(name) if name else []
+    if not among(len(occurrences), entry["occurrence"]):
+        return None
+    occurrence = occurrences[entry["occurrence"] - 1]
+    return (occurrence, entry["from_bar"], min(entry["to_bar"], occurrence.bars)) if among(occurrence.bars, entry["from_bar"]) else None
 
 
 def describe_location(state: dict[str, Any], layout: Layout, location: dict[str, Any] | None) -> dict[str, Any] | None:
     """Where a location is in the song now (laid out as ``layout``): its stretches of song bars and labels, or ``missing`` when its music is gone."""
     if location is None:
         return None
-    section_names = {section["id"]: name for name, section in (state.get("structure") or {}).get("sections", {}).items()}
-    track_names = {track["id"]: name for name, track in state["tracks"].items()}
+    section_names = section_names_by_id((state.get("structure") or {}).get("sections", {}))
+    track_names = track_names_by_id(state)
     tracks = [track_names.get(track["id"], track["name"]) for track in location["tracks"]]
     gone = [track["name"] for track in location["tracks"] if track["id"] not in track_names]
     sections, spans, lost = [], [], False
     for entry in location["sections"]:
         name = section_names.get(entry["id"])
         sections.append({"section": name or entry["name"], **{k: entry[k] for k in ("occurrence", "from_bar", "to_bar")}})
-        occurrences = layout.of(name) if name else []
-        if entry["occurrence"] > len(occurrences) or entry["from_bar"] > occurrences[entry["occurrence"] - 1].bars:
+        found = located(state, layout, entry)
+        if found is None:
             lost = True  # the section, or this occurrence of it, is no longer in the song
             continue
-        occurrence = occurrences[entry["occurrence"] - 1]
-        spans.append((occurrence.start_bar + entry["from_bar"] - 1, occurrence.start_bar + min(entry["to_bar"], occurrence.bars) - 1))
-    out: dict[str, Any] = {"tracks": tracks, "sections": sections}
+        occurrence, first, last = found
+        spans.append((shifted(first, 1, occurrence.start_bar), shifted(last, 1, occurrence.start_bar)))
+    # the tracks by name as the song calls them now, and by id: what the studio joins a tag to a track by
+    out: dict[str, Any] = {"tracks": tracks, "track_ids": [track["id"] for track in location["tracks"]], "sections": sections}
     if lost or gone:
         out["missing"] = True
         if gone:
@@ -170,7 +203,7 @@ def describe_location(state: dict[str, Any], layout: Layout, location: dict[str,
     texts = [bars_text(first, last) for first, last in ranges]
     out["ranges"] = ranges
     out["bars"] = ", ".join(texts)
-    out["labels"] = [f"{t}@{text}" for t in tracks for text in texts] or [f"@{text}" for text in texts]
+    out["labels"] = bar_labels(tracks, texts)
     return out
 
 
@@ -215,7 +248,7 @@ def _location(state: dict[str, Any], p: dict[str, Any]) -> dict[str, Any] | None
     return location_from_bars(state, location.get("tracks"), location.get("from_bar"), location.get("to_bar"))
 
 
-def tag_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+def tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """A new tag, with its first memo when given."""
     location = _location(state, p)
     name = _name(state, p["tag"], where="tag") if p.get("tag") is not None else auto_name(state, location)
@@ -229,7 +262,7 @@ def tag_created(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[
     return name, out
 
 
-def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+def tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     name, tag = tag_of(state, p.get("tag"))
     _may_change(author, tag["author"], "tag")
     out: dict[str, Any] = _recorded(name, tag)
@@ -243,28 +276,30 @@ def tag_updated(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[
     return name, out
 
 
-def tag_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    name, tag = tag_of(state, p.get("tag"))
-    _may_change(author, tag["author"], "tag")
-    return name, _recorded(name, tag)
-
-
-def tag_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    name, tag = tag_of(state, p.get("tag"), deleted_ok=True)
-    require(tag["deleted"], "NO_CHANGE", f"Tag {name!r} is not deleted", where="tag")
-    _may_change(author, tag["author"], "tag")
-    return name, _recorded(name, tag)
+def _deletion(deleting: bool, *, of_memo: bool) -> Callable[[dict[str, Any], int, str, dict[str, Any]], tuple[str | None, dict[str, Any]]]:
+    """The rule that deletes (``deleting``) or restores a tag, or one of its memos (``of_memo``): its author may (or
+    whoever may change it), and only a deleted one is restored. Only a live tag's memos are deleted or restored."""
+    def prepare(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+        name, tag = tag_of(state, p.get("tag"), deleted_ok=not deleting and not of_memo)
+        target = _memo(tag, name, p.get("memo"), deleted_ok=not deleting) if of_memo else tag
+        what = "memo" if of_memo else "tag"
+        if not deleting:
+            called = f"Memo {target['memo']} of {name!r}" if of_memo else f"Tag {name!r}"
+            require(target["deleted"], "NO_CHANGE", f"{called} is not deleted", where=what)
+        _may_change(author, target["author"], what)
+        return name, {**_recorded(name, tag), **({"memo": target["memo"]} if of_memo else {})}
+    return prepare
 
 
 def _memo(tag: dict[str, Any], name: str, number: Any, *, deleted_ok: bool = False) -> dict[str, Any]:
-    memo = next((m for m in tag["memos"] if m["memo"] == number), None) if is_whole(number) else None
+    memo = find_memo(tag["memos"], number) if is_whole(number) else None
     require(memo is not None, "MEMO_MISSING", f"Tag {name!r} has no memo {number!r}", where="memo", hint=f"Its memos: {', '.join(str(m['memo']) for m in tag['memos']) or 'none'}.")
     if not deleted_ok:
         require(not memo["deleted"], "MEMO_DELETED", f"Memo {number} of {name!r} was deleted", where="memo", hint="restore_memo brings it back.")
     return memo
 
 
-def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+def memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     """A new memo under a tag (a reply when the tag has memos already), numbered here, or a change to one."""
     name, tag = tag_of(state, p.get("tag"))
     text = _text(p, "text", where="text")
@@ -278,35 +313,20 @@ def memo_written(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple
             out["status"] = status
         require(text != memo["text"] or "status" in out, "NO_CHANGE", f"Memo {memo['memo']} of {name!r} already says this", where="text")
     else:
-        out["memo"] = max((m["memo"] for m in tag["memos"]), default=0) + 1
+        out["memo"] = next_memo_number(tag["memos"])
         if status:
             out["status"] = status
     return name, out
 
 
-def memo_deleted(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    name, tag = tag_of(state, p.get("tag"))
-    memo = _memo(tag, name, p.get("memo"))
-    _may_change(author, memo["author"], "memo")
-    return name, {**_recorded(name, tag), "memo": memo["memo"]}
-
-
-def memo_restored(state: dict[str, Any], author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    name, tag = tag_of(state, p.get("tag"))
-    memo = _memo(tag, name, p.get("memo"), deleted_ok=True)
-    require(memo["deleted"], "NO_CHANGE", f"Memo {memo['memo']} of {name!r} is not deleted", where="memo")
-    _may_change(author, memo["author"], "memo")
-    return name, {**_recorded(name, tag), "memo": memo["memo"]}
-
-
 PREPARERS = {
     "tag_created": tag_created,
     "tag_updated": tag_updated,
-    "tag_deleted": tag_deleted,
-    "tag_restored": tag_restored,
+    "tag_deleted": _deletion(True, of_memo=False),
+    "tag_restored": _deletion(False, of_memo=False),
     "memo_written": memo_written,
-    "memo_deleted": memo_deleted,
-    "memo_restored": memo_restored,
+    "memo_deleted": _deletion(True, of_memo=True),
+    "memo_restored": _deletion(False, of_memo=True),
 }
 
 
@@ -318,11 +338,21 @@ def view(state: dict[str, Any], name: str, *, with_deleted: bool = False) -> dic
     return _view(state, song_layout(state), name, with_deleted=with_deleted)
 
 
+def shown(item: dict[str, Any], *, with_deleted: bool) -> bool:
+    """Whether a tag or a memo is shown: a deleted one only when the deleted ones are asked for."""
+    return with_deleted or not item["deleted"]
+
+
+def live_tags(state: dict[str, Any]) -> list[str]:
+    """The names of the tags not deleted."""
+    return [name for name, tag in state.get("tags", {}).items() if shown(tag, with_deleted=False)]
+
+
 def _view(state: dict[str, Any], layout: Layout, name: str, *, with_deleted: bool) -> dict[str, Any]:
     tag = state["tags"][name]
-    memos = [m for m in tag["memos"] if with_deleted or not m["deleted"]]
+    memos = [m for m in tag["memos"] if shown(m, with_deleted=with_deleted)]
     known = {name_key(n): n for n in state.get("tags", {})}
-    live = {n for n, t in state.get("tags", {}).items() if not t["deleted"]}
+    live = set(live_tags(state))
     out: dict[str, Any] = {
         "tag": name,
         "author": tag["author"],
@@ -357,19 +387,24 @@ def _mentions(text: str, known: dict[str, str], live: set[str]) -> list[dict[str
     ]
 
 
+def authors(tag: dict[str, Any], *, with_deleted: bool) -> list[str]:
+    """Whose a tag is, as get_tags filters by author: who made it and who wrote one of its memos shown (the deleted
+    ones too, ``with_deleted``)."""
+    return sorted({tag["author"], *(m["author"] for m in tag["memos"] if shown(m, with_deleted=with_deleted))})
+
+
 def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, author: str | None = None, with_deleted: bool = False) -> list[dict[str, Any]]:
     """The tags (laid out as ``layout``), with their memos: all, or those on a track or by an author (who made the tag
     or wrote one of the memos shown)."""
     out = []
     on = None if track is None else find_name(state["tracks"], track)
     for name, tag in state.get("tags", {}).items():
-        if tag["deleted"] and not with_deleted:
+        if not shown(tag, with_deleted=with_deleted):
             continue
         if track is not None and not (tag["location"] and on is not None and state["tracks"][on]["id"] in [t["id"] for t in tag["location"]["tracks"]]):
             continue
-        shown = _view(state, layout, name, with_deleted=with_deleted)
-        if author is None or author in {shown["author"], *(m["author"] for m in shown["memos"])}:
-            out.append(shown)
+        if author is None or author in authors(tag, with_deleted=with_deleted):
+            out.append(_view(state, layout, name, with_deleted=with_deleted))
     return out
 
 

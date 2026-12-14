@@ -18,13 +18,13 @@ Each track plays on its own MIDI channel. Besides the instrument, the mix and th
 - `get_state` with `detail="track"` shows them.
 - In the MIDI file they are registered parameters at the start of the track: fine tuning (RPN 1), coarse tuning (RPN 2) and modulation depth range (RPN 5), next to the bend range (RPN 0). Fine tuning is a 14-bit number, so 100 cents comes out a hair under (99.99).
 - They hold for the whole song.
-- Drum channels commonly ignore channel tuning, the studio's synthesizer among them. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
+- Drum channels commonly ignore channel tuning. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
 
 ## GS part settings
 
 A Roland GS synthesizer keeps settings for each part (channel) that no channel message reaches. `gs` sets them for the track's part; Bandroom addresses them to whichever channel the track plays on. `unset: ["gs"]` takes them all away.
 
-What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`, mode messages). Random pan, key range, key shift, pitch offset, the receive switches, tone map and output assign are not offered: the studio's synthesizer ignores most of them, and the mix's pan would undo random pan.
+What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`, mode messages). Random pan, key range, key shift, pitch offset, the receive switches, tone map and output assign are not offered; the mix's pan would undo random pan.
 
 ```json set_track
 {"track": "Keys", "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12], "velocity_sense_depth": 80, "eq": false}}
@@ -35,7 +35,7 @@ What a channel message already sets is set that way instead (instrument, `mix`, 
 | `scale_tuning` | twelve numbers, −64 to 63 cents | Each note name C, C#, ... B tuned in every octave: just intonation, maqam and other scales. All 0 is equal temperament. |
 | `velocity_sense_depth` | 0–127 | How much velocity changes the loudness; 64 is the sound's own. |
 | `velocity_sense_offset` | 0–127 | Moves every velocity up or down; 64 is none. |
-| `assign_mode` | `single`, `limited_multi`, `full_multi` | What a repeated note does to the one still sounding: cut it, let it ring a little, or let it ring fully. A GS synthesizer starts with `limited_multi`, `single` on a drum part; the studio's acts only on `single`. |
+| `assign_mode` | `single`, `limited_multi`, `full_multi` | What a repeated note does to the one still sounding: cut it, let it ring a little, or let it ring fully. A GS synthesizer starts with `limited_multi`, `single` on a drum part. |
 | `cc1_controller`, `cc2_controller` | 0–95 | Which controller numbers act as the part's two free controllers (default 16 and 17). |
 | `<source>_to_<destination>` | see below | How far a controller moves a part of the sound. |
 | `eq` | `true`, `false` | Whether the song's equalizer (see `mix`) works on this track; on by default. |

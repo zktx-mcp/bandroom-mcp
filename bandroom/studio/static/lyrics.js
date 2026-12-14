@@ -3,7 +3,7 @@
 // ending in a space ends a word, one ending in a newline ends a line. One
 // track's lyrics are shown: the selected track's, or the first track's that has any.
 
-import { studio } from "./app.js";
+import { studio, trackWithId } from "./app.js";
 
 const box = document.getElementById("lyrics");
 const nowEl = document.getElementById("lyrics-now");
@@ -15,9 +15,9 @@ let shown = { now: -1, next: -1 };
 function build() {
   const song = studio.song;
   if (!song) return;
-  const sung = song.tracks.filter((t) => t.lyrics?.length);
-  const track = sung.find((t) => t.track === studio.selectedTrack()) ?? sung[0];
-  const syllables = [...(track?.lyrics ?? [])].sort((a, b) => a[0] - b[0]);
+  const selected = trackWithId(studio.selectedTrack());
+  const track = selected?.lyrics?.length ? selected : song.tracks.find((t) => t.lyrics?.length);
+  const syllables = track?.lyrics ?? []; // in the order the song sends them: the server's, kept as handed
   lines = [];
   let line = null;
   for (const [start, dur, text] of syllables) {

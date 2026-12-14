@@ -10,12 +10,15 @@ whoever read the file.
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.gm import PROGRAMS
 from bandroom.errors import BandroomError
+from bandroom.midi.numbers import DATA_BYTES
 
+SOUNDFONT_SUFFIXES = (".sf2", ".sf3")
 DRUM_BANK = 128  # where a soundfont keeps its drum kits
 PRESET_RECORD = struct.Struct("<20sHHHIII")  # a phdr record: name, program, bank, first zone, library, genre, morphology
 PRESET_BANK_AT = struct.calcsize("<20sH")  # where the bank (two bytes, little-endian) starts in a record
@@ -32,15 +35,41 @@ class Sound:
         return self.bank == DRUM_BANK
 
 
+def has_soundfont_suffix(name: str) -> bool:
+    """Whether a file name ends as a soundfont's does: .sf2 or .sf3, in any case."""
+    return name.lower().endswith(SOUNDFONT_SUFFIXES)
+
+
+def is_soundfont_name(name: str) -> bool:
+    """Whether ``name`` is a soundfont's path inside ``soundfonts/``: '/' between folders and nothing else (a backslash
+    is a character of a name, as macOS and Linux allow); no part empty or hidden (a part that starts with '.', which
+    also leaves out '.' and '..', so a path never leaves the folder); and a soundfont's suffix. The one rule: what is
+    stored is judged by it, and so is what is listed (``soundfont._is_soundfont``), so a path the tools offer can be
+    chosen and a path they take can be found. Whether the file is there and can be read is told apart."""
+    return all(part and not part.startswith(".") for part in name.split("/")) and has_soundfont_suffix(name)
+
+
+def soundfont_text(raw: bytes) -> str:
+    """Text a soundfont stores (a preset's name, an INFO field): up to its first zero byte, as Latin-1, without white
+    space at either end."""
+    return raw.split(b"\0", 1)[0].decode("latin-1").strip()
+
+
+def preset_records(phdr: bytes) -> Iterator[tuple[int, tuple[Any, ...]]]:
+    """Each record of a ``phdr`` chunk's data but the last, which only marks the end: where it starts in the data,
+    and its fields (``PRESET_RECORD``)."""
+    for at in range(0, len(phdr) - PRESET_RECORD.size, PRESET_RECORD.size):
+        yield at, PRESET_RECORD.unpack_from(phdr, at)
+
+
 def parse_presets(phdr: bytes) -> list[Sound]:
     """The presets in a ``phdr`` chunk's data, without its end marker, in program and bank order."""
     if len(phdr) % PRESET_RECORD.size:
         raise BandroomError("BAD_SOUNDFONT", "The soundfont's preset list is cut short")
     out = []
-    for i in range(0, len(phdr) - PRESET_RECORD.size, PRESET_RECORD.size):  # the last record only marks the end
-        raw, program, bank, *_ = PRESET_RECORD.unpack_from(phdr, i)
-        name = raw.split(b"\0", 1)[0].decode("latin-1").strip()
-        if program < 128 and (bank < 128 or bank == DRUM_BANK):
+    for _, (raw, program, bank, *_) in preset_records(phdr):
+        name = soundfont_text(raw)
+        if program in DATA_BYTES and (bank in DATA_BYTES or bank == DRUM_BANK):
             out.append(Sound(name, program, bank))
     return sorted(set(out), key=lambda s: (s.drums, s.program, s.bank, s.name))
 
@@ -66,6 +95,7 @@ def sound_list(sounds: list[Sound], *, program: int | None = None, search: str |
 
 
 def find_sound(sounds: list[Sound], name: str, *, drums: bool) -> Sound | None:
-    """A sound by its name in the soundfont, ignoring case; drum kits only for a drum track."""
-    wanted = name.strip().lower()
+    """A sound by its name in the soundfont, ignoring case; drum kits only for a drum track. ``name`` is the
+    instrument's text as `tracks.instrument_text` reads it."""
+    wanted = name.lower()
     return next((s for s in sounds if s.drums == drums and s.name.lower() == wanted), None)

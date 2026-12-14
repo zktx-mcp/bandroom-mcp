@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import difflib
 
+from bandroom.core.state import body_drums
+from bandroom.midi.numbers import DATA_BYTE_VALUES
+
 PROGRAMS = (
     "Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano",
     "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavinet",
@@ -41,7 +44,7 @@ DRUM_NOTES = {
     57: "Crash 2", 59: "Ride 2",
 }  # fmt: skip
 
-assert len(PROGRAMS) == 128
+assert len(PROGRAMS) == DATA_BYTE_VALUES  # a program number is a data byte
 
 # The General MIDI families, eight programs each (program // 8).
 FAMILIES = (
@@ -50,27 +53,43 @@ FAMILIES = (
 )
 
 
+def family(program: int) -> int:
+    """A General MIDI program's family (``FAMILIES``): programs go in groups of eight."""
+    return program // 8
+
+
 def instrument_name(body: dict) -> str:
     """The name to show: the soundfont's name for a variation or another drum kit, else the General MIDI one."""
     if body.get("name"):
         return body["name"]
-    return DRUM_KIT if body.get("drums") else PROGRAMS[body["program"]]
+    return DRUM_KIT if body_drums(body) else PROGRAMS[body["program"]]
+
+
+def letters(text: str, sep: str = "") -> str:
+    """``text`` in lower case, its letters and digits only: each run of anything else becomes one ``sep``, and none is
+    left at either end."""
+    return sep.join("".join(ch if ch.isalnum() else " " for ch in text.lower()).split())
+
+
+def slug(text: str) -> str:
+    """A name as it is spelled in a library id: lower case, its letters and digits, words joined by '_'."""
+    return letters(text, "_")
 
 
 def gm_item_id(program: int) -> str:
     """The library id the studio and tools use for a General MIDI program, e.g. 73 -> gm.flute."""
-    slug = "".join(ch if ch.isalnum() else "_" for ch in PROGRAMS[program].lower())
-    return "gm." + "_".join(part for part in slug.split("_") if part)
+    return "gm." + slug(PROGRAMS[program])
 
 
 def close_programs(name: str, limit: int = 6) -> list[str]:
-    """General MIDI names near the given text, for "did you mean" hints.
+    """General MIDI names near the given text (an instrument's text as `tracks.instrument_text` reads it), for "did you
+    mean" hints.
 
     First the names that contain every word (a plural matches its singular:
     "strings" finds "String Ensemble 1"), then names spelled almost the same
     ("Flutee" finds "Flute"). A number gets no suggestion.
     """
-    words = ["".join(ch for ch in word.lower() if ch.isalnum()) for word in name.split()]
+    words = [letters(word) for word in name.split()]
     words = [word for word in words if word]
     if not words or all(word.isdigit() for word in words):
         return []
@@ -78,14 +97,14 @@ def close_programs(name: str, limit: int = 6) -> list[str]:
     found = [program for program in PROGRAMS if all(stem in program.lower() for stem in stems)]
     if not found:
         lowered = {program.lower(): program for program in PROGRAMS}
-        found = [lowered[near] for near in difflib.get_close_matches(name.strip().lower(), list(lowered), n=limit, cutoff=0.75)]
+        found = [lowered[near] for near in difflib.get_close_matches(name.lower(), list(lowered), n=limit, cutoff=0.75)]
     return found[:limit]
 
 
 def find_program(name: str) -> int | None:
     """A General MIDI program by its name, ignoring case and punctuation ("flute", "Acoustic Guitar (nylon)")."""
-    key = "".join(ch for ch in name.lower() if ch.isalnum())
+    key = letters(name)
     for number, program in enumerate(PROGRAMS):
-        if "".join(ch for ch in program.lower() if ch.isalnum()) == key:
+        if letters(program) == key:
             return number
     return None

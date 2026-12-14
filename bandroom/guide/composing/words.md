@@ -59,7 +59,7 @@ Each idea has one name, used the same way in the tools, their results, the error
 | location | A tag’s tracks and section identities, numeric occurrence and performed bar range. |
 | warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |
 | not played | What the song keeps without playing it, including silent entries preserved by rebar and pitched material outside MIDI range after transpose. Results list it as `not_played`. |
-| returned | What plays again after a structure edit, and the tags found again, listed as `returned` by `set_structure`. |
+| returned | What plays again after a write, and the tags found again, listed as `returned` in its answer. |
 | marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
 | unset | In song info, track, effects, section and occurrence settings, names of settings to take away or return to their default, or of whole lists to take away; in a clip, whole automation fields, kept points included. |

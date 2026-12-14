@@ -1,38 +1,47 @@
 // Download the song as an RMIDI file (.rmi): the MIDI with a soundfont inside
 // that holds the sounds the song uses, so it plays with them wherever it is
-// opened. The server says which sounds to copy from which soundfont and where
-// each goes (bandroom/export/rmidi.py); this builds the soundfont and the file.
+// opened. The server gives, from one read, the MIDI and, for each sound, the
+// preset the synthesizer assigned in the studio's performance, the bank it came
+// from and the numbers its copy takes (bandroom/core/exports.py rmidi_plan);
+// this copies those presets and builds the file. It resolves no sound itself.
 
-import { BasicMIDI, BasicSoundBank, SoundBankCloner, SoundBankLoader } from "spessasynth_core";
-import { api, bytes, showError } from "./app.js";
+import { BasicMIDI, BasicSoundBank, MIDIPatchTools, SoundBankCloner, SoundBankLoader } from "spessasynth_core";
+import { api, bankBytes, fromBase64, showError } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
-// The preset a sound names in its soundfont, or the one the synthesizer would play for it.
-function findPreset(source, s) {
-  return (
-    source.presets.find((p) => p.program === s.program && p.isGMGSDrum === s.drums && p.bankLSB === 0 && (s.drums || p.bankMSB === s.bank)) ??
-    source.getPreset({ program: s.program, bankMSB: s.drums ? 0 : s.bank, bankLSB: 0, isGMGSDrum: s.drums }, "gs")
-  );
+// A bank as the synthesizer held it: its soundfont at its bank LSB, refused when the file is not the one it read.
+async function heldBank(bank) {
+  const buffer = await bankBytes(bank);
+  if (buffer === null) throw { code: "SOUNDFONT_CHANGED", message: `${bank.soundfont} changed since the studio read it`, hint: "Download again." };
+  return SoundBankLoader.fromArrayBuffer(buffer);
+}
+
+// The preset the synthesizer assigned, by its name and numbers in that bank (the numbers as the engine compares them).
+function heldPreset(source, wanted) {
+  const preset = source.presets.find((p) => p.name === wanted.name && MIDIPatchTools.matches(p, wanted));
+  if (!preset) throw { code: "SOUNDFONT_CHANGED", message: `${wanted.name} is not in the soundfont the studio read`, hint: "Download again." };
+  return preset;
 }
 
 export async function buildRmidi(progress) {
   const plan = await api("/api/rmidi");
-  const midiData = await bytes("/api/rmidi.mid");
+  const midiData = fromBase64(plan.midi); // the MIDI the plan's numbers are for
   await BasicSoundBank.ready; // the decoder for compressed (.sf3) samples
   const bank = new BasicSoundBank();
   bank.soundBankInfo.name = plan.title;
-  const byFont = Map.groupBy(plan.sounds, (s) => s.soundfont);
-  for (const [soundfont, sounds] of byFont) {
-    progress(`reading ${soundfont}`);
-    const source = SoundBankLoader.fromArrayBuffer(await bytes(`/api/soundfont?soundfont=${encodeURIComponent(soundfont)}`));
+  const byBank = Map.groupBy(plan.sounds, (s) => s.bank.id);
+  for (const sounds of byBank.values()) {
+    progress(`reading ${sounds[0].bank.soundfont}`);
+    const source = await heldBank(sounds[0].bank);
     // One copy session per soundfont: two soundfonts' elements with the same name stay apart.
     const cloner = new SoundBankCloner(bank, { reuseByName: false, reuseChildren: "none", addToBank: true });
     for (const s of sounds) {
-      const copy = cloner.clonePreset(findPreset(source, s));
+      const copy = cloner.clonePreset(heldPreset(source, s.preset));
+      // the numbers the MIDI inside selects the sound by, as the build chose them: applied as handed
       copy.program = s.to_program;
-      copy.bankMSB = s.drums ? 0 : s.to_bank;
-      copy.bankLSB = 0;
+      copy.bankMSB = s.to_bank;
+      copy.bankLSB = s.to_bank_lsb;
       copy.isGMGSDrum = s.drums;
     }
   }

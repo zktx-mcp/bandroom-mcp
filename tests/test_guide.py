@@ -9,7 +9,7 @@ from pathlib import Path
 
 import bandroom
 from bandroom.core.project import guide_text
-from bandroom.export import mix
+from bandroom.midi import numbers
 from bandroom.export.system_exclusive import PART_SETTINGS
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import INSTRUCTIONS
@@ -81,7 +81,7 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
 
 def test_the_guide_names_what_the_export_adds():
     text = guide("mix")["text"]
-    for number in (mix.VOLUME, mix.PAN, mix.REVERB, mix.SUSTAIN):
+    for number in (numbers.VOLUME, numbers.PAN, numbers.REVERB, numbers.SUSTAIN):
         assert f"CC{number}" in text
 
 

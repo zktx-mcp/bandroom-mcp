@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from functools import cached_property
+from fractions import Fraction
+from typing import Any, TypeVar
 
 from bisect import bisect_left, bisect_right
 
@@ -12,6 +14,11 @@ from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RAN
 from bandroom.dsl.compile import Compiled, compile_clip
 from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig
 from bandroom.errors import BandroomError
+from bandroom.jsonutil import same_value, within
+from bandroom.midi.numbers import DATA_BYTES
+
+T = TypeVar("T", int, Fraction)
+from bandroom.spans import last_at
 
 OCCURRENCE_POSITIONED = ("tempo_map", "key_changes")
 OCCURRENCE_FIELDS = ("transpose", "repeat_bars", "appended_bars", *OCCURRENCE_POSITIONED)
@@ -73,7 +80,31 @@ class Run:
     start: int  # the song tick of written_start
 
     def song_tick(self, written_tick: int) -> int:
-        return self.start + written_tick - self.written_start
+        return shifted(written_tick, self.written_start, self.start)
+
+
+def shifted(place: T, origin: int | T, to: int | T) -> T:
+    """``place`` in a stretch counted from ``origin``, counted from ``to`` instead: the one translation between the
+    origins the same music is counted from. Ticks (from the section, the written form, the occurrence, the bar or the
+    song: 0 where a stretch starts) and bars (song bars, an occurrence's own bars, a row's index: 1 or 0 where it
+    starts) alike; an exclusive end is the caller's."""
+    return to + place - origin  # type: ignore[return-value]
+
+
+def source_ticks(grid: Grid, rows: tuple[Any, ...] | list[Any]) -> tuple[int, int]:
+    """The section ticks that bars following each other on the section (``source_follows``) read: from the first
+    one's start to the last one's end on the section's grid."""
+    return grid.bar_start(rows[0].source_bar), grid.bar_end(rows[-1].source_bar)
+
+
+def continued_grid(rows: tuple[Any, ...], section: Grid | None, section_bars: int) -> Grid:
+    """Bars in order as one grid, continued past the last of them, when it is a section bar (not an appended one), by
+    the section's grid past its ``section_bars`` bars. The written form of an occurrence and the song's bars are
+    both laid out this way."""
+    signatures = tuple(row.time_sig for row in rows)
+    if rows and rows[-1].pass_ is not None and section is not None:
+        signatures += section.time_sigs[section_bars:]
+    return Grid(signatures)
 
 
 def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, song_end: int, returns: frozenset[int] = frozenset()) -> list[tuple[int, Any]]:
@@ -94,16 +125,17 @@ def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, s
     skipped_from = 0
     for run in occurrence.runs:
         lo, first = bisect_left(ticks, run.written_start), bisect_right(ticks, run.written_start)
+        prior = last_at(ticks, run.written_start)
         if lo < first:
             out.extend((run.start, value) for _, value, _ in events[lo:first])
-        elif bisect_left(ticks, skipped_from) < lo or (lo and run.written_start in returns):
-            out.append((run.start, events[lo - 1][1]))
+        elif bisect_left(ticks, skipped_from) < lo or (prior is not None and run.written_start in returns):
+            out.append((run.start, events[prior][1]))  # nothing at the run's start: the last change before it
         end = bisect_left(ticks, run.written_end)
         inside = [(run.song_tick(tick), value) for tick, value, _ in events[first:end]]
         for tick in returns:
-            i = bisect_right(ticks, tick)
-            if run.written_start < tick < run.written_end and i and ticks[i - 1] != tick:
-                inside.append((run.song_tick(tick), events[i - 1][1]))
+            i = last_at(ticks, tick)
+            if run.written_start < tick < run.written_end and i is not None and ticks[i] != tick:
+                inside.append((run.song_tick(tick), events[i][1]))
         out.extend(sorted(inside, key=lambda event: event[0]))
         if run.song_tick(run.written_end) == song_end:
             out.extend((song_end, value) for _, value, arrives in events[end:bisect_right(ticks, run.written_end)] if arrives)
@@ -146,6 +178,10 @@ class Occurrence:
     settings: dict[str, Any]
     written: tuple[WrittenBar, ...] = ()
     grid: Grid | None = None
+    # for each setting in effect, the row it came from, as its selector: ("id", occurrence id) or ("last", section)
+    sources: dict[str, tuple[str, str]] = field(default_factory=dict)
+    written_bars: int = 0  # how many of the section's bars the written form holds (``written_of``)
+    written_appended: int = 0  # how many appended bars it holds; none when nothing is appended
 
     @property
     def start_bar(self) -> int:
@@ -178,32 +214,17 @@ class Occurrence:
     @property
     def runs(self) -> tuple[Run, ...]:
         """The played bars, as stretches of the written form."""
-        out: list[Run] = []
-        for row in self.rows:
-            if out and out[-1].written_end == row.written_start and out[-1].song_tick(row.written_start) == row.start:
-                out[-1] = Run(out[-1].written_start, row.written_start + row.ticks, out[-1].start)
-            else:
-                out.append(Run(row.written_start, row.written_start + row.ticks, row.start))
-        return tuple(out)
+        follows = lambda before, after: before.written_start + before.ticks == after.written_start and before.end == after.start
+        return tuple(Run(run[0].written_start, run[-1].written_start + run[-1].ticks, run[0].start) for run in groups(self.rows, follows))
 
     def stretches(self) -> list[tuple[int, int, int, bool]]:
         """The written form as stretches that read the section's ticks one after another, in order: (written start,
         first section tick, end section tick, appended). Appended bars read no ticks: they hold the section's written end."""
-        out: list[tuple[int, int, int, bool]] = []
-        written = max((row.source_bar for row in self.written if row.pass_ == 1), default=0)
-        previous: WrittenBar | None = None
-        for row in self.written:
-            if row.pass_ is None:
-                if previous is None or previous.pass_ is not None:
-                    end = self.grid.bar_start(written + 1)
-                    out.append((row.start, end, end, True))
-            elif previous is not None and previous.pass_ == row.pass_ and previous.source_bar + 1 == row.source_bar:
-                start, first, _, _ = out[-1]
-                out[-1] = (start, first, self.grid.bar_start(row.source_bar + 1), False)
-            else:
-                out.append((row.start, self.grid.bar_start(row.source_bar), self.grid.bar_start(row.source_bar + 1), False))
-            previous = row
-        return out
+        end = self.grid.bar_end(self.written_bars)
+        return [
+            (part[0].start, end, end, True) if part[0].pass_ is None else (part[0].start, *source_ticks(self.grid, part), False)
+            for part in groups(self.written, source_follows)
+        ]
 
     def restarts(self) -> frozenset[int]:
         """The written ticks where a stretch reads the section's ticks again from earlier (a repeat's later pass): a
@@ -232,12 +253,12 @@ class Occurrence:
         for start, first, last, appended in self.stretches():
             again = start in restarts
             if again and out:
-                i = bisect_right(ticks, first)
-                value = samples[i - 1][1] if i else rest
-                if not (i and ticks[i - 1] == first) and value is not None:
+                i = last_at(ticks, first)
+                value = rest if i is None else samples[i][1]
+                if not (i is not None and ticks[i] == first) and value is not None:
                     out.append((start, value, False))
             lo, hi = bisect_left(ticks, first), (bisect_right if appended else bisect_left)(ticks, last)
-            out.extend((start + tick - first, value, tick != opening and not (again and tick == first)) for tick, value in samples[lo:hi])
+            out.extend((shifted(tick, first, start), value, tick != opening and not (again and tick == first)) for tick, value in samples[lo:hi])
             end = last
         if end is not None and not appended:
             lo, hi = bisect_left(ticks, end), bisect_right(ticks, end)
@@ -246,10 +267,7 @@ class Occurrence:
 
     def position_bar(self, item: dict[str, Any]) -> Bar | None:
         """The performed bar at a written position."""
-        appended = "appended_bar" in item
-        number = item["appended_bar" if appended else "bar"]
-        pass_ = None if appended else item.get("pass", 1)
-        return next((row for row in self.rows if (row.source_bar, row.pass_) == (number, pass_)), None)
+        return row_at(self.rows, item)
 
     def played_tick(self, item: dict[str, Any], *, ramp: bool = False) -> int | None:
         """Where a source or appended address plays in the song: its place on the written form, in a run of played
@@ -267,36 +285,31 @@ class Occurrence:
 
     def written_bar(self, item: dict[str, Any]) -> WrittenBar | None:
         """The written bar a source or appended address names, if the written form has it."""
-        appended = "appended_bar" in item
-        number = item["appended_bar" if appended else "bar"]
-        pass_ = None if appended else item.get("pass", 1)
-        return next((row for row in self.written if (row.source_bar, row.pass_) == (number, pass_)), None)
+        return row_at(self.written, item)
 
     def written_tick(self, item: dict[str, Any], *, ramp: bool = False) -> int | None:
         """Where a source or appended address is on the occurrence's written form, whether it plays or not; None when
         the written form has no place for it. Past the written end of the occurrence's last written part (the section
         with nothing appended, or the appended bars), the address continues that part's grid; a ramp may also arrive at
         the written end of the section before appended bars."""
-        appended = "appended_bar" in item
-        number = item["appended_bar" if appended else "bar"]
-        pass_ = None if appended else item.get("pass", 1)
+        number, pass_ = written_address(item)
+        appended = pass_ is None
         if (row := self.written_bar(item)) is not None:
-            return address_tick(row.start, row.time_sig, item)
+            return address_tick(self.written_grid, self.written.index(row) + 1, item)
+        written = self.written_appended if appended else self.written_bars
+        if not written or pass_ not in (None, 1) or among(written, number):
+            return None
         part = [row for row in self.written if (row.pass_ is None) == appended]
-        if not part or pass_ not in (None, 1):
-            return None
-        written = max(row.source_bar for row in part)
-        if number <= written:
-            return None
-        end = max(row.end for row in part)
-        if appended:
-            signature = part[-1].time_sig
-            return address_tick(end + (number - written - 1) * signature.ticks_per_bar, signature, item)
-        if any(row.pass_ is None for row in self.written):
-            arrival = ramp and number == written + 1 and (item.get("beat", 1), item.get("tick", 0)) == (1, 0)
-            return end if arrival else None
-        grid = self.grid
-        return address_tick(end + grid.bar_start(number) - grid.bar_start(written + 1), grid.time_sig(number), item)
+        if not appended and self.written_appended:
+            arrival = ramp and number == written + 1 and beat_and_tick(item) == BAR_START
+            return max(row.end for row in part) if arrival else None
+        return address_tick(self.written_grid, shifted(number, written, len(self.written)), item)
+
+    @cached_property
+    def written_grid(self) -> Grid:
+        """The occurrence's written form as one grid, its bars counted in written order and continued past its written
+        end by its last written part: the appended bars' signature, or else the section's grid past its written bars."""
+        return continued_grid(self.written, self.grid, self.written_bars)
 
 
 @dataclass(frozen=True)
@@ -322,6 +335,15 @@ class Span:
     def start_tick(self) -> int:
         return self.rows[0].start
 
+    @property
+    def source(self) -> tuple[int, int]:
+        """The section ticks a span of section bars plays: from its first bar's start to its last bar's end."""
+        return source_ticks(self.occurrence.grid, self.rows)
+
+    def song_tick(self, tick: int) -> int:
+        """Where a section tick of the span plays in the song."""
+        return shifted(tick, self.source[0], self.start_tick)
+
 
 @dataclass(frozen=True)
 class Layout:
@@ -339,7 +361,8 @@ class Layout:
         return self.bars[-1].end if self.bars else 0
 
     def lengths(self) -> dict[str, int]:
-        return {o.section: self.section_lengths[o.section] for o in self.occurrences}
+        """The bars of each section the song plays (``OrderIndex.present``)."""
+        return {name: bars for name, bars in self.section_lengths.items() if name in self.index.present}
 
     def section(self, given: Any, *, where: str, retained: bool = False) -> str:
         """Find a section by its stored name, optionally including absent sections."""
@@ -357,17 +380,21 @@ class Layout:
     def compile_track(self, track_name: str, clips: dict[str, Any]) -> dict[str, Compiled]:
         active = self.lengths()
         return {
-            section: self.compile_clip(entry["clip"], where=f"{track_name}@{section}")
+            section: self.compile_clip(entry["clip"], where=clip_label(track_name, section))
             for section, entry in sorted(clips.items())
             if section in active
         }
 
-    def plays(self, track_name: str, clips: dict[str, Any], *, drums: bool = False) -> bool:
-        compiled = self.compile_track(track_name, clips)
+    def standing(self, compiled: Compiled, occurrence: Occurrence, *, drums: bool) -> Standing:
+        """How a clip's notes and curves stand in one of its section's occurrences (``Standing``)."""
+        return Standing(self, occurrence, compiled, drums)
+
+    def plays(self, compiled: dict[str, Compiled], *, drums: bool = False) -> bool:
+        """Whether a track's clips (``compiled``) play: a note or a curve's value reaches what plays."""
         return any(
-            any(transposed_pitch(note.pitch, o, drums=drums) is not None for note in compiled[o.section].notes)
-            or any(self.curve_plays(curve, o, drums=drums) for curve in compiled[o.section].curves)
+            here.plays_notes or any(here.plays(curve) for curve, _, _ in here.curves)
             for o in self.occurrences if o.section in compiled
+            for here in [self.standing(compiled[o.section], o, drums=drums)]
         )
 
     def sends(self, curve: Curve, occurrence: Occurrence) -> bool:
@@ -379,27 +406,50 @@ class Layout:
     def curve_plays(self, curve: Curve, occurrence: Occurrence, *, drums: bool) -> bool:
         """Whether a curve sends anything in the occurrence: its values reach what plays, and a key pressure's pitch,
         transposed, is still a MIDI note."""
-        return self.sends(curve, occurrence) and (curve.kind != "key_pressure" or transposed_pitch(curve.number, occurrence, drums=drums) is not None)
+        return self.sends(curve, occurrence) and not curve_in(curve, occurrence, drums=drums)[1]
 
     def of(self, name: str) -> list[Occurrence]:
         return [o for o in self.occurrences if o.section == name]
 
-    def section_ticks(self, name: str) -> int:
-        return self.grids[name].bar_start(self.section_lengths[name] + 1)
+    @cached_property
+    def index(self) -> OrderIndex:
+        return order_index(self.occurrences)
 
+    @cached_property
+    def by_id(self) -> dict[str, Occurrence]:
+        return {o.id: o for o in self.occurrences}
+
+    def holds_bar(self, section: str, bar: int, *, in_order: bool = True) -> bool:
+        """Whether ``section`` plays bar ``bar`` of its own: within its bars and, ``in_order``, in the song's order
+        (a section out of it plays none)."""
+        return among((self.lengths() if in_order else self.section_lengths).get(section, 0), bar)
+
+    def section_ticks(self, name: str) -> int:
+        return self.grids[name].bar_end(self.section_lengths[name])
+
+    @cached_property
+    def occurrence_of(self) -> dict[int, Occurrence]:
+        """The occurrence each performed song bar is in, by the bar's number."""
+        return {row.number: occurrence for occurrence in self.occurrences for row in occurrence.rows}
+
+    def crossing(self, from_bar: int, to_bar: int) -> list[tuple[Occurrence, int, int]]:
+        """The occurrences song bars ``from_bar``-``to_bar`` cross, in order, each with the first and last of those
+        bars in it (song bars)."""
+        return [
+            (o, max(from_bar, o.start_bar), min(to_bar, o.end_bar))
+            for o in self.occurrences if o.start_bar <= to_bar and o.end_bar >= from_bar
+        ]
+
+    @cached_property
     def song_grid(self) -> Grid:
-        signatures = tuple(row.time_sig for row in self.bars)
-        if self.occurrences and self.bars[-1].pass_ is not None:
-            section = self.occurrences[-1].section
-            signatures += self.grids[section].time_sigs[self.section_lengths[section]:]
-        return Grid(signatures)
+        """The performed bars as one grid, continued past the song's end by the last section's grid."""
+        if not self.occurrences:
+            return continued_grid(self.bars, None, 0)
+        section = self.occurrences[-1].section
+        return continued_grid(self.bars, self.grids[section], self.section_lengths[section])
 
     def tick(self, bar: int, beat: int = 1, tick: int = 0) -> int:
-        if bar <= self.total_bars:
-            row = self.bars[bar - 1]
-            return row.start + (beat - 1) * row.beat_ticks + tick
-        grid = self.song_grid()
-        return grid.bar_start(bar) + (beat - 1) * grid.time_sig(bar).ticks_per_beat + tick
+        return self.song_grid.tick(bar, beat, tick)
 
     def played_tick(self, item: dict[str, Any]) -> int | None:
         return None if item.get("not_played") else self.position_tick(item)
@@ -407,52 +457,169 @@ class Layout:
     def position_tick(self, item: dict[str, Any]) -> int | None:
         """Resolve a written song address against the performed grid."""
         bar = item["bar"]
-        if not 1 <= bar <= self.total_bars:
+        if not among(self.total_bars, bar):
             return None
-        row = self.bars[bar - 1]
-        return address_tick(row.start, row.time_sig, item)
+        return address_tick(self.song_grid, bar, item)
 
     def not_played(self, item: dict[str, Any]) -> bool:
         return bool(self.bars) and self.played_tick(item) is None
 
     def split(self, from_bar: int, to_bar: int) -> list[Span]:
         """Split song bars at occurrence boundaries, jumps, pass changes and appended bars."""
-        spans = []
-        for occurrence in self.occurrences:
-            first, last = max(from_bar, occurrence.start_bar), min(to_bar, occurrence.end_bar)
-            rows = occurrence.rows[first - occurrence.start_bar : last - occurrence.start_bar + 1] if first <= last else ()
-            start = 0
-            for i, (before, after) in enumerate(zip(rows, rows[1:]), 1):
-                if after.pass_ != before.pass_ or after.source_bar != before.source_bar + 1:
-                    spans.append(Span(occurrence, rows[start:i]))
-                    start = i
-            if rows:
-                spans.append(Span(occurrence, rows[start:]))
-        return spans
+        return [
+            Span(occurrence, part)
+            for occurrence, first, last in self.crossing(from_bar, to_bar)
+            for part in groups(occurrence.rows[shifted(first, occurrence.start_bar, 0) : shifted(last, occurrence.start_bar, 0) + 1], source_follows)
+        ]
 
     def spans(self, occurrence: Occurrence) -> list[Span]:
         return self.split(occurrence.start_bar, occurrence.end_bar)
 
+    def transitions(self) -> frozenset[int]:
+        """The song bars that begin a transition: two played bars that are not neighbours on the written form meet
+        there (an occurrence's played bars leave part of its written form out), so a value may jump."""
+        out: set[int] = set()
+        previous: Occurrence | None = None
+        for occurrence in self.occurrences:
+            if previous is not None and previous.runs[-1].written_end != previous.written_length:
+                out.add(occurrence.start_bar)  # the occurrence before stops short of the end of its written form
+            for run in occurrence.runs[1:]:
+                out.add(next(row.number for row in occurrence.rows if row.start == run.start))
+            previous = occurrence
+        return frozenset(out)
 
-def address_tick(start: int, signature: TimeSig, item: dict[str, Any]) -> int | None:
-    beat, tick = item.get("beat", 1), item.get("tick", 0)
-    if 1 <= beat <= signature.numerator and 0 <= tick < signature.ticks_per_beat:
-        return start + (beat - 1) * signature.ticks_per_beat + tick
-    return None
+
+# What an address means where it leaves a field out: the first pass, at the bar's start. The one table of these: every
+# reader of an address takes them from here, and its stored form leaves each of them out (``stored_address``).
+ADDRESS_DEFAULTS = {"pass": 1, "beat": 1, "tick": 0}
+BAR_START = (ADDRESS_DEFAULTS["beat"], ADDRESS_DEFAULTS["tick"])  # the beat and tick where a bar starts
+POSITION_FIELDS = ("bar", "beat", "tick")  # a song address as a position, in order: what ``song_position_key`` orders
+FIRST_POSITION = (1, *BAR_START)  # the song's first bar, at its start
+
+
+def groups(rows: Any, follows: Any) -> list[tuple[Any, ...]]:
+    """``rows`` in stretches of consecutive rows, each row in the stretch of the one before when ``follows(before,
+    row)``."""
+    out: list[list[Any]] = []
+    for row in rows:
+        if out and follows(out[-1][-1], row):
+            out[-1].append(row)
+        else:
+            out.append([row])
+    return [tuple(part) for part in out]
+
+
+def source_follows(before: Any, after: Any) -> bool:
+    """Whether a written or performed bar reads on from the one before in its section: the same pass (or both appended)
+    and the next bar."""
+    return before.pass_ == after.pass_ and before.source_bar + 1 == after.source_bar
+
+
+def row_at(rows: Any, item: dict[str, Any]) -> Any:
+    """The bar among ``rows`` (written or performed) that an occurrence's address names (``written_address``)."""
+    return next((row for row in rows if (row.source_bar, row.pass_) == written_address(item)), None)
+
+
+def written_address(item: dict[str, Any]) -> tuple[int, int | None]:
+    """The written bar an occurrence's address names, as (bar, pass): an appended bar has no pass (None), and a section
+    bar given no pass is on the first one (``ADDRESS_DEFAULTS``)."""
+    if "appended_bar" in item:
+        return item["appended_bar"], None
+    return item["bar"], item.get("pass", ADDRESS_DEFAULTS["pass"])
+
+
+def beat_and_tick(item: dict[str, Any]) -> tuple[int, int]:
+    """The beat and tick of an address, the bar's start (``ADDRESS_DEFAULTS``) where it leaves them out."""
+    return item.get("beat", ADDRESS_DEFAULTS["beat"]), item.get("tick", ADDRESS_DEFAULTS["tick"])
+
+
+def address_tick(grid: Grid, bar: int, item: dict[str, Any]) -> int | None:
+    """Where an address's beat and tick fall in bar ``bar`` of ``grid`` (``Grid.tick``), or None when the bar has no
+    such beat or tick."""
+    beat, tick = beat_and_tick(item)
+    return grid.tick(bar, beat, tick) if grid.time_sig(bar).holds(beat, tick) else None
+
+
+ADDRESS_FIELDS = ("bar", "appended_bar", "pass", "beat", "tick")
+
+
+def stored_address(item: dict[str, Any]) -> dict[str, Any]:
+    """An address as it is stored, the one normal form: its bar (``bar`` or ``appended_bar``), and its pass, beat and
+    tick only where they are not what leaving them out means (``ADDRESS_DEFAULTS``). Two spellings of one position
+    have one stored form."""
+    return {field: item[field] for field in ADDRESS_FIELDS if field in item and not _is_default(field, item[field])}
+
+
+def packed_address(position: tuple[int, int, int]) -> dict[str, Any]:
+    """A bar, beat and tick (``POSITION_FIELDS``) as a stored address."""
+    return stored_address(dict(zip(POSITION_FIELDS, position)))
+
+
+def _is_default(field: str, value: Any) -> bool:
+    return field in ADDRESS_DEFAULTS and type(value) in (int, float) and value == ADDRESS_DEFAULTS[field]
+
+
+def entry_identity(item: Any) -> str:
+    """What a positioned entry (one with an address) is, by value: the entry with its address in the stored form
+    (``stored_address``), then as ``same_value`` gives a value. The one identity of such an entry: a given entry is a
+    kept one sent back as read when they are the same by it, and a kept entry is known by it across changes."""
+    if not isinstance(item, dict):
+        return same_value(item)
+    return same_value({**{k: v for k, v in item.items() if k not in ADDRESS_FIELDS}, **stored_address(item)})
+
+
+def new_occurrence_id(section_id: str, revision: int, inserted: int) -> str:
+    """The id of an occurrence a change inserts: its section's id, then the change's revision and how many it
+    inserted before this one, counting from 1."""
+    return f"{section_id}/{revision}:{inserted}"
+
+
+def section_names_by_id(sections: dict[str, Any]) -> dict[str, str]:
+    """Each section's name now, by its id (what holds a section across renames); ``sections`` as the structure keeps them."""
+    return {section["id"]: name for name, section in sections.items()}
+
+
+def occurrence_section_id(occurrence_id: str) -> str:
+    """The id of the section an occurrence id belongs to."""
+    return occurrence_id.partition("/")[0]
+
+
+def address_order(place: tuple[Any, ...], ramp: bool | None = None) -> tuple[Any, ...]:
+    """The order of positioned things by their place (a song address, an occurrence's address, or a tick it resolves
+    to), and at one place a ramp's arrival before a jump; ``ramp`` None where the list has no ramps to order."""
+    return place if ramp is None else (*place, not ramp)
 
 
 def song_position_key(item: dict[str, Any]) -> tuple[int, int, int]:
-    return item["bar"], item.get("beat", 1), item.get("tick", 0)
+    """Song address order: bar, beat, tick."""
+    return address_order((item["bar"], *beat_and_tick(item)))
 
 
 def bars_text(first: int, last: int) -> str:
     return f"{first}-{last}" if last > first else str(first)
 
 
+def clip_label(track: str, section: str) -> str:
+    """How a clip is named in errors, answers and lines: ``Piano@Verse``."""
+    return f"{track}@{section}"
+
+
+def bar_labels(tracks: list[str], texts: list[str]) -> list[str]:
+    """Labels such as ``Piano@9-16``: each track with each stretch of bars (``bars_text``); the stretches alone when
+    there is no track."""
+    return [f"{t}@{text}" for t in tracks for text in texts] or [f"@{text}" for text in texts]
+
+
+def signature_schedule(section: dict[str, Any]) -> dict[int, TimeSig]:
+    """The bars where a section's time signature is set, with the signature from there: its first signature at bar 1,
+    then its changes."""
+    return {1: parse_time_sig(section["time_sig"]), **{change["bar"]: parse_time_sig(change["time_sig"]) for change in section.get("time_sig_changes", [])}}
+
+
 def bar_time_sigs(section: dict[str, Any], total_bars: int) -> list[TimeSig]:
     """Build a section's signature schedule, including changes in its retained tail."""
-    current = parse_time_sig(section["time_sig"])
-    changes = {change["bar"]: parse_time_sig(change["time_sig"]) for change in section.get("time_sig_changes", [])}
+    changes = signature_schedule(section)
+    current = changes[1]
     out = []
     for bar in range(1, total_bars + 1):
         current = changes.get(bar, current)
@@ -460,32 +627,51 @@ def bar_time_sigs(section: dict[str, Any], total_bars: int) -> list[TimeSig]:
     return out
 
 
-def written_bars(section: dict[str, Any]) -> int:
-    """How many bars of a section are written. ``bars`` is how many of them play."""
-    return section.get("written_bars", section["bars"])
+# The form values that play part of what is written: each played field with the field of how many are written. A
+# section's and appended bars' ``bars``, a repeat's ``count``.
+WRITTEN = {"bars": "written_bars", "count": "written_count"}
 
 
-def written_count(repeat: dict[str, Any]) -> int:
-    """How many traversals of a repeat are written. ``count`` is how many of them play."""
-    return repeat.get("written_count", repeat["count"])
+def written_of(form: dict[str, Any], played: str = "bars") -> Any:
+    """How many of a form value are written (a section's or appended bars, a repeat's traversals); ``played`` is how
+    many of them play, and the written number is stored only when it is larger."""
+    return form.get(WRITTEN[played], form.get(played))
 
 
-def written_appended(appended: dict[str, Any]) -> int:
-    """How many appended bars are written. ``bars`` is how many of them play."""
-    return appended.get("written_bars", appended["bars"])
+def form_fields(played: str, number: int, written: int) -> dict[str, int]:
+    """A form value as it is stored: how many play, and how many are written only when that is more."""
+    return {played: number, **({WRITTEN[played]: written} if written > number else {})}
+
+
+def set_form(holder: dict[str, Any], played: str, number: int, written: int) -> None:
+    """Store a form value in ``holder`` (``form_fields``), taking away a written number it no longer needs."""
+    holder.pop(WRITTEN[played], None)
+    holder.update(form_fields(played, number, written))
 
 
 def section_grid(section: dict[str, Any]) -> Grid:
     last = max((item["bar"] for item in section.get("time_sig_changes", [])), default=1)
-    return Grid(tuple(bar_time_sigs(section, max(last, written_bars(section)))))
+    return Grid(tuple(bar_time_sigs(section, max(last, written_of(section)))))
 
 
 def setting_rows(structure: dict[str, Any], name: str) -> list[dict[str, Any]]:
-    section_id = structure["sections"][name]["id"]
-    return [
-        row for row in structure["occurrence_settings"]
-        if row["occurrence"].get("last") == name or row["occurrence"].get("id", "").partition("/")[0] == section_id
-    ]
+    """The setting rows whose selector names section ``name`` or one of its occurrences (``selector_section``)."""
+    names_by_id = section_names_by_id(structure["sections"])
+    return [row for row in structure["occurrence_settings"] if selector_section(row["occurrence"], names_by_id) == name]
+
+
+def among(count: int, number: int) -> bool:
+    """Whether the ``number``-th (counted from 1) is among the first ``count``: a bar of a section or of appended bars
+    among those that play (or are written), a repeat's pass among its traversals, a song bar among the song's, an
+    occurrence among a section's, a bar among a chord chart's. One past them is kept, not played. The one extent test:
+    the limit is the argument; the comparison is ``within``, as every range check's."""
+    return within(number, 1, count)
+
+
+def repeat_fits(repeat: dict[str, Any], bars: int) -> bool:
+    """Whether a repeat's range is within ``bars`` bars of its section: the bars that play, for its later passes to
+    play; the bars written, for them to be written."""
+    return among(bars, repeat["to_bar"])
 
 
 def written_rows(section: dict[str, Any], grid: Grid, settings: dict[str, Any]) -> tuple[WrittenBar, ...]:
@@ -493,53 +679,108 @@ def written_rows(section: dict[str, Any], grid: Grid, settings: dict[str, Any]) 
     appended bars. A section bar plays when it is within ``bars``; a repeat's later traversals play, up to ``count``,
     only when the whole range plays (no partial traversal); an appended bar plays when it is within the appended
     ``bars``."""
-    length, written = section["bars"], written_bars(section)
-    rows = [(bar, 1, grid.time_sig(bar), bar <= length) for bar in range(1, written + 1)]
+    length, written = section["bars"], written_of(section)
+    rows = [(bar, 1, grid.time_sig(bar), among(length, bar)) for bar in range(1, written + 1)]
     repeat = settings.get("repeat_bars")
-    if repeat and repeat["to_bar"] <= written:
+    if repeat and repeat_fits(repeat, written):
         rows[repeat["to_bar"]:repeat["to_bar"]] = [
-            (bar, pass_, grid.time_sig(bar), repeat["to_bar"] <= length and pass_ <= repeat["count"])
-            for pass_ in range(2, written_count(repeat) + 1)
+            (bar, pass_, grid.time_sig(bar), repeat_fits(repeat, length) and among(repeat["count"], pass_))
+            for pass_ in range(2, written_of(repeat, "count") + 1)
             for bar in range(repeat["from_bar"], repeat["to_bar"] + 1)
         ]
     appended = settings.get("appended_bars")
     if appended:
         time_sig = parse_time_sig(appended["time_sig"])
-        rows.extend((bar, None, time_sig, bar <= appended["bars"]) for bar in range(1, written_appended(appended) + 1))
-    out, start = [], 0
-    for bar, pass_, signature, plays in rows:
-        out.append(WrittenBar(bar, pass_, signature, start, plays))
-        start += signature.ticks_per_bar
-    return tuple(out)
+        rows.extend((bar, None, time_sig, among(appended["bars"], bar)) for bar in range(1, written_of(appended) + 1))
+    form = Grid(tuple(signature for _, _, signature, _ in rows))  # where each written bar starts
+    return tuple(WrittenBar(bar, pass_, signature, form.bar_start(i), plays) for i, (bar, pass_, signature, plays) in enumerate(rows, 1))
 
 
 def occurrence_rows(written: tuple[WrittenBar, ...], start_bar: int = 1, start: int = 0) -> tuple[Bar, ...]:
     """The bars of an occurrence that play, numbered and timed in the song."""
-    rows = []
-    for number, row in enumerate((row for row in written if row.plays), start_bar):
-        rows.append(Bar(number, start, row.time_sig, row.source_bar, row.pass_, row.start))
-        start += row.time_sig.ticks_per_bar
-    return tuple(rows)
+    played = [row for row in written if row.plays]
+    grid = Grid(tuple(row.time_sig for row in played))  # where each played bar starts, from the occurrence's start
+    return tuple(Bar(number, shifted(grid.bar_start(i), 0, start), row.time_sig, row.source_bar, row.pass_, row.start)
+                 for i, (number, row) in enumerate(enumerate(played, start_bar), 1))
+
+
+def selector_key(selector: dict[str, str]) -> tuple[str, str]:
+    """A setting row's selector (``{"id": occurrence id}`` or ``{"last": section}``) as (kind, value): what tells the
+    two kinds apart and what a row is known by."""
+    return next(iter(selector.items()))
+
+
+def selector_section(selector: dict[str, str], names_by_id: dict[str, str]) -> str | None:
+    """The section a selector names (``{"last": section}``) or whose occurrence it names (``{"id": occurrence id}``),
+    by its name now (``names_by_id``, as ``section_names_by_id`` gives it); None for an occurrence of no section."""
+    kind, value = selector_key(selector)
+    return value if kind == "last" else names_by_id.get(occurrence_section_id(value))
+
+
+def selector_identity(selector: dict[str, str], sections: dict[str, Any]) -> tuple[str, str]:
+    """A selector as what holds across renames: ("last", the section's id) or ("id", the occurrence id). ``sections``
+    as the structure keeps them; a ``last`` naming none of them stays as named. ``identified_selector`` is the
+    inverse."""
+    kind, value = selector_key(selector)
+    return (kind, sections[value]["id"]) if kind == "last" and value in sections else (kind, value)
+
+
+def identified_selector(identity: tuple[str, str], names_by_id: dict[str, str]) -> dict[str, str | None]:
+    """The selector a ``selector_identity`` stands for in the song now: its section by its name now (``names_by_id``,
+    as ``section_names_by_id`` gives it; None for a section gone)."""
+    kind, value = identity
+    return {kind: names_by_id.get(value) if kind == "last" else value}
+
+
+def settings_by_selector(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Stored setting rows as their settings by selector (``selector_key``); ``settings_rows`` is the inverse."""
+    return {selector_key(row["occurrence"]): {field: row[field] for field in OCCURRENCE_FIELDS if field in row} for row in rows}
+
+
+def settings_rows(settings: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Settings by selector as they are stored: one row for each selector with settings, in selector order."""
+    return [{"occurrence": {kind: value}, **fields} for (kind, value), fields in sorted(settings.items()) if fields]
+
+
+@dataclass(frozen=True)
+class OrderIndex:
+    """What an order of occurrences holds: the sections it plays, each occurrence id with its section, in order, and
+    each section's last occurrence. A proposed order may hold occurrences with no id yet (to be inserted): they count
+    among the sections played, and none is listed by id."""
+
+    present: frozenset[str]  # the sections the order plays
+    sections: dict[str, str]  # occurrence id -> section
+    last: dict[str, str | None]  # section -> the id of its last occurrence
+
+
+def order_index(order: Any) -> OrderIndex:
+    """The index of an order of occurrences: stored or proposed occurrence rows, or a built layout's occurrences."""
+    pairs = [(row["id"], row["section"]) if isinstance(row, dict) else (row.id, row.section) for row in order]
+    return OrderIndex(frozenset(section for _, section in pairs), {id_: section for id_, section in pairs if id_ is not None},
+                      {section: id_ for id_, section in pairs})
 
 
 def layout_of(structure: dict[str, Any]) -> Layout:
     sections = structure["sections"]
     grids = {name: section_grid(section) for name, section in sections.items()}
-    settings = {
-        next(iter(row["occurrence"].items())): {field: row[field] for field in OCCURRENCE_FIELDS if field in row}
-        for row in structure["occurrence_settings"]
-    }
-    last = {row["section"]: row["id"] for row in structure["occurrences"]}
+    settings = settings_by_selector(structure["occurrence_settings"])
+    last = order_index(structure["occurrences"]).last
     bars: list[Bar] = []
     occurrences = []
     seen: dict[str, int] = {}
     for i, row in enumerate(structure["occurrences"]):
         name, id_ = row["section"], row["id"]
-        effective = {**(settings.get(("last", name), {}) if id_ == last[name] else {}), **settings.get(("id", id_), {})}
+        # The section's last occurrence takes the settings of its "last" row; an "id" row's setting replaces one of
+        # those field by field. This is the one place that decides which row's setting is in effect.
+        sources = {field: ("last", name) for field in settings.get(("last", name), {})} if id_ == last[name] else {}
+        sources.update({field: ("id", id_) for field in settings.get(("id", id_), {})})
+        effective = {field: settings[source][field] for field, source in sources.items()}
         written = written_rows(sections[name], grids[name], effective)
         rows = occurrence_rows(written, len(bars) + 1, bars[-1].end if bars else 0)
         seen[name] = seen.get(name, 0) + 1
-        occurrences.append(Occurrence(i, id_, name, seen[name], rows, effective, written, grids[name]))
+        appended = effective.get("appended_bars")
+        occurrences.append(Occurrence(i, id_, name, seen[name], rows, effective, written, grids[name], sources,
+                                      written_of(sections[name]), written_of(appended) if appended else 0))
         bars.extend(rows)
     return Layout(tuple(bars), tuple(occurrences), grids, {name: section["bars"] for name, section in sections.items()})
 
@@ -550,22 +791,69 @@ def song_layout(state: dict[str, Any]) -> Layout:
 
 def transposed_pitch(pitch: int, occurrence: Occurrence, *, drums: bool) -> int | None:
     shifted = pitch if drums else pitch + occurrence.transpose
-    return shifted if 0 <= shifted <= 127 else None
+    return shifted if shifted in DATA_BYTES else None
+
+
+def curve_in(curve: Curve, occurrence: Occurrence, *, drums: bool) -> tuple[int | None, bool]:
+    """What a curve moves in an occurrence, and whether the occurrence's transposition takes it out of MIDI: a key
+    pressure's pitch, transposed; any other curve its own number."""
+    if curve.kind != "key_pressure":
+        return curve.number, False
+    pitch = transposed_pitch(curve.number, occurrence, drums=drums)
+    return pitch, pitch is None
+
+
+@dataclass(frozen=True)
+class Standing:
+    """How each note and curve of a compiled clip stands in one occurrence of its section: a note's pitch there (None
+    when the transposition takes it out of MIDI), what a curve moves there (``curve_in``), and whether a curve sends
+    anything there (``Layout.sends``). Each reader takes what it asks of it."""
+
+    layout: Layout
+    occurrence: Occurrence
+    compiled: Compiled
+    drums: bool
+
+    @cached_property
+    def notes(self) -> tuple[tuple[Any, int | None], ...]:
+        return tuple((note, transposed_pitch(note.pitch, self.occurrence, drums=self.drums)) for note in self.compiled.notes)
+
+    @property
+    def plays_notes(self) -> bool:
+        """Whether a note sounds here: one whose pitch the transposition keeps in MIDI."""
+        return any(pitch is not None for _, pitch in self.notes)
+
+    @cached_property
+    def curves(self) -> tuple[tuple[Curve, int | None, bool], ...]:
+        return tuple((curve, *curve_in(curve, self.occurrence, drums=self.drums)) for curve in self.compiled.curves)
+
+    def sends(self, curve: Curve) -> bool:
+        return self.layout.sends(curve, self.occurrence)
+
+    def plays(self, curve: Curve) -> bool:
+        """Whether a curve sends anything here and what it moves is still MIDI (``Layout.curve_plays``)."""
+        return self.layout.curve_plays(curve, self.occurrence, drums=self.drums)
 
 
 def settings_occurrence(layout: Layout, selector: dict[str, str]) -> Occurrence | None:
-    if "id" in selector:
-        return next((o for o in layout.occurrences if o.id == selector["id"]), None)
-    return next((o for o in reversed(layout.occurrences) if o.section == selector["last"]), None)
+    """The occurrence a setting row's selector names, if the song plays it."""
+    kind, value = selector_key(selector)
+    return layout.by_id.get(value if kind == "id" else layout.index.last.get(value))
+
+
+def governed(layout: Layout, selector: dict[str, str], field: str) -> Occurrence | None:
+    """The occurrence where a setting row's ``field`` is in effect: the one its selector names, unless another row's
+    setting of that field replaces it there (``layout_of``); None when it is in effect nowhere."""
+    occurrence = settings_occurrence(layout, selector)
+    return occurrence if occurrence is not None and occurrence.sources.get(field) == selector_key(selector) else None
 
 
 def selector_text(selector: dict[str, str]) -> str:
-    kind, name = next(iter(selector.items()))
+    kind, name = selector_key(selector)
     return f"occurrence_settings[{kind}={name}]"
 
 
 
 def occurrence_position_key(item: dict[str, Any]) -> tuple:
     """Stored address order, with a ramp arrival before a step at the same address."""
-    return ("appended_bar" in item, item.get("bar", item.get("appended_bar")), item.get("pass", 1),
-            item.get("beat", 1), item.get("tick", 0), not item.get("ramp", False))
+    return address_order(("appended_bar" in item, *written_address(item), *beat_and_tick(item)), item.get("ramp", False))

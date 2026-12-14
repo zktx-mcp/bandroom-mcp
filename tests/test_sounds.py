@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from bandroom.core.sounds import parse_presets, sound_list
@@ -151,6 +153,8 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
     assert error(tool(fonts, "create_track", {"track": "X", "instrument": "Harp", "soundfont": "piano/Concert.sf2"}))["code"] == "BAD_INSTRUMENT"
     assert error(tool(fonts, "create_track", {"track": "X", "instrument": "Nothing", "soundfont": "piano/Concert.sf2"}))["hint"].startswith("get_sounds(soundfont=")
     assert error(tool(fonts, "create_track", {"track": "X", "instrument": "Flute", "soundfont": "gone.sf2"}))["code"] == "SOUNDFONT_MISSING"
+    # a soundfont that is not there is what the call is told first, whatever the instrument
+    assert error(tool(fonts, "create_track", {"track": "X", "instrument": "\u00b2", "soundfont": "gone.sf2"}))["code"] == "SOUNDFONT_MISSING"
     assert error(tool(fonts, "set_track", {"track": "Keys", "soundfont": "piano/Concert.sf2"}))["code"] == "BAD_ARGUMENT"
     changed = payload(tool(fonts, "set_track", {"track": "EP", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
     assert changed["instrument_changes"] == [{"bar": 1, "beat": 3, "instrument": "sound.piano_concert.concert_grand@1"}]
@@ -168,7 +172,7 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
 def test_a_soundfont_moves_to_its_own_bank_lsb(on_test_font, tmp_path) -> None:
     from bandroom.soundfont import soundfont_bytes
 
-    assert soundfont_bytes(on_test_font["ws"], None) == ("Test.sf2", soundfont_file(PRESETS))
+    assert soundfont_bytes(on_test_font["ws"], None) == ("Test.sf2", soundfont_file(PRESETS), hashlib.sha256(soundfont_file(PRESETS)).hexdigest())
     moved = tmp_path / "moved.sf2"
     moved.write_bytes(soundfont_bytes(on_test_font["ws"], "Test.sf2", 3)[1])
     banks = [int.from_bytes(read_presets(moved)[i + 22 : i + 24], "little") for i in range(0, 38 * len(PRESETS), 38)]
@@ -192,3 +196,25 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None
     assert changed["code"] == "BAD_SOUNDFONT" and "piano/Concert.sf2" in changed["hint"]
     main(["doctor", str(fonts["ws"].root)])
     assert "[warn] soundfont" in capsys.readouterr().out
+
+
+def test_what_is_listed_can_be_chosen_and_a_track_whose_soundfont_is_gone_can_be_changed(fonts) -> None:
+    folder = fonts["ws"].soundfonts_dir
+    (folder / "a\\b.sf2").write_bytes(soundfont_file(OTHER))  # a backslash is a character of a file name on macOS and Linux
+    (folder / ".cache").mkdir()
+    (folder / ".cache" / "Hidden.sf2").write_bytes(soundfont_file(OTHER))
+    listed = [f["soundfont"] for f in payload(tool(fonts, "get_sounds"))["soundfonts"]]
+    assert "a\\b.sf2" in listed and ".cache/Hidden.sf2" not in listed
+    assert payload(tool(fonts, "create_track", {"track": "Odd", "instrument": "Bright Grand", "soundfont": "a\\b.sf2"}))["soundfont"] == "a\\b.sf2"
+    # a hidden path is not a soundfont's: it is not listed, and a written instrument may not name it
+    hidden = {"item_id": "sound.hidden", "kind": "instrument", "body": {"program": 0, "soundfont": ".cache/Hidden.sf2"}}
+    from bandroom.core.rules import prepare
+
+    with pytest.raises(BandroomError) as refused:
+        prepare(fonts["store"].state, "human", "track_created", {"track": "H", "instrument": "sound.hidden@1", "style": "", "library": [hidden]})
+    assert refused.value.where == "body.soundfont"
+    # the file a track plays from goes away: the track can still be changed, through the same tools
+    payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Bright Grand", "soundfont": "piano/Concert.sf2"}))
+    (folder / "piano" / "Concert.sf2").unlink()
+    payload(tool(fonts, "set_track", {"track": "Keys", "mix": {"volume": 90}}))
+    assert payload(tool(fonts, "set_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "gm.flute@1"

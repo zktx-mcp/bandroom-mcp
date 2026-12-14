@@ -66,9 +66,13 @@
   <section class="editor">
     <div class="editor-title"><span id="editor-title" class="fits">Piano roll</span><span class="hint">read-only</span></div>
     <div id="roll-scroll"><canvas id="keys"></canvas><canvas id="roll"></canvas></div>
-    <div id="automation" class="automation" hidden title="What changes over time on this track besides the notes. Click a name to show or hide it.">
+    <div id="automation" class="automation" hidden title="What the synthesizer holds on this track besides the notes, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
       <canvas id="curve-keys"></canvas>
       <div id="automation-scroll" class="automation-scroll"><canvas id="curve-lane"></canvas></div>
+    </div>
+    <div id="song-automation" class="automation song-automation" hidden title="What the synthesizer holds for the whole song, as the AI reads it: each value as a line, a flat one where it stays the same. Click a name to show or hide it.">
+      <canvas id="song-keys"></canvas>
+      <div id="song-scroll" class="automation-scroll"><canvas id="song-lane"></canvas></div>
     </div>
   </section>
 
@@ -89,16 +93,8 @@
     </div>
   </dialog>
 
-  <script type="importmap">
-  {
-    "imports": {
-      "spessasynth_lib": "/static/vendor/spessasynth_lib/index.js",
-      "spessasynth_core": "/static/vendor/spessasynth_core/index.js",
-      "fflate": "/static/vendor/fflate/browser.js",
-      "stb-vorbis": "/static/vendor/stb-vorbis/index.js"
-    }
-  }
-  </script>
+  <!-- The server puts vendor/imports.json here: the one map of the engine's import names to its files. -->
+  <script type="importmap">{"imports": IMPORTS}</script>
   <script type="module" src="/static/app.js"></script>
   <script type="module" src="/static/playback.js"></script>
   <script type="module" src="/static/lyrics.js"></script>

@@ -151,7 +151,7 @@ def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setitem(mcp_tools._GET_STATE, "summary", (broken, ()))
+    monkeypatch.setitem(mcp_tools._GET_STATE, "summary", (broken, (), False))
     refused = error(tool(song, "get_state"))
     assert refused["code"] == "INTERNAL_ERROR" and "doctor" in refused["hint"] and "boom" not in refused["message"]
 
