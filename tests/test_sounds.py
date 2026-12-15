@@ -114,6 +114,25 @@ def test_instrument_changes_are_checked(on_test_font) -> None:
     assert payload(tool(on_test_font, "set_track", {"track": "Drums", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"
 
 
+def test_each_use_of_a_sound_is_pinned_to_the_version_with_its_body(on_test_font) -> None:
+    # two presets of one name in different banks make one library id with two bodies
+    use_soundfonts(on_test_font["ws"], {"Test.sf2": [("Twin", 1, 1), ("Twin", 1, 2)]})
+    payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": 4}))
+    changes = [{"bar": 1, "beat": 2, "instrument": {"program": 1, "bank": 1}}, {"bar": 1, "beat": 3, "instrument": {"program": 1, "bank": 2}},
+               {"bar": 1, "beat": 4, "instrument": {"program": 1, "bank": 1}}]
+    changed = payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": changes}))
+    assert [c["instrument"] for c in changed["instrument_changes"]] == ["sound.twin@1", "sound.twin@2", "sound.twin@1"]
+    versions = on_test_font["store"].state["library"]["sound.twin"]["versions"]
+    assert {v: body["body"]["bank"] for v, body in versions.items()} == {"1": 1, "2": 2}
+
+
+def test_a_sound_from_an_accented_path_with_a_punctuation_name_gets_an_id_the_library_takes(on_test_font) -> None:
+    path = "piano/Axéb.sf2"  # a path's letters beyond ASCII; a preset name with no letter or digit at all
+    use_soundfonts(on_test_font["ws"], {"Test.sf2": PRESETS, path: [("!!!", 48, 1)]})
+    made = payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": {"program": 48, "bank": 1}, "soundfont": path}))
+    assert (made["instrument"], made["soundfont"], made["instrument_name"]) == ("sound.piano_axeb.program_48_bank_1@1", path, "!!!")
+
+
 def test_a_second_drum_track_gets_its_own_channel_as_a_drum_part(on_test_font) -> None:
     for name in ("Drums", "Perc"):
         payload(tool(on_test_font, "create_track", {"track": name, "instrument": "drums"}))

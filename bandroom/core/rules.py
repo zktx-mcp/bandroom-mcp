@@ -46,6 +46,7 @@ from bandroom.core.state import (
     apply_event,
     clone,
     hold,
+    library_body,
     library_ref,
     next_revision,
     require_project,
@@ -65,6 +66,7 @@ from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number,
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.dsl.clip_fields import CURVE_FIELDS, CURVES
 from bandroom.dsl.compile import curve_at, part_at, part_of
+from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import chord_bars, chord_intervals, chord_text, parse_pitch, parse_time_sig, shifted
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.jsonutil import canonical_json, is_number, is_whole, same_value, whole_range
@@ -409,14 +411,12 @@ def _with_not_played(
     }
 
 
-def _taken_back(given: list[Any], kept: list[Any]) -> tuple[list[bool], list[int]]:
+def _taken_back(given: list[Any], kept: list[Any]) -> list[bool]:
     """The one rule of a whole write over what is kept but not played, for lists and clips alike: a part given (each by
     what it is) that is a kept part is that part sent back as read, one for one; the kept parts not sent back stay.
-    Gives, for each part given, whether it is a kept one sent back, and which kept parts (their indexes) were not."""
-    # a part given is matched to the last kept part of its kind not yet matched, so the first ones are those left out
-    matcher = OneForOne(reversed(list((part, n) for n, part in enumerate(kept))))
-    sent = [matcher.take(part)[0] for part in given]
-    return sent, sorted(matcher.left())
+    Gives, for each part given, whether it is a kept one sent back."""
+    matcher = OneForOne((part, n) for n, part in enumerate(kept))
+    return [matcher.take(part)[0] for part in given]
 
 
 def _sent_back(
@@ -429,7 +429,7 @@ def _sent_back(
     for field in fields:
         kept = [written_entry(item) for item in owner.get(field) or [] if layout.not_played(item)]
         if kept and isinstance(given.get(field), list):
-            sent, _ = _taken_back([entry_identity(item) for item in given[field]], [entry_identity(item) for item in kept])
+            sent = _taken_back([entry_identity(item) for item in given[field]], [entry_identity(item) for item in kept])
             # each entry stays at the place it was given, so a refusal names it by its index in the call
             out[field] = [SENT_BACK if back else item for item, back in zip(given[field], sent)]
     return out
@@ -696,6 +696,7 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     for source, name in renamed.items():
         if ("last", source) in settings:
             settings["last", name] = settings.pop(("last", source))
+    stored = settings_rows(settings)  # the settings as the song keeps them, before the call's rows apply
     active = order_index(current["occurrences"]).sections
     inserted = 0
     seen = set()
@@ -726,6 +727,9 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
         name: _with_form({**(original[name] or section), "id": section["id"]}, section)
         for name, section in sections.items()
     }
+    # The meter an appended address had is the ending the stored settings put on that occurrence, laid on the
+    # proposed order: none where they put no ending there.
+    endings = {o.id: o.appended_time_sig for o in layout_of({**payload, "sections": comparable, "occurrence_settings": stored}).occurrences}
     positions = _occurrence_settings(payload, settings, _structure_rows(p, "occurrence_settings"))
     old_structure = {**payload, "sections": comparable}
     old_layout = layout_of(old_structure)
@@ -735,13 +739,11 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
         and (sections[name]["time_sig"], sections[name].get("time_sig_changes", [])) !=
             (original[name]["time_sig"], original[name].get("time_sig_changes", []))
     }
-    resolutions = _signature_resolutions(p, edits, changed)
-    rebarring = bool(resolutions) and all(choice == "rebar" for choice in resolutions.values())
+    losses = signature.find_losses(state, old_layout, proposed, old_structure, changed, copies, endings)
+    rebarring = _resolved(state, author, p, edits, changed, _signature_resolution(p, sections), losses) == "rebar"
     if rebarring:
-        rewritten = signature.rebar(state, payload, settings, set(resolutions))
+        rewritten = signature.rebar(state, payload, settings, set(edits))
     else:
-        losses = signature.find_losses(state, old_layout, proposed, old_structure, changed, copies) if changed else []
-        _authorize_losses(state, author, resolutions, losses)
         rewritten = signature.delete_losses(state, payload, losses, settings)
         if losses:
             payload["deleted"] = [loss.path for loss in losses]
@@ -762,7 +764,11 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
                 section["chords"] = text
             else:
                 section.pop("chords", None)
-        _write_occurrence_positions(proposed, settings, positions)
+        gone: dict[tuple[tuple[str, str], str], set[int]] = {}
+        for loss in losses:
+            if loss.selector is not None:
+                gone.setdefault((loss.selector, loss.field), set()).add(loss.index)
+        _write_occurrence_positions(proposed, settings, positions, settings_by_selector(stored), gone)
     payload["occurrence_settings"] = settings_rows(settings)
     layout = layout_of(payload)
     if rebarring:
@@ -797,51 +803,114 @@ def _with_form(section: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _signature_resolutions(p: dict, edits: dict, changed: set[str]) -> dict[str, str]:
-    resolutions = {}
+def _rebar_takes(p: dict, edits: dict, changed: set[str]) -> bool:
+    """Whether rebar can run on this request: it edits only signatures, of sections whose signature it changes."""
+    return (set(p) <= {"sections", "time_sig_resolution"} and bool(edits) and edits.keys() <= changed
+            and all(set(row) <= {"name", "time_sig", "time_sig_changes", "unset"} and row.get("unset", ["time_sig_changes"]) == ["time_sig_changes"] for row in edits.values()))
+
+
+def _signature_resolution(p: dict, sections: dict) -> tuple[str, list[str]] | None:
+    """The choice a request makes for what its signatures would take away (``time_sig_resolution``), and the sections it
+    names: one choice, each section once. None when it makes none."""
+    names: list[str] = []
+    choices = set()
     for row in _structure_rows(p, "time_sig_resolution", code="BAD_TIME_SIG"):
-        name = find_name(changed, row.get("section"))
+        name = find_name(sections, row.get("section"))
         choice = row.get("choice")
-        require(name is not None and name not in resolutions and choice in ("delete", "rebar"),
-                "BAD_TIME_SIG", "Each resolution must name a different edited section and choose delete or rebar", where="time_sig_resolution")
-        resolutions[name] = choice
-    if "rebar" in resolutions.values():
-        require(set(p) == {"sections", "time_sig_resolution"} and resolutions.keys() == edits.keys()
-                and all(choice == "rebar" for choice in resolutions.values())
-                and all(set(row) <= {"name", "time_sig", "time_sig_changes", "unset"} and row.get("unset", ["time_sig_changes"]) == ["time_sig_changes"] for row in edits.values()),
-                "BAD_TIME_SIG", "Rebar takes only signature edits, each paired with a rebar choice", where="time_sig_resolution")
-    return resolutions
+        require(name is not None and name not in names and choice in _RESOLUTION_CHOICES,
+                "BAD_TIME_SIG", "Each resolution must name a different section of the song and choose delete or rebar", where="time_sig_resolution")
+        names.append(name)
+        choices.add(choice)
+    if not names:
+        return None
+    require(len(choices) == 1, "BAD_TIME_SIG", "Every resolution of a request makes the same choice", where="time_sig_resolution")
+    return choices.pop(), sorted(names)
 
 
-def _authorize_losses(state: dict, author: str, resolutions: dict, losses: list[signature.Loss]) -> None:
-    grouped: dict[str, list[signature.Loss]] = {}
-    for loss in losses:
-        grouped.setdefault(loss.section, []).append(loss)
-    require(resolutions.keys() <= grouped.keys(), "BAD_TIME_SIG", "Delete requires affected items in that section", where="time_sig_resolution")
-    affected = []
+_RESOLUTION_CHOICES = ("delete", "rebar")
+
+
+def _resolution_choices(p: dict, edits: dict, changed: set[str], lost: dict[str, tuple[list[str], set[str]]]) -> dict[str, list[str]]:
+    """Each choice that can run on the whole request as it stands, with the sections a resent request names for it,
+    decided once for the refusal, its hint and the resent request alike. Delete runs when something is lost (``lost``:
+    each section that loses something, what, and the tracks of it the author may not write) and the author may delete
+    all of it; it names every section that loses something. Rebar runs when the request edits only signatures
+    (``_rebar_takes``), whether or not anything is lost; it names every section the request edits."""
+    out: dict[str, list[str]] = {}
+    if lost and not any(denied for _, denied in lost.values()):
+        out["delete"] = sorted(lost)
+    if _rebar_takes(p, edits, changed):
+        out["rebar"] = sorted(edits)
+    return out
+
+
+def _resolved(state: dict, author: str, p: dict, edits: dict, changed: set[str], resolution: tuple[str, list[str]] | None,
+              losses: list[signature.Loss]) -> str | None:
+    """How the request is recorded with what it would lose (``losses``): with the choice it makes ("delete" or "rebar"),
+    or None when it makes none and nothing is lost. Each answer is read from one record: what each section would lose,
+    and the tracks of that the author may not write.
+
+    A choice that cannot run as it is written is refused, changing nothing, in this order: a delete naming a section that
+    loses nothing, or a rebar on a request it does not take or not naming every section the request edits, is
+    ``BAD_TIME_SIG``; a delete naming a section where it would take away an item on a track the author may not write is
+    ``NOT_OWNER``. Then what would be lost without being confirmed is asked about: all of it when the request makes no
+    choice, and in each section a delete does not name; rebar loses nothing. Asking refuses the request, changing
+    nothing, with what the song as it stands would lose, section by section, and for each section the choices that can
+    run on the whole request (``_resolution_choices``), for the whole request to be sent again."""
     blocked = set()
-    for section, items in sorted(grouped.items()):
-        unauthorized = set()
-        for track in {loss.track for loss in items if loss.track is not None}:
-            try:
-                require_owner(author, track, state["tracks"][track], person_may=True)
-            except BandroomError:
-                unauthorized.add(track)
-        if section not in resolutions:
-            affected.append({"section": section, "items": [item.path for item in items], "choices": ["rebar"] if unauthorized else ["delete", "rebar"]})
+    for track in {loss.track for loss in losses if loss.track is not None}:
+        try:
+            require_owner(author, track, state["tracks"][track], person_may=True)
+        except BandroomError:
+            blocked.add(track)
+    lost: dict[str, tuple[list[str], set[str]]] = {}
+    for loss in losses:
+        paths, unwritable = lost.setdefault(loss.section, ([], set()))
+        paths.append(loss.path)
+        if loss.track in blocked:
+            unwritable.add(loss.track)
+    choices = _resolution_choices(p, edits, changed, lost)
+    unconfirmed = set(lost)
+    if resolution is not None:
+        choice, names = resolution
+        hint = _choices_hint(choices) if choices else None
+        if choice == "delete":
+            require(set(names) <= set(lost), "BAD_TIME_SIG", "Delete names only sections that lose something", where="time_sig_resolution", hint=hint)
+            denied = sorted({track for name in names for track in lost[name][1]})
+            require(not denied, "NOT_OWNER", f"Cannot delete items on {', '.join(denied)}", where="time_sig_resolution",
+                    hint=f"{hint} Or have an authorized editor delete the items." if hint
+                    else "Have an authorized editor delete the items, or change the request.")
+            unconfirmed -= set(names)
         else:
-            blocked.update(unauthorized)
-    require(not blocked, "NOT_OWNER", f"Cannot delete items on {', '.join(sorted(blocked))}", where="time_sig_resolution",
-            hint="Choose rebar, or have an authorized editor delete the items.")
-    if affected:
-        raise BandroomError("TIME_SIG_RESOLUTION_REQUIRED", "The new time signatures would leave items without a position",
-                            where="time_sig_resolution",
-                            hint=("Resend with a listed choice per section, or ask an authorized editor to delete. "
-                                  "Choose delete to remove affected items. Survivors keep their written bar, beat and tick "
-                                  "and can sound at new times if the beat unit changes. "
-                                  "Choose rebar to redraw barlines and preserve the sound. "
-                                  "If you don't resend, the song stays as it is. See get_guide('structure')."),
-                            affected=affected)
+            require(names == choices.get(choice), "BAD_TIME_SIG", "Rebar takes only signature edits, each paired with a rebar choice",
+                    where="time_sig_resolution", hint=hint)
+            unconfirmed = set()
+    if not unconfirmed:
+        return resolution[0] if resolution else None
+    named = sorted(set(lost) | {section for sections in choices.values() for section in sections})
+    affected = [{"section": section, "items": lost[section][0] if section in lost else [],
+                 "choices": [c for c in _RESOLUTION_CHOICES if section in choices.get(c, [])]} for section in named]
+    blocked_text = ", ".join(sorted(blocked))
+    if choices:
+        hint = (f"{_choices_hint(choices)} "
+                + (f"Delete is not offered: it needs the right to write {blocked_text}. " if blocked else "")
+                + "If you don't resend, the song stays as it is. See get_guide('structure').")
+    else:
+        hint = (f"No choice can run on this request as it is: deleting needs the right to write {blocked_text}, "
+                "and rebar takes a request that only edits section signatures. Ask an authorized editor to delete the items, "
+                "or change the request. The song stays as it is. See get_guide('structure').")
+    raise BandroomError("TIME_SIG_RESOLUTION_REQUIRED", "The new time signatures would leave items without a position",
+                        where="time_sig_resolution", hint=hint, affected=affected)
+
+
+def _choices_hint(choices: dict[str, list[str]]) -> str:
+    """How to resend a request with one of the choices that run on it (``_resolution_choices``)."""
+    said = {
+        "delete": "delete removes the listed items, and what stays keeps its written bar, beat and tick and can sound at new times if the beat unit changes",
+        "rebar": "rebar redraws the barlines and keeps the sound",
+    }
+    return ("Resend the same request with time_sig_resolution making one choice for each section listed for it: "
+            + "; ".join(f"{choice} for {', '.join(sections)} ({said[choice]})" for choice, sections in choices.items()) + ".")
 
 
 def _section_edits(state: dict[str, Any], current: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[dict, dict, dict, dict]:
@@ -891,7 +960,7 @@ def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> li
     require(isinstance(value, list), "BAD_TIME_SIG", "time_sig_changes must be a list", where=where)
     bars = section["bars"]
     kept = [row for row in section.get("time_sig_changes", []) if not among(bars, row["bar"])]
-    sent, _ = _taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
+    sent = _taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
     out = {row["bar"]: row for row in kept}
     for row, back in zip(value, sent):
         if back:
@@ -1029,13 +1098,20 @@ def _occurrence_settings(structure: dict, settings: dict, written: list[dict]) -
                                         hint="Give how many bars to append and play, or use unset to take away the appended bars.")
             require(written >= 1, "BAD_SECTION", "Appended bars need at least one written bar", where=f"{at}.bars",
                     hint="Give at least one bar, or use unset to take away the appended bars.")
-            signature = before.get("appended_bars", {}).get("time_sig") or str(section_grid(section).time_sig(section["bars"]))
+            # a signature given is the one stored; left out, the row's own stays, or a new ending takes the section's
+            # last played bar's
+            if "time_sig" in appended:
+                signature = str(parse_time_sig(appended["time_sig"], where=f"{at}.time_sig"))
+            else:
+                signature = before.get("appended_bars", {}).get("time_sig") or str(section_grid(section).time_sig(section["bars"]))
             after["appended_bars"] = {**form_fields("bars", bars, written), "time_sig": signature}
     structure["occurrence_settings"] = settings_rows(settings)
     return pending
 
 
-def _write_occurrence_positions(layout: Layout, settings: dict, pending: dict) -> None:
+def _write_occurrence_positions(layout: Layout, settings: dict, pending: dict, stored: dict, gone: dict) -> None:
+    """Write the call's lists of positioned entries, once what the meter takes away is settled: each against its list as
+    the song kept it (``stored``), with the entries deleted from it (``gone``: their indexes there)."""
     for (kind, value), (row, unset, present, where) in pending.items():
         key = kind, value
         fields = settings[key]
@@ -1044,7 +1120,8 @@ def _write_occurrence_positions(layout: Layout, settings: dict, pending: dict) -
                 fields.pop(field, None)
             elif present and field in row:
                 occurrence = settings_occurrence(layout, {kind: value})
-                hold(fields, field, _occurrence_list(occurrence, field, row[field], fields.get(field, []), f"{where}.{field}"))
+                previous = stored.get(key, {}).get(field, [])
+                hold(fields, field, _occurrence_list(occurrence, field, row[field], previous, gone.get((key, field), set()), f"{where}.{field}"))
 
 
 def _setting_identity(field: str, value: Any) -> Any:
@@ -1066,13 +1143,16 @@ def _occurrence_position(item: dict[str, Any], *, code: str, where: str) -> dict
     return stored_address(item)
 
 
-def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: list[dict], where: str) -> list[dict]:
+def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: list[dict], gone: set[int], where: str) -> list[dict]:
+    """A written list of an occurrence's positioned entries, as it will be kept. An entry given that is one of the
+    list's kept entries or one this call deletes (``gone``: indexes in ``previous``, the list as stored), as read, is
+    that entry sent back (``_taken_back``): a kept one stays, a deleted one stays deleted. The rest are new entries."""
     tempo = field == "tempo_map"
     code = "BAD_TEMPO" if tempo else "BAD_KEY"
     require(isinstance(given, list), code, f"{field} must be a list", where=where)
-    kept = [item for item in previous if occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is None]
-    sent, _ = _taken_back([entry_identity(item) for item in given], [entry_identity(item) for item in kept])
-    out = list(kept)
+    held = [n for n, item in enumerate(previous) if n in gone or occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is None]
+    sent = _taken_back([entry_identity(item) for item in given], [entry_identity(previous[n]) for n in held])
+    out = [previous[n] for n in held if n not in gone]
     positions = set()
     for i, (item, back) in enumerate(zip(given, sent)):
         if back:
@@ -1156,24 +1236,51 @@ def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str,
 # --- track_created --------------------------------------------------------
 
 
-def _with_library(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _with_library(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Instruments added to the library by a track change, so that one change is one event: each is checked as a
-    library_added event would be. Returns the state with them added, for checking the rest, and them as recorded."""
+    library_added event would be. A sound the change gives as its id and body (each use the track tools make, the
+    track's instrument and each instrument change) is pinned to a version here, the one place versions are numbered:
+    the song's latest of that id when its body is that one, else one this change adds with that body, else a new one it
+    adds. Returns the state with them added, for checking the rest, the change with each such use pinned, and what was
+    added as recorded."""
     entries = p.get("library", [])
     require(isinstance(entries, list), "BAD_PAYLOAD", "'library' must be a list", where="library")
-    out = []
-    for i, entry in enumerate(entries):
-        require(isinstance(entry, dict) and entry.get("kind") == "instrument", "BAD_PAYLOAD", "A track change adds instruments only", where=f"library[{i}]")
-        _, normalized = _library_added(state, revision, author, entry)
-        state = clone(state) if not out else state
-        add_to_library(state, revision, author, normalized)
+    out: list[dict[str, Any]] = []
+    added = state
+
+    def add(entry: Any, where: str) -> dict[str, Any]:
+        nonlocal added
+        require(isinstance(entry, dict) and entry.get("kind") == "instrument", "BAD_PAYLOAD", "A track change adds instruments only", where=where)
+        _, normalized = _library_added(added, revision, author, entry)
+        added = clone(added) if added is state else added
+        add_to_library(added, revision, author, normalized)
         out.append(normalized)
-    return state, out
+        return normalized
+
+    def pinned(value: Any) -> Any:
+        if not (isinstance(value, dict) and set(value) == {"item_id", "body"}):
+            return value  # a reference as given, which the rules check
+        item_id, body = value["item_id"], value["body"]
+        latest = latest_version(state, item_id)
+        if latest is not None and library_body(state, item_id) == body:
+            return library_ref(item_id, latest)
+        entry = next((e for e in out if e["item_id"] == item_id and e["body"] == body), None)
+        return library_ref(item_id, (entry or add({"item_id": item_id, "kind": "instrument", "body": body}, "instrument"))["version"])
+
+    for i, entry in enumerate(entries):
+        add(entry, f"library[{i}]")
+    p = dict(p)
+    if "instrument" in p:
+        p["instrument"] = pinned(p["instrument"])
+    if isinstance(p.get("instrument_changes"), list):
+        p["instrument_changes"] = [{**change, "instrument": pinned(change["instrument"])} if isinstance(change, dict) and "instrument" in change else change
+                                   for change in p["instrument_changes"]]
+    return added, p, out
 
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
     _require_role(state, author, ("human",), "create tracks")
-    state, library = _with_library(state, revision, author, p)
+    state, p, library = _with_library(state, revision, author, p)
     track_name = _track_name(p, "track")
     require_new_track_name(state, track_name, where="track")
     instrument = _track_instrument(state, p, where="instrument")
@@ -1303,7 +1410,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     _require_role(state, author, ("human",), "change tracks")
     track_name, track = _owned_track(state, author, p, person_may=True)
     lists, track_id = set(p) & set(TRACK_PLACED), track["id"]
-    state, library = _with_library(state, revision, author, p)
+    state, p, library = _with_library(state, revision, author, p)
     out: dict[str, Any] = {"track": track_name, **({"library": library} if library else {})}
     if p.get("instrument") is not None:
         instrument = _track_instrument(state, p, where="instrument", kind=(
@@ -1468,28 +1575,67 @@ def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:
 
 def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[str, Any], *, where: str) -> dict[str, Any]:
     """A clip written whole (checked first), with what the clip it replaces (``before``) keeps but does not play: the
-    write reached only the places the section has now, so the notes and points kept elsewhere stay. One sent back as read
-    stays where it was sent; one left out joins the clip. A note or point the section has no place for that is not kept
-    is refused.
+    write reached only the places the section has now, so the notes and points kept elsewhere stay, in the order the clip
+    kept them. A note or point the section has no place for that is not kept is refused.
 
-    A kept note left out goes after the written ones; a kept point joins the curve of its controller, pitch or
-    parameter, or a curve of its own, moving on with the shape it had."""
+    The kept parts are the stored ones, lane by lane (the notes; each curve, by its field and what it moves): one sent
+    back as read marks a place in the lane, and the lane's kept parts fill those places in the order they were kept;
+    the ones left over go after the lane's written parts. A kept note left over goes after the written notes; a kept
+    point joins the curve of its controller, pitch or parameter, or a curve of its own. A kept point moves on with the
+    shape it had wherever it is placed."""
     given = layout.compile_clip(clip, where=where)
     kept = [place for place, _ in layout.compile_clip(before, where=where).not_played] if before else []
-    sent, unsent = _taken_back([part_of(clip, place) for place, _ in given.not_played], [part_of(before, place) for place in kept])
-    for (_, error), back in zip(given.not_played, sent):
+    kept_parts = [part_of(before, place) for place in kept]
+    sent_parts = [part_of(clip, place) for place, _ in given.not_played]
+    for (_, error), back in zip(given.not_played, _taken_back(sent_parts, kept_parts)):
         if not back:  # a place the section does not have
             raise error
-    left_out = [kept[n] for n in unsent]
-    if not left_out:
+    if not kept:
         return clip
-    out = {**clip, "notes": list(clip.get("notes", []))}
+    # each lane's kept places in the order the clip keeps them, which compiling gives (``Compiled.not_played``)
+    lanes: dict[tuple[Any, ...], list[Place]] = {}
+    for place, part in zip(kept, kept_parts):
+        lanes.setdefault(part[:-1], []).append(place)
+
+    def placed(place: Place, target: dict[str, Any] | None) -> Any:
+        """The kept part at ``place`` as stored, in the curve ``target`` (None for a note), moving on as it did."""
+        if place.field == "notes":
+            return part_at(before, place)
+        source, value = curve_at(before, place), list(part_at(before, place))
+        if len(value) == 2 and curve_shape(source) != curve_shape(target):
+            value.append(curve_shape(source))
+        return value
+
+    # every part sent back as read is a place in its lane, in the order the clip gives them: the lane's kept parts fill
+    # those places in the order they were kept
+    out = dict(clip)
+    copied: set[tuple[str, int | None]] = set()
+    for (place, _), part in zip(given.not_played, sent_parts):
+        stored = lanes[part[:-1]].pop(0)
+        if place.field == "notes":
+            if ("notes", None) not in copied:
+                out["notes"] = list(out["notes"])
+                copied.add(("notes", None))
+            out["notes"][place.index] = placed(stored, None)
+            continue
+        if (place.field, place.index) not in copied:
+            if place.index is None:
+                out[place.field] = {**out[place.field], "points": list(out[place.field]["points"])}
+            else:
+                if (place.field, None) not in copied:
+                    out[place.field] = list(out[place.field])
+                    copied.add((place.field, None))
+                out[place.field][place.index] = {**out[place.field][place.index], "points": list(out[place.field][place.index]["points"])}
+            copied.add((place.field, place.index))
+        curve_at(out, place)["points"][place.point] = placed(stored, curve_at(clip, place))
+    left_out = [place for places in lanes.values() for place in places]
+    if left_out:
+        out["notes"] = list(out.get("notes", []))
     for place in left_out:
         if place.field == "notes":
-            out["notes"].append(part_at(before, place))
+            out["notes"].append(placed(place, None))
             continue
         source = curve_at(before, place)
-        value = list(part_at(before, place))
         key = CURVES[place.field].key
         if key is None:
             target = out[place.field] = {**out[place.field]} if out.get(place.field) is not None else _empty_curve(source)
@@ -1500,10 +1646,7 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
             if target is None:
                 target = {key: source[key], **_empty_curve(source)}
                 curves.append(target)
-        if len(value) == 2 and curve_shape(source) != curve_shape(target):
-            value.append(curve_shape(source))
-        points = target["points"] = list(target["points"])
-        points.append(value)
+        target["points"] = [*target["points"], placed(place, target)]
     return out
 
 

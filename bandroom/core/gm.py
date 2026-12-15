@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import unicodedata
 
 from bandroom.core.state import body_drums
 from bandroom.midi.numbers import DATA_BYTE_VALUES
@@ -72,8 +73,11 @@ def letters(text: str, sep: str = "") -> str:
 
 
 def slug(text: str) -> str:
-    """A name as it is spelled in a library id: lower case, its letters and digits, words joined by '_'."""
-    return letters(text, "_")
+    """A name as it is spelled as one part of a library id the song makes (a program's, a sound's, a soundfont's path):
+    in lower case, its letters without their accents (compatibility decomposition) and its digits, anything else between
+    words as one '_'; empty when no ASCII letter or digit is left. Finding a name (``letters``) is another rule."""
+    plain = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).lower()
+    return "_".join("".join(ch if ch.isascii() and ch.isalnum() else " " for ch in plain).split())
 
 
 def gm_item_id(program: int) -> str:

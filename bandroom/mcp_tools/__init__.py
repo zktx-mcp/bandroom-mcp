@@ -131,7 +131,7 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         "occurrence_settings: rows with occurrence ({id} or {last: section}), transpose, repeat_bars, appended_bars, tempo_map, key_changes or unset. "
         "A length is written and played apart: bars (or a repeat's count) is how much plays, written_bars (written_count) how much is written; "
         "lowering only what plays keeps the tempo, key and curves of what still plays. "
-        "If a signature edit would lose written positions, the error offers time_sig_resolution choices. "
+        "If a change would lose written positions, the error lists what and the time_sig_resolution choices that can run, if any. "
         "Read the structure guide and use get_state detail='section' to read back edits. Main agent only."
     )
     def set_structure(

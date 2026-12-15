@@ -17,17 +17,10 @@ class OneForOne:
         for same, found in candidates:
             self._by.setdefault(same, deque()).append(len(self._order))
             self._order.append(found)
-        self._taken: set[int] = set()
 
     def take(self, same: Hashable) -> tuple[bool, Any]:
         """Whether a candidate of identity ``same`` is left, and the first one, now taken."""
         left = self._by.get(same)
         if not left:
             return False, None
-        n = left.popleft()
-        self._taken.add(n)
-        return True, self._order[n]
-
-    def left(self) -> list[Any]:
-        """The candidates not taken, in the order given."""
-        return [found for n, found in enumerate(self._order) if n not in self._taken]
+        return True, self._order[left.popleft()]

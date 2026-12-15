@@ -201,8 +201,8 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
     now = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))
     assert now["clip"]["notes"] == [{**NOTE, "velocity": 50}, {**NOTE, "position": "2:1:0", "pitch": "G4"}]
     assert now["clip"]["bend"] == {"points": [["2:1:0", 1]]}
-    # the kept point stays in the curve it was sent back in, in steps
-    assert now["clip"]["controllers"] == [{"controller": "expression", "shape": "step", "points": [["2:1:0", 100]]}]
+    # the kept point stays in the curve it was sent back in, moving on as it did before the curve was put in steps
+    assert now["clip"]["controllers"] == [{"controller": "expression", "shape": "step", "points": [["2:1:0", 100, "linear"]]}]
     assert now["not_played"] == "notes[1], controllers[0].points[0], bend.points[0]"
     # A new note where the section has no place is still refused.
     assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:2:0"}]}]}))["code"] == "COMPILE_ERROR"
@@ -254,6 +254,23 @@ def test_kept_twins_are_sent_back_one_for_one(empty) -> None:
     assert [n["position"] for n in payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["notes"]] == ["1:1:0", "2:1:0", "2:1:0"]
     longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
     assert longer["returned"] == ["chords.A: bar 2", "Lead@A: notes[1-2]"]
+
+
+def test_kept_points_at_one_tick_keep_their_order_when_some_are_sent_back(empty) -> None:
+    build(empty)  # A and B, 2 bars each
+    source, first, final = ["1:1:0", 20], ["2:1:0", 100], ["2:1:0", 36]
+
+    def write(*points):
+        clip = {"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{"controller": "expression", "points": list(points)}]}
+        return tool(empty, "write_clips", {"track": "Lead", "clips": [clip]})
+
+    payload(write(source, first, final))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
+    # One kept point sent back, or both in the other order, marks a place each: the kept points fill them in their order.
+    for echo in ([source, final], [source, final, first]):
+        assert error(write(*echo))["code"] == "NO_CHANGE"
+    payload(write(["1:1:0", 40], final))
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["controllers"][0]["points"] == [["1:1:0", 40], first, final]
 
 
 def test_what_is_still_past_the_end_is_not_returned(empty) -> None:

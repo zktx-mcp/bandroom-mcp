@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from bandroom.core.layout import OCCURRENCE_POSITIONED, POSITION_FIELDS, beat_and_tick, clip_label, Layout, occurrence_position_key, packed_address, section_grid, selector_key, selector_text, set_form, setting_rows, signature_schedule, song_position_key, written_of
+from bandroom.core.layout import OCCURRENCE_POSITIONED, POSITION_FIELDS, beat_and_tick, clip_label, governed, Layout, occurrence_position_key, packed_address, section_grid, selector_key, selector_text, set_form, setting_rows, settings_by_selector, signature_schedule, song_position_key, written_of
 from bandroom.core.state import SONG_PLACED, TRACK_PLACED, hold, written_entry
 from bandroom.core.tags import located
 from bandroom.dsl.compile import clip_positions, rewrite_clip
@@ -38,10 +38,17 @@ def _replace_position(item: dict[str, Any], position: str) -> dict[str, Any]:
     return {**{key: val for key, val in item.items() if key not in POSITION_FIELDS}, **address}
 
 
+def meter_loses(before: TimeSig | None, after: TimeSig | None, item: dict[str, Any]) -> bool:
+    """Whether a positioned entry's place had its beat and tick in the signature it had (``before``) and has lost them
+    in the one it gets (``after``). A place with no signature on either side (an appended address of an occurrence
+    with nothing appended) loses nothing: what is kept there is not played, and comes back with a place."""
+    beat, tick = beat_and_tick(item)
+    return before is not None and after is not None and before.holds(beat, tick) and not after.holds(beat, tick)
+
+
 def grid_loses(before: Grid, after: Grid, item: dict[str, Any]) -> bool:
     """Whether a positioned entry's bar had its beat and tick on ``before`` and has lost them on ``after``."""
-    beat, tick = beat_and_tick(item)
-    return before.time_sig(item["bar"]).holds(beat, tick) and not after.time_sig(item["bar"]).holds(beat, tick)
+    return meter_loses(before.time_sig(item["bar"]), after.time_sig(item["bar"]), item)
 
 
 def _position_valid(position: str, grid: Grid) -> bool:
@@ -63,8 +70,13 @@ def positioned_lists(state: dict[str, Any], payload: dict[str, Any] | None = Non
                 yield track, field, payload.get("track_positions", {}).get(track, {}).get(field, data[field])
 
 
-def find_losses(state: dict[str, Any], old: Layout, proposed: Layout, structure: dict, changed: set[str], copies: dict) -> list[Loss]:
-    """Only grid differences count; both comparisons use the proposed lengths and order."""
+def find_losses(state: dict[str, Any], old: Layout, proposed: Layout, structure: dict, changed: set[str], copies: dict,
+                endings: dict[str, TimeSig | None]) -> list[Loss]:
+    """What the proposed signatures take away (``meter_loses``), each stored entry at its written place as the proposal
+    lays it out (its lengths and order). A section's place has the section's signature: ``old`` lays the sections'
+    stored signatures on the proposed lengths and order, so only a section whose signature changes (``changed``) can
+    lose anything. An appended place has its occurrence's ending: ``endings`` gives the one the stored settings put on
+    each occurrence of the proposed order (None where they put none), and ``proposed`` the one it gets."""
     found = []
     for name in sorted(changed):
         before, after = old.grids[name], proposed.grids[name]
@@ -88,19 +100,33 @@ def find_losses(state: dict[str, Any], old: Layout, proposed: Layout, structure:
                         continue
                     if grid_loses(before, after, item):
                         found.append(Loss(name, f"{selector_text(selector)}: {field}[{i}] at bar {item['bar']}", field, i, selector=selector_key(selector)))
+    # appended addresses, on the occurrence where the list is in effect (the stored lists: the call's are written later)
+    for (kind, value), fields in sorted(settings_by_selector(structure["occurrence_settings"]).items()):
+        for field in OCCURRENCE_POSITIONED:
+            occurrence = governed(proposed, {kind: value}, field)
+            if occurrence is None:
+                continue
+            before, after = endings.get(occurrence.id), occurrence.appended_time_sig
+            for i, item in enumerate(fields.get(field, [])):
+                if "appended_bar" in item and meter_loses(before, after, item):
+                    found.append(Loss(occurrence.section, f"{selector_text({kind: value})}: {field}[{i}] at appended bar {item['appended_bar']}",
+                                      field, i, selector=(kind, value)))
 
     if not old.bars:
         return found
-    old_grid, new_grid = old.song_grid, proposed.song_grid
+    last = proposed.bars[-1]
     for track, field, entries in positioned_lists(state):
         for i, item in enumerate(entries):
             if item.get("not_played"):
                 continue
             bar = item["bar"]
-            name = proposed.occurrence_of.get(bar, proposed.occurrences[-1]).section
-            if name in changed and grid_loses(old_grid, new_grid, item):
+            occurrence = proposed.occurrence_of.get(bar, proposed.occurrences[-1])
+            # the bar that places it, or past the song's end the one whose grid goes on (``continued_grid``)
+            row = proposed.bars[shifted(bar, 1, 0)] if bar <= proposed.total_bars else last
+            before = endings.get(occurrence.id) if row.pass_ is None else old.song_grid.time_sig(bar)
+            if meter_loses(before, proposed.song_grid.time_sig(bar), item):
                 path = f"{track}." if track else ""
-                found.append(Loss(name, f"{path}{field}[{i}] at bar {bar}", field, i, track))
+                found.append(Loss(occurrence.section, f"{path}{field}[{i}] at bar {bar}", field, i, track))
     return found
 
 

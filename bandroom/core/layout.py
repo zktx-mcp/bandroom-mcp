@@ -216,6 +216,12 @@ class Occurrence:
         return self.written[-1].end if self.written else 0
 
     @property
+    def appended_time_sig(self) -> TimeSig | None:
+        """The signature every appended address of the occurrence has, past the written appended bars too (the
+        appended bars store one); None when nothing is appended."""
+        return next((row.time_sig for row in self.written if row.pass_ is None), None)
+
+    @property
     def runs(self) -> tuple[Run, ...]:
         """The played bars, as stretches of the written form."""
         follows = lambda before, after: before.written_start + before.ticks == after.written_start and before.end == after.start
@@ -446,7 +452,8 @@ class Layout:
 
     @cached_property
     def song_grid(self) -> Grid:
-        """The performed bars as one grid, continued past the song's end by the last section's grid."""
+        """The performed bars as one grid, continued past the song's end as its last row goes on (``continued_grid``): a
+        section bar by its section's grid, an appended bar by its own signature."""
         if not self.occurrences:
             return continued_grid(self.bars, None, 0)
         section = self.occurrences[-1].section

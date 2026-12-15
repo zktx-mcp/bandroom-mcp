@@ -81,7 +81,7 @@ The drum ones are the way to set one drum's level, pan or pitch in a kit: `[26, 
 
 ## Reading and changing automation
 
-Read `get_state` with `detail="clip"` for the complete stored clip. Edit it and send the whole clip back with `write_clips`. Omitting curves removes their playing points. Points kept beyond the section stay. Keep all points at a shared tick in their original order. Sending back only some can change which value comes last.
+Read `get_state` with `detail="clip"` for the complete stored clip. Edit it and send the whole clip back with `write_clips`. Omitting curves removes their playing points. You edit the points the section plays, including their order at a shared tick. Points kept beyond the section stay as they were kept. Each one you send back as read marks a place in its curve. The curve's kept points fill those places in their stored order, the first kept point in the first place whichever one you sent there, and the kept points left after the places are filled go after the curve's points, still in their stored order. A kept point keeps the shape it had.
 
 To take a whole field away, every curve in it and their kept points included, add `unset` to the clip with any of `controllers`, `key_pressure`, `parameters`, `bend` and `pressure`: `{"section": "A", "kind": "notes", "notes": [...], "unset": ["controllers"]}`. A field cannot be given and unset in one clip. Taking away `controllers` brings the automatic pedal back.
 

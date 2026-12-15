@@ -106,6 +106,17 @@ def test_key_pressure_follows_transposed_pitches_and_reports_out_of_range(empty)
     assert pressure == [(480, 60), (480, 127), (6240, 61)]
 
 
+def test_a_kept_note_whose_place_comes_back_out_of_range_is_not_returned(empty) -> None:
+    build(empty)
+    payload(write(empty, {"notes": [{**NOTE, "position": "2:1:0", "pitch": 127, "duration": "4n"}]}))
+    first = payload(tool(empty, "get_state"))["occurrences"][0]["id"]
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"id": first}, "transpose": 1}, {"occurrence": {"last": "A"}, "transpose": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    # the place is there again in both visits, but neither has a pitch to play it at
+    assert "Lead@A: notes[0]" not in back.get("returned", []) and "notes[0]" in str(back["not_played"])
+
+
 def test_bend_and_pressure_and_release_velocity(empty) -> None:
     build(empty)
     payload(write(empty, {

@@ -83,6 +83,13 @@ class _Entry:
 
     item: NotPlayed
     plays: bool
+    placed: bool | None = None  # for a clip's note or key pressure point whose place plays: whether an occurrence plays it
+
+    @property
+    def performs(self) -> bool:
+        """Whether it plays as the song performs it: a clip's note or key pressure point whose place the section plays
+        only where an occurrence's transposition list says it plays (``classified``); anything else where it plays."""
+        return self.plays if self.placed is None else self.placed
 
 
 def classified(state: dict[str, Any], layout: Layout) -> Classified:
@@ -140,16 +147,27 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
                 continue
             kept = [place for place, _ in compiled[section].not_played]  # in the order the clip keeps them
             held = set(kept)
+            # Each occurrence's transposition list: a note at its pitch there, a key pressure curve it sends there, each
+            # playing while its pitch is in MIDI. The same entries say which notes and curves an occurrence performs.
+            transposed: list[tuple[Place, _Entry | None]] = []  # None: a key pressure curve the occurrence sends nothing of
+            for here in (layout.standing(compiled[section], occurrence, drums=drums) for occurrence in layout.of(section)):
+                line = f"{where} ({here.occurrence.id})"
+                for note, pitch in here.notes:
+                    place = Place("notes", note.index)
+                    transposed.append((place, _Entry(NotPlayed(track_name, line, ("notes", note.index), ("transpose", track["id"], here.occurrence.id, part_of(clip, place))), pitch is not None)))
+                for curve, _, outside in here.curves:
+                    if curve.kind == KEY_PRESSURE:
+                        transposed.append((curve.place, _Entry(NotPlayed(track_name, line, curve.place.path, ("transpose", track["id"], here.occurrence.id, _same(curve_at(clip, curve.place)))), not outside)
+                                           if here.sends(curve) else None))
+            placed = {place for place, _ in transposed}  # a note or key pressure curve whose performing an occurrence decides
+            performed = {place for place, entry in transposed if entry is not None and entry.plays}
             out += [_Entry(NotPlayed(track_name, where, _numbered(place), ("clip", track["id"], ids.get(section), part_of(clip, place))), False) for place in kept]
-            out += [_Entry(NotPlayed(track_name, where, _numbered(place), ("clip", track["id"], ids.get(section), part_of(clip, place))), True)
-                    for place, _ in clip_positions(clip) if place not in held]
-            for occurrence in layout.of(section):
-                line = f"{where} ({occurrence.id})"
-                here = layout.standing(compiled[section], occurrence, drums=drums)
-                out += [_Entry(NotPlayed(track_name, line, ("notes", note.index), ("transpose", track["id"], occurrence.id, part_of(clip, Place("notes", note.index)))), pitch is not None)
-                        for note, pitch in here.notes]
-                out += [_Entry(NotPlayed(track_name, line, curve.place.path, ("transpose", track["id"], occurrence.id, _same(curve_at(clip, curve.place)))), not outside)
-                        for curve, _, outside in here.curves if curve.kind == KEY_PRESSURE and here.sends(curve)]
+            for place, _ in clip_positions(clip):
+                if place not in held:
+                    whole = place._replace(point=None)  # the note, or the curve of a point
+                    out.append(_Entry(NotPlayed(track_name, where, _numbered(place), ("clip", track["id"], ids.get(section), part_of(clip, place))), True,
+                                      whole in performed if whole in placed else None))
+            out += [entry for _, entry in transposed if entry is not None]
     for name, tag in sorted(state.get("tags", {}).items()) if layout.bars else []:
         found = describe_location(state, layout, tag["location"]) if tag_shown(tag, with_deleted=False) else None
         if found and (not found.get("missing") or not found.get("missing_tracks")):  # a deleted track's tag does not come back
@@ -182,7 +200,7 @@ class Classified:
         for entry in entries:
             if _match(entry.item.key) != _DIRECT:
                 self._holders.setdefault(entry.item.key[:-1], []).append(entry)
-            elif entry.plays:
+            elif entry.performs:
                 self._direct.setdefault(entry.item.key, entry.item)
         self._matched: dict[tuple[Any, ...], OneForOne] = {}
 
@@ -195,9 +213,9 @@ class Classified:
         if holder not in self._matched:
             entries = self._holders.get(holder, [])
             if rule == _KEPT_FIRST:
-                candidates = [(entry.item.key[-1], entry.item if entry.plays else None) for entry in sorted(entries, key=lambda entry: entry.plays)]
+                candidates = [(entry.item.key[-1], entry.item if entry.performs else None) for entry in sorted(entries, key=lambda entry: entry.performs)]
             else:
-                candidates = [(entry.item.key[-1], entry.item) for entry in entries if entry.plays]
+                candidates = [(entry.item.key[-1], entry.item) for entry in entries if entry.performs]
             self._matched[holder] = OneForOne(candidates)
         return self._matched[holder].take(key[-1])[1]
 

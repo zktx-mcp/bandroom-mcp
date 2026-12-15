@@ -11,7 +11,7 @@ from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
 from bandroom.core.inputs import track_named
 from bandroom.core.rules import check_patch
-from bandroom.core.state import PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, body_drums, latest_version, library_body, ordered_tracks, patch_numbers, split_ref, written_patch
+from bandroom.core.state import PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, body_drums, ordered_tracks, patch_numbers, split_ref, written_patch
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
 from bandroom.errors import BandroomError
@@ -74,8 +74,10 @@ Instrument = int | str | dict[str, Any]
 
 def _instrument_item(
     state: dict[str, Any], instrument: Instrument, sounds: Soundfonts | None = None, soundfont: str | None = None
-) -> tuple[str, dict[str, Any] | None]:
-    """The library id for an instrument, and the library entry to add if the song lacks it.
+) -> str | dict[str, Any]:
+    """An instrument as the write rules take it: a reference to one the song's library has, as given, or the library
+    id and body of the sound, which the rules pin to the version of that id with that body, adding one when there is
+    none (``rules._with_library``).
 
     An instrument is a General MIDI program (number or name), the standard drum kit ("drums"), or a sound the
     default soundfont names: a variation of a program (kept with its bank) or another drum kit. With ``soundfont``
@@ -102,7 +104,7 @@ def _instrument_item(
         # rules pin the reference or refuse a version the library does not have.
         assert given is not None
         if state["library"].get(split_ref(given.text)[0], {}).get("kind") == "instrument":
-            return given.text, None
+            return given.text
     if isinstance(instrument, dict):
         numbers = _numbers(instrument)
         # numbers stand as given when the soundfont has no sound there, also when its list could not be read
@@ -118,9 +120,7 @@ def _instrument_item(
     else:
         assert numbers is not None
         item_id, body = _library_item(numbers["program"], bank=numbers["bank"], bank_lsb=numbers["bank_lsb"], drums=numbers["drums"], soundfont=other)
-    if latest_version(state, item_id) is not None and library_body(state, item_id) == body:
-        return item_id, None
-    return item_id, {"item_id": item_id, "kind": "instrument", "body": body}
+    return {"item_id": item_id, "body": body}
 
 
 def _library_item(
@@ -142,8 +142,10 @@ def _library_item(
     if soundfont is not None:
         body["soundfont"] = soundfont
     numbers = ["drums" if drums else "", f"program_{program}", f"bank_{bank}" if bank and not drums else "", f"bank_lsb_{bank_lsb}" if bank_lsb else ""]
-    own = slug(name) if name is not None else "_".join(part for part in numbers if part)
-    return "sound." + (slug(soundfont.rsplit(".", 1)[0]) + "." if soundfont is not None else "") + own, body
+    # each part of the id spelled as every id the song makes is (``slug``); a name with nothing left is the numbers
+    own = (slug(name) if name is not None else "") or "_".join(part for part in numbers if part)
+    path = slug(soundfont.rsplit(".", 1)[0]) if soundfont is not None else ""
+    return "sound." + (path + "." if path else "") + own, body
 
 
 def _numbers(patch: dict[str, Any]) -> dict[str, Any]:
@@ -244,15 +246,11 @@ def create_track(
     """Add a track playing a General MIDI instrument (number or name), the drum kit ("drums"), a soundfont's sound, or
     an instrument given by its numbers."""
     def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
-        # the instrument is resolved against the library as the write finds it, so it is registered when it is needed
-        item_id, library = _instrument_item(state, instrument, sounds, soundfont)
-        payload: dict[str, Any] = {"track": track, "instrument": item_id, "style": style, **supplied({
+        # the instrument is read against the library as the write finds it; the rules pin its version
+        return {"track": track, "instrument": _instrument_item(state, instrument, sounds, soundfont), "style": style, **supplied({
             "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs,
         })}
-        if library is not None:
-            payload["library"] = [library]
-        return payload
 
     return write_answer(store.append(author, TRACK_CREATED, decide))
 
@@ -300,12 +298,10 @@ def set_track(
         raise BandroomError("BAD_ARGUMENT", "'soundfont' says where the instrument comes from; give the instrument too", where="soundfont")
 
     def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
-        # instruments are resolved against the library as the write finds it, so each is registered when it is needed
+        # instruments are read against the library as the write finds it; the rules pin each use's version
         payload: dict[str, Any] = {"track": track if track_id is None else track_named(state, track_id)}
-        library: list[dict[str, Any]] = []
         if instrument is not None:
-            payload["instrument"], entry = _instrument_item(state, instrument, sounds, soundfont)
-            library += [entry] if entry else []
+            payload["instrument"] = _instrument_item(state, instrument, sounds, soundfont)
         if instrument_changes is not None:
             resolved = []
             for i, change in enumerate(instrument_changes):
@@ -313,12 +309,9 @@ def set_track(
                     change = dict(change)
                     font = change.pop("soundfont", None)
                     try:
-                        item_id, entry = _instrument_item(state, change["instrument"], sounds, font)
+                        change["instrument"] = _instrument_item(state, change["instrument"], sounds, font)
                     except BandroomError as exc:
                         raise BandroomError(exc.code, exc.message, where=f"instrument_changes[{i}].{exc.where or 'instrument'}", hint=exc.hint) from exc
-                    if entry and all(e["item_id"] != entry["item_id"] for e in library):
-                        library.append(entry)
-                    change["instrument"] = item_id
                 resolved.append(change)
             payload["instrument_changes"] = resolved
         payload.update(supplied({
@@ -327,8 +320,6 @@ def set_track(
             "modulation_depth_range": modulation_depth_range, "gs": gs, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
         }))
-        if library:
-            payload["library"] = library
         return payload
 
     return write_answer(store.append(author, TRACK_UPDATED, decide))
