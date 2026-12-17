@@ -28,6 +28,9 @@ MODULATION, BREATH, PORTAMENTO_TIME = 1, 2, 5
 VOLUME, BALANCE, PAN, EXPRESSION = 7, 8, 10, 11
 SUSTAIN, PORTAMENTO, SOSTENUTO, SOFT, LEGATO = 64, 65, 66, 67, 68
 SOUND_CONTROLLERS = range(71, 79)  # the sound controllers, resonance to vibrato delay
+# Portamento Control: the key the next Note-On glides from. One message affects only the next Note-On (MIDI 1.0
+# Detailed Specification, Portamento Control), so it holds no value a lane carries.
+PORTAMENTO_CONTROL = 84
 REVERB, CHORUS, DELAY = 91, 93, 94  # the effect sends (CC94 is the GS delay send)
 # A parameter is selected by a pair of controllers, the MSB's first: registered (RPN) or not (NRPN).
 RPN = (101, 100)
@@ -48,7 +51,13 @@ SELECTING = frozenset({BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB,
 CHANNELS = 16
 DRUM_CHANNEL = 9  # General MIDI's percussion channel, channel 10
 
-PROGRAM_NAME = 0x08  # the Program Name meta event, which mido has no name for
+# The meta events that carry text, by their type byte (SMF 1.0 and RP-019's Program Name and Device Name). Bandroom
+# writes their text as UTF-8 bytes once, where the event is made (``smf.text_meta``).
+TEXT_META = {
+    "text": 0x01, "copyright": 0x02, "track_name": 0x03, "instrument_name": 0x04, "lyrics": 0x05, "marker": 0x06,
+    "cue_marker": 0x07, "program_name": 0x08, "device_name": 0x09,
+}  # fmt: skip
+PROGRAM_NAME = TEXT_META["program_name"]  # the Program Name meta event, which mido has no name for
 
 # A 14-bit value: a data entry MSB and LSB, or a parameter number's two selecting bytes.
 MAX_14_BIT = DATA_BYTE_VALUES * DATA_BYTE_VALUES - 1

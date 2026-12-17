@@ -1,3 +1,4 @@
+// Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0). Changes include note ownership, source selection, tuning, release and restart.
 import { t as __exportAll } from "./rolldown-runtime-D8jQpDG7.js";
 import { StbVorbis } from "stb-vorbis";
 import { inflateSync } from "fflate";
@@ -2989,14 +2990,13 @@ function resetChannelInternal(sendCCEvents = true) {
 	this.resetMIDIParameter("dryLevel");
 	this.octaveTuning.fill(0);
 	this.lastPortamentoNote = this.channelSystem === "xg" ? 60 : -1;
-	this.portamentoForce = false;
+	this.portamentoControl = -1;
 	this.resetDrumParams();
 	this.resetGeneratorOverrides();
 	this.resetGeneratorOffsets();
 	this.matrix.reset();
 	this.sf2NRPNGeneratorLSB = 0;
-	this.playingNotes.fill(false);
-	this.lastMonoNote = -1;
+	this.monoNote = void 0;
 	this.xgInsertionAssigned = false;
 	this.resetVibratoParams();
 	this.lastParameterIsRegistered = true;
@@ -3007,9 +3007,9 @@ function resetChannelInternal(sendCCEvents = true) {
 	this._midiControllers[MIDIControllers.dataEntryMSB] = 0;
 	this._midiControllers[MIDIControllers.dataEntryLSB] = 0;
 	this.setBankMSB(BankSelectHacks.getDefaultBank(this.channelSystem));
-	this.setBankLSB(0);
-	this.programChange(0);
-	this.setDrums(this.channel % 16 === 9);
+	this.setBankLSB(0, "reset");
+	this.programChange(0, "reset");
+	this.setDrums(this.channel % 16 === 9, "reset");
 }
 const RP_15_RESET_CC_NUMS = [
 	MIDIControllers.modulationWheel,
@@ -3279,6 +3279,17 @@ function getNoteTimesInternal(midi, minDrumLength = 0) {
 }
 // src/soundbank/basic_soundbank/midi_patch.ts
 /**
+* Every bank LSB compared as it is, as a single sound bank or a stack of native banks holds it.
+* @param request The request.
+*/
+function nativeEligibility(request) {
+	return {
+		requestLSB: (candidate) => candidate.bankLSB === request.bankLSB ? "number" : void 0,
+		zeroLSB: (candidate) => candidate.bankLSB === 0,
+		anyBankLSB: (candidate, bank) => candidate.bankLSB === bank ? "number" : void 0
+	};
+}
+/**
 * A class containing useful functions for working with MIDI patches.
 *
 * @group Sound Banks.MIDI Patch System
@@ -3388,85 +3399,96 @@ var MIDIPatchTools = class MIDIPatchTools {
 	* @throws Error An error if the array is empty.
 	*/
 	static selectPatch(patches, patch, system, channel10 = false) {
+		return this.select(patches, patch, system, channel10, nativeEligibility).preset;
+	}
+	/**
+	* The preset selection: one ordered search over the candidates, each test a single `find` in candidate order.
+	* The bank LSB comparisons admit a candidate through the eligibility, every other comparison on the numbers.
+	* Admission never reorders the candidates, and the order never admits one.
+	* @param patches The candidates, in their order.
+	* @param patch The request.
+	* @param system The MIDI system to select for.
+	* @param channel10 If the request comes from channel 10, see {@link selectPatch}.
+	* @param eligibility Gives the bank LSB comparisons of the request the search makes. A GM/GS drum request in
+	* GM2 or XG is replaced by the system's drum bank at bank LSB 0 first (`normalized`).
+	* @returns The selected preset, and the test, term and ground that selected it.
+	* @throws Error An error if the array is empty.
+	* @internal
+	*/
+	static select(patches, patch, system, channel10, eligibility) {
 		if (patches.length === 0) throw new Error("No presets!");
-		if (patch.isGMGSDrum && BankSelectHacks.isSystemXG(system)) patch = {
-			...patch,
-			isGMGSDrum: false,
-			bankLSB: 0,
-			bankMSB: BankSelectHacks.getDrumBank(system)
-		};
+		let normalized = false;
+		if (patch.isGMGSDrum && BankSelectHacks.isSystemXG(system)) {
+			patch = {
+				...patch,
+				isGMGSDrum: false,
+				bankLSB: 0,
+				bankMSB: BankSelectHacks.getDrumBank(system)
+			};
+			normalized = true;
+		}
+		const admits = eligibility(patch, normalized);
 		const { isGMGSDrum, bankLSB, bankMSB, program } = patch;
 		const isXG = BankSelectHacks.isSystemXG(system);
 		const xgDrums = BankSelectHacks.isXGDrum(bankMSB) && isXG;
 		const xgDrumFallback = xgDrums || channel10 && system === "xg" && bankMSB === 126;
-		let p = patches.find((p) => this.matches(p, patch));
-		if (p && (!xgDrums || xgDrums && this.isXGDrum(p))) return p;
-		const returnReplacement = (pres) => {
-			SpessaLog.info(`%cPreset %c${MIDIPatchTools.toMIDIString(patch)}%c not found. (${system}) Replaced with %c${this.toFullMIDIString(pres)}`, ConsoleColors.warn, ConsoleColors.unrecognized, ConsoleColors.warn, ConsoleColors.value);
+		const selected = (preset, test, term = "program", ground = "number") => {
+			if (test !== "exact") SpessaLog.info(`%cPreset %c${MIDIPatchTools.toMIDIString(patch)}%c not found. (${system}) Replaced with %c${this.toFullMIDIString(preset)}`, ConsoleColors.warn, ConsoleColors.unrecognized, ConsoleColors.warn, ConsoleColors.value);
+			return {
+				preset,
+				test,
+				term,
+				ground
+			};
 		};
+		const byRequestLSB = (test, p) => p ? selected(p, test, "bankLSB", admits.requestLSB(p)) : void 0;
+		const exact = byRequestLSB("exact", patches.find((p) => p.isGMGSDrum === isGMGSDrum && p.program === program && p.bankMSB === bankMSB && admits.requestLSB(p) !== void 0));
+		if (exact && (!xgDrums || this.isXGDrum(exact.preset))) return exact;
 		if (isGMGSDrum) {
-			let p = patches.find((p) => p.isGMGSDrum && p.program === program && p.bankLSB === bankLSB) ?? patches.find((p) => p.isGMGSDrum && p.program === program);
-			if (p) {
-				returnReplacement(p);
-				return p;
-			}
-			p = patches.find((p) => p.isDrum && p.program === program && (program < 49 || p.bankMSB === 120));
-			if (p) {
-				returnReplacement(p);
-				return p;
-			}
-			p = this.getAnyDrums(patches, false);
-			returnReplacement(p);
-			return p;
+			const kitAtMap = byRequestLSB("kitAtMap", patches.find((p) => p.isGMGSDrum && p.program === program && admits.requestLSB(p) !== void 0));
+			if (kitAtMap) return kitAtMap;
+			const kit = patches.find((p) => p.isGMGSDrum && p.program === program);
+			if (kit) return selected(kit, "kitAtProgram");
+			const p = patches.find((p) => p.isDrum && p.program === program && (program < 49 || p.bankMSB === 120));
+			if (p) return selected(p, "drumAtProgram");
+			return selected(this.getAnyDrums(patches, false), "anyDrums");
 		}
 		if (xgDrumFallback) {
 			let p = patches.find((p) => p.program === program && p.isDrum && !p.isGMGSDrum);
-			if (p) {
-				returnReplacement(p);
-				return p;
-			}
+			if (p) return selected(p, "xgKitAtProgram");
 			p = patches.find((p) => p.isDrum && p.program === program);
-			if (p && (p.program < 49 || system === "gm2")) {
-				returnReplacement(p);
-				return p;
-			}
-			p = this.getAnyDrums(patches, true);
-			returnReplacement(p);
-			return p;
+			if (p && (p.program < 49 || system === "gm2")) return selected(p, "xgDrumAtProgram");
+			return selected(this.getAnyDrums(patches, true), "xgAnyDrums");
 		}
 		const matchingPrograms = patches.filter((p) => p.program === program && !p.isDrum);
-		if (matchingPrograms.length === 0) {
-			returnReplacement(patches[0]);
-			return patches[0];
+		if (matchingPrograms.length === 0) return selected(patches[0], "firstPreset");
+		const atZero = (test, msb) => {
+			const p = matchingPrograms.find((p) => p.bankMSB === msb && admits.zeroLSB(p));
+			return p ? selected(p, test, "bankLSB") : void 0;
+		};
+		if (isXG) {
+			const p = (bankMSB === 0 && bankLSB !== 48 && bankLSB !== 64 && bankLSB !== 126 && !matchingPrograms.some((p) => p.bankMSB === 0 && !admits.zeroLSB(p)) ? atZero("variationBank", bankLSB) : void 0) ?? (bankMSB === 64 || bankMSB === 126 ? atZero("effectBank", bankMSB) : void 0) ?? atZero("defaultBank", BankSelectHacks.getDefaultBank(system)) ?? atZero("baseBank", 0);
+			if (p) return p;
+		} else {
+			const p = byRequestLSB("capital", matchingPrograms.find((p) => p.bankMSB === 0 && admits.requestLSB(p) !== void 0));
+			if (p) return p;
 		}
 		if (isXG) {
-			p = (bankMSB === 0 && bankLSB !== 48 && bankLSB !== 64 && bankLSB !== 126 && !matchingPrograms.some((p) => p.bankMSB === 0 && p.bankLSB !== 0) ? matchingPrograms.find((p) => p.bankMSB === bankLSB && p.bankLSB === 0) : void 0) ?? (bankMSB === 64 || bankMSB === 126 ? matchingPrograms.find((p) => p.bankMSB === bankMSB && p.bankLSB === 0) : void 0) ?? matchingPrograms.find((p) => p.bankMSB === BankSelectHacks.getDefaultBank(system) && p.bankLSB === 0) ?? matchingPrograms.find((p) => p.bankMSB === 0 && p.bankLSB === 0);
-			if (p) {
-				returnReplacement(p);
-				return p;
-			}
+			const p = byRequestLSB("lsbTier", matchingPrograms.find((p) => admits.requestLSB(p) !== void 0));
+			if (p) return p;
 		} else {
-			p = matchingPrograms.find((p) => p.bankMSB === 0 && p.bankLSB === bankLSB);
-			if (p) {
-				returnReplacement(p);
-				return p;
-			}
-		}
-		p = isXG ? matchingPrograms.find((p) => p.bankLSB === bankLSB) : matchingPrograms.find((p) => p.bankMSB === bankMSB);
-		if (p) {
-			returnReplacement(p);
-			return p;
+			const p = matchingPrograms.find((p) => p.bankMSB === bankMSB);
+			if (p) return selected(p, "msbTier", "bankMSB");
 		}
 		if (bankLSB !== 64 || !isXG) {
 			const bank = Math.max(bankMSB, bankLSB);
-			p = matchingPrograms.find((p) => p.bankLSB === bank || p.bankMSB === bank);
+			const p = matchingPrograms.find((p) => admits.anyBankLSB(p, bank) !== void 0 || p.bankMSB === bank);
 			if (p) {
-				returnReplacement(p);
-				return p;
+				const ground = admits.anyBankLSB(p, bank);
+				return ground === void 0 ? selected(p, "anyBank", "bankMSB") : selected(p, "anyBank", "bankLSB", ground);
 			}
 		}
-		returnReplacement(matchingPrograms[0]);
-		return matchingPrograms[0];
+		return selected(matchingPrograms[0], "firstOfProgram");
 	}
 	static getAnyDrums(presets, preferXG) {
 		const p = preferXG ? presets.find((p) => this.isXGDrum(p)) : presets.find((p) => p.isGMGSDrum);
@@ -7052,6 +7074,11 @@ function skipZeros(data) {
 * @param fileName The optional name of the file, will be used if the MIDI file does not have a name.
 */
 function parseRMIDIInternal(outputMIDI, binaryData, fileName) {
+	const { smfFileBinary, dbnk } = readRMIDChunks(outputMIDI, binaryData);
+	parseSMFInternal(outputMIDI, smfFileBinary, fileName);
+	if (outputMIDI.embeddedSoundBank !== void 0 && dbnk !== void 0) outputMIDI.bankOffset = dbnk;
+}
+function readRMIDChunks(outputMIDI, binaryData) {
 	binaryData.currentIndex += 8;
 	const rmid = readBinaryStringIndexed(binaryData, 4);
 	if (rmid !== "RMID") {
@@ -7166,8 +7193,10 @@ function parseRMIDIInternal(outputMIDI, binaryData, fileName) {
 	else if (dbnk !== void 0) outputMIDI.bankOffset = dbnk;
 	else if (isSF2RMIDI) outputMIDI.bankOffset = 1;
 	else if (outputMIDI.isDLSRMIDI) outputMIDI.bankOffset = 0;
-	parseSMFInternal(outputMIDI, smfFileBinary, fileName);
-	if (outputMIDI.embeddedSoundBank !== void 0 && dbnk !== void 0) outputMIDI.bankOffset = dbnk;
+	return {
+		smfFileBinary,
+		dbnk
+	};
 }
 // src/midi/read/xmf.ts
 const metadataTypes = {
@@ -9093,7 +9122,8 @@ var Generator = class {
 * - what an SF2 file can't store (section 9 of the SFe specification), used by the writer and the loss report
 * - what a bank read from SF2 needs changed, used by the reader
 */
-const SF2_SEND_SCALE = 5;
+const SF2_PAN_AMOUNT = 1e3;
+const SF2_SEND_AMOUNT = 200;
 const SF2_ATTENUATION_SCALE = .4;
 const resonanceTwin = () => new DecodedModulator(DEFAULT_RESONANT_MOD_SOURCE, DEFAULT_RESONANT_MOD_AMOUNT_SOURCE, GeneratorTypes.filterQOffset, 0, 0);
 function hasResonanceModulator(modulators) {
@@ -9101,15 +9131,6 @@ function hasResonanceModulator(modulators) {
 }
 function isEnvelopeTime(s) {
 	return s.isController(MIDIControllers.attackTime) || s.isController(MIDIControllers.decayTime) || s.isController(MIDIControllers.releaseTime);
-}
-/**
-* A plain CC 91 to reverb send or CC 93 to chorus send modulator (positive unipolar linear, no amount source,
-* linear transform). SF2 files store a fifth of its amount.
-*/
-function isSendModulator(m) {
-	if (m.transformType !== 0 || m.secondarySource.toSourceEnum() !== 0) return false;
-	const source = m.primarySource.toSourceEnum();
-	return source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend;
 }
 const SF2_DEPTH_SCALE = 32;
 function isDepthRange$1(s) {
@@ -9179,17 +9200,6 @@ function sf2KeepsModulator(m, preset = false) {
 	return !isIgnoredModulator(m, preset) && m.destination <= GeneratorTypes.endOper && !m.usesCustomCurve && withoutModulationDepth(m) !== void 0;
 }
 /**
-* The amount of a send modulator of the default form, read from an SF2 file: five times the file amount,
-* never above a full send and never below the SHORT range.
-* @param amount The amount in the file.
-*/
-function fromSF2SendAmount(amount) {
-	return Math.max(-32768, Math.min(1e3, amount * SF2_SEND_SCALE));
-}
-function toSF2SendAmount(amount) {
-	return Math.round(amount / SF2_SEND_SCALE);
-}
-/**
 * The initial attenuation of an SF2 file in the unit of the bank, true centibels.
 * The EMU8000 attenuation is 0.4 of what the file says, so the factor lives here and not in the synthesizer.
 * @param value The generator value of the file.
@@ -9213,33 +9223,73 @@ function toSF2Generator(g) {
 * The modulators of a zone or of the default list as an SF2 file stores them.
 * @param modulators The modulators of the bank.
 * @param preset If they are the modulators of a preset zone.
-* @returns The modulators to write. Send modulators are scaled copies, the rest are the same objects.
+* @returns The modulators to write. A mod wheel vibrato that follows RPN 5 is a copy, the rest are the same objects.
+* Amounts are written as the bank has them: SF2 and the bank share the unit of each destination (SoundFont 2.04, section 9.5).
 * @internal
 */
 function toSF2Modulators(modulators, preset = false) {
 	const written = new Array();
 	for (const m of modulators) {
 		if (!sf2KeepsModulator(m, preset)) continue;
-		const plain = withoutModulationDepth(m) ?? m;
-		const amount = isSendModulator(plain) ? toSF2SendAmount(plain.transformAmount) : plain.transformAmount;
-		if (amount === plain.transformAmount) written.push(plain);
-		else {
-			const scaled = Modulator.copyFrom(plain);
-			scaled.transformAmount = amount;
-			written.push(scaled);
-		}
+		written.push(withoutModulationDepth(m) ?? m);
 	}
 	return written;
 }
 /**
-* If the DMOD chunk of an SF2 file is needed: SF2 does not write unchanged default modulators.
-* Removing a default modulator is a change too.
+* The default modulators of an SF2 bank without a DMOD chunk: the SFe list (section 7.3 of the SFe specification)
+* with the amounts of SoundFont 2.04, section 8.4, and the two modulators of that section the SFe list leaves out.
+* - 8.4.6 CC 10 to pan: 1000. Generator 17 ranges -500 to 500 (section 8.1.3) and the synthesizer limits
+*   the sum to that range, so the pan reaches its end before CC 10 does.
+* - 8.4.8 CC 91 to reverb and 8.4.9 CC 93 to chorus: 200, 20 % in the 0.1 % unit of generators 15 and 16.
+* - 8.4.2 note-on velocity to filter cutoff (-2400 cents) and 8.4.3 channel pressure to vibrato (50 cents).
+*
+* An amount is in the unit of its destination and adds to the generator (section 9.5). A zone modulator of the same
+* form replaces the default with its own amount, as read, and a preset modulator adds to it.
+* @returns the modulators and the curves they use.
+* @internal
+*/
+function sf2DefaultModulators() {
+	const defaults = copyDefaultModulators();
+	for (const m of defaults.modulators) {
+		if (m.transformType !== 0 || m.secondarySource.toSourceEnum() !== 0) continue;
+		const source = m.primarySource.toSourceEnum();
+		if (source === 650 && m.destination === GeneratorTypes.pan) m.transformAmount = SF2_PAN_AMOUNT;
+		else if (source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend) m.transformAmount = SF2_SEND_AMOUNT;
+	}
+	defaults.modulators.push(new DecodedModulator(258, 0, GeneratorTypes.initialFilterFc, -2400, 0), new DecodedModulator(13, 0, GeneratorTypes.vibLfoToPitch, 50, 0));
+	return defaults;
+}
+/**
+* Instrument-wide differences when collecting presets in one bank. SF2
+* §§8.4 and 9.5: an instrument override, including zero, precedes any
+* preset addition. An existing global or local override stays intact.
+*/
+function sf2Overrides(source, target, global) {
+	const old = source.effectiveDefaultModulators;
+	const defaults = target.effectiveDefaultModulators;
+	const extra = [];
+	for (const m of old) if (!defaults.some((d) => Modulator.isIdentical(d, m, true))) extra.push(Modulator.copyFrom(m));
+	for (const m of defaults) {
+		if (old.some((d) => Modulator.isIdentical(d, m))) continue;
+		const mute = Modulator.copyFrom(m);
+		mute.transformAmount = 0;
+		if (Modulator.isIdentical(mute, resonanceTwin())) {
+			if (hasResonanceModulator(global) || hasResonanceModulator(extra)) continue;
+			mute.destination = GeneratorTypes.initialFilterQ;
+		}
+		extra.push(mute);
+	}
+	return extra.filter((m) => !global.some((d) => Modulator.isIdentical(m, d)));
+}
+/**
+* If the DMOD chunk of an SF2 file is needed: SF2 does not write the default modulators an SF2 reader gives
+* a file without the chunk ({@link sf2DefaultModulators}). Removing one of them is a change too.
 * @param bank The bank to check.
 * @internal
 */
 function sf2NeedsDefaultModulators(bank) {
 	const unmatched = [...bank.defaultModulators];
-	for (const d of SPESSASYNTH_DEFAULT_MODULATORS) {
+	for (const d of sf2DefaultModulators().modulators) {
 		const index = unmatched.findIndex((m) => Modulator.isIdentical(d, m, true));
 		if (index === -1) return true;
 		unmatched.splice(index, 1);
@@ -9256,13 +9306,10 @@ function getSF2BankNumber(preset) {
 	return Math.max(0, Math.min(127, preset.bankMSB === 0 ? preset.bankLSB : preset.bankMSB));
 }
 /**
-* The times 5 scaling of the send modulators of the default form, and the mod wheel vibrato following RPN 5.
+* The mod wheel vibrato following RPN 5. Every other amount stays as the file has it.
 */
 function fromSF2Modulators(modulators) {
-	for (const m of modulators) {
-		followModulationDepth(m);
-		if (isSendModulator(m)) m.transformAmount = fromSF2SendAmount(m.transformAmount);
-	}
+	for (const m of modulators) followModulationDepth(m);
 }
 /**
 * The default modulators the SF2 reader adds to a list read from DMOD,
@@ -9297,7 +9344,6 @@ function fromSF2DefaultModulators(bank, read) {
 	return [...read, ...restored.modulators];
 }
 function roundTripChanges(modulators, restored, preset = false) {
-	const written = modulators.filter((m) => sf2KeepsModulator(m, preset));
 	return {
 		lost: modulators.filter((m) => {
 			if (isIgnoredModulator(m, preset)) return false;
@@ -9307,8 +9353,7 @@ function roundTripChanges(modulators, restored, preset = false) {
 			followModulationDepth(read);
 			return !Modulator.isIdentical(read, m, true);
 		}),
-		added: restored.filter((r) => !modulators.some((m) => Modulator.isIdentical(r, m, true))).length,
-		changedSends: written.filter((m) => isSendModulator(m) && fromSF2SendAmount(toSF2SendAmount(m.transformAmount)) !== m.transformAmount).length
+		added: restored.filter((r) => !modulators.some((m) => Modulator.isIdentical(r, m, true))).length
 	};
 }
 const KNOWN_DESTINATIONS$1 = new Set(Object.values(GeneratorTypes));
@@ -9338,7 +9383,7 @@ function getSF2LossesInternal(bank) {
 		sampleFormats: bank.samples.filter((s) => {
 			const rawData = s.getRawData();
 			const format = rawData && getFormat(rawData);
-			return format !== void 0 && format !== "vorbis" && format !== "other" && BYTES_PER_POINT[format] > 2 && !silent.has(s);
+			return format !== void 0 && format !== "vorbis" && format !== "other" && BYTES_PER_POINT[format] > 3 && !silent.has(s);
 		}).length,
 		silentSamples: silent.size
 	};
@@ -9349,7 +9394,6 @@ function getSF2LossesInternal(bank) {
 		const changes = roundTripChanges(defaults, restoredDefaults(defaults.filter((m) => sf2KeepsModulator(m))).modulators);
 		losses.defaultModulators = changes.lost.length;
 		losses.addedModulators += changes.added;
-		losses.sendAmounts += changes.changedSends;
 		lost.push(...changes.lost);
 	}
 	const presetCount = bank.presets.length;
@@ -9362,7 +9406,6 @@ function getSF2LossesInternal(bank) {
 		const changes = roundTripChanges(zone.modulators, restored, i < presetCount);
 		losses.modulators += changes.lost.length;
 		losses.addedModulators += changes.added;
-		losses.sendAmounts += changes.changedSends;
 		lost.push(...changes.lost);
 	}
 	const lostSet = new Set(lost);
@@ -9415,6 +9458,24 @@ function getSampleParts(sample, format) {
 	const stored = rawData instanceof Uint8Array ? getFormat(rawData) : void 0;
 	const convertTo = isSFe && stored !== void 0 && stored !== "vorbis" && stored !== "other" && getWriteFormat(stored) !== stored ? getWriteFormat(stored) : void 0;
 	if (rawData instanceof Uint8Array && !convertTo && (isSFe || format === "sf3" && isCompressed(rawData))) return unchanged(rawData);
+	if (format === "sf2" && !(rawData instanceof Int16Array)) {
+		const { data, silent } = getPCMData(sample, "s24le");
+		const length = data.length / 3;
+		const high = new Uint8Array(length * 2);
+		const low = new Uint8Array(length);
+		for (let n = 0; n < length; ++n) {
+			low[n] = data[3 * n];
+			high[2 * n] = data[3 * n + 1];
+			high[2 * n + 1] = data[3 * n + 2];
+		}
+		return {
+			parts: [high],
+			low,
+			length,
+			inBytes: false,
+			silent
+		};
+	}
 	const pcmFormat = convertTo ?? (!isSFe || rawData instanceof Int16Array ? "s16le" : "f32le");
 	const { data, silent } = getPCMData(sample, pcmFormat);
 	if (silent && rawData instanceof Uint8Array && (format === "sf3" || convertTo)) return unchanged(rawData);
@@ -9465,9 +9526,15 @@ function getSDTA(bank, format, rf64, progressFunction) {
 		if (pad) sampleData.push(new Uint8Array(pad));
 		offset += size + pad;
 	}
-	const smpl = RIFFChunk.getParts("smpl", sampleData, rf64);
+	const chunks = RIFFChunk.getParts("smpl", sampleData, rf64);
+	if (written.some((item) => "low" in item)) {
+		const points = offset / 2;
+		const low = new Uint8Array(points + points % 2);
+		for (const [index, item] of written.entries()) if ("low" in item && item.low instanceof Uint8Array) low.set(item.low, addresses[index].start);
+		chunks.push(...RIFFChunk.getParts("sm24", [low], rf64));
+	}
 	return {
-		sdta: RIFFChunk.getParts("sdta", smpl, rf64, true),
+		sdta: RIFFChunk.getParts("sdta", chunks, rf64, true),
 		addresses
 	};
 }
@@ -9776,7 +9843,7 @@ var BasicSample = class {
 		this.decodeFailed = true;
 	}
 	/**
-	* Replaces the sample's data with new audio. SFe files store it as 32-bit floats, others as 16-bit.
+	* Replaces the sample's data with new audio. SFe files store it as 32-bit floats, SF2 as 24-bit points.
 	* @param audioData The new audio data.
 	* @param sampleRate The new sample rate, in Hertz.
 	*/
@@ -10968,10 +11035,8 @@ function writeSF2Elements(bank, format, rf64, isPreset, curveIndex) {
 	const modulatorIndexes = new Array();
 	const generators = new Array();
 	const modulators = new Array();
-	let zoneIndex = 0;
 	const zoneIndexes = new Array();
-	const writeZone = (z) => {
-		generatorIndexes.push(currentGenIndex);
+	const writeZone = (z, global = false) => {
 		let gens = z.getWriteGenerators(bank);
 		let mods = z.modulators;
 		if (format === "sfe") mods = mods.filter((m) => !m.isMissingCurve);
@@ -10980,6 +11045,8 @@ function writeSF2Elements(bank, format, rf64, isPreset, curveIndex) {
 			gens = gens.filter((g) => sf2KeepsGenerator(g.type)).map((g) => toSF2Generator(g));
 			mods = toSF2Modulators(mods, isPreset);
 		}
+		if (format !== "sfe" && global && !gens.length && !mods.length) return;
+		generatorIndexes.push(currentGenIndex);
 		currentGenIndex += gens.length;
 		generators.push(...gens);
 		modulatorIndexes.push(currentModIndex);
@@ -10987,11 +11054,11 @@ function writeSF2Elements(bank, format, rf64, isPreset, curveIndex) {
 		modulators.push(...mods);
 	};
 	for (const el of elements) {
-		zoneIndexes.push(zoneIndex);
-		writeZone(el.globalZone);
+		zoneIndexes.push(generatorIndexes.length);
+		writeZone(el.globalZone, true);
 		for (const zone of el.zones) writeZone(zone);
-		zoneIndex += el.zones.length + 1;
 	}
+	const zoneIndex = generatorIndexes.length;
 	generators.push(new Generator(0, 0, false));
 	modulators.push(new DecodedModulator(0, 0, 0, 0, 0));
 	generatorIndexes.push(currentGenIndex);
@@ -13341,6 +13408,22 @@ var BasicSoundBank = class BasicSoundBank {
 		return b;
 	}
 	/**
+	* An empty destination for complete SF2 presets. A common default list can
+	* stay at bank level, including defaults a zone cannot encode individually.
+	* For mixed lists the differences are instrument overrides.
+	*/
+	static forSF2Presets(sources) {
+		const bank = new BasicSoundBank("sf2", false);
+		const first = sources[0]?.effectiveDefaultModulators;
+		const defaults = first && sources.every((s) => {
+			const other = s.effectiveDefaultModulators;
+			return other.length === first.length && first.every((m) => other.some((d) => Modulator.isIdentical(m, d, true)));
+		}) ? copyWithOwnCurves(first) : sf2DefaultModulators();
+		bank.addCustomCurveList(defaults.curves);
+		bank.defaultModulators = defaults.modulators;
+		return bank;
+	}
+	/**
 	* Copies a given sound bank, cloning all presets, instruments and samples.
 	* The sample data is shared with the original, not copied.
 	* Elements sharing a name are all copied, the repeats get a free name like `Piano-1`.
@@ -13498,7 +13581,8 @@ var BasicSoundBank = class BasicSoundBank {
 	}
 	/**
 	* Writes the sound bank as a SoundFont 2.04 file, as described in [SFe 4.0, section 9.1](../../../docs/extra/sfe-format.md).
-	* Every sample is written as 16-bit, compressed ones are decoded. Samples that can't be decoded or have no data become
+	* Stored 16-bit points keep their resolution. Other samples use the 24-bit pool, including decoded compressed samples.
+	* Samples that can't be decoded or have no data become
 	* silence.
 	* Use {@link writeSF3} to keep compressed samples.
 	*
@@ -19499,6 +19583,10 @@ function writeRMIDIInternal(mid, soundBankBinary, options) {
 	metadata.copyright ??= DEFAULT_COPYRIGHT;
 	metadata.software ??= "SpessaSynth";
 	for (const [key, value] of Object.entries(metadata)) if (value) mid.setRMIDInfo(key, value);
+	SpessaLog.groupEnd();
+	return wrapSMF(mid, newMid, soundBankBinary, offset);
+}
+function wrapSMF(mid, newMid, soundBankBinary, offset) {
 	const infoContent = [];
 	const writeInfo = (type, data) => {
 		infoContent.push(RIFFChunk.write(type, data));
@@ -19552,7 +19640,6 @@ function writeRMIDIInternal(mid, soundBankBinary, options) {
 	writeLittleEndianIndexed(DBNK, offset, 2);
 	infoContent.push(RIFFChunk.write("DBNK", DBNK), ...mid.rmidiExtraChunks.info);
 	SpessaLog.info("%cFinished!", ConsoleColors.info);
-	SpessaLog.groupEnd();
 	return RIFFChunk.writeParts("RIFF", [
 		getStringBytes("RMID"),
 		RIFFChunk.write("data", newMid),
@@ -19778,6 +19865,23 @@ var BasicMIDI = class BasicMIDI {
 		let lengthToRead = encodingInfo.byteLength;
 		if (encodingInfo[encodingInfo.byteLength - 1] === 0) lengthToRead--;
 		return readBinaryString(encodingInfo, lengthToRead);
+	}
+	static wrapSMF(data, bank, name) {
+		const mid = new BasicMIDI();
+		mid.setRMIDInfo("name", name);
+		mid.setRMIDInfo("software", "Bandroom");
+		return wrapSMF(mid, data, bank, 0);
+	}
+	static extractRMIDI(data) {
+		const mid = new BasicMIDI();
+		const binary = new IndexedByteArray(data);
+		if (readBinaryString(binary, 4) !== "RIFF") throw new SyntaxError("Missing RIFF header");
+		const { smfFileBinary, dbnk } = readRMIDChunks(mid, binary);
+		return {
+			data: smfFileBinary,
+			bank: mid.embeddedSoundBank,
+			dbnk
+		};
 	}
 	/**
 	* Loads a MIDI file (SMF, RMIDI, XMF, Tracker Modules) from a given ArrayBuffer.
@@ -21730,6 +21834,2174 @@ var SpessaSynthSequencer = class {
 			pitch & 127,
 			pitch >> 7
 		], channel - midiChannel);
+	}
+};
+// src/synthesizer/audio_engine/user_drum_set.ts
+const FALLBACK_PATCH = {
+	bankMSB: 0,
+	bankLSB: 0,
+	isGMGSDrum: true,
+	program: 0
+};
+/**
+* One committed state of a GS user drum set. It never changes: a commit makes a new one.
+* It is the material of the notes that start on the set while it is current, see {@link UserDrumSet.mapping}.
+*/
+var UserDrumMapping = class {
+	program;
+	bankMSB = 0;
+	bankLSB = 0;
+	isGMGSDrum = true;
+	name;
+	isDrum = true;
+	/**
+	* The key parameters committed, index is the MIDI key.
+	*/
+	keyParams;
+	/**
+	* The key resolutions made so far, null for a key with no source.
+	*/
+	sources = new Array(128);
+	resolvePatch;
+	/**
+	* @param set The set it is a state of.
+	* @param keyParams The key parameters, copied.
+	* @param resolvePatch Resolves the keys.
+	*/
+	constructor(set, keyParams, resolvePatch) {
+		this.program = set.program;
+		this.name = set.name;
+		this.keyParams = keyParams.map((p) => Object.freeze({ ...p }));
+		this.resolvePatch = resolvePatch;
+	}
+	/**
+	* The source of a key, resolved at its first use and kept: the preset that the key's map and program select as
+	* a request without an LSB binding, else the fallback kit, and the source key.
+	* @param midiNote The MIDI key.
+	* @returns The source, undefined when no sound bank has drums (or only the user drum sets are present).
+	*/
+	sourceOf(midiNote) {
+		let source = this.sources[midiNote];
+		if (source === void 0) {
+			source = this.resolve(midiNote);
+			this.sources[midiNote] = source;
+		}
+		return source ?? void 0;
+	}
+	/**
+	* Returns the voice synthesis data for this mapping.
+	* @param midiNote the MIDI note number.
+	* @param velocity the MIDI velocity.
+	* @returns the returned sound data.
+	*/
+	getVoiceParameters(midiNote, velocity) {
+		const source = this.sourceOf(midiNote);
+		if (!source) return [];
+		const params = source.preset.getVoiceParameters(source.key, velocity);
+		for (const p of params) if (p.generators[GeneratorTypes.keyNum] < 0) p.generators[GeneratorTypes.keyNum] = source.key;
+		return params;
+	}
+	resolve(midiNote) {
+		const binding = this.keyParams[midiNote];
+		let selection = this.resolvePatch({
+			bankLSB: binding.sourceDrumSet,
+			bankMSB: 0,
+			program: binding.program,
+			isGMGSDrum: true
+		});
+		if (!selection.preset || selection.preset instanceof UserDrumSet) {
+			selection = this.resolvePatch(FALLBACK_PATCH);
+			if (!selection.preset || selection.preset instanceof UserDrumSet) return null;
+		}
+		return {
+			selection,
+			preset: selection.preset,
+			key: binding.sourceNoteNumber
+		};
+	}
+};
+/**
+* The material a note on a part with the given preset sounds with: the preset itself,
+* or for a GS user drum set its current mapping.
+* @param preset The part's preset.
+*/
+function soundMaterial(preset) {
+	return preset instanceof UserDrumSet ? preset.mapping : preset;
+}
+/**
+* A GS User drum set that allows mapping each MIDI key to a different preset and key.
+* This is used for the virtual GS user drum preset.
+* Each of the 128 MIDI keys can be independently bound to any `MIDIPatch`
+* and a specific key within that patch.
+*/
+var UserDrumSet = class {
+	program;
+	bankMSB = 0;
+	bankLSB = 0;
+	isGMGSDrum = true;
+	name;
+	isDrum = true;
+	/**
+	* The key parameters for this drum set.
+	* Index is the MIDI key, value are the parameters for this key.
+	*/
+	keyParams = [];
+	/**
+	* Callback that resolves a `MIDIPatch` to a preset selection.
+	* Provided by the `SoundBankManager`.
+	*/
+	resolvePatch;
+	_mapping;
+	/**
+	* Creates a new custom drum set.
+	* @param program the MIDI program number for this drum set.
+	* @param name the display name of this drum set.
+	* @param resolvePatch a callback that selects a preset for a `MIDIPatch` as a request without an LSB binding.
+	*   Used to look up the actual preset when a key is first played.
+	*/
+	constructor(program, name, resolvePatch) {
+		this.program = program;
+		this.name = name;
+		this.resolvePatch = resolvePatch;
+		for (let i = 0; i < 128; i++) this.keyParams.push({ ...DrumParameterUtils.DEFAULT_USER_DATA[i] });
+		this.reset();
+		this._mapping = new UserDrumMapping(this, this.keyParams, this.resolvePatch);
+	}
+	/**
+	* The mapping the notes that start on this set sound with, made by the last {@link commit}.
+	* Changes to the set are only heard after the program change that selects it.
+	*/
+	get mapping() {
+		return this._mapping;
+	}
+	/**
+	* Resets the drum set.
+	* The notes keep playing the last committed mapping until the next {@link commit}.
+	*/
+	reset() {
+		for (let i = 0; i < 128; i++) DrumParameterUtils.copyIntoUser(DrumParameterUtils.DEFAULT_USER_DATA[i], this.keyParams[i]);
+	}
+	/**
+	* Makes the notes that start from now on play the current key parameters, with a new mapping.
+	* Called by the program change that selects this set.
+	* @returns The replaced mapping. Its cached voices can be purged: the notes that still sound with it
+	* build their voices again from its kept resolutions.
+	*/
+	commit() {
+		const replaced = this._mapping;
+		this._mapping = new UserDrumMapping(this, this.keyParams, this.resolvePatch);
+		return replaced;
+	}
+	/**
+	* Makes a new mapping of the committed key parameters, whose keys resolve against the current presets,
+	* after the preset list changed. The notes that sound keep their mapping.
+	* @returns The replaced mapping.
+	*/
+	renew() {
+		const replaced = this._mapping;
+		this._mapping = new UserDrumMapping(this, replaced.keyParams, this.resolvePatch);
+		return replaced;
+	}
+	/**
+	* Gets a snapshot of this User Drum Set instance.
+	*/
+	getSnapshot() {
+		return this.keyParams.map((param) => ({ ...param }));
+	}
+	/**
+	* Returns the voice synthesis data of the current mapping.
+	* @param midiNote the MIDI note number.
+	* @param velocity the MIDI velocity.
+	* @returns the returned sound data.
+	*/
+	getVoiceParameters(midiNote, velocity) {
+		return this._mapping.getVoiceParameters(midiNote, velocity);
+	}
+};
+// src/synthesizer/audio_engine/sound_bank_manager.ts
+/**
+* A modified version of basic preset that seamlessly integrates bank offset.
+* It belongs to one listed sound bank, which it names with that bank's role.
+*/
+var SoundBankManagerPreset = class extends BasicPreset {
+	/**
+	* The ID of the listed sound bank this preset belongs to.
+	*/
+	soundBankID;
+	/**
+	* The role of that sound bank, undefined for a bank without one.
+	*/
+	role;
+	constructor(p, entry) {
+		super(p.parentSoundBank, p.globalZone);
+		this.bankMSB = BankSelectHacks.addBankOffset(p.bankMSB, entry.bankOffset, true);
+		this.name = p.name;
+		this.bankLSB = p.bankLSB;
+		this.isGMGSDrum = p.isGMGSDrum;
+		this.program = p.program;
+		this.genre = p.genre;
+		this.morphology = p.morphology;
+		this.library = p.library;
+		this.zones = p.zones;
+		this.soundBankID = entry.id;
+		this.role = entry.role;
+	}
+};
+/**
+* The ID of the listed sound bank a preset belongs to.
+* @param preset A preset the {@link SoundBankManager} selected.
+* @returns The ID, or undefined for a preset of no listed bank (a GS user drum set, a fallback preset).
+*/
+function soundBankOf(preset) {
+	return preset instanceof SoundBankManagerPreset ? preset.soundBankID : void 0;
+}
+/**
+* The least position the legacy studio route gave a sound bank of each role (the default 0, an alternate 1).
+* A binding admits its bank at the `anyBank` test's bank LSB term when the request's bank MSB is at most that:
+* only then did the bank's position equal the larger of the two numbers at every position the role allows.
+*/
+const LEAST_POSITION = {
+	default: 0,
+	alternate: 1
+};
+/**
+* Manages the sound banks of the parent {@link SpessaSynthProcessor}.
+*
+* It can be accessed through {@link SpessaSynthProcessor.soundBankManager}.
+*
+* @group Synthesizer.Sound Bank Integration
+*/
+var SoundBankManager = class {
+	/**
+	* All the sound banks, ordered from the most important to the least.
+	*/
+	soundBankList = [];
+	/**
+	* The two GS user drum sets, available on programs 65 and 66.
+	* These override any sound bank presets at those program numbers.
+	* Note that these are not selectable in XG mode (implied by the bank selection system)
+	* @internal
+	*/
+	userDrumSets;
+	presetListChangeCallback;
+	bankRemovedCallback;
+	selectablePresetList = [];
+	/**
+	* @internal
+	* @param presetListChangeCallback Supplied by the parent synthesizer class,
+	* this is called whenever the preset list changes.
+	* The argument tells if the synthesizer should reset after updating its channels.
+	* @param bankRemovedCallback Called when a sound bank leaves the manager (deleted, replaced or released),
+	* so the synthesizer can drop what it holds of it.
+	*/
+	constructor(presetListChangeCallback, bankRemovedCallback) {
+		this.presetListChangeCallback = presetListChangeCallback;
+		this.bankRemovedCallback = bankRemovedCallback;
+		const resolvePatch = (patch) => this.selectPreset(patch, this.systemGetter(), false, void 0);
+		this.userDrumSets = [new UserDrumSet(64, "User Drum Set 1", resolvePatch), new UserDrumSet(65, "User Drum Set 2", resolvePatch)];
+	}
+	_presetList = [];
+	/**
+	* The list of all presets in the sound bank stack with bank offsets applied.
+	* A bank with a role lists its presets even where another bank has the same numbers.
+	*
+	* > **Warning**
+	* >
+	* > `isDrum` is the correct way of distinguishing between drum and melodic presets.
+	* >
+	* > _Do not_ use `isGMGSDrum` as the indication!
+	*/
+	get presetList() {
+		return [...this._presetList];
+	}
+	/**
+	* The current sound bank priority order.
+	*
+	* Presets in the first bank override the second bank if they have the same MIDI patch and so on.
+	* Banks with a role do not override each other: at the same numbers, the earlier one comes first.
+	* @returns The IDs of the sound banks in the current order.
+	*/
+	get priorityOrder() {
+		return this.soundBankList.map((s) => s.id);
+	}
+	/**
+	* The current sound bank priority order.
+	*
+	* Presets in the first bank override the second bank if they have the same MIDI patch and so on.
+	* @param newList The new order of sound bank IDs.
+	*/
+	set priorityOrder(newList) {
+		const rank = (id) => {
+			const index = newList.indexOf(id);
+			return index === -1 ? newList.length : index;
+		};
+		this.soundBankList.sort((a, b) => rank(a.id) - rank(b.id));
+		this.generatePresetList();
+	}
+	/**
+	* A getter that returns the current MIDI system.
+	* Used by the custom drum sets to resolve patches.
+	* @internal
+	*/
+	systemGetter = () => "gs";
+	/**
+	* This method removes a sound bank with a given ID from the sound bank list.
+	* @param id The ID of the sound bank to delete.
+	* @param reset If the synthesizer should reset (put every channel's controllers back to defaults) after the change.
+	* Set it to `false` to keep a song playing, the channels then only update to the new presets.
+	* @throws Error An error if there's no sound bank with the given ID.
+	*/
+	deleteSoundBank(id, reset = true) {
+		const index = this.soundBankList.findIndex((s) => s.id === id);
+		if (index === -1) throw new Error(`No sound bank with id "${id}"`);
+		const [removed] = this.soundBankList.splice(index, 1);
+		this.bankRemoved(removed.soundBank);
+		this.generatePresetList(reset);
+	}
+	/**
+	* Adds a new sound bank with a given ID, or replaces an existing one.
+	* @param bank The sound bank to add.
+	* @param id The unique ID to assign to the sound bank.
+	* If a sound bank with this ID already exists, it will be replaced.
+	* @param bankOffset The bank offset of the sound bank. Offsets the bank MSB value of all presets in this sound bank.
+	* Presets that would end up above bank 127 are left out.
+	* @param reset If the synthesizer should reset (put every channel's controllers back to defaults) after the change.
+	* Set it to `false` to keep a song playing, the channels then only update to the new presets.
+	* @param role The role of the sound bank in a performance, see {@link SoundBankRole}.
+	* Leave it undefined for a bank without one.
+	*/
+	addSoundBank(bank, id, bankOffset = 0, reset = true, role) {
+		const foundBank = this.soundBankList.find((s) => s.id === id);
+		if (foundBank === void 0) this.soundBankList.push({
+			id,
+			soundBank: bank,
+			bankOffset,
+			role
+		});
+		else {
+			const old = foundBank.soundBank;
+			foundBank.soundBank = bank;
+			foundBank.bankOffset = bankOffset;
+			foundBank.role = role;
+			this.bankRemoved(old);
+		}
+		this.generatePresetList(reset);
+	}
+	/**
+	* Rebuilds the preset list from the current sound banks.
+	* Call it after editing a sound bank that is already added,
+	* for example after adding, removing or renumbering presets.
+	*
+	* The synthesizer then updates its channels to the new presets without resetting,
+	* see {@link SpessaSynthProcessor.refreshPresets}.
+	*/
+	refresh() {
+		this.generatePresetList(false);
+	}
+	/**
+	* Gets a given preset from the sound bank stack, for a request without an LSB binding.
+	* @param patch The MIDI patch to search for.
+	* @param system The MIDI system to select the preset for.
+	* @param channel10 If the request comes from channel 10, see {@link MIDIPatchTools.selectPatch}.
+	* @returns The preset with the added bank offset or undefined if no sound banks are present.
+	* @internal
+	*/
+	getPreset(patch, system, channel10 = false) {
+		return this.selectPreset(patch, system, channel10, void 0).preset;
+	}
+	/**
+	* Selects a preset from the sound bank stack: the one selection every caller uses.
+	* @param patch The MIDI patch to search for: the stored numbers, the written bank LSB included.
+	* @param system The MIDI system to select the preset for.
+	* @param channel10 If the request comes from channel 10, see {@link MIDIPatchTools.selectPatch}.
+	* @param binding The LSB binding of the request: the ID of the sound bank its bank LSB names, or undefined.
+	* @returns The selection.
+	* @internal
+	*/
+	selectPreset(patch, system, channel10, binding) {
+		const request = {
+			bankMSB: patch.bankMSB,
+			bankLSB: patch.bankLSB,
+			program: patch.program,
+			isGMGSDrum: patch.isGMGSDrum
+		};
+		if (this.soundBankList.length === 0 || this.selectablePresetList.length === 0) return {
+			request,
+			system,
+			binding,
+			preset: void 0,
+			soundBank: void 0,
+			test: void 0,
+			term: void 0,
+			ground: void 0
+		};
+		const bound = this.soundBankList.find((s) => s.id === binding && s.role !== void 0);
+		const selection = MIDIPatchTools.select(this.selectablePresetList, patch, system, channel10, (asked, normalized) => this.eligibility(asked, normalized ? void 0 : bound));
+		const preset = selection.preset;
+		if (!BankSelectHacks.isSystemXG(system) && patch.isGMGSDrum && patch.bankLSB !== 1 && !(preset.isGMGSDrum && preset.program === patch.program)) {
+			const drumSet = this.userDrumSets.find((d) => d.program === patch.program);
+			if (drumSet) return {
+				request,
+				system,
+				binding,
+				preset: drumSet,
+				soundBank: void 0,
+				test: "userDrumSet",
+				term: "program",
+				ground: "number"
+			};
+		}
+		return {
+			request,
+			system,
+			binding,
+			preset,
+			soundBank: preset.soundBankID,
+			test: selection.test,
+			term: selection.term,
+			ground: selection.ground
+		};
+	}
+	/**
+	* Releases every sound bank without destroying it: a bank's data stays with whoever else holds it,
+	* and the garbage collector frees what nobody holds.
+	*
+	* @internal
+	*/
+	destroy() {
+		for (const s of this.soundBankList) this.bankRemovedCallback?.(s.soundBank);
+		this.soundBankList = [];
+		this.selectablePresetList = [];
+		this._presetList = [];
+	}
+	/**
+	* The bank LSB comparisons of one request (MIDIPatchTools.select).
+	* - A bank without a role compares every number as it is.
+	* - With a binding, a comparison with the request's bank LSB admits the bound bank's presets and no other.
+	*   The `anyBank` term admits them when the request's bank MSB is at most the least position of the bound
+	*   bank's role. Otherwise it admits the default bank's presets at their own bank LSB.
+	* - Without a binding, both admit the default bank's presets at their own bank LSB.
+	* - A comparison with 0 admits the default bank's presets at their own bank LSB 0, never an alternate's.
+	* @param request The request, after the selection's own replacement.
+	* @param bound The listed bank the binding names, undefined for none.
+	*/
+	eligibility(request, bound) {
+		const boundID = bound?.id;
+		const boundAtAnyBank = bound?.role !== void 0 && request.bankMSB <= LEAST_POSITION[bound.role];
+		const atOwnLSB = (c, lsb) => c.role !== "alternate" && c.bankLSB === lsb;
+		return {
+			requestLSB: (c) => {
+				if (c.role === void 0) return c.bankLSB === request.bankLSB ? "number" : void 0;
+				if (boundID !== void 0) return c.soundBankID === boundID ? "source" : void 0;
+				return atOwnLSB(c, request.bankLSB) ? "number" : void 0;
+			},
+			zeroLSB: (c) => atOwnLSB(c, 0),
+			anyBankLSB: (c, bank) => {
+				if (c.role === void 0) return c.bankLSB === bank ? "number" : void 0;
+				if (boundAtAnyBank) return c.soundBankID === boundID ? "source" : void 0;
+				return atOwnLSB(c, bank) ? "number" : void 0;
+			}
+		};
+	}
+	bankRemoved(bank) {
+		if (!this.soundBankList.some((s) => s.soundBank === bank)) this.bankRemovedCallback?.(bank);
+	}
+	generatePresetList(resetSynth = true) {
+		const presetList = new Array();
+		const namespaces = /* @__PURE__ */ new Map();
+		const held = /* @__PURE__ */ new Set();
+		for (const s of this.soundBankList) {
+			const bank = s.soundBank;
+			const bankOffset = s.bankOffset;
+			const namespace = s.role === void 0 ? void 0 : s.id;
+			let added = namespaces.get(namespace);
+			if (!added) {
+				added = /* @__PURE__ */ new Set();
+				namespaces.set(namespace, added);
+			}
+			for (const p of bank.presets) {
+				if (p.bankMSB + bankOffset > 127 && !BankSelectHacks.isXGDrum(p.bankMSB)) continue;
+				const selectablePreset = new SoundBankManagerPreset(p, s);
+				const key = selectablePreset.toMIDIString();
+				if (!added.has(key)) {
+					added.add(key);
+					held.add(key);
+					presetList.push(selectablePreset);
+				}
+			}
+		}
+		presetList.sort(MIDIPatchTools.compare.bind(MIDIPatchTools));
+		this.selectablePresetList = presetList;
+		const reported = [...presetList];
+		if (presetList.length > 0) {
+			for (const drumSet of this.userDrumSets) if (!held.has(MIDIPatchTools.toMIDIString(drumSet))) reported.push(drumSet);
+			reported.sort(MIDIPatchTools.compare.bind(MIDIPatchTools));
+		}
+		this._presetList = reported.map((p) => {
+			return {
+				bankMSB: p.bankMSB,
+				bankLSB: p.bankLSB,
+				program: p.program,
+				isGMGSDrum: p.isGMGSDrum,
+				name: p.name,
+				isDrum: p.isDrum
+			};
+		});
+		for (const drumSet of this.userDrumSets) drumSet.renew();
+		this.presetListChangeCallback(resetSynth);
+	}
+};
+// src/synthesizer/audio_engine/channel/accepted_note.ts
+/**
+* No glide.
+* @internal
+*/
+const NO_GLIDE = {
+	from: 0,
+	octaveCents: 0,
+	time: 0,
+	fixedKeys: true
+};
+/**
+* The receiver still holds the note: it has not ended and no later note took its sound over.
+* This is the state of the key and the pedals, not whether an oscillator still sounds.
+* @param note the note.
+*/
+function isHeldNote(note) {
+	return note.ended === void 0 && note.transferredTo === void 0;
+}
+/**
+* The note whose onset the sound of a note carries in a group: the note itself, or, when its sound is a take-over
+* decided in that group, the material of the note it took over. The take-overs between them moved its voices, and the
+* layers lost on the way are recorded on the note (terminatedClasses).
+* @param note the note.
+* @param group the group, undefined for none.
+*/
+function materialOf(note, group) {
+	let material = note;
+	while (material.takeOver && material.soundGroup === group) material = material.takeOver;
+	return material;
+}
+/**
+* The sound of the note is an onset of the group: its material was accepted in it and its voices started in it.
+* At the cut this is the operation of the onset group, which stays as it is. Material accepted earlier is underway
+* there, also when a mono recovery or a take-over decided its sound in the group.
+* @param note the note.
+* @param group the group, undefined for none.
+*/
+function beganAt(note, group) {
+	if (group === void 0) return false;
+	const material = materialOf(note, group);
+	return material.acceptedGroup === group && material.soundGroup === group;
+}
+/**
+* Every active voice that realizes the note, release tails included. Each pooled voice is counted once,
+* and a voice set up again for another note belongs to that note only.
+* @param note the note.
+* @param pool the voices of the processor.
+*/
+function voicesOf(note, pool) {
+	const found = [];
+	for (const v of pool) if (v.isActive && v.note === note) found.push(v);
+	return found;
+}
+/**
+* The voices that sound the note as held: active, realizing it, with no release scheduled.
+* A held note may have none (its sample ended, its voice was stolen), and a released note's tails are not among them.
+* This is the state of the oscillators, not a measure of what is heard: an active zone waiting for its delayed start
+* or one that plays only on release counts.
+* @param note the note.
+* @param pool the voices of the processor.
+*/
+function soundingVoices(note, pool) {
+	return voicesOf(note, pool).filter((v) => !Number.isFinite(v.releaseStartTime));
+}
+/**
+* The identity of a preset, a GS user drum set or one of its mappings (which is identified as its set).
+* @param preset The preset.
+*/
+function presetIdentity(preset) {
+	return {
+		soundBank: soundBankOf(preset),
+		name: preset.name,
+		bankMSB: preset.bankMSB,
+		bankLSB: preset.bankLSB,
+		program: preset.program,
+		isGMGSDrum: preset.isGMGSDrum,
+		isDrum: preset.isDrum
+	};
+}
+/**
+* The record of a selection of the sound bank manager.
+* @param selection The selection.
+*/
+function selectionRecord(selection) {
+	return {
+		request: selection.request,
+		system: selection.system,
+		binding: selection.binding,
+		preset: selection.preset ? presetIdentity(selection.preset) : void 0,
+		test: selection.test,
+		term: selection.term,
+		ground: selection.ground
+	};
+}
+/**
+* The preset that holds the zones of a key of a material: the source preset of a GS user drum set key,
+* or the material itself.
+* @param material The material.
+* @param key The key whose zones sound.
+* @returns The preset and the key in it, undefined when a user drum set key has no source.
+*/
+function zonePreset(material, key) {
+	if (material instanceof UserDrumMapping) {
+		const source = material.sourceOf(key);
+		return source ? {
+			preset: source.preset,
+			key: source.key
+		} : void 0;
+	}
+	if (material instanceof UserDrumSet) return zonePreset(material.mapping, key);
+	return {
+		preset: material,
+		key
+	};
+}
+// src/synthesizer/audio_engine/channel/portamento_time.ts
+/**
+* The Sound Canvas portamento rate table, indexed by CC 5.
+* The rate is in 1/16 semitones per second.
+* Measured on the SC-88Pro from CC 5 = 16 up. Below that, the glides are too short to measure precisely,
+* so the values are the SC-VA steps scaled to the hardware (0.8 times, which holds from CC 5 = 5 to 100).
+*
+* Thanks to the Tabula Sonora project for SC-VA research.
+*/
+const PORTAMENTO_RATES = new Uint16Array([
+	0,
+	44640,
+	19840,
+	12753,
+	9920,
+	7761,
+	6376,
+	5578,
+	4823,
+	4250,
+	3880,
+	3498,
+	3187,
+	2976,
+	2746,
+	2548,
+	2383,
+	2263,
+	2127,
+	2008,
+	1922,
+	1824,
+	1734,
+	1670,
+	1596,
+	1528,
+	1476,
+	1418,
+	1364,
+	1323,
+	1276,
+	1232,
+	1191,
+	1123,
+	1063,
+	1003,
+	955,
+	911,
+	867,
+	831,
+	793,
+	763,
+	735,
+	705,
+	681,
+	659,
+	635,
+	615,
+	595,
+	561,
+	529,
+	501,
+	477,
+	455,
+	433,
+	414,
+	396,
+	380,
+	366,
+	352,
+	340,
+	328,
+	316,
+	306,
+	296,
+	280,
+	264,
+	250,
+	238,
+	226,
+	216,
+	206,
+	198,
+	190,
+	182,
+	176,
+	170,
+	164,
+	158,
+	152,
+	148,
+	140,
+	132,
+	124,
+	118,
+	112,
+	108,
+	102,
+	98,
+	94,
+	90,
+	88,
+	84,
+	82,
+	78,
+	76,
+	74,
+	70,
+	66,
+	62,
+	58,
+	56,
+	54,
+	50,
+	48,
+	46,
+	44,
+	42,
+	40,
+	38,
+	36,
+	34,
+	32,
+	30,
+	28,
+	26,
+	24,
+	22,
+	20,
+	18,
+	16,
+	14,
+	12,
+	10,
+	8,
+	6,
+	4,
+	2
+]);
+/**
+* Converts portamento time to seconds.
+* @param time MIDI portamento time (CC 5 value) (0-127)
+* @param distance Distance in semitones (keys) to slide over.
+* @returns The portamento time in seconds.
+*/
+function portamentoTimeToSeconds(time, distance) {
+	if (time < 1) return 0;
+	return distance * 16 / PORTAMENTO_RATES[time];
+}
+// src/synthesizer/audio_engine/voice/wavetable_oscillator/wavetable_oscillator.ts
+/**
+* Wavetable_oscillator.ts
+* purpose: plays back raw audio data at an arbitrary playback rate
+*/
+/**
+* The turn point of an oscillator without an alternating loop, above any sample index.
+*/
+const ALTERNATING_OFF = 1073741823;
+var WavetableOscillator = class {
+	/**
+	* Is the loop on?
+	*/
+	isLooping = false;
+	/**
+	* Sample data of the voice.
+	*/
+	sampleData;
+	/**
+	* Playback step (rate) for sample pitch correction.
+	*/
+	playbackStep = 0;
+	/**
+	* Start position of the loop.
+	* Inclusive.
+	*/
+	loopStart = 0;
+	/**
+	* End position of the loop.
+	* Exclusive.
+	*/
+	loopEnd = 0;
+	/**
+	* The last point of an alternating loop (sampleModes 4), where it turns back.
+	* An alternating loop is played as a forward loop twice as long (minus the two turn points), and every index
+	* above this one reads its reflection, `2 * turn - index`. For other loops it is above any index.
+	*/
+	turn = ALTERNATING_OFF;
+	/**
+	* Length of the loop.
+	* The oscillators wrap with `while (cursor >= loopEnd) cursor -= loopLength`,
+	* so a looping voice must have a length of at least 1 sample.
+	* `note_on.ts` disables the loop for shorter loops.
+	*/
+	loopLength = 0;
+	/**
+	* End position of the sample.
+	* Exclusive
+	*/
+	end = 0;
+	/**
+	* The current cursor of the sample.
+	*/
+	cursor = 0;
+	/**
+	* If the cursor has wrapped around the loop at least once.
+	* Needed for interpolations which use the point before the cursor:
+	* before the first loop it's the sample data before loopStart, after it's the end of the loop.
+	*/
+	hasLooped = false;
+};
+// src/synthesizer/audio_engine/voice/unit_converter.ts
+const MIN_TIMECENT = -15e3;
+const MAX_TIMECENT = 15e3;
+const timecentLookupTable = /* @__PURE__ */ new Float32Array(30001);
+for (let i = 0; i < timecentLookupTable.length; i++) {
+	const timecents = MIN_TIMECENT + i;
+	timecentLookupTable[i] = Math.pow(2, timecents / 1200);
+}
+/**
+* Converts timecents to seconds.
+* @param timecents The timecents value.
+* @returns The time in seconds.
+*/
+function timecentsToSeconds(timecents) {
+	return timecents <= -32768 ? 0 : rawTimecentsToSeconds(Math.max(-12e3, timecents));
+}
+function rawTimecentsToSeconds(timecents) {
+	if (timecents <= -32768) return 0;
+	if (timecents < MIN_TIMECENT || timecents > MAX_TIMECENT) return Math.pow(2, timecents / 1200);
+	return timecentLookupTable[timecents - MIN_TIMECENT | 0];
+}
+const MIN_ABS_CENT = -2e4;
+const MAX_ABS_CENT = 16500;
+const absoluteCentLookupTable = /* @__PURE__ */ new Float32Array(36501);
+for (let i = 0; i < absoluteCentLookupTable.length; i++) {
+	const absoluteCents = MIN_ABS_CENT + i;
+	absoluteCentLookupTable[i] = 440 * Math.pow(2, (absoluteCents - 6900) / 1200);
+}
+/**
+* Converts absolute cents to frequency in Hz.
+* @param cents The absolute cents value.
+* @returns The frequency in Hz.
+*/
+function absCentsToHz(cents) {
+	if (cents < MIN_ABS_CENT || cents > MAX_ABS_CENT) return 440 * Math.pow(2, (cents - 6900) / 1200);
+	return absoluteCentLookupTable[cents - MIN_ABS_CENT | 0];
+}
+const MIN_CENTIBELS = -16600;
+const MAX_CENTIBELS = 16e3;
+const CENTIBEL_LOOKUP_TABLE = /* @__PURE__ */ new Float32Array(32601);
+for (let i = 0; i < CENTIBEL_LOOKUP_TABLE.length; i++) {
+	const centibels = MIN_CENTIBELS + i;
+	CENTIBEL_LOOKUP_TABLE[i] = Math.pow(10, -centibels / 200);
+}
+/**
+* Converts centibel attenuation to gain.
+* @param centibels The centibel value.
+* @return The gain value.
+*/
+function cbAttenuationToGain(centibels) {
+	if (centibels >= -16600 && centibels <= MAX_CENTIBELS) return CENTIBEL_LOOKUP_TABLE[centibels - MIN_CENTIBELS | 0];
+	return centibels < -16600 ? CENTIBEL_LOOKUP_TABLE[0] : 0;
+}
+// src/synthesizer/audio_engine/channel/gm2_rhythm_sets.ts
+const ORCHESTRA_SET = 48;
+const SFX_SET = 56;
+/**
+* The [EXC] groups of the STANDARD SET instruments (GM2 2.8.1, Appendix B): Scratch Push and Pull [EXC7], the
+* hi-hats [EXC1], the whistles [EXC2], guiros [EXC3], cuicas [EXC4], triangles [EXC5] and surdos [EXC6].
+* The ROOM, POWER, ELECTRONIC, JAZZ and BRUSH sets play the Standard Set instruments at these keys ("@" in
+* Appendix B), and the ANALOG SET has its own hi-hats in the same group [EXC1] (Analog CHH 1, CHH 2, OHH).
+*/
+const STANDARD_GROUPS = /* @__PURE__ */ new Map([
+	[29, 7],
+	[30, 7],
+	[42, 1],
+	[44, 1],
+	[46, 1],
+	[71, 2],
+	[72, 2],
+	[73, 3],
+	[74, 3],
+	[78, 4],
+	[79, 4],
+	[80, 5],
+	[81, 5],
+	[86, 6],
+	[87, 6]
+]);
+/**
+* The ORCHESTRA SET: its own hi-hats at 27 to 29 [EXC1], and the Standard Set instruments from 60 on.
+* Its keys 29, 30 and 42 to 46 hold its own instruments (Open Hi-hat 2, Ride Cymbal 1, timpani), not the Standard
+* Set's scratches and hi-hats.
+*/
+const ORCHESTRA_GROUPS = new Map([
+	[27, 1],
+	[28, 1],
+	[29, 1],
+	...[...STANDARD_GROUPS].filter(([key]) => key >= 60)
+]);
+/**
+* The SFX SET: Scratch Push and Pull at 41 and 42 [EXC7].
+*/
+const SFX_GROUPS = /* @__PURE__ */ new Map([[41, 7], [42, 7]]);
+/**
+* The groups of the rhythm set at a program, undefined for a program that is no GM2 rhythm set.
+* @param program The program of the material.
+*/
+function groupsOf(program) {
+	switch (program) {
+		case 0:
+		case 8:
+		case 16:
+		case 24:
+		case 25:
+		case 32:
+		case 40: return STANDARD_GROUPS;
+		case ORCHESTRA_SET: return ORCHESTRA_GROUPS;
+		case SFX_SET: return SFX_GROUPS;
+		default: return;
+	}
+}
+/**
+* The mutually exclusive group of a key in the rhythm set of a material (GM2 2.8.1, Appendix B [EXC]: instruments
+* that have the same EXC number do not sound simultaneously), 0 for none.
+* @param material The material that sounds the note.
+* @param key The received key.
+*/
+function rhythmGroupOf(material, key) {
+	return groupsOf(material.program)?.get(key) ?? 0;
+}
+/**
+* If a key of the rhythm set of a material responds to Note-Off (GM2 2.8.1): the ORCHESTRA SET at key 88 and the
+* SFX SET at keys 47 to 84. The other keys of a rhythm part ignore it.
+* @param material The material that sounds the note.
+* @param key The received key.
+*/
+function rhythmKeyRespondsToNoteOff(material, key) {
+	if (material.program === ORCHESTRA_SET) return key === 88;
+	if (material.program === SFX_SET) return key >= 47 && key <= 84;
+	return false;
+}
+// src/synthesizer/audio_engine/channel/note_records.ts
+function damperDown() {
+	return this._midiControllers[MIDIControllers.sustainPedal] >= 8192;
+}
+/**
+* Forgets the notes that nothing refers to any more: no key down, not held, no active voice (a tail keeps its note,
+* so the voice can still be traced to its owner).
+*/
+function pruneNotes() {
+	const realized = /* @__PURE__ */ new Set();
+	for (const v of this.synthCore.voices) if (v.isActive && v.note) realized.add(v.note);
+	const notes = this.notes;
+	let kept = 0;
+	for (const n of notes) if (n.keyDown || isHeldNote(n) || realized.has(n)) notes[kept++] = n;
+	notes.length = kept;
+}
+/**
+* Releases the voices that sound a note as held, on their normal release, like a Note-Off does.
+* Voices that ignore note off play out on their own (XG drum "Rcv Note Off").
+*/
+function releaseVoices(note) {
+	const now = this.synthCore.currentTime;
+	for (const v of soundingVoices(note, this.synthCore.voices)) {
+		if (v.modulatedGenerators[GeneratorTypes.ignoreNoteOff]) continue;
+		v.releaseVoice(now);
+	}
+}
+/**
+* Stops every voice of a note nearly instantly, its tails included. A voice keeps a release decided earlier
+* (Voice.releaseVoice).
+*/
+function killVoices(note) {
+	const now = this.synthCore.currentTime;
+	for (const v of voicesOf(note, this.synthCore.voices)) v.killRelease(now);
+}
+/**
+* The receiver stops holding a note, or stops pairing a note whose sound was taken over.
+*/
+function finish(note, reason) {
+	const held = isHeldNote(note);
+	note.keyDown = false;
+	note.damperHeld = false;
+	note.latched = false;
+	const transferredTo = note.transferredTo?.id ?? -1;
+	if (held) {
+		note.ended = reason;
+		this.synthCore.reportTransition("end", this.channel, note, note.key, note.origin, {
+			reason,
+			transferredTo
+		});
+	} else this.synthCore.reportTransition("keyUp", this.channel, note, note.key, note.origin, {
+		cause: reason,
+		transferredTo
+	});
+}
+/**
+* Creates the note for an accepted Note-On.
+* @param key The received key.
+* @param velocity The received velocity.
+* @param preset The preset of the part.
+* @param material The material of the part (soundMaterial).
+*/
+function acceptNote(key, velocity, preset, material) {
+	const core = this.synthCore;
+	pruneNotes.call(this);
+	const note = {
+		id: core.nextNoteId(),
+		part: this.channel,
+		origin: core.currentOrigin,
+		key,
+		velocity,
+		acceptedPreset: preset,
+		acceptedGroup: core.currentGroup,
+		rhythm: this._drumChannel,
+		soundPreset: material,
+		soundVelocity: velocity,
+		realizedZoneKey: void 0,
+		keyDown: true,
+		damperHeld: false,
+		latched: false,
+		cut: void 0,
+		ended: void 0,
+		transferredTo: void 0,
+		takeOver: void 0,
+		soundGroup: core.currentGroup,
+		glide: NO_GLIDE,
+		exclusiveScope: void 0,
+		exclusiveClasses: [],
+		terminatedClasses: [],
+		assignGroup: 0,
+		rhythmGroup: 0
+	};
+	this.notes.push(note);
+	if (core.onNoteTransition) core.reportTransition("accept", this.channel, note, key, note.origin, {
+		velocity,
+		preset: presetIdentity(preset)
+	});
+	return note;
+}
+/**
+* Ends every note of a key and stops its voices nearly instantly
+* (a single-assign retrigger, a drum Rx Note Off, the black MIDI mode).
+* @param key The key.
+* @param reason Why.
+* @param except A note to leave alone (the retriggering one).
+*/
+function endKey(key, reason, except) {
+	for (const n of this.notes) {
+		if (n === except || n.key !== key) continue;
+		killVoices.call(this, n);
+		if (n.keyDown || isHeldNote(n)) finish.call(this, n, reason);
+	}
+}
+/**
+* Silences a note while the receiver keeps holding it.
+*/
+function cutNote(note, reason, by) {
+	if (!isHeldNote(note) || note.cut !== void 0) return;
+	note.cut = reason;
+	this.synthCore.reportTransition("cut", this.channel, note, note.key, note.origin, {
+		reason,
+		by: by.id,
+		classes: []
+	});
+}
+/**
+* Silences every melodic note of a key nearly instantly while the receiver keeps holding it (the mono take-over).
+* A rhythm note of the key, accepted before the part became melodic, is not part of the mono melody and keeps sounding.
+* @param key The key.
+* @param reason Why.
+* @param by The note that caused it, left alone.
+*/
+function cutKey(key, reason, by) {
+	for (const n of this.notes) {
+		if (n === by || n.key !== key || n.rhythm) continue;
+		killVoices.call(this, n);
+		cutNote.call(this, n, reason, by);
+	}
+}
+/**
+* The nonzero SF2 exclusive classes of zones.
+* @param voices The cached voices of the zones. A zone played as silence still counts.
+*/
+function classesOf(voices) {
+	const classes = [];
+	for (const cached of voices) {
+		const exclusiveClass = cached.exclusiveClass;
+		if (exclusiveClass !== 0 && !classes.includes(exclusiveClass)) classes.push(exclusiveClass);
+	}
+	return classes;
+}
+/**
+* The preset that scopes the SF2 exclusive classes of the zones a material sounds for a key: the key's source
+* preset in a GS user drum set, the material otherwise.
+* @param material The material.
+* @param zoneKey The key the zones are selected with.
+*/
+function exclusiveScopeOf(material, zoneKey) {
+	return zonePreset(material, zoneKey)?.preset ?? material;
+}
+/**
+* The exclusive decisions of a new attack or mono recovery on the part.
+* - SF2 exclusive classes (SoundFont 2.04, generator 57): the voices of the same preset holding one of the attack's
+*   classes end, not the whole note. A held note records the classes it lost, so its other layers stay a source for
+*   a take-over, and a restart starts only those.
+* - The part's groups, each compared on its own, and a later note of a group cuts the other notes of that group on
+*   the part as a whole, whatever kit sounds them:
+*   - the drum assign group (the part's drum setup at the attack, SC-8850; no text settles the interaction across
+*     kits, so the part compares the group numbers as it did);
+*   - for a rhythm note in the GM2 system, the mutually exclusive group of the key in the rhythm set of the note's
+*     material (GM2 2.8.1, Appendix B [EXC]: instruments with the same EXC number do not sound simultaneously, in any
+*     set), apart from the SF2 classes of the bank and from any drum setup.
+*
+* Each decision ends a voice with the exclusive class release. For a GM2 rhythm group it starts at this attack (GM2
+* 2.8.1: the earlier note "is promptly muted"), otherwise after the engine's minimum exclusive length from the voice's
+* start, as before. The voice keeps the earliest release decided for it (Voice.releaseVoice), so an SF2 class or an
+* assign group, of this attack or a later one, never delays a GM2 group exclusion or any other release already
+* decided, also for a note already paired off. The release itself is the same exclusive class release in both cases.
+* A delayed voice that has not started yet never sounds.
+* @param note The attacking note.
+* @param voices Its cached voices. A zone played as silence still counts.
+* @param scope The preset of its zones (exclusiveScopeOf).
+*/
+function applyExclusiveClasses(note, voices, scope) {
+	const core = this.synthCore;
+	const now = core.currentTime;
+	const classes = classesOf(voices);
+	note.exclusiveScope = scope;
+	note.exclusiveClasses = classes;
+	note.assignGroup = note.rhythm ? this.drumParams[note.key].assignGroup : 0;
+	note.rhythmGroup = note.rhythm && this.channelSystem === "gm2" ? rhythmGroupOf(note.soundPreset, note.key) : 0;
+	const end = (v, minLength) => {
+		if (v.startTime > now) v.isActive = false;
+		else v.exclusiveRelease(now, minLength);
+	};
+	if (classes.length > 0) {
+		for (const v of core.voices) {
+			if (!v.isActive || v.note === note || v.note?.part !== this.channel || v.exclusiveScope !== scope || !classes.includes(v.exclusiveClass)) continue;
+			end(v, MIN_EXCLUSIVE_LENGTH);
+		}
+		for (const other of this.notes) {
+			if (other === note || !isHeldNote(other) || other.exclusiveScope !== scope) continue;
+			const ended = other.exclusiveClasses.filter((c) => classes.includes(c) && !other.terminatedClasses.includes(c));
+			if (ended.length === 0) continue;
+			other.terminatedClasses.push(...ended);
+			core.reportTransition("cut", this.channel, other, other.key, other.origin, {
+				reason: "exclusiveClass",
+				by: note.id,
+				classes: ended
+			});
+		}
+	}
+	const { assignGroup, rhythmGroup } = note;
+	if (assignGroup !== 0 || rhythmGroup !== 0) for (const other of this.notes) {
+		if (other === note) continue;
+		const inAssignGroup = assignGroup !== 0 && other.assignGroup === assignGroup;
+		const inRhythmGroup = rhythmGroup !== 0 && other.rhythmGroup === rhythmGroup;
+		if (!inAssignGroup && !inRhythmGroup) continue;
+		for (const v of voicesOf(other, core.voices)) end(v, inRhythmGroup ? 0 : MIN_EXCLUSIVE_LENGTH);
+		cutNote.call(this, other, inAssignGroup ? "assignGroup" : "rhythmGroup", note);
+	}
+}
+/**
+* A held, uncut melodic note of a key that has voices sounding it as held, newest first. A take-over is melodic, so a
+* rhythm note accepted before the part became melodic is never its source.
+*/
+function soundingNoteOf(key, target) {
+	const pool = this.synthCore.voices;
+	for (let i = this.notes.length - 1; i >= 0; i--) {
+		const n = this.notes[i];
+		if (n !== target && !n.rhythm && n.key === key && isHeldNote(n) && n.cut === void 0 && soundingVoices(n, pool).length > 0) return n;
+	}
+}
+/**
+* The note whose sound a Portamento Control takes over (MIDI 1.0 4.2.1: "a currently sounding voice whose note
+* number is coincident with the source note number"): a held, uncut note of the source key that has voices sounding
+* it as held. A held key whose oscillator has ended or was stolen supplies only the pitch reference.
+* The footswitch can still continue another sounding note (legatoSource).
+* @param key The source key of the Portamento Control.
+* @param target The new note.
+*/
+function soundingSource(key, target) {
+	return soundingNoteOf.call(this, key, target);
+}
+/**
+* The note a legato Note-On takes over (MIDI 1.0, Legato Footswitch: "if a new Note-On is received before the Note-Off
+* for the currently sounding note, pitch is changed without re-attacking"): the currently sounding note of the part,
+* while its key is still down and it sounds.
+* - Once the part has attacked in mono mode, that is its mono note.
+* - Before that (Legato On switched on over notes attacked in poly mode, which no mono note names), it is the one
+*   held, uncut melodic note whose key is down and that sounds. With several such notes the text names no one of
+*   them, so none is taken over and the new note attacks, as before.
+* @param target The new note.
+*/
+function legatoSource(target) {
+	const current = this.monoNote;
+	if (current) {
+		if (!current.keyDown) return void 0;
+		return soundingNoteOf.call(this, current.key, target) === current ? current : void 0;
+	}
+	let only;
+	for (const n of this.notes) {
+		if (n === target || !n.keyDown) continue;
+		if (soundingNoteOf.call(this, n.key, target) !== n) continue;
+		if (only) return void 0;
+		only = n;
+	}
+	return only;
+}
+/**
+* A new note takes over the sound of a held note (Portamento Control, MIDI 1.0 4.2.1, or legato).
+* The voices sounding the source change pitch to the new key without a new attack: at once to the glide origin and
+* then along the glide (MIDI 1.0 4.2.1: "an immediate pitch jump to the key specified by the portamento Control
+* message, and then a glide"). Its release tails stay with the source. The taken-over note keeps its key down for
+* pairing, so its own Note-Off changes nothing. The target records the take-over and its glide as its sound, so the
+* cut can start that sound again without deciding it again.
+* @param source The note from soundingSource or legatoSource.
+* @param target The new note.
+* @param glide The glide of the Note-On (attackGlide, in the source material's keys). Zones with a fixed key do not
+* follow the key and do not glide.
+* @param cause What decided the take-over.
+*/
+function transferNote(source, target, glide, cause) {
+	const core = this.synthCore;
+	const group = core.currentGroup;
+	source.transferredTo = target;
+	if (source.soundGroup !== group) source.takeOver = void 0;
+	target.takeOver = source;
+	target.soundGroup = group;
+	target.soundPreset = source.soundPreset;
+	target.realizedZoneKey = source.realizedZoneKey;
+	target.soundVelocity = source.soundVelocity;
+	target.exclusiveScope = source.exclusiveScope;
+	target.exclusiveClasses = source.exclusiveClasses;
+	target.terminatedClasses = [...source.terminatedClasses];
+	target.assignGroup = source.assignGroup;
+	target.rhythmGroup = source.rhythmGroup;
+	target.glide = {
+		...glide,
+		fixedKeys: false
+	};
+	core.reportTransition("transfer", this.channel, target, target.key, target.origin, {
+		cause,
+		source: source.id,
+		sourceKey: source.key,
+		sourceOrigin: source.origin,
+		sourceVelocity: source.velocity
+	});
+	const moving = soundingVoices(source, core.voices);
+	const material = target.soundPreset;
+	const sounds = shiftedKey.call(this, target.key, material, target.rhythm);
+	const shift = sounds - shiftedKey.call(this, source.key, material, source.rhythm);
+	const start = core.currentTime;
+	const zones = [];
+	for (const v of moving) {
+		const fixed = v.generators[GeneratorTypes.keyNum] > -1;
+		if (!fixed) v.targetKey = sounds;
+		v.midiNote = target.key;
+		v.noteID = target.id;
+		v.note = target;
+		activateGlide.call(this, v, target.glide, start, fixed, zones);
+	}
+	if (core.onNoteTransition) {
+		const zone = zonePreset(material, target.key);
+		core.reportTransition("realize", this.channel, target, target.key, target.origin, {
+			operation: "transfer",
+			zoneKey: -1,
+			soundVelocity: target.soundVelocity,
+			material: presetIdentity(material),
+			preset: zone ? presetIdentity(zone.preset) : void 0,
+			sourceKey: -1,
+			shift,
+			zones
+		});
+	}
+}
+/**
+* Releases a held note now, the way its Note-Off does without pedals: the one release of a key or a pedal, whichever
+* of them let the note go last (its Note-Off, All Notes Off, the damper or the sostenuto going up, also by Reset All
+* Controllers).
+* Releasing the sounding note of a mono part sounds the highest key still down again (recoverMono). Mono is the part's
+* own mode, so it takes the part as it is now: a part that became rhythmic forgot its mono note (setDrumFlag) and
+* recovers nothing. With no key down, the released note stays the last mono note, so the next note of another key cuts
+* its release, like the Sound Canvas.
+* Testcase: Sound Canvas MIDI Collection_Nintendo_Mario_sm1_01.mid (ghost notes cut the long release)
+* @param note The note.
+* @param reason What released it.
+*/
+function releaseNote(note, reason) {
+	releaseVoices.call(this, note);
+	finish.call(this, note, reason);
+	if (note === this.monoNote && !this._midiParameters.polyMode && !this._drumChannel) recoverMono.call(this, note);
+}
+/**
+* The key of a note goes up: its paired Note-Off, or a mode message acting as one.
+* The damper defers the release in every mode (MIDI 1.0 A-4, A-5, GM2 3.3.7), the sostenuto keeps a captured note
+* until the later of the two (GM2 3.3.9).
+* @param note The note.
+* @param cause The message.
+* @returns If the note is to be released now: the receiver holds it and no pedal does.
+*/
+function keyUp(note, cause) {
+	const core = this.synthCore;
+	note.keyDown = false;
+	if (!isHeldNote(note)) {
+		core.reportTransition("keyUp", this.channel, note, note.key, note.origin, {
+			cause,
+			transferredTo: note.transferredTo?.id ?? -1
+		});
+		return false;
+	}
+	if (damperDown.call(this)) note.damperHeld = true;
+	if (note.damperHeld || note.latched) {
+		core.reportTransition("hold", this.channel, note, note.key, note.origin, {
+			cause,
+			damper: note.damperHeld,
+			sostenuto: note.latched
+		});
+		return false;
+	}
+	return true;
+}
+/**
+* The paired Note-Off of a note: its key goes up, and without a pedal holding it the note is released.
+* @param note The note.
+*/
+function liftKey(note) {
+	if (keyUp.call(this, note, "noteOff")) releaseNote.call(this, note, "noteOff");
+}
+/**
+* A Note-Off that a GM2 rhythm part ignores (GM2 2.8.1): it pairs with the note and ends its key, so later
+* Note-Offs pair with later notes, but it releases no voice. The voices play out.
+* @param note The paired note.
+*/
+function ignoredRhythmNoteOff(note) {
+	finish.call(this, note, "rhythmNoteOff");
+}
+/**
+* A mono part sounds the highest melodic key still down after the sounding note ended. A rhythm note whose key is
+* still down from before the part became melodic is no key of the mono melody.
+* The sound is the vendor's: the current material of the part and the last mono velocity.
+* The note keeps its own origin, velocity and accepted preset.
+* A note that still sounds as held is not attacked again: no mono attack cut it, since it was attacked before the
+* part became mono (Legato On or the mono mode switched on over held notes, where several sounding keys name no one
+* sounding note, legatoSource). It becomes the part's mono note as it sounds, with its own sound; a second attack would
+* sound its key twice.
+* @param ended The note that was sounding.
+*/
+function recoverMono(ended) {
+	let next;
+	for (const n of this.notes) if (n.keyDown && !n.rhythm && isHeldNote(n) && (!next || n.key >= next.key)) next = n;
+	if (!next) return;
+	const core = this.synthCore;
+	const preset = this.preset;
+	if (!preset || this._systemParameters.isMuted) return;
+	const material = soundMaterial(preset);
+	const bankKey = soundKey.call(this, next.key, material, next.rhythm);
+	if (bankKey < 0) return;
+	if (next.key !== ended.key) cutKey.call(this, ended.key, "monoTakeOver", next);
+	const glide = attackGlide.call(this, next.key, -1, material);
+	this.monoNote = next;
+	if (next.cut === void 0 && soundingVoices(next, core.voices).length > 0) return;
+	next.cut = void 0;
+	next.terminatedClasses = [];
+	next.soundPreset = material;
+	next.realizedZoneKey = void 0;
+	next.soundVelocity = this.monoVelocity;
+	core.reportTransition("recover", this.channel, next, next.key, next.origin, {
+		after: ended.id,
+		velocity: next.velocity,
+		acceptedPreset: presetIdentity(next.acceptedPreset)
+	});
+	const voices = core.getVoicesForPreset(material, bankKey, senseVelocity.call(this, next.soundVelocity));
+	applyExclusiveClasses.call(this, next, voices, exclusiveScopeOf(material, bankKey));
+	startVoices.call(this, next, voices, glide, "recover", bankKey);
+}
+/**
+* All Notes Off and the mode messages: every key goes up, the pedals still hold
+* (MIDI 1.0 A-4: a Hold pedal takes priority over Note Off and All Notes Off).
+* Every key is up before any note is released, so no release of this message finds a key still down to recover.
+*/
+function allNotesOff() {
+	const released = [];
+	for (const n of this.notes) if (n.keyDown && keyUp.call(this, n, "allNotesOff")) released.push(n);
+	for (const n of released) releaseNote.call(this, n, "allNotesOff");
+	const now = this.synthCore.currentTime;
+	for (const n of this.notes) for (const v of soundingVoices(n, this.synthCore.voices)) if (v.modulatedGenerators[GeneratorTypes.ignoreNoteOff]) v.releaseVoice(now);
+	if (!damperDown.call(this)) this.synthCore.callEvent("stopAll", {
+		channel: this.channel,
+		force: false
+	});
+}
+/**
+* The damper went up: the deferred Note-Offs act now, unless the sostenuto still holds the note.
+* Releasing the sounding note of a mono part recovers the highest key still down (releaseNote).
+*/
+function damperUp() {
+	for (const n of [...this.notes]) {
+		if (!n.damperHeld) continue;
+		n.damperHeld = false;
+		if (!isHeldNote(n)) continue;
+		if (n.latched) {
+			this.synthCore.reportTransition("hold", this.channel, n, n.key, n.origin, {
+				cause: "damperOff",
+				damper: false,
+				sostenuto: true
+			});
+			continue;
+		}
+		releaseNote.call(this, n, "damperOff");
+	}
+}
+const RELEASED_BY_KEY_OR_PEDAL = /* @__PURE__ */ new Set([
+	"noteOff",
+	"damperOff",
+	"sostenutoOff",
+	"allNotesOff"
+]);
+/**
+* A piano timbre responds to re-damper (GM2 3.3.7, required): a melodic material at programs 0 to 7 (GM2 Appendix
+* A, Piano). SF2 carries no other identity of a timbre.
+* @param material The material that sounds the note.
+*/
+function isPianoTimbre(material) {
+	return !material.isDrum && material.program <= 7;
+}
+/**
+* The damper went down on a part in the GM2 system: a note released by a key or a pedal whose voices are above their
+* sustain level is caught when the material that sounds it is a piano timbre (GM2 3.3.7, required), whatever the part
+* selected since, a rhythm set included: a later selection does not change an earlier release. Those voices go back
+* to their decay or sustain (Voice.catchRelease) and the damper holds the note again. A note accepted on a rhythm part
+* is never caught, whatever its material and whatever the part selected since (GM2 3.3.7 recommends that Rhythm
+* Channels do not respond): a part can be rhythmic without a drum set (reset or snapshot without one). Notes
+* currently sounding are unaffected, and a note released below its sustain level is not caught.
+*/
+function damperDownTransition() {
+	if (this.channelSystem !== "gm2") return;
+	const core = this.synthCore;
+	const now = core.currentTime;
+	for (const n of this.notes) {
+		if (n.ended === void 0 || !RELEASED_BY_KEY_OR_PEDAL.has(n.ended) || n.transferredTo !== void 0 || n.cut !== void 0 || n.rhythm || !isPianoTimbre(n.soundPreset)) continue;
+		let caught = false;
+		for (const v of voicesOf(n, core.voices)) if (v.catchRelease(now)) caught = true;
+		if (!caught) continue;
+		n.ended = void 0;
+		n.damperHeld = true;
+		core.reportTransition("hold", this.channel, n, n.key, n.origin, {
+			cause: "reDamper",
+			damper: true,
+			sostenuto: n.latched
+		});
+	}
+}
+/**
+* The sostenuto changed (GM2 3.3.9), on any part: the required latch has no mono exception, and the vendor's parts
+* answer it on rhythm parts too, which GM2 only recommends against.
+* Going down captures the notes whose keys are down. Going up releases the captured notes
+* whose keys are up, unless the damper deferred their Note-Off (releaseNote).
+* @param wasDown The pedal was down before.
+* @param isDown The pedal is down now.
+*/
+function sostenutoChange(wasDown, isDown) {
+	const core = this.synthCore;
+	if (isDown && !wasDown) {
+		for (const n of this.notes) {
+			if (!n.keyDown || !isHeldNote(n) || n.latched) continue;
+			n.latched = true;
+			core.reportTransition("latch", this.channel, n, n.key, n.origin, {});
+		}
+		return;
+	}
+	if (isDown || !wasDown) return;
+	for (const n of [...this.notes]) {
+		if (!n.latched) continue;
+		n.latched = false;
+		if (!isHeldNote(n)) continue;
+		if (n.keyDown || n.damperHeld) {
+			core.reportTransition("unlatch", this.channel, n, n.key, n.origin, {
+				keyDown: n.keyDown,
+				damper: n.damperHeld
+			});
+			continue;
+		}
+		releaseNote.call(this, n, "sostenutoOff");
+	}
+}
+/**
+* The receiver stops holding every note of the part (a stop, a reset, All Sound Off).
+* The caller stops the voices.
+* @param reason Why.
+*/
+function endAllNotes(reason) {
+	for (const n of this.notes) if (n.keyDown || isHeldNote(n)) finish.call(this, n, reason);
+}
+/**
+* GM1 and GM2 System On: "all currently sounding Notes immediately mute without producing a click" (GM2 4.9.1,
+* 4.9.2). Every note of the part ends and every voice of the part, tails and voices started just before included,
+* takes the shortest release the envelope allows from now: the minimum length of an ordinary note does not delay
+* a mute. A delayed voice that has not started yet never sounds.
+*/
+function muteAllNotes() {
+	endAllNotes.call(this, "systemOn");
+	const now = this.synthCore.currentTime;
+	for (const v of this.synthCore.voices) {
+		if (!v.isActive || v.channel !== this.channel) continue;
+		if (v.startTime > now) {
+			v.isActive = false;
+			continue;
+		}
+		v.killRelease(now, 0);
+	}
+	this.monoNote = void 0;
+}
+/**
+* Starts a held note again at the cut, with fresh voices that realize what the receiver decided for it before the
+* cut. Nothing is decided again: no take-over, exclusive class, assign group or glide decision runs, and the decisions
+* already reported are not reported again.
+* - The zones are those of its material at the key and received velocity of the note that carries them (materialOf).
+*   A note underway starts again at its received velocity, also when a mono recovery sounded it in the onset group.
+*   A note that took over material in the onset group sounds the zones of that material, moved to where its own key
+*   sounds with it (shiftedKey), as the take-over moved them.
+* - The layers of the SF2 exclusive classes it lost stay silent.
+* - A sound decided in the onset group (a take-over or a mono recovery) keeps the glide decided with it. A sound
+*   decided before starts without a glide, also when it had decayed or ended.
+* - Its role stays the one it was accepted in, also when the part changed role since: the key shift and the drum
+*   setup apply to it as to a note of that role (startVoices).
+* The classes of the new zones are recorded.
+* @param note The note.
+* @param onsetGroup The group whose onsets stay as they are, undefined for none.
+*/
+function restartNote(note, onsetGroup) {
+	const core = this.synthCore;
+	const material = materialOf(note, onsetGroup);
+	const preset = note.soundPreset;
+	const requested = soundKey.call(this, material.key, preset, note.rhythm);
+	const bankKey = requested >= 0 ? requested : note.realizedZoneKey;
+	if (bankKey === void 0) return;
+	const glide = note.soundGroup === onsetGroup ? note.glide : NO_GLIDE;
+	const previousSoundVelocity = note.soundVelocity;
+	note.soundVelocity = material.velocity;
+	core.reportTransition("restart", this.channel, note, note.key, note.origin, {
+		material: material.id,
+		velocity: material.velocity,
+		previousSoundVelocity,
+		damper: note.damperHeld,
+		sostenuto: note.latched,
+		keyDown: note.keyDown,
+		terminatedClasses: [...note.terminatedClasses]
+	});
+	const zones = core.getVoicesForPreset(preset, bankKey, senseVelocity.call(this, material.velocity));
+	note.exclusiveClasses = classesOf(zones);
+	const voices = zones.filter((cached) => !note.terminatedClasses.includes(cached.exclusiveClass));
+	startVoices.call(this, note, voices, glide, "restart", bankKey, shiftedKey.call(this, note.key, preset, note.rhythm) - bankKey);
+}
+/**
+* The cut, after the processor stopped every voice but those of the notes that began in the onset group (beganAt).
+* Those notes are the operation of the group: they stay as they are, with their glide.
+* Every other note the part still holds, and that is not cut, starts again (restartNote).
+* A note whose sound another note took over is not held, so it does not start: its material sounds for that note.
+* A key a mono part suppressed stays down, silent, for a later recovery.
+* No Note-On is processed, so an armed Portamento Control stays armed.
+* @param onsetGroup The group whose onsets stay as they are, undefined for none.
+*/
+function restartHeldNotes(onsetGroup) {
+	for (const n of this.notes) {
+		if (!isHeldNote(n) || n.cut !== void 0 || beganAt(n, onsetGroup)) continue;
+		restartNote.call(this, n, onsetGroup);
+	}
+}
+// src/synthesizer/audio_engine/channel/note_on.ts
+const clamp = (num, min, max) => Math.max(min, Math.min(max, num));
+/**
+* The velocity after the velocity sense depth and offset of the part.
+* @param velocity The received velocity.
+*/
+function senseVelocity(velocity) {
+	return clamp(Math.floor(velocity * (this._midiParameters.velocitySenseDepth / 64) + (this._midiParameters.velocitySenseOffset - 64) * 2), 0, 127);
+}
+/**
+* The pitch in semitones, including the full MIDI Tuning Standard fraction. At an onset the untuned key
+* follows the note's role. A running voice keeps its own key (including any fixed-key override) and reads
+* subsequent tuning changes for its material at the received key.
+*/
+function soundingPitch(midiNote, preset, rhythm, untuned = midiNote + this.keyShiftOf(rhythm)) {
+	const tune = this.synthCore.tunings[preset.program * 128 + midiNote];
+	return tune >= 0 ? tune : untuned;
+}
+/**
+* The integral key used for zones and key-indexed voice parameters.
+*/
+function shiftedKey(midiNote, preset, rhythm) {
+	return Math.trunc(soundingPitch.call(this, midiNote, preset, rhythm));
+}
+/**
+* The key whose zones sound for a received key (shiftedKey).
+* @param midiNote The received key.
+* @param preset The material that sounds it.
+* @param rhythm If it is a rhythm note: a Note-On the part accepts now has the part's role, a note sounding again
+* has the role it was accepted in.
+* @returns The key, or -1 when it falls out of range.
+*/
+function soundKey(midiNote, preset, rhythm) {
+	const key = shiftedKey.call(this, midiNote, preset, rhythm);
+	return key > 127 || key < 0 ? -1 : key;
+}
+/**
+* The glide of a Note-On, and the last key for ordinary portamento.
+* The Portamento Control this Note-On received gives the key to glide from, even with portamento off (MIDI 1.0
+* 4.2.1, pp. 16-17). Otherwise portamento on (CC 65) glides from the last key. A drum part does not glide.
+* Origin and destination are where the keys sound with the material (soundingPitch): for a take-over the origin is the
+* commanded key there, not the pitch the taken-over voices had reached ("an immediate pitch jump to the key specified
+* by the portamento Control message, and then a glide").
+* @param midiNote The received key.
+* @param command The source key of the Portamento Control this Note-On received, -1 for none.
+* @param preset The material that sounds it.
+* @returns The glide, also for the zones with a fixed key.
+*/
+function attackGlide(midiNote, command, preset) {
+	const last = this.lastPortamentoNote;
+	this.lastPortamentoNote = midiNote;
+	const portamentoTime = this._midiControllers[MIDIControllers.portamentoTime] >> 7;
+	let from = command;
+	if (from < 0 && this._midiControllers[MIDIControllers.portamentoOnOff] >= 8192) from = last;
+	if (this._drumChannel || from < 0 || !portamentoTime) return NO_GLIDE;
+	const origin = soundingPitch.call(this, from, preset, false);
+	return {
+		from: origin,
+		octaveCents: octaveCents.call(this, Math.trunc(origin)),
+		time: portamentoTime,
+		fixedKeys: true
+	};
+}
+function octaveCents(key) {
+	return this.octaveTuning[key - 12 * Math.floor(key / 12)];
+}
+function layerCents(voice, pitch, octave) {
+	const key = Math.trunc(pitch);
+	return (key - voice.rootKey) * voice.modulatedGenerators[GeneratorTypes.scaleTuning] + (pitch - key) * 100 + octave;
+}
+/** The steady pitch of a layer, before offsets common to both glide endpoints. */
+function destinationCents(voice) {
+	const note = voice.note;
+	return layerCents(voice, note ? soundingPitch.call(this, voice.midiNote, note.soundPreset, note.rhythm, voice.targetKey) : voice.targetKey, octaveCents.call(this, voice.targetKey));
+}
+/** Apply a captured command after the layer has its material and destination. */
+function activateGlide(voice, glide, start, fixed, zones) {
+	voice.portamentoStartTime = start;
+	let cents = 0;
+	if (glide.time && (glide.fixedKeys || !fixed)) {
+		voice.portamentoFromCents = layerCents(voice, glide.from, glide.octaveCents);
+		cents = destinationCents.call(this, voice) - voice.portamentoFromCents;
+	}
+	const seconds = portamentoTimeToSeconds(glide.time, Math.abs(cents) / 100);
+	voice.portamentoDuration = seconds;
+	if (this.synthCore.onNoteTransition) zones.push({
+		sample: voice.sampleName,
+		targetKey: voice.targetKey,
+		exclusiveClass: voice.exclusiveClass,
+		glide: seconds > 0 ? {
+			from: glide.from,
+			cents,
+			seconds
+		} : null
+	});
+}
+/**
+* Sends a "MIDI Note on" message and starts a note.
+* @param midiNote The MIDI note number (0-127).
+* @param velocity The velocity of the note (0-127). If less than 1, it will send a note off instead.
+*/
+function noteOn(midiNote, velocity) {
+	if (velocity < 1) {
+		this.noteOff(midiNote);
+		return;
+	}
+	const core = this.synthCore;
+	const control = this.portamentoControl;
+	this.portamentoControl = -1;
+	const black = core.systemParameters.blackMIDIMode;
+	const preset = this.preset;
+	const material = preset ? soundMaterial(preset) : void 0;
+	let ignored;
+	if (black && core.voiceCount > 200 && velocity < 40 || black && velocity < 10) ignored = "blackMIDI";
+	else if (this._systemParameters.isMuted) ignored = "muted";
+	else if (!material) ignored = "noPreset";
+	else if (midiNote > 127 || midiNote < 0) ignored = "range";
+	else if (this._drumChannel && !this.drumParams[midiNote].rxNoteOn) ignored = "rxNoteOn";
+	let bankKey = -1;
+	if (ignored === void 0 && material) {
+		bankKey = soundKey.call(this, midiNote, material, this._drumChannel);
+		if (bankKey < 0) ignored = "keyShiftRange";
+	}
+	if (ignored !== void 0 || !preset || !material) {
+		const reason = ignored ?? "noPreset";
+		if (control >= 0) core.reportTransition("portamentoConsumed", this.channel, void 0, midiNote, core.currentOrigin, {
+			from: control,
+			source: -1,
+			sourceOrigin: void 0,
+			drum: this._drumChannel,
+			ignored: reason
+		});
+		core.reportTransition("ignore", this.channel, void 0, midiNote, core.currentOrigin, {
+			velocity,
+			reason
+		});
+		return;
+	}
+	const realVelocity = senseVelocity.call(this, velocity);
+	const note = acceptNote.call(this, midiNote, velocity, preset, material);
+	if ((this._systemParameters.monophonicRetrigger ?? core.systemParameters.monophonicRetrigger) || this._midiParameters.assignMode === 0) endKey.call(this, midiNote, "retrigger", note);
+	let source;
+	let cause = "portamentoControl";
+	if (!note.rhythm) {
+		if (control >= 0) source = soundingSource.call(this, control, note);
+		if (!source && this._midiControllers[MIDIControllers.legatoFootswitch] >= 8192) {
+			source = legatoSource.call(this, note);
+			cause = "legato";
+		}
+	}
+	if (control >= 0) core.reportTransition("portamentoConsumed", this.channel, note, midiNote, note.origin, {
+		from: control,
+		source: source?.id ?? -1,
+		sourceOrigin: source?.origin,
+		drum: this._drumChannel,
+		ignored: void 0
+	});
+	const glide = attackGlide.call(this, midiNote, control, source ? source.soundPreset : material);
+	if (source) transferNote.call(this, source, note, glide, cause);
+	if (!this._midiParameters.polyMode && !note.rhythm) {
+		const previous = this.monoNote ?? (cause === "legato" ? source : void 0);
+		if (previous && previous.key !== midiNote) cutKey.call(this, previous.key, "monoTakeOver", note);
+		this.monoNote = note;
+		this.monoVelocity = velocity;
+	}
+	if (!source) {
+		const voices = core.getVoicesForPreset(material, bankKey, realVelocity);
+		applyExclusiveClasses.call(this, note, voices, exclusiveScopeOf(material, bankKey));
+		startVoices.call(this, note, voices, glide, "attack", bankKey);
+	}
+	core.callEvent("noteOn", {
+		midiNote,
+		channel: this.channel,
+		velocity
+	});
+}
+/**
+* Starts the voices that realize a note: its attack, mono recovery or its start again at the cut.
+* The note now sounds with voices of its own, started in this group, and records the glide they start with.
+* @param note The note.
+* @param voices The cached voices of its material, at the key and velocity they were selected with.
+* @param glide The glide (attackGlide, or the one decided with the sound the cut starts again).
+* @param operation The operation, for the record.
+* @param zoneKey The key the zones were selected with, for the record.
+* @param shift Semitones from the key the zones were selected with to where the note's key sounds with its material
+* (shiftedKey): not zero when the cut starts again the sound a note took over from another key. The zones with a fixed
+* key do not follow it, as in a take-over, and the envelopes keep the key the zones were selected with, as the
+* taken-over voices did.
+* @returns The number of started voices.
+*/
+function startVoices(note, voices, glide, operation, zoneKey, shift = 0) {
+	const core = this.synthCore;
+	const midiNote = note.key;
+	note.soundGroup = core.currentGroup;
+	note.takeOver = void 0;
+	note.glide = glide;
+	let voiceGain = 1;
+	let panOverride = 0;
+	let pitchOffset = 0;
+	let reverbGain = 1;
+	let chorusGain = 1;
+	let variationGain = 1;
+	if (this._midiParameters.randomPan) panOverride = Math.round(randomGenerator() * 1e3 - 500);
+	if (note.rhythm) {
+		const p = this.drumParams[midiNote];
+		const drumPan = p.pan - 64;
+		if (drumPan !== 0) {
+			if (drumPan === -64) panOverride = Math.round(randomGenerator() * 1e3 - 500);
+			else {
+				const channelPan = (this._midiControllers[MIDIControllers.pan] >> 7) - 64;
+				panOverride = Math.max(-63, Math.min(drumPan + channelPan, 63)) / 63 * 500 || 1;
+			}
+		}
+		pitchOffset = p.pitchFine + p.pitchCoarse * 100;
+		reverbGain = p.reverbSend / 127;
+		chorusGain = p.chorusSend / 127;
+		variationGain = p.variationSend / 127;
+		core.gsDelayActive ||= variationGain > 0;
+		voiceGain = Math.pow(p.level / 120, 2);
+	}
+	let started = 0;
+	const zones = [];
+	for (const cached of voices) {
+		const { sampleData } = cached;
+		if (!sampleData) continue;
+		started++;
+		const voice = core.assignVoice();
+		const now = core.currentTime;
+		voice.setup(now, this.channel, midiNote, note);
+		voice.wavetable = voice.oscillators[this._systemParameters.interpolationType ?? core.systemParameters.interpolationType];
+		voice.targetKey = cached.targetKey;
+		voice.velocity = cached.velocity;
+		voice.generators.set(cached.generators);
+		voice.exclusiveClass = cached.exclusiveClass;
+		voice.exclusiveScope = note.exclusiveScope;
+		voice.sampleName = cached.sample.name;
+		voice.rootKey = cached.rootKey;
+		voice.wavetable.sampleData = sampleData;
+		voice.wavetable.playbackStep = cached.playbackStep;
+		voice.modulators = cached.modulators;
+		if (voice.modulators.length > voice.modulatorValues.length) {
+			SpessaLog.warn(`${voice.modulators.length} modulators! Increasing modulatorValues table.`);
+			voice.modulatorValues = new Float64Array(voice.modulators.length);
+		}
+		if (this.generators.overridesEnabled) {
+			const g = this.generators.overrides;
+			for (let type = 0; type < GENERATORS_AMOUNT; type++) {
+				const overrideValue = g[type];
+				if (overrideValue === 32767) continue;
+				voice.generators[type] = overrideValue;
+			}
+		}
+		this.computeModulators(voice);
+		voice.loopingMode = voice.modulatedGenerators[GeneratorTypes.sampleModes];
+		const modulated = voice.modulatedGenerators;
+		voice.startTime += timecentsToSeconds(modulated[GeneratorTypes.delayVoice]);
+		const start = voice.startTime;
+		voice.volEnv.init(voice);
+		voice.modEnv.init(voice);
+		voice.modEnv2.init(voice);
+		voice.filter.init();
+		voice.vibLfoStartTime = start + timecentsToSeconds(modulated[GeneratorTypes.delayVibLFO]);
+		voice.modLfoStartTime = start + timecentsToSeconds(modulated[GeneratorTypes.delayModLFO]);
+		voice.vibLfoFade = timecentsToSeconds(modulated[GeneratorTypes.fadeVibLFO]);
+		voice.modLfoFade = timecentsToSeconds(modulated[GeneratorTypes.fadeModLFO]);
+		voice.vibLfoPhase += modulated[GeneratorTypes.vibLfoStartPhase] % 360 / 360;
+		if (voice.vibLfoPhase >= 1) voice.vibLfoPhase -= 1;
+		voice.modLfoPhase += modulated[GeneratorTypes.modLfoStartPhase] % 360 / 360;
+		if (voice.modLfoPhase >= 1) voice.modLfoPhase -= 1;
+		const g = voice.modulatedGenerators;
+		const cursorStartOffset = Math.trunc(g[GeneratorTypes.startAddrsOffset]) + Math.trunc(g[GeneratorTypes.startAddrsCoarseOffset]) * 32768;
+		const endOffset = Math.trunc(g[GeneratorTypes.endAddrOffset]) + Math.trunc(g[GeneratorTypes.endAddrsCoarseOffset]) * 32768;
+		const loopStartOffset = Math.trunc(g[GeneratorTypes.startloopAddrsOffset]) + Math.trunc(g[GeneratorTypes.startloopAddrsCoarseOffset]) * 32768;
+		const loopEndOffset = Math.trunc(g[GeneratorTypes.endloopAddrsOffset]) + Math.trunc(g[GeneratorTypes.endloopAddrsCoarseOffset]) * 32768;
+		const endExclusive = sampleData.length;
+		voice.wavetable.cursor = clamp(cursorStartOffset, 0, endExclusive - 1);
+		voice.wavetable.end = clamp(endExclusive + endOffset, 0, endExclusive);
+		voice.wavetable.loopStart = clamp(cached.loopStart + loopStartOffset, 0, endExclusive);
+		voice.wavetable.loopEnd = clamp(cached.loopEnd + loopEndOffset, 0, endExclusive);
+		if (voice.wavetable.loopEnd < voice.wavetable.loopStart) {
+			const temp = voice.wavetable.loopStart;
+			voice.wavetable.loopStart = voice.wavetable.loopEnd;
+			voice.wavetable.loopEnd = temp;
+		}
+		if (voice.wavetable.loopEnd - voice.wavetable.loopStart < 1 && (voice.loopingMode === 1 || voice.loopingMode === 3 || voice.loopingMode === 4)) voice.loopingMode = 0;
+		voice.wavetable.loopLength = voice.wavetable.loopEnd - voice.wavetable.loopStart;
+		voice.wavetable.turn = ALTERNATING_OFF;
+		if (voice.loopingMode === 4 && voice.wavetable.loopLength > 1) {
+			voice.wavetable.turn = voice.wavetable.loopEnd - 1;
+			voice.wavetable.loopLength = (voice.wavetable.loopLength - 1) * 2;
+			voice.wavetable.loopEnd = voice.wavetable.loopStart + voice.wavetable.loopLength;
+		}
+		voice.wavetable.isLooping = voice.loopingMode === 1 || voice.loopingMode === 3 || voice.loopingMode === 4;
+		voice.wavetable.hasLooped = false;
+		const fixed = voice.generators[GeneratorTypes.keyNum] > -1;
+		if (!fixed) voice.targetKey += shift;
+		activateGlide.call(this, voice, glide, start, fixed, zones);
+		voice.overridePan = panOverride;
+		voice.gainModifier = voiceGain;
+		voice.pitchOffset = pitchOffset;
+		voice.reverbGain = reverbGain;
+		voice.chorusGain = chorusGain;
+		voice.variationGain = variationGain;
+		voice.currentPan = Math.max(-500, Math.min(500, panOverride || voice.modulatedGenerators[GeneratorTypes.pan]));
+	}
+	if (started) note.realizedZoneKey = zoneKey;
+	this._voiceCount += started;
+	if (core.onNoteTransition) {
+		const material = note.soundPreset;
+		const zone = zonePreset(material, zoneKey);
+		core.reportTransition("realize", this.channel, note, midiNote, note.origin, {
+			operation,
+			zoneKey,
+			soundVelocity: note.soundVelocity,
+			material: presetIdentity(material),
+			preset: zone ? presetIdentity(zone.preset) : void 0,
+			sourceKey: zone && zone.preset !== material ? zone.key : -1,
+			shift,
+			zones
+		});
+	}
+	return started;
+}
+// src/synthesizer/audio_engine/channel/enums.ts
+/**
+* The matrix sources, in the order of the GS and XG parameter blocks.
+* CC1 and CC2 are the assignable controllers (GS CC1 / CC2, XG AC1 / AC2).
+*/
+const MatrixSources = {
+	modulationWheel: 0,
+	pitchWheel: 1,
+	channelPressure: 2,
+	polyPressure: 3,
+	cc1: 4,
+	cc2: 5
+};
+/**
+* The matrix destinations, in the GS order. XG uses the first three and the LFO1 depths.
+*/
+const MatrixDestinations = {
+	pitch: 0,
+	cutoff: 1,
+	amplitude: 2,
+	lfo1Rate: 3,
+	lfo1Pitch: 4,
+	lfo1Filter: 5,
+	lfo1Amplitude: 6,
+	lfo2Rate: 7,
+	lfo2Pitch: 8,
+	lfo2Filter: 9,
+	lfo2Amplitude: 10
+};
+// src/synthesizer/audio_engine/channel/controller_matrix.ts
+const SOURCE_COUNT = 6;
+const MATRIX_DESTINATION_COUNT = 11;
+/**
+* The output row of the whole channel. Rows 0 to 127 are the per-key rows for poly pressure.
+*/
+const MATRIX_CHANNEL_ROW = 1408;
+const D = MatrixDestinations;
+/**
+* Centered destinations rest at 64, the LFO depths at 0.
+*/
+const NEUTRAL = /* @__PURE__ */ new Uint8Array(11);
+NEUTRAL[D.pitch] = 64;
+NEUTRAL[D.cutoff] = 64;
+NEUTRAL[D.amplitude] = 64;
+NEUTRAL[D.lfo1Rate] = 64;
+NEUTRAL[D.lfo2Rate] = 64;
+/**
+* The full range of each destination, from the SC-88Pro and XG manuals.
+* Centered cells scale (value - 64) / 64 onto it (pitch is in semitone steps instead),
+* the LFO depths scale value / 127 onto it.
+* Pitch, cutoff and the LFO pitch and filter depths are cents, the rates are Hz,
+* the amplitude and the LFO amplitude depths are fractions (100 % = 1).
+*/
+const RANGE = /* @__PURE__ */ new Float64Array(11);
+RANGE[D.cutoff] = 9600;
+RANGE[D.amplitude] = 1;
+RANGE[D.lfo1Rate] = 10;
+RANGE[D.lfo2Rate] = 10;
+RANGE[D.lfo1Pitch] = 600;
+RANGE[D.lfo2Pitch] = 600;
+RANGE[D.lfo1Filter] = 2400;
+RANGE[D.lfo2Filter] = 2400;
+RANGE[D.lfo1Amplitude] = 1;
+RANGE[D.lfo2Amplitude] = 1;
+/**
+* The GS and XG controller matrix of one channel.
+* Sources (mod wheel, pitch wheel, pressures and two assignable controllers)
+* drive pitch, cutoff, amplitude and the LFOs with depths set by System Exclusive.
+* @internal
+*/
+var ControllerMatrix = class {
+	/**
+	* The rules of the last written cell. GS applies amplitude linearly, XG in decibels.
+	*/
+	system = "gs";
+	/**
+	* True when any cell differs from its neutral value.
+	*/
+	active = false;
+	/**
+	* True when the poly pressure row is not neutral, the per-key rows are then used.
+	*/
+	polyPressureActive = false;
+	/**
+	* True when every per-key row is computed: the channel is in per-note pitch mode and a pitch wheel cell is set.
+	*/
+	perNoteRows = false;
+	/**
+	* Any LFO1 depth cell is set, so the vibrato LFO has to run even without depths of its own.
+	*/
+	lfo1Active = false;
+	/**
+	* Any LFO2 depth cell is set, so the modulation LFO has to run even without depths of its own.
+	*/
+	lfo2Active = false;
+	/**
+	* The raw depth bytes, source * destination.
+	*/
+	depths = /* @__PURE__ */ new Uint8Array(66);
+	/**
+	* The outputs: 128 per-key rows and the channel row, each with one value per destination,
+	* in the units of RANGE.
+	*/
+	outputs = /* @__PURE__ */ new Float64Array(1419);
+	values = new Float64Array(SOURCE_COUNT);
+	pitchWheelActive = false;
+	vibratoRate = 0;
+	constructor() {
+		this.reset();
+	}
+	/**
+	* Gets a snapshot of this controller matrix.
+	*/
+	getSnapshot() {
+		return {
+			system: this.system,
+			depths: this.depths.slice()
+		};
+	}
+	/**
+	* Applies a snapshot to the controller matrix.
+	* @param snapshot The snapshot to apply.
+	*/
+	applySnapshot(snapshot) {
+		this.load(snapshot.system, snapshot.depths);
+	}
+	/**
+	* Clears the table to neutral and turns the matrix off.
+	*/
+	reset() {
+		for (let s = 0; s < SOURCE_COUNT; s++) this.depths.set(NEUTRAL, s * 11);
+		this.outputs.fill(0);
+		this.system = "gs";
+		this.active = false;
+		this.polyPressureActive = false;
+		this.pitchWheelActive = false;
+		this.perNoteRows = false;
+		this.lfo1Active = false;
+		this.lfo2Active = false;
+	}
+	/**
+	* Writes one cell. Switching between GS and XG rules clears the table first.
+	* The caller recomputes.
+	* @param rules the rules of the message
+	* @param source the source row
+	* @param destination the destination column
+	* @param value the depth byte
+	*/
+	setCell(rules, source, destination, value) {
+		if (rules !== this.system) {
+			this.reset();
+			this.system = rules;
+		}
+		if (destination === D.pitch) value = Math.max(40, Math.min(88, value));
+		this.depths[source * 11 + destination] = value;
+		this.updateFlags();
+	}
+	/**
+	* Restores the whole table (from a snapshot). The caller recomputes.
+	* @param rules the rules
+	* @param depths the depth bytes, source * destination
+	*/
+	load(rules, depths) {
+		this.reset();
+		this.system = rules;
+		this.depths.set(depths.subarray(0, this.depths.length));
+		this.updateFlags();
+	}
+	/**
+	* Recomputes the outputs from the current source values.
+	* @param controllers the channel's controller table (14-bit values)
+	* @param params the channel's MIDI parameters
+	* @param polyPressures the per-key pressures
+	* @param pitchWheels the per-key pitch wheels when the channel is in per-note pitch mode
+	*/
+	recompute(controllers, params, polyPressures, pitchWheels) {
+		if (!this.active) return;
+		const v = this.values;
+		v[MatrixSources.modulationWheel] = (controllers[1] >> 7) / 127;
+		v[MatrixSources.pitchWheel] = (SOURCE_VALUE_14_BIT[params.pitchWheel] - 8192) / 8192;
+		v[MatrixSources.channelPressure] = params.pressure / 127;
+		v[MatrixSources.polyPressure] = 0;
+		v[MatrixSources.cc1] = (controllers[params.cc1] >> 7) / 127;
+		v[MatrixSources.cc2] = (controllers[params.cc2] >> 7) / 127;
+		this.vibratoRate = (controllers[MIDIControllers.vibratoRate] - 8192) / 8192 * RANGE[D.lfo1Rate];
+		this.computeRow(MATRIX_CHANNEL_ROW);
+		const perNote = pitchWheels !== void 0 && this.pitchWheelActive;
+		this.perNoteRows = perNote;
+		if (!perNote && !this.polyPressureActive) return;
+		for (let key = 0; key < 128; key++) {
+			const p = polyPressures[key];
+			if (perNote) v[MatrixSources.pitchWheel] = (SOURCE_VALUE_14_BIT[pitchWheels[key]] - 8192) / 8192;
+			else if (p === 0) continue;
+			v[MatrixSources.polyPressure] = p / 127;
+			this.computeRow(key * 11);
+		}
+	}
+	updateFlags() {
+		const d = this.depths;
+		let active = false;
+		let paf = false;
+		let pitchWheel = false;
+		let lfo1 = false;
+		let lfo2 = false;
+		for (let s = 0; s < SOURCE_COUNT; s++) {
+			const row = s * 11;
+			for (let dest = 0; dest < 11; dest++) {
+				if (d[row + dest] === NEUTRAL[dest]) continue;
+				active = true;
+				if (s === MatrixSources.polyPressure) paf = true;
+				if (s === MatrixSources.pitchWheel) pitchWheel = true;
+				if (dest >= D.lfo1Pitch && dest <= D.lfo1Amplitude) lfo1 = true;
+				else if (dest >= D.lfo2Pitch) lfo2 = true;
+			}
+		}
+		this.active = active;
+		this.polyPressureActive = paf;
+		this.pitchWheelActive = pitchWheel;
+		this.lfo1Active = lfo1;
+		this.lfo2Active = lfo2;
+		if (!active) this.outputs.fill(0);
+	}
+	computeRow(offset) {
+		const depths = this.depths;
+		const values = this.values;
+		const out = this.outputs;
+		for (let dest = 0; dest < 11; dest++) {
+			const neutral = NEUTRAL[dest];
+			let sum = 0;
+			for (let s = 0; s < SOURCE_COUNT; s++) {
+				const d = depths[s * 11 + dest];
+				if (d === neutral) continue;
+				let scale;
+				if (dest === D.pitch) scale = (d - 64) * 100;
+				else if (neutral === 64) scale = (d - 64) / 64 * RANGE[dest];
+				else scale = d / 127 * RANGE[dest];
+				sum += scale * values[s];
+			}
+			out[offset + dest] = sum;
+		}
+		out[offset + D.lfo1Rate] += this.vibratoRate;
 	}
 };
 // src/synthesizer/audio_engine/effects/dsp/kaiser.ts
@@ -50846,616 +53118,6 @@ var DefaultGSInsertion = class {
 		this.processor.setControl(controlOffset(this.controlDepth1, this.controlValues[0]), controlOffset(this.controlDepth2, this.controlValues[1]));
 	}
 };
-// src/synthesizer/audio_engine/user_drum_set.ts
-const FALLBACK_PATCH = {
-	bankMSB: 0,
-	bankLSB: 0,
-	isGMGSDrum: true,
-	program: 0
-};
-/**
-* A GS User drum set that allows mapping each MIDI key to a different preset and key.
-* This is used for the virtual GS user drum preset.
-* Each of the 128 MIDI keys can be independently bound to any `MIDIPatch`
-* and a specific key within that patch.
-*/
-var UserDrumSet = class UserDrumSet {
-	program;
-	bankMSB = 0;
-	bankLSB = 0;
-	isGMGSDrum = true;
-	name;
-	isDrum = true;
-	/**
-	* The key parameters for this drum set.
-	* Index is the MIDI key, value are the parameters for this key.
-	*/
-	keyParams = [];
-	/**
-	* The key parameters the notes play, copied from {@link keyParams} by {@link commit}.
-	* Changes to the set are only heard after the program change that selects it,
-	* and cached voices are built from these too.
-	*/
-	activeParams = new Array();
-	/**
-	* Callback that resolves a `MIDIPatch` to a `SynthesizerPatch`.
-	* Provided by the `SoundBankManager`.
-	*/
-	resolvePatch;
-	tempPatch = {
-		bankLSB: 0,
-		bankMSB: 0,
-		program: 0,
-		isGMGSDrum: true
-	};
-	/**
-	* Creates a new custom drum set.
-	* @param program the MIDI program number for this drum set.
-	* @param name the display name of this drum set.
-	* @param resolvePatch a callback that resolves a `MIDIPatch` to a
-	*   `SynthesizerPatch`. Returns `undefined` if no matching preset
-	*   is found. Used to look up the actual preset when a note is played.
-	*/
-	constructor(program, name, resolvePatch) {
-		this.program = program;
-		this.name = name;
-		this.resolvePatch = resolvePatch;
-		for (let i = 0; i < 128; i++) {
-			this.keyParams.push({ ...DrumParameterUtils.DEFAULT_USER_DATA[i] });
-			this.activeParams.push({ ...DrumParameterUtils.DEFAULT_USER_DATA[i] });
-		}
-		this.reset();
-	}
-	/**
-	* Resets the drum set.
-	* The notes keep playing the last committed parameters until the next {@link commit},
-	* like the voices already cached for this set.
-	*/
-	reset() {
-		for (let i = 0; i < 128; i++) DrumParameterUtils.copyIntoUser(DrumParameterUtils.DEFAULT_USER_DATA[i], this.keyParams[i]);
-	}
-	/**
-	* Makes the notes play the current key parameters.
-	* Called by the program change that selects this set.
-	* The cached voices of this set have to be purged with it, before a voice of the set is built again.
-	*/
-	commit() {
-		for (let i = 0; i < 128; i++) DrumParameterUtils.copyIntoUser(this.keyParams[i], this.activeParams[i]);
-	}
-	/**
-	* Gets a snapshot of this User Drum Set instance.
-	*/
-	getSnapshot() {
-		return this.keyParams.map((param) => ({ ...param }));
-	}
-	/**
-	* Returns the voice synthesis data for this preset.
-	* @param midiNote the MIDI note number.
-	* @param velocity the MIDI velocity.
-	* @returns the returned sound data.
-	*/
-	getVoiceParameters(midiNote, velocity) {
-		const binding = this.activeParams[midiNote];
-		this.tempPatch.bankLSB = binding.sourceDrumSet;
-		this.tempPatch.program = binding.program;
-		let resolvedPatch = this.resolvePatch(this.tempPatch);
-		if (!resolvedPatch || resolvedPatch instanceof UserDrumSet) {
-			resolvedPatch = this.resolvePatch(FALLBACK_PATCH);
-			if (!resolvedPatch || resolvedPatch instanceof UserDrumSet) return [];
-		}
-		const params = resolvedPatch.getVoiceParameters(binding.sourceNoteNumber, velocity);
-		for (const p of params) if (p.generators[GeneratorTypes.keyNum] < 0) p.generators[GeneratorTypes.keyNum] = binding.sourceNoteNumber;
-		return params;
-	}
-};
-// src/synthesizer/audio_engine/sound_bank_manager.ts
-/**
-* A modified version of basic preset that seamlessly integrates bank offset.
-*/
-var SoundBankManagerPreset = class extends BasicPreset {
-	constructor(p, offset) {
-		super(p.parentSoundBank, p.globalZone);
-		this.bankMSB = BankSelectHacks.addBankOffset(p.bankMSB, offset, true);
-		this.name = p.name;
-		this.bankLSB = p.bankLSB;
-		this.isGMGSDrum = p.isGMGSDrum;
-		this.program = p.program;
-		this.genre = p.genre;
-		this.morphology = p.morphology;
-		this.library = p.library;
-		this.zones = p.zones;
-	}
-};
-/**
-* Manages the sound banks of the parent {@link SpessaSynthProcessor}.
-*
-* It can be accessed through {@link SpessaSynthProcessor.soundBankManager}.
-*
-* @group Synthesizer.Sound Bank Integration
-*/
-var SoundBankManager = class {
-	/**
-	* All the sound banks, ordered from the most important to the least.
-	*/
-	soundBankList = [];
-	/**
-	* The two GS user drum sets, available on programs 65 and 66.
-	* These override any sound bank presets at those program numbers.
-	* Note that these are not selectable in XG mode (implied by the bank selection system)
-	* @internal
-	*/
-	userDrumSets;
-	presetListChangeCallback;
-	bankRemovedCallback;
-	selectablePresetList = [];
-	/**
-	* @internal
-	* @param presetListChangeCallback Supplied by the parent synthesizer class,
-	* this is called whenever the preset list changes.
-	* The argument tells if the synthesizer should reset after updating its channels.
-	* @param bankRemovedCallback Called when a sound bank leaves the manager (deleted, replaced or destroyed),
-	* so the synthesizer can drop what it holds of it.
-	*/
-	constructor(presetListChangeCallback, bankRemovedCallback) {
-		this.presetListChangeCallback = presetListChangeCallback;
-		this.bankRemovedCallback = bankRemovedCallback;
-		const resolvePatch = (patch) => this.getPreset(patch, this.systemGetter());
-		this.userDrumSets = [new UserDrumSet(64, "User Drum Set 1", resolvePatch), new UserDrumSet(65, "User Drum Set 2", resolvePatch)];
-	}
-	_presetList = [];
-	/**
-	* The list of all presets in the sound bank stack with bank offsets applied.
-	*
-	* > **Warning**
-	* >
-	* > `isDrum` is the correct way of distinguishing between drum and melodic presets.
-	* >
-	* > _Do not_ use `isGMGSDrum` as the indication!
-	*/
-	get presetList() {
-		return [...this._presetList];
-	}
-	/**
-	* The current sound bank priority order.
-	*
-	* Presets in the first bank override the second bank if they have the same MIDI patch and so on.
-	* @returns The IDs of the sound banks in the current order.
-	*/
-	get priorityOrder() {
-		return this.soundBankList.map((s) => s.id);
-	}
-	/**
-	* The current sound bank priority order.
-	*
-	* Presets in the first bank override the second bank if they have the same MIDI patch and so on.
-	* @param newList The new order of sound bank IDs.
-	*/
-	set priorityOrder(newList) {
-		const rank = (id) => {
-			const index = newList.indexOf(id);
-			return index === -1 ? newList.length : index;
-		};
-		this.soundBankList.sort((a, b) => rank(a.id) - rank(b.id));
-		this.generatePresetList();
-	}
-	/**
-	* A getter that returns the current MIDI system.
-	* Used by the custom drum sets to resolve patches.
-	* @internal
-	*/
-	systemGetter = () => "gs";
-	/**
-	* This method removes a sound bank with a given ID from the sound bank list.
-	* @param id The ID of the sound bank to delete.
-	* @param reset If the synthesizer should reset (put every channel's controllers back to defaults) after the change.
-	* Set it to `false` to keep a song playing, the channels then only update to the new presets.
-	* @throws Error An error if there's no sound bank with the given ID.
-	*/
-	deleteSoundBank(id, reset = true) {
-		const index = this.soundBankList.findIndex((s) => s.id === id);
-		if (index === -1) throw new Error(`No sound bank with id "${id}"`);
-		const [removed] = this.soundBankList.splice(index, 1);
-		this.bankRemoved(removed.soundBank);
-		this.generatePresetList(reset);
-	}
-	/**
-	* Adds a new sound bank with a given ID, or replaces an existing one.
-	* @param bank The sound bank to add.
-	* @param id The unique ID to assign to the sound bank.
-	* If a sound bank with this ID already exists, it will be replaced.
-	* @param bankOffset The bank offset of the sound bank. Offsets the bank MSB value of all presets in this sound bank.
-	* Presets that would end up above bank 127 are left out.
-	* @param reset If the synthesizer should reset (put every channel's controllers back to defaults) after the change.
-	* Set it to `false` to keep a song playing, the channels then only update to the new presets.
-	*/
-	addSoundBank(bank, id, bankOffset = 0, reset = true) {
-		const foundBank = this.soundBankList.find((s) => s.id === id);
-		if (foundBank === void 0) this.soundBankList.push({
-			id,
-			soundBank: bank,
-			bankOffset
-		});
-		else {
-			const old = foundBank.soundBank;
-			foundBank.soundBank = bank;
-			foundBank.bankOffset = bankOffset;
-			this.bankRemoved(old);
-		}
-		this.generatePresetList(reset);
-	}
-	/**
-	* Rebuilds the preset list from the current sound banks.
-	* Call it after editing a sound bank that is already added,
-	* for example after adding, removing or renumbering presets.
-	*
-	* The synthesizer then updates its channels to the new presets without resetting,
-	* see {@link SpessaSynthProcessor.refreshPresets}.
-	*/
-	refresh() {
-		this.generatePresetList(false);
-	}
-	/**
-	* Gets a given preset from the sound bank stack.
-	* @param patch The MIDI patch to search for.
-	* @param system The MIDI system to select the preset for.
-	* @param channel10 If the request comes from channel 10, see {@link MIDIPatchTools.selectPatch}.
-	* @returns The preset with the added bank offset or undefined if no sound banks are present.
-	* @internal
-	*/
-	getPreset(patch, system, channel10 = false) {
-		if (this.soundBankList.length === 0 || this.selectablePresetList.length === 0) return;
-		const preset = MIDIPatchTools.selectPatch(this.selectablePresetList, patch, system, channel10);
-		if (BankSelectHacks.isSystemXG(system) || !patch.isGMGSDrum || patch.bankLSB === 1 || preset?.isGMGSDrum && preset.program === patch.program) return preset;
-		return this.userDrumSets.find((d) => d.program === patch.program) ?? preset;
-	}
-	/**
-	* Clears the sound bank list and destroys all sound banks.
-	*
-	* @internal
-	*/
-	destroy() {
-		for (const s of this.soundBankList) {
-			this.bankRemovedCallback?.(s.soundBank);
-			s.soundBank.destroySoundBank();
-		}
-		this.soundBankList = [];
-		this.selectablePresetList = [];
-		this._presetList = [];
-	}
-	bankRemoved(bank) {
-		if (!this.soundBankList.some((s) => s.soundBank === bank)) this.bankRemovedCallback?.(bank);
-	}
-	generatePresetList(resetSynth = true) {
-		const presetList = new Array();
-		const addedPresets = /* @__PURE__ */ new Set();
-		for (const s of this.soundBankList) {
-			const bank = s.soundBank;
-			const bankOffset = s.bankOffset;
-			for (const p of bank.presets) {
-				if (p.bankMSB + bankOffset > 127 && !BankSelectHacks.isXGDrum(p.bankMSB)) continue;
-				const selectablePreset = new SoundBankManagerPreset(p, bankOffset);
-				const key = selectablePreset.toMIDIString();
-				if (!addedPresets.has(key)) {
-					addedPresets.add(key);
-					presetList.push(selectablePreset);
-				}
-			}
-		}
-		presetList.sort(MIDIPatchTools.compare.bind(MIDIPatchTools));
-		this.selectablePresetList = presetList;
-		const reported = [...presetList];
-		if (presetList.length > 0) {
-			for (const drumSet of this.userDrumSets) if (!addedPresets.has(MIDIPatchTools.toMIDIString(drumSet))) reported.push(drumSet);
-			reported.sort(MIDIPatchTools.compare.bind(MIDIPatchTools));
-		}
-		this._presetList = reported.map((p) => {
-			return {
-				bankMSB: p.bankMSB,
-				bankLSB: p.bankLSB,
-				program: p.program,
-				isGMGSDrum: p.isGMGSDrum,
-				name: p.name,
-				isDrum: p.isDrum
-			};
-		});
-		this.presetListChangeCallback(resetSynth);
-	}
-};
-// src/synthesizer/audio_engine/voice/unit_converter.ts
-const MIN_TIMECENT = -15e3;
-const MAX_TIMECENT = 15e3;
-const timecentLookupTable = /* @__PURE__ */ new Float32Array(30001);
-for (let i = 0; i < timecentLookupTable.length; i++) {
-	const timecents = MIN_TIMECENT + i;
-	timecentLookupTable[i] = Math.pow(2, timecents / 1200);
-}
-/**
-* Converts timecents to seconds.
-* @param timecents The timecents value.
-* @returns The time in seconds.
-*/
-function timecentsToSeconds(timecents) {
-	return timecents <= -32768 ? 0 : rawTimecentsToSeconds(Math.max(-12e3, timecents));
-}
-function rawTimecentsToSeconds(timecents) {
-	if (timecents <= -32768) return 0;
-	if (timecents < MIN_TIMECENT || timecents > MAX_TIMECENT) return Math.pow(2, timecents / 1200);
-	return timecentLookupTable[timecents - MIN_TIMECENT | 0];
-}
-const MIN_ABS_CENT = -2e4;
-const MAX_ABS_CENT = 16500;
-const absoluteCentLookupTable = /* @__PURE__ */ new Float32Array(36501);
-for (let i = 0; i < absoluteCentLookupTable.length; i++) {
-	const absoluteCents = MIN_ABS_CENT + i;
-	absoluteCentLookupTable[i] = 440 * Math.pow(2, (absoluteCents - 6900) / 1200);
-}
-/**
-* Converts absolute cents to frequency in Hz.
-* @param cents The absolute cents value.
-* @returns The frequency in Hz.
-*/
-function absCentsToHz(cents) {
-	if (cents < MIN_ABS_CENT || cents > MAX_ABS_CENT) return 440 * Math.pow(2, (cents - 6900) / 1200);
-	return absoluteCentLookupTable[cents - MIN_ABS_CENT | 0];
-}
-const MIN_CENTIBELS = -16600;
-const MAX_CENTIBELS = 16e3;
-const CENTIBEL_LOOKUP_TABLE = /* @__PURE__ */ new Float32Array(32601);
-for (let i = 0; i < CENTIBEL_LOOKUP_TABLE.length; i++) {
-	const centibels = MIN_CENTIBELS + i;
-	CENTIBEL_LOOKUP_TABLE[i] = Math.pow(10, -centibels / 200);
-}
-/**
-* Converts centibel attenuation to gain.
-* @param centibels The centibel value.
-* @return The gain value.
-*/
-function cbAttenuationToGain(centibels) {
-	if (centibels >= -16600 && centibels <= MAX_CENTIBELS) return CENTIBEL_LOOKUP_TABLE[centibels - MIN_CENTIBELS | 0];
-	return centibels < -16600 ? CENTIBEL_LOOKUP_TABLE[0] : 0;
-}
-// src/synthesizer/audio_engine/channel/enums.ts
-/**
-* The matrix sources, in the order of the GS and XG parameter blocks.
-* CC1 and CC2 are the assignable controllers (GS CC1 / CC2, XG AC1 / AC2).
-*/
-const MatrixSources = {
-	modulationWheel: 0,
-	pitchWheel: 1,
-	channelPressure: 2,
-	polyPressure: 3,
-	cc1: 4,
-	cc2: 5
-};
-/**
-* The matrix destinations, in the GS order. XG uses the first three and the LFO1 depths.
-*/
-const MatrixDestinations = {
-	pitch: 0,
-	cutoff: 1,
-	amplitude: 2,
-	lfo1Rate: 3,
-	lfo1Pitch: 4,
-	lfo1Filter: 5,
-	lfo1Amplitude: 6,
-	lfo2Rate: 7,
-	lfo2Pitch: 8,
-	lfo2Filter: 9,
-	lfo2Amplitude: 10
-};
-// src/synthesizer/audio_engine/channel/controller_matrix.ts
-const SOURCE_COUNT = 6;
-/**
-* The output row of the whole channel. Rows 0 to 127 are the per-key rows for poly pressure.
-*/
-const MATRIX_CHANNEL_ROW = 1408;
-const D = MatrixDestinations;
-/**
-* Centered destinations rest at 64, the LFO depths at 0.
-*/
-const NEUTRAL = /* @__PURE__ */ new Uint8Array(11);
-NEUTRAL[D.pitch] = 64;
-NEUTRAL[D.cutoff] = 64;
-NEUTRAL[D.amplitude] = 64;
-NEUTRAL[D.lfo1Rate] = 64;
-NEUTRAL[D.lfo2Rate] = 64;
-/**
-* The full range of each destination, from the SC-88Pro and XG manuals.
-* Centered cells scale (value - 64) / 64 onto it (pitch is in semitone steps instead),
-* the LFO depths scale value / 127 onto it.
-* Pitch, cutoff and the LFO pitch and filter depths are cents, the rates are Hz,
-* the amplitude and the LFO amplitude depths are fractions (100 % = 1).
-*/
-const RANGE = /* @__PURE__ */ new Float64Array(11);
-RANGE[D.cutoff] = 9600;
-RANGE[D.amplitude] = 1;
-RANGE[D.lfo1Rate] = 10;
-RANGE[D.lfo2Rate] = 10;
-RANGE[D.lfo1Pitch] = 600;
-RANGE[D.lfo2Pitch] = 600;
-RANGE[D.lfo1Filter] = 2400;
-RANGE[D.lfo2Filter] = 2400;
-RANGE[D.lfo1Amplitude] = 1;
-RANGE[D.lfo2Amplitude] = 1;
-/**
-* The GS and XG controller matrix of one channel.
-* Sources (mod wheel, pitch wheel, pressures and two assignable controllers)
-* drive pitch, cutoff, amplitude and the LFOs with depths set by System Exclusive.
-* @internal
-*/
-var ControllerMatrix = class {
-	/**
-	* The rules of the last written cell. GS applies amplitude linearly, XG in decibels.
-	*/
-	system = "gs";
-	/**
-	* True when any cell differs from its neutral value.
-	*/
-	active = false;
-	/**
-	* True when the poly pressure row is not neutral, the per-key rows are then used.
-	*/
-	polyPressureActive = false;
-	/**
-	* True when every per-key row is computed: the channel is in per-note pitch mode and a pitch wheel cell is set.
-	*/
-	perNoteRows = false;
-	/**
-	* Any LFO1 depth cell is set, so the vibrato LFO has to run even without depths of its own.
-	*/
-	lfo1Active = false;
-	/**
-	* Any LFO2 depth cell is set, so the modulation LFO has to run even without depths of its own.
-	*/
-	lfo2Active = false;
-	/**
-	* The raw depth bytes, source * destination.
-	*/
-	depths = /* @__PURE__ */ new Uint8Array(66);
-	/**
-	* The outputs: 128 per-key rows and the channel row, each with one value per destination,
-	* in the units of RANGE.
-	*/
-	outputs = /* @__PURE__ */ new Float64Array(1419);
-	values = new Float64Array(SOURCE_COUNT);
-	pitchWheelActive = false;
-	vibratoRate = 0;
-	constructor() {
-		this.reset();
-	}
-	/**
-	* Gets a snapshot of this controller matrix.
-	*/
-	getSnapshot() {
-		return {
-			system: this.system,
-			depths: this.depths.slice()
-		};
-	}
-	/**
-	* Applies a snapshot to the controller matrix.
-	* @param snapshot The snapshot to apply.
-	*/
-	applySnapshot(snapshot) {
-		this.load(snapshot.system, snapshot.depths);
-	}
-	/**
-	* Clears the table to neutral and turns the matrix off.
-	*/
-	reset() {
-		for (let s = 0; s < SOURCE_COUNT; s++) this.depths.set(NEUTRAL, s * 11);
-		this.outputs.fill(0);
-		this.system = "gs";
-		this.active = false;
-		this.polyPressureActive = false;
-		this.pitchWheelActive = false;
-		this.perNoteRows = false;
-		this.lfo1Active = false;
-		this.lfo2Active = false;
-	}
-	/**
-	* Writes one cell. Switching between GS and XG rules clears the table first.
-	* The caller recomputes.
-	* @param rules the rules of the message
-	* @param source the source row
-	* @param destination the destination column
-	* @param value the depth byte
-	*/
-	setCell(rules, source, destination, value) {
-		if (rules !== this.system) {
-			this.reset();
-			this.system = rules;
-		}
-		if (destination === D.pitch) value = Math.max(40, Math.min(88, value));
-		this.depths[source * 11 + destination] = value;
-		this.updateFlags();
-	}
-	/**
-	* Restores the whole table (from a snapshot). The caller recomputes.
-	* @param rules the rules
-	* @param depths the depth bytes, source * destination
-	*/
-	load(rules, depths) {
-		this.reset();
-		this.system = rules;
-		this.depths.set(depths.subarray(0, this.depths.length));
-		this.updateFlags();
-	}
-	/**
-	* Recomputes the outputs from the current source values.
-	* @param controllers the channel's controller table (14-bit values)
-	* @param params the channel's MIDI parameters
-	* @param polyPressures the per-key pressures
-	* @param pitchWheels the per-key pitch wheels when the channel is in per-note pitch mode
-	*/
-	recompute(controllers, params, polyPressures, pitchWheels) {
-		if (!this.active) return;
-		const v = this.values;
-		v[MatrixSources.modulationWheel] = (controllers[1] >> 7) / 127;
-		v[MatrixSources.pitchWheel] = (SOURCE_VALUE_14_BIT[params.pitchWheel] - 8192) / 8192;
-		v[MatrixSources.channelPressure] = params.pressure / 127;
-		v[MatrixSources.polyPressure] = 0;
-		v[MatrixSources.cc1] = (controllers[params.cc1] >> 7) / 127;
-		v[MatrixSources.cc2] = (controllers[params.cc2] >> 7) / 127;
-		this.vibratoRate = (controllers[MIDIControllers.vibratoRate] - 8192) / 8192 * RANGE[D.lfo1Rate];
-		this.computeRow(MATRIX_CHANNEL_ROW);
-		const perNote = pitchWheels !== void 0 && this.pitchWheelActive;
-		this.perNoteRows = perNote;
-		if (!perNote && !this.polyPressureActive) return;
-		for (let key = 0; key < 128; key++) {
-			const p = polyPressures[key];
-			if (perNote) v[MatrixSources.pitchWheel] = (SOURCE_VALUE_14_BIT[pitchWheels[key]] - 8192) / 8192;
-			else if (p === 0) continue;
-			v[MatrixSources.polyPressure] = p / 127;
-			this.computeRow(key * 11);
-		}
-	}
-	updateFlags() {
-		const d = this.depths;
-		let active = false;
-		let paf = false;
-		let pitchWheel = false;
-		let lfo1 = false;
-		let lfo2 = false;
-		for (let s = 0; s < SOURCE_COUNT; s++) {
-			const row = s * 11;
-			for (let dest = 0; dest < 11; dest++) {
-				if (d[row + dest] === NEUTRAL[dest]) continue;
-				active = true;
-				if (s === MatrixSources.polyPressure) paf = true;
-				if (s === MatrixSources.pitchWheel) pitchWheel = true;
-				if (dest >= D.lfo1Pitch && dest <= D.lfo1Amplitude) lfo1 = true;
-				else if (dest >= D.lfo2Pitch) lfo2 = true;
-			}
-		}
-		this.active = active;
-		this.polyPressureActive = paf;
-		this.pitchWheelActive = pitchWheel;
-		this.lfo1Active = lfo1;
-		this.lfo2Active = lfo2;
-		if (!active) this.outputs.fill(0);
-	}
-	computeRow(offset) {
-		const depths = this.depths;
-		const values = this.values;
-		const out = this.outputs;
-		for (let dest = 0; dest < 11; dest++) {
-			const neutral = NEUTRAL[dest];
-			let sum = 0;
-			for (let s = 0; s < SOURCE_COUNT; s++) {
-				const d = depths[s * 11 + dest];
-				if (d === neutral) continue;
-				let scale;
-				if (dest === D.pitch) scale = (d - 64) * 100;
-				else if (neutral === 64) scale = (d - 64) / 64 * RANGE[dest];
-				else scale = d / 127 * RANGE[dest];
-				sum += scale * values[s];
-			}
-			out[offset + dest] = sum;
-		}
-		out[offset + D.lfo1Rate] += this.vibratoRate;
-	}
-};
 // src/synthesizer/audio_engine/channel/render_voice.ts
 const TWO_PI = Math.PI * 2;
 const HALF_PI = Math.PI / 2;
@@ -51502,31 +53164,27 @@ function getLfoValue(phase, waveform) {
 */
 function renderVoice(voice, timeNow, sampleCount) {
 	if (timeNow < voice.startTime) return;
-	if (!voice.isInRelease && timeNow >= voice.releaseStartTime) {
-		voice.isInRelease = true;
-		voice.volEnv.startRelease(voice);
-		voice.modEnv.startRelease(voice);
-		voice.modEnv2.startRelease(voice);
-		if (voice.loopingMode === 3) voice.wavetable.isLooping = false;
-	}
-	if (!voice.isActive) return;
 	const core = this.synthCore;
 	const sampleRate = core.sampleRate;
+	let releaseAt = sampleCount;
+	if (!voice.isInRelease) {
+		const due = Math.round(voice.releaseStartTime * sampleRate) - Math.round(timeNow * sampleRate);
+		if (due < sampleCount) {
+			releaseAt = Math.max(0, due);
+			voice.isInRelease = true;
+			voice.volEnv.startRelease(voice, releaseAt);
+			voice.modEnv.startRelease(voice);
+			voice.modEnv2.startRelease(voice);
+		}
+	}
+	if (!voice.isActive) return;
 	const modulated = voice.modulatedGenerators;
-	let targetKey = voice.targetKey;
-	let cents = voice.pitchOffset + modulated[GeneratorTypes.fineTune] + this.octaveTuning[targetKey] + this.currentTuning;
-	let semitones = modulated[GeneratorTypes.coarseTune];
-	const tuning = core.tunings[(this.preset?.program ?? this.patch.program) * 128 + voice.midiNote];
-	if (tuning !== -1) {
-		targetKey = Math.trunc(tuning);
-		semitones += tuning - targetKey;
+	let cents = destinationCents.call(this, voice);
+	if (voice.portamentoDuration > 0) {
+		const elapsed = Math.min((timeNow - voice.portamentoStartTime) / voice.portamentoDuration, 1);
+		cents -= (cents - voice.portamentoFromCents) * (1 - elapsed);
 	}
-	if (voice.portamentoFromKey > -1) {
-		const elapsed = Math.min((timeNow - voice.startTime) / voice.portamentoDuration, 1);
-		const diff = targetKey - voice.portamentoFromKey;
-		semitones -= diff * (1 - elapsed);
-	}
-	cents += (targetKey - voice.rootKey) * modulated[GeneratorTypes.scaleTuning];
+	cents += voice.pitchOffset + modulated[GeneratorTypes.fineTune] + (voice.note?.rhythm ? this.rhythmTuning : this.melodicTuning);
 	let lowpassExcursion = 0;
 	let volumeExcursionCentibels = 0;
 	let voiceGain = voice.gainModifier;
@@ -51651,10 +53309,9 @@ function renderVoice(voice, timeNow, sampleCount) {
 		lowpassExcursion += modEnv2 * modEnv2FilterDepth;
 		cents += modEnv2 * modEnv2PitchDepth;
 	}
-	const centsTotal = cents + semitones * 100;
-	const centsRounded = centsTotal | 0;
-	if (centsRounded !== voice.tuningCents) {
-		voice.tuningCents = centsRounded;
+	const centsTotal = cents + modulated[GeneratorTypes.coarseTune] * 100;
+	if (centsTotal !== voice.tuningCents) {
+		voice.tuningCents = centsTotal;
 		voice.tuningRatio = Math.pow(2, centsTotal / 1200);
 	}
 	const gainTarget = cbAttenuationToGain(modulated[GeneratorTypes.initialAttenuation]) * cbAttenuationToGain(volumeExcursionCentibels);
@@ -51663,7 +53320,17 @@ function renderVoice(voice, timeNow, sampleCount) {
 		return;
 	}
 	const buffer = core.voiceBuffer;
-	voice.isActive = voice.wavetable.process(sampleCount, voice.tuningRatio, buffer);
+	let from = 0;
+	let soundedBefore = true;
+	if (releaseAt < sampleCount && voice.loopingMode === 2) {
+		buffer.fill(0, 0, releaseAt);
+		from = releaseAt;
+	} else if (releaseAt < sampleCount && voice.loopingMode === 3) {
+		if (releaseAt > 0) soundedBefore = voice.wavetable.process(releaseAt, voice.tuningRatio, buffer);
+		voice.wavetable.isLooping = false;
+		from = releaseAt;
+	}
+	voice.isActive = voice.wavetable.process(sampleCount - from, voice.tuningRatio, from === 0 ? buffer : buffer.subarray(from)) && soundedBefore;
 	let gain = voice.volEnv.outputGain;
 	const envActive = voice.volEnv.process(sampleCount, gainTarget);
 	if (voice.volEnv.startsAtPeak) {
@@ -51677,7 +53344,8 @@ function renderVoice(voice, timeNow, sampleCount) {
 		voice.currentPan += (modulated[GeneratorTypes.pan] - voice.currentPan) * core.panSmoothingFactor;
 		pan = voice.currentPan;
 	}
-	const outputGain = this.currentGain * voiceGain;
+	const owner = voice.note?.origin;
+	const outputGain = owner !== void 0 && core.mutedOrigins.has(owner) ? 0 : this.currentGain * voiceGain;
 	const panIndex = Math.min(Math.max(-500, pan + this.currentPan), 500) + 500 | 0;
 	/**
 	* Do not send to effects if:
@@ -51904,6 +53572,8 @@ function controllerChange(controller, value, sendEvent = true) {
 		this._midiControllers[MIDIControllers.dataEntryMSB] = this._midiControllers[MIDIControllers.dataEntryMSB] & 16256 | value & 127;
 	}
 	if (this.lockedControllers[controller]) return;
+	if (controller === MIDIControllers.monoModeOn && value !== 1 && this.channelSystem === "gm2" && !this._drumChannel) return;
+	const previousValue = this._midiControllers[controller] >> 7;
 	this._midiControllers[controller] = value << 7 | this._midiControllers[controller] & 127;
 	switch (controller) {
 		case MIDIControllers.omniModeOff:
@@ -51911,24 +53581,12 @@ function controllerChange(controller, value, sendEvent = true) {
 		case MIDIControllers.monoModeOn:
 		case MIDIControllers.polyModeOn:
 		case MIDIControllers.allNotesOff:
-			if (this._midiControllers[MIDIControllers.sustainPedal] >= 8192 && (this._midiParameters.polyMode || this._drumChannel)) {
-				this.noteOnID.fill(0);
-				this.noteOffID.fill(0);
-				this.playingNotes.fill(false);
-				let vc = 0;
-				if (this._voiceCount > 0) {
-					for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive) {
-						if (v.modulatedGenerators[GeneratorTypes.ignoreNoteOff]) v.releaseVoice(this.synthCore.currentTime);
-						else if (!v.isInRelease) v.isHeld = true;
-						if (++vc >= this._voiceCount) break;
-					}
-				}
-			} else this.stopAllNotes();
+			allNotesOff.call(this);
 			if (controller === MIDIControllers.polyModeOn) this.setMIDIParameter("polyMode", true);
 			else if (controller === MIDIControllers.monoModeOn) this.setMIDIParameter("polyMode", false);
 			break;
 		case MIDIControllers.allSoundOff:
-			this.stopAllNotes(true);
+			this.stopAllNotes(true, "allSoundOff");
 			break;
 		case MIDIControllers.bankSelect:
 			if (this.channelSystem === "gm") break;
@@ -51937,7 +53595,7 @@ function controllerChange(controller, value, sendEvent = true) {
 			break;
 		case MIDIControllers.bankSelectLSB:
 			if (this.channelSystem === "gm") break;
-			this.setBankLSB(value);
+			this.setBankLSB(value, "controlChange", this.synthCore.currentBinding);
 			break;
 		case MIDIControllers.pan:
 			if (this._midiParameters.randomPan) this.setMIDIParameter("randomPan", false);
@@ -51984,21 +53642,27 @@ function controllerChange(controller, value, sendEvent = true) {
 			this.resetRP15();
 			break;
 		case MIDIControllers.sustainPedal:
-			if (value < 64) {
-				let vc = 0;
-				if (this._voiceCount > 0) {
-					for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive && v.isHeld) {
-						v.isHeld = false;
-						v.releaseVoice(this.synthCore.currentTime);
-						if (++vc >= this._voiceCount) break;
-					}
-				}
-			}
+			if (value < 64) damperUp.call(this);
+			else if (previousValue < 64) damperDownTransition.call(this);
+			this.computeModulatorsAll(1, controller);
+			break;
+		case MIDIControllers.legatoFootswitch: {
+			const wasOn = previousValue >= 64;
+			const isOn = value >= 64;
+			if (isOn && !wasOn) {
+				this.legatoPriorPolyMode = this._midiParameters.polyMode;
+				this.setMIDIParameter("polyMode", false);
+			} else if (!isOn && wasOn) this.setMIDIParameter("polyMode", this.legatoPriorPolyMode);
+			this.computeModulatorsAll(1, controller);
+			break;
+		}
+		case MIDIControllers.sostenutoPedal:
+			sostenutoChange.call(this, previousValue >= 64, value >= 64);
 			this.computeModulatorsAll(1, controller);
 			break;
 		case MIDIControllers.portamentoControl:
-			this.lastPortamentoNote = value;
-			this.portamentoForce = true;
+			this.portamentoControl = value;
+			this.synthCore.reportTransition("portamentoControl", this.channel, void 0, value, this.synthCore.currentOrigin, {});
 			this.computeModulatorsAll(1, controller);
 			break;
 		default: this.computeModulatorsAll(1, controller);
@@ -52184,7 +53848,7 @@ function dataEntry() {
 	const parameterCoarse = this._midiControllers[MIDIControllers.nonRegisteredParameterMSB] >> 7;
 	const parameterFine = this._midiControllers[MIDIControllers.nonRegisteredParameterLSB] >> 7;
 	if (parameterCoarse === 127 && parameterFine === 127) return;
-	if (this.channelSystem === "gm") return;
+	if (this.channelSystem === "gm" || this.channelSystem === "gm2") return;
 	const dataCoarse = dataValue >> 7;
 	if (this.synthCore.systemParameters.drumLock && parameterCoarse >= NonRegisteredParameterTypesMSB.drumPitch && parameterCoarse <= NonRegisteredParameterTypesMSB.drumVariation) return;
 	switch (parameterCoarse) {
@@ -52297,383 +53961,6 @@ function dataEntry() {
 		}
 	}
 }
-// src/synthesizer/audio_engine/channel/portamento_time.ts
-/**
-* The Sound Canvas portamento rate table, indexed by CC 5.
-* The rate is in 1/16 semitones per second.
-* Measured on the SC-88Pro from CC 5 = 16 up. Below that, the glides are too short to measure precisely,
-* so the values are the SC-VA steps scaled to the hardware (0.8 times, which holds from CC 5 = 5 to 100).
-*
-* Thanks to the Tabula Sonora project for SC-VA research.
-*/
-const PORTAMENTO_RATES = new Uint16Array([
-	0,
-	44640,
-	19840,
-	12753,
-	9920,
-	7761,
-	6376,
-	5578,
-	4823,
-	4250,
-	3880,
-	3498,
-	3187,
-	2976,
-	2746,
-	2548,
-	2383,
-	2263,
-	2127,
-	2008,
-	1922,
-	1824,
-	1734,
-	1670,
-	1596,
-	1528,
-	1476,
-	1418,
-	1364,
-	1323,
-	1276,
-	1232,
-	1191,
-	1123,
-	1063,
-	1003,
-	955,
-	911,
-	867,
-	831,
-	793,
-	763,
-	735,
-	705,
-	681,
-	659,
-	635,
-	615,
-	595,
-	561,
-	529,
-	501,
-	477,
-	455,
-	433,
-	414,
-	396,
-	380,
-	366,
-	352,
-	340,
-	328,
-	316,
-	306,
-	296,
-	280,
-	264,
-	250,
-	238,
-	226,
-	216,
-	206,
-	198,
-	190,
-	182,
-	176,
-	170,
-	164,
-	158,
-	152,
-	148,
-	140,
-	132,
-	124,
-	118,
-	112,
-	108,
-	102,
-	98,
-	94,
-	90,
-	88,
-	84,
-	82,
-	78,
-	76,
-	74,
-	70,
-	66,
-	62,
-	58,
-	56,
-	54,
-	50,
-	48,
-	46,
-	44,
-	42,
-	40,
-	38,
-	36,
-	34,
-	32,
-	30,
-	28,
-	26,
-	24,
-	22,
-	20,
-	18,
-	16,
-	14,
-	12,
-	10,
-	8,
-	6,
-	4,
-	2
-]);
-/**
-* Converts portamento time to seconds.
-* @param time MIDI portamento time (CC 5 value) (0-127)
-* @param distance Distance in semitones (keys) to slide over.
-* @returns The portamento time in seconds.
-*/
-function portamentoTimeToSeconds(time, distance) {
-	if (time < 1) return 0;
-	return distance * 16 / PORTAMENTO_RATES[time];
-}
-// src/synthesizer/audio_engine/voice/wavetable_oscillator/wavetable_oscillator.ts
-/**
-* Wavetable_oscillator.ts
-* purpose: plays back raw audio data at an arbitrary playback rate
-*/
-/**
-* The turn point of an oscillator without an alternating loop, above any sample index.
-*/
-const ALTERNATING_OFF = 1073741823;
-var WavetableOscillator = class {
-	/**
-	* Is the loop on?
-	*/
-	isLooping = false;
-	/**
-	* Sample data of the voice.
-	*/
-	sampleData;
-	/**
-	* Playback step (rate) for sample pitch correction.
-	*/
-	playbackStep = 0;
-	/**
-	* Start position of the loop.
-	* Inclusive.
-	*/
-	loopStart = 0;
-	/**
-	* End position of the loop.
-	* Exclusive.
-	*/
-	loopEnd = 0;
-	/**
-	* The last point of an alternating loop (sampleModes 4), where it turns back.
-	* An alternating loop is played as a forward loop twice as long (minus the two turn points), and every index
-	* above this one reads its reflection, `2 * turn - index`. For other loops it is above any index.
-	*/
-	turn = ALTERNATING_OFF;
-	/**
-	* Length of the loop.
-	* The oscillators wrap with `while (cursor >= loopEnd) cursor -= loopLength`,
-	* so a looping voice must have a length of at least 1 sample.
-	* `note_on.ts` disables the loop for shorter loops.
-	*/
-	loopLength = 0;
-	/**
-	* End position of the sample.
-	* Exclusive
-	*/
-	end = 0;
-	/**
-	* The current cursor of the sample.
-	*/
-	cursor = 0;
-	/**
-	* If the cursor has wrapped around the loop at least once.
-	* Needed for interpolations which use the point before the cursor:
-	* before the first loop it's the sample data before loopStart, after it's the end of the loop.
-	*/
-	hasLooped = false;
-};
-// src/synthesizer/audio_engine/channel/note_on.ts
-const clamp = (num, min, max) => Math.max(min, Math.min(max, num));
-/**
-* Sends a "MIDI Note on" message and starts a note.
-* @param midiNote The MIDI note number (0-127).
-* @param velocity The velocity of the note (0-127). If less than 1, it will send a note off instead.
-* @param emit If the note on should be updated and emitted (non-internal)
-*/
-function noteOn(midiNote, velocity, emit = true) {
-	if (velocity < 1) {
-		this.noteOff(midiNote);
-		return;
-	}
-	const black = this.synthCore.systemParameters.blackMIDIMode;
-	if (black && this.synthCore.voiceCount > 200 && velocity < 40 || black && velocity < 10 || this._systemParameters.isMuted || !this.preset) return;
-	const realVelocity = clamp(Math.floor(velocity * (this._midiParameters.velocitySenseDepth / 64) + (this._midiParameters.velocitySenseOffset - 64) * 2), 0, 127);
-	if (midiNote > 127 || midiNote < 0) return;
-	if (this._drumChannel && !this.drumParams[midiNote].rxNoteOn) return;
-	let soundBankNote = midiNote + this.currentKeyShift;
-	const program = this.preset.program;
-	const tune = this.synthCore.tunings[program * 128 + midiNote];
-	if (tune >= 0) soundBankNote = Math.trunc(tune);
-	if (soundBankNote > 127 || soundBankNote < 0) return;
-	if ((this._systemParameters.monophonicRetrigger ?? this.synthCore.systemParameters.monophonicRetrigger) || this._midiParameters.assignMode === 0) this.killNote(midiNote);
-	let voiceGain = 1;
-	const previousNote = this.lastPortamentoNote;
-	const portamentoEnabled = this.portamentoForce || this._midiControllers[MIDIControllers.portamentoOnOff] >= 8192;
-	const portamentoTime = this._midiControllers[MIDIControllers.portamentoTime] >> 7;
-	const canApplyPortamento = portamentoEnabled && !this._drumChannel && previousNote >= 0 && previousNote !== midiNote && portamentoTime > 0;
-	let portaFromKey = -1;
-	let portaTime = 0;
-	if (canApplyPortamento) {
-		const keyDistance = Math.abs(midiNote - previousNote);
-		portaFromKey = previousNote;
-		portaTime = portamentoTimeToSeconds(portamentoTime, keyDistance);
-		this.portamentoForce = false;
-	}
-	this.lastPortamentoNote = midiNote;
-	this.playingNotes[midiNote] = true;
-	if (!this._midiParameters.polyMode && !this._drumChannel) {
-		if (this.lastMonoNote >= 0 && this.lastMonoNote !== midiNote) this.killNote(this.lastMonoNote);
-		this.lastMonoNote = midiNote;
-		this.lastMonoVelocity = velocity;
-	}
-	const voices = this.synthCore.getVoices(this.channel, soundBankNote, realVelocity);
-	let panOverride = 0;
-	let exclusiveOverride = 0;
-	let pitchOffset = 0;
-	let reverbGain = 1;
-	let chorusGain = 1;
-	let variationGain = 1;
-	if (this._midiParameters.randomPan) panOverride = Math.round(randomGenerator() * 1e3 - 500);
-	if (this._drumChannel) {
-		const p = this.drumParams[midiNote];
-		const drumPan = p.pan - 64;
-		if (drumPan !== 0) {
-			if (drumPan === -64) panOverride = Math.round(randomGenerator() * 1e3 - 500);
-			else {
-				const channelPan = (this._midiControllers[MIDIControllers.pan] >> 7) - 64;
-				panOverride = Math.max(-63, Math.min(drumPan + channelPan, 63)) / 63 * 500 || 1;
-			}
-		}
-		pitchOffset = p.pitchFine + p.pitchCoarse * 100;
-		exclusiveOverride = p.assignGroup;
-		reverbGain = p.reverbSend / 127;
-		chorusGain = p.chorusSend / 127;
-		variationGain = p.variationSend / 127;
-		this.synthCore.gsDelayActive ||= variationGain > 0;
-		voiceGain = Math.pow(p.level / 120, 2);
-	}
-	const noteID = emit ? this.noteOnID[midiNote]++ : this.noteOnID[midiNote];
-	if (this._voiceCount > 0) for (const cached of voices) {
-		const exclusiveClass = exclusiveOverride || cached.exclusiveClass;
-		if (exclusiveClass === 0) continue;
-		for (const v of this.synthCore.voices) if (v.isActive && v.channel === this.channel && v.exclusiveClass === exclusiveClass) {
-			if (v.startTime > this.synthCore.currentTime) v.isActive = false;
-			else v.exclusiveRelease(this.synthCore.currentTime);
-		}
-	}
-	let started = 0;
-	for (const cached of voices) {
-		const { sampleData } = cached;
-		if (!sampleData) continue;
-		started++;
-		const voice = this.synthCore.assignVoice();
-		const now = this.synthCore.currentTime;
-		voice.setup(now, this.channel, midiNote, noteID);
-		voice.wavetable = voice.oscillators[this._systemParameters.interpolationType ?? this.synthCore.systemParameters.interpolationType];
-		voice.targetKey = cached.targetKey;
-		voice.velocity = cached.velocity;
-		voice.generators.set(cached.generators);
-		voice.exclusiveClass = exclusiveOverride || cached.exclusiveClass;
-		voice.rootKey = cached.rootKey;
-		voice.wavetable.sampleData = sampleData;
-		voice.wavetable.playbackStep = cached.playbackStep;
-		voice.modulators = cached.modulators;
-		if (voice.modulators.length > voice.modulatorValues.length) {
-			SpessaLog.warn(`${voice.modulators.length} modulators! Increasing modulatorValues table.`);
-			voice.modulatorValues = new Float64Array(voice.modulators.length);
-		}
-		if (this.generators.overridesEnabled) {
-			const g = this.generators.overrides;
-			for (let type = 0; type < GENERATORS_AMOUNT; type++) {
-				const overrideValue = g[type];
-				if (overrideValue === 32767) continue;
-				voice.generators[type] = overrideValue;
-			}
-		}
-		this.computeModulators(voice);
-		voice.loopingMode = voice.modulatedGenerators[GeneratorTypes.sampleModes];
-		const modulated = voice.modulatedGenerators;
-		voice.startTime += timecentsToSeconds(modulated[GeneratorTypes.delayVoice]);
-		const start = voice.startTime;
-		voice.volEnv.init(voice);
-		voice.modEnv.init(voice);
-		voice.modEnv2.init(voice);
-		voice.filter.init();
-		voice.vibLfoStartTime = start + timecentsToSeconds(modulated[GeneratorTypes.delayVibLFO]);
-		voice.modLfoStartTime = start + timecentsToSeconds(modulated[GeneratorTypes.delayModLFO]);
-		voice.vibLfoFade = timecentsToSeconds(modulated[GeneratorTypes.fadeVibLFO]);
-		voice.modLfoFade = timecentsToSeconds(modulated[GeneratorTypes.fadeModLFO]);
-		voice.vibLfoPhase += modulated[GeneratorTypes.vibLfoStartPhase] % 360 / 360;
-		if (voice.vibLfoPhase >= 1) voice.vibLfoPhase -= 1;
-		voice.modLfoPhase += modulated[GeneratorTypes.modLfoStartPhase] % 360 / 360;
-		if (voice.modLfoPhase >= 1) voice.modLfoPhase -= 1;
-		const g = voice.modulatedGenerators;
-		const cursorStartOffset = Math.trunc(g[GeneratorTypes.startAddrsOffset]) + Math.trunc(g[GeneratorTypes.startAddrsCoarseOffset]) * 32768;
-		const endOffset = Math.trunc(g[GeneratorTypes.endAddrOffset]) + Math.trunc(g[GeneratorTypes.endAddrsCoarseOffset]) * 32768;
-		const loopStartOffset = Math.trunc(g[GeneratorTypes.startloopAddrsOffset]) + Math.trunc(g[GeneratorTypes.startloopAddrsCoarseOffset]) * 32768;
-		const loopEndOffset = Math.trunc(g[GeneratorTypes.endloopAddrsOffset]) + Math.trunc(g[GeneratorTypes.endloopAddrsCoarseOffset]) * 32768;
-		const endExclusive = sampleData.length;
-		voice.wavetable.cursor = clamp(cursorStartOffset, 0, endExclusive - 1);
-		voice.wavetable.end = clamp(endExclusive + endOffset, 0, endExclusive);
-		voice.wavetable.loopStart = clamp(cached.loopStart + loopStartOffset, 0, endExclusive);
-		voice.wavetable.loopEnd = clamp(cached.loopEnd + loopEndOffset, 0, endExclusive);
-		if (voice.wavetable.loopEnd < voice.wavetable.loopStart) {
-			const temp = voice.wavetable.loopStart;
-			voice.wavetable.loopStart = voice.wavetable.loopEnd;
-			voice.wavetable.loopEnd = temp;
-		}
-		if (voice.wavetable.loopEnd - voice.wavetable.loopStart < 1 && (voice.loopingMode === 1 || voice.loopingMode === 3 || voice.loopingMode === 4)) voice.loopingMode = 0;
-		voice.wavetable.loopLength = voice.wavetable.loopEnd - voice.wavetable.loopStart;
-		voice.wavetable.turn = ALTERNATING_OFF;
-		if (voice.loopingMode === 4 && voice.wavetable.loopLength > 1) {
-			voice.wavetable.turn = voice.wavetable.loopEnd - 1;
-			voice.wavetable.loopLength = (voice.wavetable.loopLength - 1) * 2;
-			voice.wavetable.loopEnd = voice.wavetable.loopStart + voice.wavetable.loopLength;
-		}
-		voice.wavetable.isLooping = voice.loopingMode === 1 || voice.loopingMode === 3 || voice.loopingMode === 4;
-		voice.wavetable.hasLooped = false;
-		voice.portamentoFromKey = portaFromKey;
-		voice.portamentoDuration = portaTime;
-		voice.overridePan = panOverride;
-		voice.gainModifier = voiceGain;
-		voice.pitchOffset = pitchOffset;
-		voice.reverbGain = reverbGain;
-		voice.chorusGain = chorusGain;
-		voice.variationGain = variationGain;
-		voice.currentPan = Math.max(-500, Math.min(500, panOverride || voice.modulatedGenerators[GeneratorTypes.pan]));
-	}
-	this._voiceCount += started;
-	if (emit) this.synthCore.callEvent("noteOn", {
-		midiNote,
-		channel: this.channel,
-		velocity
-	});
-}
 // src/synthesizer/audio_engine/channel/note_off.ts
 /**
 * Releases a note by its MIDI note number.
@@ -52684,82 +53971,87 @@ function noteOn(midiNote, velocity, emit = true) {
 */
 function noteOff(midiNote) {
 	if (midiNote > 127 || midiNote < 0) return;
-	this.playingNotes[midiNote] = false;
-	if (this.synthCore.systemParameters.blackMIDIMode && !this._drumChannel || this._drumChannel && this.drumParams[midiNote].rxNoteOff) {
-		this.killNote(midiNote);
-		this.synthCore.callEvent("noteOff", {
+	const core = this.synthCore;
+	if (core.systemParameters.blackMIDIMode && !this._drumChannel || this._drumChannel && this.drumParams[midiNote].rxNoteOff) {
+		endKey.call(this, midiNote, "kill");
+		core.callEvent("noteOff", {
 			midiNote,
 			channel: this.channel
 		});
 		return;
 	}
-	const mono = !this._midiParameters.polyMode && !this._drumChannel;
-	const sustain = this._midiControllers[MIDIControllers.sustainPedal] >= 8192 && !mono;
-	let vc = 0;
-	const noteID = this.noteOffID[midiNote];
-	if (noteID < this.noteOnID[midiNote]) this.noteOffID[midiNote]++;
-	if (this._voiceCount > 0) {
-		for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive && v.midiNote === midiNote && v.noteID === noteID && !v.isInRelease) {
-			if (!v.modulatedGenerators[GeneratorTypes.ignoreNoteOff]) {
-				if (sustain) v.isHeld = true;
-				else v.releaseVoice(this.synthCore.currentTime);
-			} else if (v.loopingMode === 2) v.isActive = false;
-			if (++vc >= this._voiceCount) break;
-		}
+	const note = this.notes.find((n) => n.key === midiNote && n.keyDown);
+	if (!note) core.reportTransition("unpaired", this.channel, void 0, midiNote, core.currentOrigin, {});
+	else {
+		for (const v of voicesOf(note, core.voices)) if (v.modulatedGenerators[GeneratorTypes.ignoreNoteOff] && v.loopingMode === 2) v.isActive = false;
+		if (note.rhythm && this.channelSystem === "gm2" && !rhythmKeyRespondsToNoteOff(note.soundPreset, note.key)) ignoredRhythmNoteOff.call(this, note);
+		else liftKey.call(this, note);
 	}
-	this.synthCore.callEvent("noteOff", {
+	core.callEvent("noteOff", {
 		midiNote,
 		channel: this.channel
 	});
-	if (mono) {
-		const highest = this.playingNotes.lastIndexOf(true);
-		if (highest !== -1 && this.lastMonoNote === midiNote) this.noteOn(highest, this.lastMonoVelocity, false);
-	}
 }
 // src/synthesizer/audio_engine/channel/program_change.ts
 /**
 * Changes the program (preset) of the channel.
 * @param program The program number (0-127) to change to.
+* @param cause What made the part select, for the record.
 */
-function programChange(program) {
+function programChange(program, cause = "program") {
 	if (this._systemParameters.presetLock) return;
 	if (this.patch.isGMGSDrum && BankSelectHacks.isSystemXG(this.channelSystem)) {
 		this.setIsGMGSDrum(false);
-		this.setBankLSB(0);
+		this.setBankLSB(0, "drumNormalization");
 		this.setBankMSB(BankSelectHacks.getDrumBank(this.channelSystem));
 	}
 	this.patch.program = program;
-	let preset = this.synthCore.soundBankManager.getPreset(this.patch, this.channelSystem, this.channel % 16 === 9);
+	const selection = this.synthCore.soundBankManager.selectPreset(this.patch, this.channelSystem, this.channel % 16 === 9, this.bankLSBBinding);
+	const record = selectionRecord(selection);
+	this.selection = {
+		cause,
+		record
+	};
+	let preset = selection.preset;
+	const fallback = preset ? void 0 : this.synthCore.onMissingPreset(this.patch, this.channelSystem);
+	this.synthCore.reportTransition("select", this.channel, void 0, -1, this.synthCore.currentOrigin, {
+		cause,
+		lsbStore: this.bankLSBStore,
+		selection: record,
+		fallback: fallback ? presetIdentity(fallback) : void 0
+	});
+	preset ??= fallback;
 	if (!preset) {
-		preset = this.synthCore.onMissingPreset(this.patch, this.channelSystem);
-		if (!preset) {
-			this.preset = void 0;
-			this.synthCore.callEvent("programChange", {
-				channel: this.channel,
-				bankLSB: this.patch.bankLSB,
-				bankMSB: this.patch.bankMSB,
-				program: this.patch.program,
-				name: "",
-				isGMGSDrum: this.patch.isGMGSDrum,
-				isDrum: this._drumChannel
-			});
-			return;
-		}
+		this.preset = void 0;
+		this.synthCore.callEvent("programChange", {
+			channel: this.channel,
+			bankLSB: this.patch.bankLSB,
+			bankMSB: this.patch.bankMSB,
+			program: this.patch.program,
+			name: "",
+			isGMGSDrum: this.patch.isGMGSDrum,
+			isDrum: this._drumChannel
+		});
+		return;
 	}
+	const replaced = preset !== this.preset;
 	this.preset = preset;
 	if (preset.isDrum !== this._drumChannel) this.setDrumFlag(preset.isDrum);
-	this.resetDrumParams();
+	if (replaced || this.channelSystem !== "gs") this.resetDrumParams();
 	if (preset.isGMGSDrum && (preset.program === 64 || preset.program === 65)) {
 		SpessaLog.info(`%cCommitting changes to User Drum Set ${preset.program - 63}!`, ConsoleColors.info);
-		this.synthCore.purgeCachedPatch(preset);
 		if (preset instanceof UserDrumSet) {
-			preset.commit();
-			if (!this.synthCore.systemParameters.drumLock) for (let i = 0; i < preset.keyParams.length; i++) {
-				const binding = preset.keyParams[i];
+			this.synthCore.purgeCachedPatch(preset.commit());
+			const keyParams = preset.mapping.keyParams;
+			if (!this.synthCore.systemParameters.drumLock) for (let i = 0; i < keyParams.length; i++) {
+				const binding = keyParams[i];
 				DrumParameterUtils.copyInto(binding, this.drumParams[i]);
 				this.drumParams[i].pitchCoarse *= binding.sourceDrumSet === 1 ? 1 : .5;
 			}
-		} else SpessaLog.warn(`Current patch should be GS User Drum! Instead found ${preset.name}.`);
+		} else {
+			this.synthCore.purgeCachedPatch(preset);
+			SpessaLog.warn(`Current patch should be GS User Drum! Instead found ${preset.name}.`);
+		}
 	}
 	this.synthCore.callEvent("programChange", {
 		channel: this.channel,
@@ -52896,15 +54188,15 @@ function applySnapshot$1(snapshot) {
 	this.generators.overrides.set(snapshot.generators.overrides);
 	this.generators.offsetsEnabled = snapshot.generators.offsetsEnabled;
 	this.generators.overridesEnabled = snapshot.generators.overridesEnabled;
-	for (let i = 0; i < 128; i++) DrumParameterUtils.copyInto(snapshot.drumParams[i], this.drumParams[i]);
 	this.setSystemParameter("presetLock", false);
 	if (snapshot.patch) {
 		this.setBankMSB(snapshot.patch.bankMSB);
-		this.setBankLSB(snapshot.patch.bankLSB);
+		this.setBankLSB(snapshot.patch.bankLSB, "snapshot");
 		this.setIsGMGSDrum(snapshot.patch.isGMGSDrum);
-		this.programChange(snapshot.patch.program);
+		this.programChange(snapshot.patch.program, "snapshot");
 		if (!this.preset) this.setDrumFlag(snapshot.drumChannel);
 	} else this.setDrumFlag(snapshot.drumChannel);
+	for (let i = 0; i < 128; i++) DrumParameterUtils.copyInto(snapshot.drumParams[i], this.drumParams[i]);
 	this.lockedSystem = snapshot.lockedSystem;
 	for (const parameter of Object.keys(snapshot.lockedMIDIParameters)) this.lockMIDIParameter(parameter, false);
 	for (const [parameter, value] of Object.entries(snapshot.midiParameters)) this.setMIDIParameter(parameter, value);
@@ -52962,7 +54254,7 @@ function setMIDIParameterInternal$1(parameter, value) {
 			this.computeModulatorsAll(0, ModulatorControllerSources.pitchWheel);
 			break;
 		case "polyMode":
-			if (changed) this.lastMonoNote = -1;
+			if (changed) this.monoNote = void 0;
 			break;
 		case "pressure":
 			this.computeModulatorsAll(0, ModulatorControllerSources.channelPressure);
@@ -52976,6 +54268,10 @@ function setMIDIParameterInternal$1(parameter, value) {
 		case "cc1":
 		case "cc2": this.recomputeMatrix();
 	}
+	if (changed && (parameter === "rxChannel" || parameter === "drumMap" || parameter === "polyMode")) this.synthCore.reportTransition("partState", this.channel, void 0, -1, this.synthCore.currentOrigin, {
+		field: parameter,
+		value
+	});
 	this.updateInternalParams();
 	this.synthCore.callEvent("channelParamChange", {
 		channel: this.channel,
@@ -53078,6 +54374,20 @@ var MIDIChannel = class {
 		program: 0,
 		isGMGSDrum: false
 	};
+	/**
+	* The operation that stored the bank LSB of {@link patch}.
+	*/
+	bankLSBStore = "powerOn";
+	/**
+	* The LSB binding stored with the bank LSB of {@link patch}: the ID of the sound bank that the use whose Bank
+	* Select LSB stored it named, undefined for none. Only a store of the bank LSB writes it, and every selection of
+	* the part reads it.
+	*/
+	bankLSBBinding = void 0;
+	/**
+	* The record of the part's last selection and what caused it, undefined before the first one.
+	*/
+	selection = void 0;
 	/**
 	* The preset currently assigned to the channel.
 	* This property can be set to directly replace a preset on this channel.
@@ -53209,21 +54519,12 @@ var MIDIChannel = class {
 	*/
 	_systemParameters = { ...DEFAULT_CHANNEL_SYSTEM_PARAMETERS };
 	/**
-	* Note On message tracking, for grouping voices for specific Note On messages.
-	* Used for overlapping Note Ons.
-	* MIDI note: current note on ID
-	* @protected
+	* The notes this part accepted and still refers to, in acceptance order:
+	* keys still down, notes the receiver still holds, and ended notes whose voices still play.
+	* Note-Off pairing, pedals, Portamento Control and the mono part decide on them.
 	* @internal
 	*/
-	noteOnID = new Array(128).fill(0);
-	/**
-	* Note Off message tracking, for grouping voices for specific Note On messages.
-	* Used for overlapping Note Ons.
-	* MIDI note: current note on ID
-	* @protected
-	* @internal
-	*/
-	noteOffID = new Array(128).fill(0);
+	notes = [];
 	/**
 	* If the last Parameter was RPN.
 	* If false then the last parameter was NRPN.
@@ -53245,18 +54546,19 @@ var MIDIChannel = class {
 	*/
 	currentPan = 0;
 	/**
-	* Current tuning in cents.
+	* Current tuning in cents of a melodic note on this part.
 	* Updated in `updateInternalParams`.
 	* This is used to avoid a big addition for every voice rendering call.
 	* @internal
 	*/
-	currentTuning = 0;
+	melodicTuning = 0;
 	/**
-	* Current key-shift.
+	* Current tuning in cents of a rhythm note on this part. A voice takes the tuning of the role its note was accepted
+	* in, so a note keeps its pitch when the part becomes rhythmic or melodic (GM2 3.2 and 3.3.1).
 	* Updated in `updateInternalParams`.
 	* @internal
 	*/
-	currentKeyShift = 0;
+	rhythmTuning = 0;
 	/**
 	* Current gain.
 	* Updated in `updateInternalParams`.
@@ -53275,34 +54577,34 @@ var MIDIChannel = class {
 	*/
 	lastPortamentoNote = -1;
 	/**
-	* If the portamento should be executed once regardless of Portamento on/off.
+	* The source key of a received Portamento Control (CC 84) waiting for the next Note-On the part receives,
+	* -1 for none.
 	* Adhering to the MIDI spec, CC#84 ignores on/off.
 	* This is also not a `ChannelMIDIParameter` for the same reason as `lastPortamentoNote`
 	* @protected
 	* @internal
 	*/
-	portamentoForce = false;
+	portamentoControl = -1;
 	/**
-	* The last pressed note on this channel in mono mode.
-	* Used for tracking and releasing this note on a new Note On event.
-	* -1 means none.
+	* The note this part sounds in mono mode, or the last one it sounded.
+	* The next note of another key cuts it, and its end lets the highest held key sound again.
 	* @protected
 	* @internal
 	*/
-	lastMonoNote = -1;
+	monoNote = void 0;
 	/**
-	* The last pressed note's velocity on this channel in mono mode.
+	* The received velocity of the last mono attack. A mono recovery sounds with it.
 	* @protected
 	* @internal
 	*/
-	lastMonoVelocity = 0;
+	monoVelocity = 0;
 	/**
-	* For Mono Mode restoring notes.
-	* playingNotes[midiNote]
+	* The voice assignment mode (poly) the part had when the Legato Footswitch (CC 68) turned on,
+	* which it returns to when the footswitch turns off.
 	* @protected
 	* @internal
 	*/
-	playingNotes = new Array(128).fill(false);
+	legatoPriorPolyMode = true;
 	/**
 	* Used for handling SF2/AWE32 NRPN generator adjustments.
 	* @internal
@@ -53437,10 +54739,9 @@ var MIDIChannel = class {
 	* Sends a "MIDI Note on" message and starts a note.
 	* @param midiNote The MIDI note number (0-127).
 	* @param velocity The velocity of the note (0-127). If less than 1, it will send a note off instead.
-	* @param emit If the note on should be updated and emitted (non-internal)
 	* @internal
 	*/
-	noteOn(midiNote, velocity, emit = true) {}
+	noteOn(midiNote, velocity) {}
 	/**
 	* Releases a note by its MIDI note number.
 	* If the synthesizer is in high performance mode and the channel is not a drum channel,
@@ -53453,9 +54754,10 @@ var MIDIChannel = class {
 	/**
 	* Changes the program (preset) of the channel.
 	* @param programNumber The program number (0-127) to change to.
+	* @param cause What made the part select, for the record.
 	* @internal
 	*/
-	programChange(programNumber) {}
+	programChange(programNumber, cause) {}
 	/**
 	* Handles MIDI controller changes for a channel.
 	* @param controller The MIDI controller number (0-127).
@@ -53503,8 +54805,9 @@ var MIDIChannel = class {
 	* > This does _not_ bypass {@link ChannelSystemParameter.presetLock `presetLock`}.
 	*
 	* @param isDrum If the channel should be a drum channel or not.
+	* @param cause What made the part switch, for the record of its selection.
 	*/
-	setDrums(isDrum) {
+	setDrums(isDrum, cause = "drums") {
 		if (this._systemParameters.presetLock) return;
 		if (BankSelectHacks.isSystemXG(this.channelSystem)) {
 			this.setIsGMGSDrum(false);
@@ -53515,12 +54818,12 @@ var MIDIChannel = class {
 				if (this.refusesMelodicPart()) return;
 				this.setBankMSB(BankSelectHacks.getDefaultBank(this.channelSystem));
 			}
-			this.programChange(this.patch.program);
+			this.programChange(this.patch.program, cause);
 			return;
 		}
 		if (isDrum === this.patch.isGMGSDrum) return;
 		this.setIsGMGSDrum(isDrum);
-		this.programChange(this.patch.program);
+		this.programChange(this.patch.program, cause);
 		if (!this.preset) this.setDrumFlag(isDrum);
 	}
 	/**
@@ -53545,31 +54848,32 @@ var MIDIChannel = class {
 			if (!isDrum && this.refusesMelodicPart()) return;
 			this.setMIDIParameter("drumMap", value);
 			const drumsBefore = this._drumChannel;
-			this.setDrums(isDrum);
-			if (isDrum && !drumsBefore) this.programChange(0);
+			this.setDrums(isDrum, "partMode");
+			if (isDrum && !drumsBefore) this.programChange(0, "partMode");
 			return;
 		}
 		const previous = this._midiParameters.drumMap;
 		this.setMIDIParameter("drumMap", value);
 		if (!this._systemParameters.presetLock && (isDrum !== this.patch.isGMGSDrum || value !== previous)) {
 			this.patch.bankMSB = 0;
-			this.patch.bankLSB = 0;
+			this.setBankLSB(0, "partMode");
 			this.patch.isGMGSDrum = isDrum;
-			this.programChange(0);
+			this.programChange(0, "partMode");
 			if (!this.preset) this.setDrumFlag(isDrum);
+			this.resetDrumParams();
 		}
 	}
 	/**
 	* Stops all notes on the channel.
 	* @param force If true, stops all notes immediately,
 	* otherwise applies release time.
+	* @param reason Why the notes end, reported with each note.
 	*/
-	stopAllNotes(force = false) {
-		this.noteOnID.fill(0);
-		this.noteOffID.fill(0);
-		this.playingNotes.fill(false);
+	stopAllNotes(force = false, reason = "stop") {
+		endAllNotes.call(this, reason);
 		if (force) {
-			this.lastMonoNote = -1;
+			this.monoNote = void 0;
+			this.notes.length = 0;
 			let vc = 0;
 			if (this._voiceCount > 0) {
 				for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive) {
@@ -53582,7 +54886,7 @@ var MIDIChannel = class {
 			let vc = 0;
 			if (this._voiceCount > 0) {
 				for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive) {
-					v.releaseVoice(this.synthCore.currentTime);
+					if (!Number.isFinite(v.releaseStartTime)) v.releaseVoice(this.synthCore.currentTime);
 					if (++vc >= this._voiceCount) break;
 				}
 			}
@@ -53652,6 +54956,21 @@ var MIDIChannel = class {
 		});
 	}
 	/**
+	* The key shift of a note on this part, in semitones, by the role the note was accepted in.
+	* A rhythm note takes only the Channel System key shift: drum channels ignore key shift
+	* (Testcase: th07_19_user_gm.mid). A melodic note takes the Global System, Global and Channel MIDI (unless pitch
+	* based) and Channel System key shifts.
+	* @param rhythm If it is a rhythm note.
+	* @internal
+	*/
+	keyShiftOf(rhythm) {
+		const channelSystem = this._systemParameters;
+		if (rhythm) return Math.trunc(channelSystem.keyShift);
+		const globalSystem = this.synthCore.systemParameters;
+		const midiKeyShift = this.synthCore.midiParameters.keyShift + this._midiParameters.keyShift;
+		return Math.trunc(globalSystem.keyShift + (globalSystem.pitchBasedKeyShift ? 0 : midiKeyShift) + channelSystem.keyShift);
+	}
+	/**
 	* @internal
 	*/
 	updateInternalParams() {
@@ -53661,32 +54980,29 @@ var MIDIChannel = class {
 		const channelMIDI = this._midiParameters;
 		const midiKeyShift = globalMIDI.keyShift + channelMIDI.keyShift;
 		const pitchBased = globalSystem.pitchBasedKeyShift;
-		const drumFineTune = this._drumChannel && this.channelSystem === "xg" ? channelMIDI.keyShift * 100 : 0;
-		const currentKeyShift = this._drumChannel ? channelSystem.keyShift : globalSystem.keyShift + (pitchBased ? 0 : midiKeyShift) + channelSystem.keyShift;
-		this.currentKeyShift = Math.trunc(currentKeyShift);
-		this.currentTuning = this._drumChannel ? channelSystem.fineTune + drumFineTune : globalSystem.fineTune + globalMIDI.fineTune + channelSystem.fineTune + channelMIDI.fineTune + (pitchBased ? midiKeyShift * 100 : 0);
+		const drumFineTune = this.channelSystem === "xg" ? channelMIDI.keyShift * 100 : 0;
+		this.rhythmTuning = channelSystem.fineTune + drumFineTune;
+		this.melodicTuning = globalSystem.fineTune + globalMIDI.fineTune + channelSystem.fineTune + channelMIDI.fineTune + (pitchBased ? midiKeyShift * 100 : 0);
 		const currentPanNormalized = globalSystem.pan + globalMIDI.pan + channelSystem.pan;
 		this.currentPan = currentPanNormalized * 500;
 		this.currentGain = SPESSASYNTH_GAIN_FACTOR * globalSystem.gain * Math.pow(globalMIDI.volume, 2) * channelSystem.gain;
 	}
 	/**
-	* Stops a note nearly instantly.
-	* @param midiNote The note to stop.
-	* @param releaseTime in timecents, defaults to -12000 (very short release).
+	* Starts the notes this part still holds again at the cut, as decided before it, after the processor stopped the
+	* voices that are not an onset of the onset group. The onsets of that group stay, cut notes stay silent, an armed
+	* Portamento Control stays armed.
+	* @param onsetGroup The group whose onsets stay as they are, undefined for none.
 	* @internal
 	*/
-	killNote(midiNote, releaseTime = -12e3) {
-		let vc = 0;
-		this.noteOffID[midiNote] = 0;
-		this.noteOnID[midiNote] = 0;
-		if (this._voiceCount > 0) {
-			for (const v of this.synthCore.voices) if (v.channel === this.channel && v.isActive && v.midiNote === midiNote) {
-				v.overrideReleaseVolEnv = releaseTime;
-				v.isInRelease = false;
-				v.releaseVoice(this.synthCore.currentTime);
-				if (++vc >= this._voiceCount) break;
-			}
-		}
+	restartHeldNotes(onsetGroup) {
+		restartHeldNotes.call(this, onsetGroup);
+	}
+	/**
+	* Mutes every note of the part at once without a click and ends it (GM1 and GM2 System On).
+	* @internal
+	*/
+	muteAllNotes() {
+		muteAllNotes.call(this);
 	}
 	/**
 	* Applies the `ChannelSnapshot` to this `MIDIChannel` instance.
@@ -53775,10 +55091,18 @@ var MIDIChannel = class {
 		if (this._systemParameters.presetLock) return;
 		this.patch.bankMSB = bankMSB;
 	}
-	/** @internal */
-	setBankLSB(bankLSB) {
+	/**
+	* Stores the bank LSB, with the operation that stored it and its LSB binding. Only this writes the binding.
+	* @param bankLSB The bank LSB.
+	* @param store The operation.
+	* @param binding The ID of the sound bank the use named, undefined for none.
+	* @internal
+	*/
+	setBankLSB(bankLSB, store, binding) {
 		if (this._systemParameters.presetLock) return;
 		this.patch.bankLSB = bankLSB;
+		this.bankLSBStore = store;
+		this.bankLSBBinding = binding;
 	}
 	/** @internal */
 	setIsGMGSDrum(isGMGSDrum) {
@@ -53872,8 +55196,12 @@ var MIDIChannel = class {
 	setDrumFlag(isDrum) {
 		if (this._systemParameters.presetLock || this._drumChannel === isDrum) return;
 		this._drumChannel = isDrum;
-		this.lastMonoNote = -1;
+		this.monoNote = void 0;
 		this.updateInternalParams();
+		this.synthCore.reportTransition("partState", this.channel, void 0, -1, this.synthCore.currentOrigin, {
+			field: "drums",
+			value: isDrum
+		});
 	}
 };
 // src/synthesizer/audio_engine/parameters/system.ts
@@ -54233,6 +55561,10 @@ var VolumeEnvelope = class {
 	*/
 	releaseDuration = 0;
 	/**
+	* The release time in samples of the running release over the full range, from its start to silence: its rate.
+	*/
+	releaseRampSamples = 0;
+	/**
 	* The voice's sustain amount in cB.
 	*/
 	sustainCb = 0;
@@ -54286,15 +55618,18 @@ var VolumeEnvelope = class {
 	/**
 	* Starts the release phase in the envelope.
 	* @param voice the voice this envelope belongs to.
+	* @param offset where the release starts in the block about to be processed, in samples from its start: the
+	* release's own sample (renderVoice). 0 for a release that starts again at an event (Voice.releaseVoice), which
+	* is always at a block's start.
 	*/
-	startRelease(voice) {
-		this.releaseStartTimeSamples = this.sampleTime;
-		const timecents = voice.overrideReleaseVolEnv || voice.modulatedGenerators[GeneratorTypes.releaseVolEnv];
-		this.releaseDuration = this.rawTimecentsToSamples(Math.max(-7200, timecents));
+	startRelease(voice, offset = 0) {
+		this.releaseStartTimeSamples = this.sampleTime + offset;
+		this.releaseRampSamples = this.releaseSamples(voice.releaseTimecents);
+		this.releaseDuration = this.releaseRampSamples;
 		if (this.enteredRelease) this.releaseStartCb = this.attenuationCb;
 		else {
 			const sustainCb = Math.max(0, Math.min(CB_SILENCE, this.sustainCb));
-			switch (this.state) {
+			switch (this.stageAt(this.releaseStartTimeSamples)) {
 				case 0:
 					this.releaseStartCb = CB_SILENCE;
 					break;
@@ -54323,6 +55658,43 @@ var VolumeEnvelope = class {
 		if (this.releaseStartCb >= PERCEIVED_CB_SILENCE) voice.isActive = false;
 	}
 	/**
+	* If a release with the given time, started now from the current level, falls faster than the release this
+	* envelope runs. The running release is the one captured when it last started (startRelease), whatever the
+	* release generator became since; both are taken within the envelope's bounds (releaseSamples).
+	* There is none to compare before the release begins.
+	* @param timecents the release time in timecents.
+	*/
+	fallsFaster(timecents) {
+		return this.enteredRelease && this.releaseSamples(timecents) < this.releaseRampSamples;
+	}
+	/**
+	* The damper caught the release (GM2 3.3.7, recommended practice): if the level is greater than the sustain level,
+	* the envelope switches back to the decay (or the second decay) from the level where it is, and holds the sustain
+	* after it. Otherwise nothing changes.
+	* A release that was requested but has not begun leaves the envelope where it is.
+	* @returns If the envelope was caught.
+	*/
+	catchRelease() {
+		const level = this.attenuationCb;
+		if (level >= this.sustain2Cb) return false;
+		if (!this.enteredRelease) return true;
+		this.enteredRelease = false;
+		const now = this.sampleTime;
+		this.delayEnd = Math.min(this.delayEnd, now);
+		this.attackEnd = Math.min(this.attackEnd, now);
+		this.holdEnd = Math.min(this.holdEnd, now);
+		if (level < this.sustainCb) {
+			this.decayEnd = now + this.decayDuration * (1 - level / this.sustainCb);
+			this.decay2End = this.decayEnd + this.decay2Duration;
+			this.state = 3;
+		} else {
+			this.decayEnd = Math.min(this.decayEnd, now);
+			this.decay2End = now + this.decay2Duration * (1 - (level - this.sustainCb) / (this.sustain2Cb - this.sustainCb));
+			this.state = 4;
+		}
+		return true;
+	}
+	/**
 	* Initialize the volume envelope
 	* @param voice The voice this envelope belongs to
 	*/
@@ -54335,6 +55707,7 @@ var VolumeEnvelope = class {
 		this.releaseStartCb = CB_SILENCE;
 		this.releaseStartTimeSamples = 0;
 		this.releaseDuration = 0;
+		this.releaseRampSamples = 0;
 		this.sustainCb = Math.min(CB_SILENCE, voice.modulatedGenerators[GeneratorTypes.sustainVolEnv]);
 		this.sustain2Cb = Math.max(0, Math.min(CB_SILENCE, this.sustainCb + voice.modulatedGenerators[GeneratorTypes.sustain2VolEnv]));
 		this.canEndOnSilentSustain = this.sustain2Cb >= PERCEIVED_CB_SILENCE;
@@ -54361,7 +55734,7 @@ var VolumeEnvelope = class {
 	* @returns if the voice is still active (false once the envelope has finished).
 	*/
 	process(sampleCount, gainTarget) {
-		const { releaseStartTimeSamples, releaseStartCb, releaseDuration, delayEnd, attackEnd, attackDuration, holdEnd, decayEnd, decayDuration, sustainCb, decay2End, decay2Duration, sustain2Cb } = this;
+		const { releaseStartTimeSamples, releaseStartCb, releaseDuration, attackEnd, attackDuration, decayEnd, decayDuration, sustainCb, decay2End, decay2Duration, sustain2Cb } = this;
 		const sampleTime = this.sampleTime += sampleCount;
 		if (this.enteredRelease) {
 			const elapsedRelease = sampleTime - releaseStartTimeSamples;
@@ -54370,43 +55743,29 @@ var VolumeEnvelope = class {
 			this.outputGain = CENTIBEL_LOOKUP_TABLE[this.attenuationCb - MIN_CENTIBELS | 0] * gainTarget;
 			return this.attenuationCb < PERCEIVED_CB_SILENCE;
 		}
-		switch (this.state) {
+		switch (this.state = this.stageAt(sampleTime)) {
 			case 0:
-				if (sampleTime < delayEnd) {
-					this.attenuationCb = CB_SILENCE;
-					this.outputGain = 0;
-					return true;
-				}
-				this.state++;
-			case 1:
-				if (sampleTime < attackEnd) {
-					this.attenuationCb = 0;
-					const linearGain = 1 - (attackEnd - sampleTime) / attackDuration;
-					this.outputGain = linearGain * gainTarget;
-					return true;
-				}
-				this.state++;
+				this.attenuationCb = CB_SILENCE;
+				this.outputGain = 0;
+				return true;
+			case 1: {
+				this.attenuationCb = 0;
+				const linearGain = 1 - (attackEnd - sampleTime) / attackDuration;
+				this.outputGain = linearGain * gainTarget;
+				return true;
+			}
 			case 2:
-				if (sampleTime < holdEnd) {
-					this.attenuationCb = 0;
-					this.outputGain = gainTarget;
-					return true;
-				}
-				this.state++;
+				this.attenuationCb = 0;
+				this.outputGain = gainTarget;
+				return true;
 			case 3:
-				if (sampleTime < decayEnd) {
-					this.attenuationCb = (1 - (decayEnd - sampleTime) / decayDuration) * sustainCb;
-					this.outputGain = gainTarget * CENTIBEL_LOOKUP_TABLE[this.attenuationCb - MIN_CENTIBELS | 0];
-					return true;
-				}
-				this.state++;
+				this.attenuationCb = (1 - (decayEnd - sampleTime) / decayDuration) * sustainCb;
+				this.outputGain = gainTarget * CENTIBEL_LOOKUP_TABLE[this.attenuationCb - MIN_CENTIBELS | 0];
+				return true;
 			case 4:
-				if (sampleTime < decay2End) {
-					this.attenuationCb = (1 - (decay2End - sampleTime) / decay2Duration) * (sustain2Cb - sustainCb) + sustainCb;
-					this.outputGain = gainTarget * CENTIBEL_LOOKUP_TABLE[this.attenuationCb - MIN_CENTIBELS | 0];
-					return true;
-				}
-				this.state++;
+				this.attenuationCb = (1 - (decay2End - sampleTime) / decay2Duration) * (sustain2Cb - sustainCb) + sustainCb;
+				this.outputGain = gainTarget * CENTIBEL_LOOKUP_TABLE[this.attenuationCb - MIN_CENTIBELS | 0];
+				return true;
 			case 5:
 				if (this.canEndOnSilentSustain && sustain2Cb >= PERCEIVED_CB_SILENCE) {
 					this.attenuationCb = CB_SILENCE;
@@ -54418,8 +55777,31 @@ var VolumeEnvelope = class {
 				return true;
 		}
 	}
+	/**
+	* The stage the envelope is in at a time in samples from its start, before any release: from the stage it last
+	* reached, each stage lasts until its end. The one rule for a block's last sample (process) and for a release's
+	* own sample (startRelease).
+	* @param time the time in samples, at or after the last processed block's end.
+	*/
+	stageAt(time) {
+		switch (this.state) {
+			case 0: if (time < this.delayEnd) return 0;
+			case 1: if (time < this.attackEnd) return 1;
+			case 2: if (time < this.holdEnd) return 2;
+			case 3: if (time < this.decayEnd) return 3;
+			case 4: if (time < this.decay2End) return 4;
+			default: return 5;
+		}
+	}
 	timecentsToSamples(tc) {
 		return Math.floor(timecentsToSeconds(tc) * this.sampleRate);
+	}
+	/**
+	* A release time in samples over the full range, within the envelope's bounds.
+	* @param timecents the release time in timecents.
+	*/
+	releaseSamples(timecents) {
+		return this.rawTimecentsToSamples(Math.max(-7200, timecents));
 	}
 	rawTimecentsToSamples(tc) {
 		return Math.max(0, Math.floor(rawTimecentsToSeconds(tc) * this.sampleRate));
@@ -54502,10 +55884,6 @@ var ModulationEnvelope = class {
 	*/
 	releaseStartLevel = 0;
 	/**
-	* The current modulation envelope value.
-	*/
-	currentValue = 0;
-	/**
 	* If the modulation envelope has ever entered the release phase.
 	*/
 	enteredRelease = false;
@@ -54523,26 +55901,41 @@ var ModulationEnvelope = class {
 	* @returns mod env value, from 0 to 1.
 	*/
 	process(voice, currentTime) {
-		if (this.enteredRelease) {
+		if (this.enteredRelease && currentTime >= voice.releaseStartTime) {
 			if (this.releaseStartLevel === 0) return 0;
 			return Math.max(0, (1 - (currentTime - voice.releaseStartTime) / this.releaseDuration) * this.releaseStartLevel);
 		}
-		if (currentTime < this.delayEnd) this.currentValue = 0;
-		else if (currentTime < this.attackEnd) this.currentValue = CONVEX_ATTACK[~~((1 - (this.attackEnd - currentTime) / this.attackDuration) * 1e3)];
-		else if (currentTime < this.holdEnd) this.currentValue = MODENV_PEAK;
-		else if (currentTime < this.decayEnd) this.currentValue = (1 - (this.decayEnd - currentTime) / this.decayDuration) * (this.sustainLevel - MODENV_PEAK) + MODENV_PEAK;
-		else this.currentValue = this.sustainLevel;
-		return this.currentValue;
+		return this.valueAt(currentTime);
 	}
 	/**
-	* Starts the release phase in the envelope.
+	* Starts the release phase in the envelope, from the value it has at the voice's release time.
 	* @param voice the voice this envelope belongs to.
 	*/
 	startRelease(voice) {
-		this.releaseStartLevel = this.currentValue;
+		this.releaseStartLevel = this.valueAt(voice.releaseStartTime);
 		this.enteredRelease = true;
 		const releaseTime = this.tc2Sec(Math.max(voice.modulatedGenerators[this.gens.release], -7200));
 		this.releaseDuration = releaseTime * this.releaseStartLevel;
+	}
+	/**
+	* The damper caught the release of the voice again (its volume envelope decides that). The envelope continues
+	* from its current value: above the sustain level it decays again towards it, otherwise it stays where it is.
+	* Called while the voice still has its release start.
+	* @param voice the voice this envelope belongs to.
+	* @param currentTime in seconds.
+	*/
+	catchRelease(voice, currentTime) {
+		if (!this.enteredRelease) return;
+		const value = this.process(voice, currentTime);
+		this.enteredRelease = false;
+		this.delayEnd = Math.min(this.delayEnd, currentTime);
+		this.attackEnd = Math.min(this.attackEnd, currentTime);
+		this.holdEnd = Math.min(this.holdEnd, currentTime);
+		if (value > this.sustainLevel) this.decayEnd = currentTime + this.decayDuration * (value - this.sustainLevel) / (MODENV_PEAK - this.sustainLevel);
+		else {
+			this.sustainLevel = value;
+			this.decayEnd = currentTime;
+		}
 	}
 	/**
 	* Initializes the modulation envelope.
@@ -54562,6 +55955,17 @@ var ModulationEnvelope = class {
 		this.attackEnd = this.delayEnd + this.attackDuration;
 		this.holdEnd = this.attackEnd + this.holdDuration;
 		this.decayEnd = this.holdEnd + this.decayDuration;
+	}
+	/**
+	* The envelope's value at a time before any release, the one rule for a block (process) and a release's start.
+	* @param time in seconds.
+	*/
+	valueAt(time) {
+		if (time < this.delayEnd) return 0;
+		if (time < this.attackEnd) return CONVEX_ATTACK[~~((1 - (this.attackEnd - time) / this.attackDuration) * 1e3)];
+		if (time < this.holdEnd) return MODENV_PEAK;
+		if (time < this.decayEnd) return (1 - (this.decayEnd - time) / this.decayDuration) * (this.sustainLevel - MODENV_PEAK) + MODENV_PEAK;
+		return this.sustainLevel;
 	}
 	tc2Sec(timecents) {
 		if (timecents <= -10114) return 0;
@@ -55018,6 +56422,10 @@ var SincOscillator = class extends WavetableOscillator {
 */
 const EXCLUSIVE_CUTOFF_TIME = -2320;
 /**
+* The release time of a kill or a mute, in timecents: very short (the volume envelope clamps it to its shortest).
+*/
+const KILL_CUTOFF_TIME = -12e3;
+/**
 * Voice represents a single instance of the
 * SoundFont2 synthesis model.
 * That is:
@@ -55091,9 +56499,11 @@ var Voice = class {
 	*/
 	isInRelease = false;
 	/**
-	* Indicates if the voice is currently held by the sustain pedal.
+	* The accepted note this voice realizes. Holds, releases and transfers are decided on the note.
+	* This is the only link between a voice and a note: setup sets it, a Portamento Control take-over moves it,
+	* and the note keeps no reference to its voices. An active voice naming a note realizes that note.
 	*/
-	isHeld = false;
+	note = void 0;
 	/**
 	* MIDI channel number of the voice.
 	*/
@@ -55160,14 +56570,16 @@ var Voice = class {
 	* From -500 to 500. Used for smoothing.
 	*/
 	currentPan = 0;
-	/**
-	* Initial key to glide from, MIDI Note number. If -1, the portamento is OFF.
-	*/
-	portamentoFromKey = -1;
+	/** The layer's pitch at the commanded origin, relative to its root. */
+	portamentoFromCents = 0;
 	/**
 	* Duration of the linear glide, in seconds.
 	*/
 	portamentoDuration = 0;
+	/**
+	* When the glide starts, absolute. A voice taken over by Portamento Control glides from the take-over.
+	*/
+	portamentoStartTime = 0;
 	/**
 	* From -500 to 500, where zero means disabled (use the channel pan). Used for random pan.
 	*/
@@ -55189,9 +56601,17 @@ var Voice = class {
 	*/
 	variationGain = 1;
 	/**
-	* Exclusive class number for hi-hats etc.
+	* SF2 exclusive class number for hi-hats etc.
 	*/
 	exclusiveClass = 0;
+	/**
+	* The preset whose zone the voice plays, which scopes its exclusive class.
+	*/
+	exclusiveScope = void 0;
+	/**
+	* The name of the sample of the zone the voice plays, for the records.
+	*/
+	sampleName = "";
 	/**
 	* In timecents, where zero means disabled (use the modulatedGenerators table).
 	* Used for exclusive notes and killing notes.
@@ -55208,33 +56628,89 @@ var Voice = class {
 		this.filter = new VoiceFilter(sampleRate);
 	}
 	/**
-	* Releases the voice as exclusiveClass, with a nearly instant release time.
+	* The release time in timecents the volume envelope takes when its release starts (VolumeEnvelope.startRelease):
+	* the cut decided for the voice, or the voice's own (its release generator at that moment).
+	*/
+	get releaseTimecents() {
+		return this.overrideReleaseVolEnv || this.modulatedGenerators[GeneratorTypes.releaseVolEnv];
+	}
+	/**
+	* Releases the voice as exclusiveClass, with a nearly instant release time (releaseVoice).
 	* @param currentTime the current time in seconds.
 	* @param minExclusiveLength minimum note length in seconds.
 	*/
 	exclusiveRelease(currentTime, minExclusiveLength = MIN_EXCLUSIVE_LENGTH) {
-		this.overrideReleaseVolEnv = EXCLUSIVE_CUTOFF_TIME;
-		this.isInRelease = false;
-		this.releaseVoice(currentTime, minExclusiveLength);
+		this.releaseVoice(currentTime, minExclusiveLength, EXCLUSIVE_CUTOFF_TIME);
 	}
 	/**
-	* Releases the voice. The release phase starts on the first render at or after the release time,
-	* which is pushed back if the note would be shorter than the minimum length.
+	* Stops the voice nearly instantly, a kill or a mute (releaseVoice).
 	* @param currentTime the current time in seconds.
-	* @param minNoteLength minimum note length in seconds
+	* @param minNoteLength minimum note length in seconds.
 	*/
-	releaseVoice(currentTime, minNoteLength = MIN_NOTE_LENGTH) {
-		this.releaseStartTime = currentTime;
-		if (this.releaseStartTime - this.startTime < minNoteLength) this.releaseStartTime = this.startTime + minNoteLength;
+	killRelease(currentTime, minNoteLength = MIN_NOTE_LENGTH) {
+		this.releaseVoice(currentTime, minNoteLength, KILL_CUTOFF_TIME);
 	}
-	setup(currentTime, channel, midiNote, noteID) {
+	/**
+	* Releases the voice. The release phase starts at the release time's own sample, in the render whose block holds
+	* it (renderVoice), whatever the block's ends; the time is pushed back if the note would be shorter than the
+	* minimum length.
+	*
+	* Every decision that releases the voice comes here (a key, a pedal, a stop, a kill, an exclusive class or group
+	* of a later attack, a mute), in the order it is received:
+	* - The release starts at the earliest time decided for it. The minimum length bounds when a decision may start a
+	*   release, so a later decision never postpones one already decided.
+	* - A cut (a kill, a mute, an exclusive class or group) gives its release time, and of several cuts the shortest
+	*   holds (overrideReleaseVolEnv). The envelope takes it when the release starts. A voice cut is not caught again
+	*   by the re-damper (catchRelease).
+	* - Once the release runs, the envelope's own running release decides: a cut that falls faster than it
+	*   (VolumeEnvelope.fallsFaster) continues the release from its current level now, any other leaves it as it runs.
+	*   The release generator as it is now (a controller since the release began) does not take part. The start of
+	*   the release and the modulation envelopes stay as they began.
+	* Only the re-damper takes a release back, and a voice set up for a new note starts with none (setup).
+	* @param currentTime the current time in seconds.
+	* @param minNoteLength minimum note length in seconds.
+	* @param releaseTime the release time in timecents of a cut, 0 for the voice's own.
+	*/
+	releaseVoice(currentTime, minNoteLength = MIN_NOTE_LENGTH, releaseTime = 0) {
+		if (releaseTime !== 0) {
+			const decided = this.overrideReleaseVolEnv;
+			this.overrideReleaseVolEnv = decided === 0 ? releaseTime : Math.min(decided, releaseTime);
+		}
+		if (this.isInRelease) {
+			if (releaseTime !== 0 && this.volEnv.fallsFaster(releaseTime)) this.volEnv.startRelease(this);
+			return;
+		}
+		const start = Math.max(currentTime, this.startTime + minNoteLength);
+		if (start < this.releaseStartTime) this.releaseStartTime = start;
+	}
+	/**
+	* Catches a released voice again (the re-damper, GM2 3.3.7): when its level is above the sustain level of its
+	* volume envelope, the envelopes return to their decay or sustain from where they are and the release is
+	* cancelled. A voice ended by a kill or an exclusive class is not caught.
+	* @param currentTime the current time in seconds.
+	* @returns If the voice was caught.
+	*/
+	catchRelease(currentTime) {
+		if (this.overrideReleaseVolEnv !== 0 || !Number.isFinite(this.releaseStartTime)) return false;
+		if (!this.volEnv.catchRelease()) return false;
+		if (this.isInRelease) {
+			this.modEnv.catchRelease(this, currentTime);
+			this.modEnv2.catchRelease(this, currentTime);
+			if (this.loopingMode === 3) this.wavetable.isLooping = true;
+		}
+		this.isInRelease = false;
+		this.releaseStartTime = Infinity;
+		return true;
+	}
+	setup(currentTime, channel, midiNote, note) {
 		this.isActive = true;
 		this.isInRelease = false;
-		this.isHeld = false;
+		this.note = note;
 		this.releaseStartTime = Infinity;
 		this.overrideReleaseVolEnv = 0;
 		this.portamentoDuration = 0;
-		this.portamentoFromKey = -1;
+		this.portamentoFromCents = 0;
+		this.exclusiveScope = void 0;
 		this.tuningCents = 0;
 		this.tuningRatio = 1;
 		this.vibLfoPhase = .25;
@@ -55242,7 +56718,8 @@ var Voice = class {
 		this.startTime = currentTime;
 		this.channel = channel;
 		this.midiNote = midiNote;
-		this.noteID = noteID;
+		this.noteID = note.id;
+		this.portamentoStartTime = currentTime;
 	}
 };
 // src/synthesizer/audio_engine/voice/voice_modulator.ts
@@ -55521,6 +56998,7 @@ function universalSystemExclusive(syx, channelOffset = 0) {
 					break;
 				case 1:
 					SpessaLog.coolInfo("MIDI System", "General MIDI 1");
+					for (const ch of this.midiChannels) ch.muteAllNotes();
 					this.reset("gm");
 					break;
 				case 2:
@@ -55529,6 +57007,7 @@ function universalSystemExclusive(syx, channelOffset = 0) {
 					break;
 				case 3:
 					SpessaLog.coolInfo("MIDI System", "General MIDI 2");
+					for (const ch of this.midiChannels) ch.muteAllNotes();
 					this.reset("gm2");
 			}
 			break;
@@ -57537,7 +59016,11 @@ var SoundFont2 = class extends BasicSoundBank {
 			const read = readModulators(dmodChunk, isSFe, curves, xmodChunk);
 			this.defaultModulators = isSFe ? read : fromSF2DefaultModulators(this, read);
 		} else if (isSFe) throw new Error("Invalid SFe file: the default modulators (DMOD) are missing.");
-		else this.resetDefaultModulators();
+		else {
+			const defaults = sf2DefaultModulators();
+			this.addCustomCurveList(defaults.curves);
+			this.defaultModulators = defaults.modulators;
+		}
 		if (isSFe && !xdtaChunk) throw new Error("Invalid SFe file: the xdta chunk is missing.");
 		const xChunks = {};
 		if (xdtaChunk !== void 0) {
@@ -57581,6 +59064,21 @@ var SoundFont2 = class extends BasicSoundBank {
 		}
 		SpessaLog.info(`%cSkipping sample chunk, length: %c${sdtaChunk.size - 4 - sdtaChunk.headerSize}`, ConsoleColors.info, ConsoleColors.value);
 		mainFileArray.currentIndex += sdtaChunk.size - 4 - sdtaChunk.headerSize;
+		if (hasVersion && major === 2 && minor >= 4 && sampleData instanceof IndexedByteArray && sampleData.length % 2 === 0) {
+			const end = mainFileArray.currentIndex;
+			const points = sampleData.length / 2;
+			mainFileArray.currentIndex = sampleData.byteOffset + sampleData.length;
+			if (mainFileArray.currentIndex + 8 <= end) {
+				const low = RIFFChunk.read(mainFileArray);
+				if (low.header === "sm24" && mainFileArray.currentIndex <= end && low.size === points + points % 2 && low.data.length === low.size) {
+					const high = new Int16Array(sampleData.buffer, sampleData.byteOffset, points);
+					const combined = new Float32Array(points);
+					for (let i = 0; i < points; ++i) combined[i] = (high[i] * 256 + low.data[i]) / 8388608;
+					sampleData = combined;
+				}
+			}
+			mainFileArray.currentIndex = end;
+		}
 		SpessaLog.info("%cLoading preset data chunk...", ConsoleColors.warn);
 		const presetChunk = RIFFChunk.read(mainFileArray, rf64);
 		this.verifyHeader(presetChunk, "LIST");
@@ -57793,8 +59291,7 @@ function applySnapshot(snapshot) {
 		const userDrumSet = snapshot.userDrumSets[drumSet];
 		const set = this.soundBankManager.userDrumSets[drumSet];
 		for (let midiNote = 0; midiNote < userDrumSet.length; midiNote++) DrumParameterUtils.copyIntoUser(userDrumSet[midiNote], set.keyParams[midiNote]);
-		set.commit();
-		this.purgeCachedPatch(set);
+		this.purgeCachedPatch(set.commit());
 	}
 	for (const parameter of Object.keys(snapshot.lockedMIDIParameters)) this.lockMIDIParameter(parameter, false);
 	for (const [parameter, value] of Object.entries(snapshot.midiParameters)) this.setMIDIParameter(parameter, value);
@@ -58246,6 +59743,53 @@ var SpessaSynthProcessor = class {
 	*/
 	onEventCall;
 	/**
+	* Receives every receiver decision about delivery, selection and notes, once, where it is made.
+	* Unlike `onEventCall`, it is not filtered by the `eventsEnabled` system parameter.
+	*
+	* @param transition The decision.
+	*/
+	onNoteTransition;
+	/**
+	* The origin of the message being processed ({@link SynthMethodOptions.origin}).
+	* Direct calls (noteOn, controllerChange...) use it as it stands, so a sender calling them directly sets it first.
+	* @internal
+	*/
+	currentOrigin = void 0;
+	/**
+	* The LSB binding of the Control Change being processed ({@link SynthMethodOptions.binding}).
+	* It is undefined for every other message, for a message without one, and outside {@link processMessage}:
+	* a direct call and a System Exclusive store bank LSBs without a binding.
+	* @internal
+	*/
+	currentBinding = void 0;
+	/**
+	* The group of the message being processed ({@link SynthMethodOptions.group}). A message without one is a group of
+	* its own, numbered below -1. Direct calls use it as it stands (-1 unless a sender sets it first).
+	* @internal
+	*/
+	currentGroup = -1;
+	/**
+	* The origins whose voices sound with no output, see {@link setMutedOrigins}.
+	* @internal
+	*/
+	mutedOrigins = /* @__PURE__ */ new Set();
+	/**
+	* The group number given to the last message processed without one.
+	*/
+	ungroupedStamp = -1;
+	/**
+	* The id of the next accepted note.
+	*/
+	noteIdCounter = 0;
+	/**
+	* Ids of the presets in the voice cache key, one per preset object.
+	*/
+	presetCacheIds = /* @__PURE__ */ new WeakMap();
+	/**
+	* The next preset id for the voice cache key.
+	*/
+	presetCacheIdCounter = 0;
+	/**
 	* Cached voices for all presets for this synthesizer.
 	* Nesting is calculated in getCachedVoiceIndex, returns a list of voices for this note.
 	* @internal
@@ -58523,16 +60067,10 @@ var SpessaSynthProcessor = class {
 	* @param value The value of the controller (0-127).
 	*/
 	controllerChange(channel, controller, value) {
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) {
-				ch.controllerChange(controller, value);
-				ch.efxControl(controller, value);
-			}
-			return;
+		for (const ch of this.receivers(channel, "controllerChange", controller, value)) {
+			ch.controllerChange(controller, value);
+			ch.efxControl(controller, value);
 		}
-		const ch = this.midiChannels[channel];
-		ch.controllerChange(controller, value);
-		ch.efxControl(controller, value);
 	}
 	/**
 	* Executes a MIDI Note On message on the specified channel.
@@ -58546,11 +60084,7 @@ var SpessaSynthProcessor = class {
 	* If the velocity is 0, it will be treated as a Note Off message.
 	*/
 	noteOn(channel, midiNote, velocity) {
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) ch.noteOn(midiNote, velocity);
-			return;
-		}
-		this.midiChannels[channel].noteOn(midiNote, velocity);
+		for (const ch of this.receivers(channel, "noteOn", midiNote, velocity)) ch.noteOn(midiNote, velocity);
 	}
 	/**
 	* Executes a MIDI Note Off message on the specified channel.
@@ -58561,11 +60095,7 @@ var SpessaSynthProcessor = class {
 	* Ranges from 0 to 127.
 	*/
 	noteOff(channel, midiNote) {
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) ch.noteOff(midiNote);
-			return;
-		}
-		this.midiChannels[channel].noteOff(midiNote);
+		for (const ch of this.receivers(channel, "noteOff", midiNote)) ch.noteOff(midiNote);
 	}
 	/**
 	* Executes a MIDI Poly Pressure (Aftertouch) message on the specified channel.
@@ -58577,11 +60107,7 @@ var SpessaSynthProcessor = class {
 	* @param pressure The pressure value, from 0 to 127.
 	*/
 	polyPressure(channel, midiNote, pressure) {
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) ch.polyPressure(midiNote, pressure);
-			return;
-		}
-		this.midiChannels[channel].polyPressure(midiNote, pressure);
+		for (const ch of this.receivers(channel, "polyPressure", midiNote, pressure)) ch.polyPressure(midiNote, pressure);
 	}
 	/**
 	* Executes a MIDI Channel Pressure (Aftertouch) message on the specified channel.
@@ -58591,16 +60117,10 @@ var SpessaSynthProcessor = class {
 	*/
 	channelPressure(channel, pressure) {
 		const source = GSInsertionControlSources.channelPressure;
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) {
-				ch.setMIDIParameter("pressure", pressure);
-				ch.efxControl(source, pressure);
-			}
-			return;
+		for (const ch of this.receivers(channel, "channelPressure", pressure)) {
+			ch.setMIDIParameter("pressure", pressure);
+			ch.efxControl(source, pressure);
 		}
-		const ch = this.midiChannels[channel];
-		ch.setMIDIParameter("pressure", pressure);
-		ch.efxControl(source, pressure);
 	}
 	/**
 	* Executes a MIDI Pitch Wheel message on the specified channel.
@@ -58612,16 +60132,10 @@ var SpessaSynthProcessor = class {
 	*/
 	pitchWheel(channel, pitch, midiNote = -1) {
 		const source = midiNote === -1 ? GSInsertionControlSources.pitchBend : GSInsertionControlSources.off;
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) {
-				ch.pitchWheel(pitch, midiNote);
-				ch.efxControl(source, pitch);
-			}
-			return;
+		for (const ch of this.receivers(channel, "pitchWheel", midiNote, pitch)) {
+			ch.pitchWheel(pitch, midiNote);
+			ch.efxControl(source, pitch);
 		}
-		const ch = this.midiChannels[channel];
-		ch.pitchWheel(pitch, midiNote);
-		ch.efxControl(source, pitch);
 	}
 	/**
 	* Executes a MIDI Program Change message on the specified channel.
@@ -58630,11 +60144,72 @@ var SpessaSynthProcessor = class {
 	* @param programNumber The program number to change to, from 0 to 127.
 	*/
 	programChange(channel, programNumber) {
-		if (this.customChannelNumbers) {
-			for (const ch of this.midiChannels) if (ch.midiParameters.rxChannel === channel) ch.programChange(programNumber);
-			return;
+		for (const ch of this.receivers(channel, "programChange", programNumber)) ch.programChange(programNumber);
+	}
+	/**
+	* Gives the next accepted note its id.
+	* @internal
+	*/
+	nextNoteId() {
+		return this.noteIdCounter++;
+	}
+	/**
+	* Reports a receiver decision to {@link onNoteTransition}, stamped with the processor time and the current group.
+	* @param kind The decision.
+	* @param part The part, -1 for none.
+	* @param note The note, if one is involved.
+	* @param key The key, -1 for none.
+	* @param origin The origin of the message or of the note.
+	* @param detail The fields of that decision.
+	* @internal
+	*/
+	reportTransition(kind, part, note, key, origin, detail) {
+		if (!this.onNoteTransition) return;
+		const transition = {
+			...detail,
+			kind,
+			time: this.currentTime,
+			group: this.currentGroup,
+			part,
+			note: note?.id ?? -1,
+			key,
+			origin
+		};
+		this.onNoteTransition(transition);
+	}
+	/**
+	* Sets the origins whose voices sound with no output: a voice of a note of such an origin
+	* ({@link SynthMethodOptions.origin}) adds nothing to the dry mix or to any effect, from the next rendered block,
+	* release tails included. A voice belongs to the origin of the note it realizes now, also after a take-over or a cut.
+	* Reception, pedals, Portamento Control, pairing and every other decision stay as they are.
+	* @param origins The muted origins, none for no mute.
+	*/
+	setMutedOrigins(origins) {
+		this.mutedOrigins = new Set(origins);
+	}
+	/**
+	* The cut at an audio start: the groups up to and including the onset group have been delivered
+	* ({@link processMessage} with their group), and the cut separates the material underway from the onsets of
+	* that group.
+	* - The voices of a note whose sound is an onset of the onset group stay as they are, with their glide.
+	* - Every other voice stops at once, release tails included.
+	* - Each part then starts its other held notes again from what was decided for them, deciding nothing again:
+	*   the zones of the material underway at its received velocity, moved to the note's key after a take-over,
+	*   without the layers the note lost, and with the glide decided in the onset group if its sound was decided there.
+	*   A cut note and a note whose sound another note took over stay silent, and a key a mono part suppressed stays
+	*   down, silent. No message is processed, so an armed Portamento Control stays armed.
+	*
+	* Messages queued for a later time stay queued: they are input after the cut.
+	* @param onsetGroup The group whose onsets stay as they are, undefined to start every held note again.
+	*/
+	cut(onsetGroup) {
+		for (const ch of this.midiChannels) ch.clearVoiceCount();
+		for (const v of this.voices) {
+			if (!v.isActive) continue;
+			if (v.note && beganAt(v.note, onsetGroup)) this.midiChannels[v.channel].voiceCount++;
+			else v.isActive = false;
 		}
-		this.midiChannels[channel].programChange(programNumber);
+		for (const ch of this.midiChannels) ch.restartHeldNotes(onsetGroup);
 	}
 	/**
 	* Assigns the first available voice for use.
@@ -58664,6 +60239,8 @@ var SpessaSynthProcessor = class {
 			if (v.priority < lowest.priority) lowest = v;
 		}
 		lowest.priority = Infinity;
+		const stolenFrom = lowest.isActive ? lowest.note : void 0;
+		if (stolenFrom) this.reportTransition("steal", stolenFrom.part, stolenFrom, stolenFrom.key, stolenFrom.origin, {});
 		return lowest;
 	}
 	/**
@@ -58685,15 +60262,18 @@ var SpessaSynthProcessor = class {
 	*/
 	processMessage(message, channelOffset = 0, options = DEFAULT_SYNTH_METHOD_OPTIONS) {
 		const raw = message instanceof MIDIMessage ? [message.statusByte, ...message.data] : message;
-		const time = options.time;
+		const { time, origin, binding, group } = options;
 		if (time > this.currentTime) {
 			this.eventQueue.push({
 				message: raw,
 				channelOffset,
-				time
+				time,
+				origin,
+				binding,
+				group
 			});
 			this.eventQueue.sort((e1, e2) => e1.time - e2.time);
-		} else this.processMessageInternal(raw, channelOffset);
+		} else this.processMessageInternal(raw, channelOffset, origin, binding, group);
 	}
 	/**
 	* Processes multiple MIDI messages and allows scheduling them at a specific time.
@@ -58706,6 +60286,7 @@ var SpessaSynthProcessor = class {
 	}
 	/**
 	* Destroy the synthesizer processor, clearing all channels and voices.
+	* Its sound banks are released, not destroyed: whoever else holds one keeps it usable.
 	*
 	* > **Warning**
 	* >
@@ -58728,7 +60309,7 @@ var SpessaSynthProcessor = class {
 	getVoices(channel, midiNote, velocity) {
 		const preset = this.midiChannels[channel].preset;
 		if (!preset) return [];
-		return this.getVoicesForPreset(preset, midiNote, velocity);
+		return this.getVoicesForPreset(soundMaterial(preset), midiNote, velocity);
 	}
 	/**
 	* Applies the snapshot to this `SpessaSynthProcessor` instance.
@@ -58998,7 +60579,7 @@ var SpessaSynthProcessor = class {
 			const time = this.currentTime;
 			while (this.eventQueue[0]?.time <= time) {
 				const q = this.eventQueue.shift();
-				if (q) this.processMessageInternal(q.message, q.channelOffset);
+				if (q) this.processMessageInternal(q.message, q.channelOffset, q.origin, q.binding, q.group);
 			}
 		}
 		startIndex = Math.max(startIndex, 0);
@@ -59224,12 +60805,13 @@ var SpessaSynthProcessor = class {
 		if (this.systemParameters.gsDelayLock || this.midiParameters.system !== "xg" && (this.gsChorusProcessor.sendLevelToDelay > 0 || this.gsInsertionBlock.sendLevelToDelay > 0 || this.midiChannels.some((c) => c.midiControllers[MIDIControllers.variationDepth] > 0))) this.gsDelayActive = true;
 	}
 	/**
-	* Removes every cached voice of the given patch.
+	* Removes every cached voice of the given preset.
 	* @internal
 	*/
-	purgeCachedPatch(patch) {
-		const patchKey = this.getCachedVoiceIndex(patch, 0, 0);
-		for (const key of this.cachedVoices.keys()) if (key % 4194304 === patchKey) this.cachedVoices.delete(key);
+	purgeCachedPatch(preset) {
+		const id = this.presetCacheIds.get(preset);
+		if (id === void 0) return;
+		for (const key of this.cachedVoices.keys()) if (Math.floor(key / 16384) === id) this.cachedVoices.delete(key);
 	}
 	/**
 	* Sets a global MIDI parameter of the synthesizer.
@@ -59579,14 +61161,14 @@ var SpessaSynthProcessor = class {
 	/**
 	* @internal
 	*/
-	getCachedVoice(patch, midiNote, velocity) {
-		return this.cachedVoices.get(this.getCachedVoiceIndex(patch, midiNote, velocity));
+	getCachedVoice(preset, midiNote, velocity) {
+		return this.cachedVoices.get(this.getCachedVoiceIndex(preset, midiNote, velocity));
 	}
 	/**
 	* @internal
 	*/
-	setCachedVoice(patch, midiNote, velocity, voices) {
-		this.cachedVoices.set(this.getCachedVoiceIndex(patch, midiNote, velocity), voices);
+	setCachedVoice(preset, midiNote, velocity, voices) {
+		this.cachedVoices.set(this.getCachedVoiceIndex(preset, midiNote, velocity), voices);
 	}
 	/**
 	* Allocates new voices.
@@ -59624,7 +61206,26 @@ var SpessaSynthProcessor = class {
 		if (sendEvent) this.callEvent("channelAdded", void 0);
 		channel.reset(false);
 	}
-	processMessageInternal(message, channelOffset) {
+	/**
+	* Processes a message with what it carries: the notes it starts keep its origin, a bank LSB it stores keeps its
+	* binding, and the decisions it causes are stamped with its group, or with a group of its own.
+	*/
+	processMessageInternal(message, channelOffset, origin, binding, group) {
+		const previousOrigin = this.currentOrigin;
+		const previousBinding = this.currentBinding;
+		const previousGroup = this.currentGroup;
+		this.currentOrigin = origin;
+		this.currentBinding = (message[0] & 240) === MIDIMessageTypes.controllerChange ? binding : void 0;
+		this.currentGroup = group ?? --this.ungroupedStamp;
+		try {
+			this.dispatchMessage(message, channelOffset);
+		} finally {
+			this.currentOrigin = previousOrigin;
+			this.currentBinding = previousBinding;
+			this.currentGroup = previousGroup;
+		}
+	}
+	dispatchMessage(message, channelOffset) {
 		const byte = message[0];
 		if (byte === MIDIMessageTypes.systemExclusive && message[1] === 245) {
 			const pp = message[2];
@@ -59707,7 +61308,7 @@ var SpessaSynthProcessor = class {
 		for (const c of this.midiChannels) {
 			const lock = c.systemParameters.presetLock;
 			if (lock && c.preset) {
-				const preset = this.soundBankManager.getPreset(c.preset, c.lockedSystem);
+				const preset = this.refreshSelection(c, c.preset, c.lockedSystem, false);
 				if (preset) {
 					c.preset = preset;
 					if (resetSynth) this.callEvent("programChange", {
@@ -59723,15 +61324,39 @@ var SpessaSynthProcessor = class {
 				}
 			}
 			if (!resetSynth) {
-				const preset = this.soundBankManager.getPreset(c.patch, c.channelSystem);
+				const preset = this.refreshSelection(c, c.patch, c.channelSystem, c.channel % 16 === 9);
 				if (preset) c.preset = preset;
 				continue;
 			}
 			c.setSystemParameter("presetLock", false);
-			c.programChange(c.patch.program);
+			c.programChange(c.patch.program, "refresh");
 			c.setSystemParameter("presetLock", lock);
 		}
 		if (resetSynth) this.reset();
+	}
+	/**
+	* A part selects again after a change of the preset list, without a program change: with the LSB binding stored
+	* with its bank LSB, recorded on the part and reported as a "refresh" selection. The host's fallback is not asked.
+	* @param c The part.
+	* @param patch The numbers to select.
+	* @param system The MIDI system to select for.
+	* @param channel10 If the part is on channel 10, see {@link MIDIPatchTools.selectPatch}.
+	* @returns The selected preset, undefined for none.
+	*/
+	refreshSelection(c, patch, system, channel10) {
+		const selection = this.soundBankManager.selectPreset(patch, system, channel10, c.bankLSBBinding);
+		const record = selectionRecord(selection);
+		c.selection = {
+			cause: "refresh",
+			record
+		};
+		this.reportTransition("select", c.channel, void 0, -1, this.currentOrigin, {
+			cause: "refresh",
+			lsbStore: c.bankLSBStore,
+			selection: record,
+			fallback: void 0
+		});
+		return selection.preset;
 	}
 	getDefaultPresets() {
 		this.defaultPreset = this.soundBankManager.getPreset({
@@ -59747,11 +61372,44 @@ var SpessaSynthProcessor = class {
 			isGMGSDrum: true
 		}, "gs");
 	}
-	getCachedVoiceIndex(patch, midiNote, velocity) {
-		const { isGMGSDrum, program, bankLSB } = patch;
-		return (isGMGSDrum ? 128 + patch.bankMSB : patch.bankMSB) + bankLSB * 256 + program * 32768 + 4194304 * midiNote + 536870912 * velocity;
+	/**
+	* The cache key of a preset, a key and a velocity.
+	* The preset part is the preset object, not its numbers: two presets with the same numbers
+	* (from different sound banks, or assigned directly to parts) keep their own voices.
+	*/
+	getCachedVoiceIndex(preset, midiNote, velocity) {
+		return this.presetCacheId(preset) * 16384 + midiNote * 128 + velocity;
+	}
+	/**
+	* The id of a preset object in the voice cache key.
+	*/
+	presetCacheId(preset) {
+		let id = this.presetCacheIds.get(preset);
+		if (id === void 0) {
+			id = this.presetCacheIdCounter++;
+			this.presetCacheIds.set(preset, id);
+		}
+		return id;
+	}
+	/**
+	* The parts that receive a channel message, reported as one "deliver" decision (also when none does).
+	* @param channel The channel of the message, after the offsets.
+	* @param status The message.
+	* @param data1 The first data value, -1 for none.
+	* @param data2 The second data value, -1 for none.
+	*/
+	receivers(channel, status, data1 = -1, data2 = -1) {
+		const parts = this.customChannelNumbers ? this.midiChannels.filter((ch) => ch.midiParameters.rxChannel === channel) : [this.midiChannels[channel]];
+		if (this.onNoteTransition) this.reportTransition("deliver", -1, void 0, status === "noteOn" || status === "noteOff" || status === "polyPressure" ? data1 : -1, this.currentOrigin, {
+			status,
+			channel,
+			data1,
+			data2,
+			parts: parts.map((ch) => ch.channel)
+		});
+		return parts;
 	}
 };
-export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, audioToWav, wavToAudio };
+export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, audioToWav, presetIdentity, rhythmGroupOf, rhythmKeyRespondsToNoteOff, senseVelocity, sf2Overrides, soundKey, soundingPitch, wavToAudio, zonePreset };
 
 //# sourceMappingURL=index.js.map

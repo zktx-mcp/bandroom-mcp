@@ -14,6 +14,7 @@ from bandroom.core.tracks import set_track
 from bandroom.workspace import read_json, write_json
 
 from .conftest import error, payload, registered_tools, serving, studio_midi, studio_song, tool
+from .midi_view import song_bytes
 
 QUARTER = 480
 BAR = 4 * QUARTER  # a 4/4 bar
@@ -84,8 +85,8 @@ def in_time(file: mido.MidiFile) -> list[list[tuple[int, mido.Message]]]:
 
 
 def midi(session) -> list[list[tuple[int, mido.Message]]]:
-    """common.mid, which follows every write."""
-    return in_time(mido.MidiFile(session["ws"].common_mid))
+    """The song as an export writes it now."""
+    return in_time(mido.MidiFile(file=io.BytesIO(song_bytes(session))))
 
 
 def of(tracks: list[list[tuple[int, mido.Message]]], name: str) -> list[tuple[int, mido.Message]]:
@@ -461,7 +462,7 @@ def losing_song(session) -> None:
 
 def test_a_signature_that_takes_beats_away_asks_first_and_changes_nothing(empty) -> None:
     losing_song(empty)
-    revision, file = empty["store"].latest_revision(), empty["ws"].common_mid.read_bytes()
+    revision, file = empty["store"].latest_revision(), song_bytes(empty)
     asked = error(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig": "3/4"}]}))
     assert asked["code"] == "TIME_SIG_RESOLUTION_REQUIRED" and asked["hint"]
     assert [(found["section"], found["choices"]) for found in asked["affected"]] == [("A", ["delete", "rebar"])]
@@ -470,7 +471,7 @@ def test_a_signature_that_takes_beats_away_asks_first_and_changes_nothing(empty)
     for part in ("Lead@A", "notes[1]", "2:4:0", "controllers[0].points[1]", "chords.A", "G7", "tempo_map[0]", "markers[0]"):
         assert part in listed, part
     assert "notes[0]" not in listed and "points[0]" not in listed and "points[2]" not in listed  # only what would be lost
-    assert empty["store"].latest_revision() == revision and empty["ws"].common_mid.read_bytes() == file
+    assert empty["store"].latest_revision() == revision and song_bytes(empty) == file
     assert section(empty, "A")["time_sig"] == "4/4"
 
 

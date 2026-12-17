@@ -1,99 +1,205 @@
-"""Writing MIDI files for a project: the latest state or any past event."""
+"""Writing a project's MIDI file when someone asks for one: the latest state or the state after any past event.
+
+Nothing writes one otherwise. A file already at the destination is the person's: it is replaced only when they
+confirm it on this computer (``confirm_replace``), and stays as it was in every other case."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+import os
+import stat
+import subprocess
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.held import BANK_FIELDS
-from bandroom.core.state import ANNOTATION_EVENTS
-from bandroom.core.views import held_series
 from bandroom.errors import BandroomError, require_whole
-from bandroom.jsonutil import base64_text
-from bandroom.engine import held
-from bandroom.spans import value_at
 from bandroom.export.smf import ExportResult, export_bytes
-from bandroom.workspace import Workspace, atomic_write_bytes
+from bandroom.workspace import Workspace, discard, folder_lock, staged_bytes
 
+CALL_SECONDS = 120  # no call takes longer, the person's answer included
+ASK_MARGIN = 10  # of those, what is kept for starting the dialog, putting the file in place and answering
 
-def write_midi(state: dict[str, Any], path: Path) -> ExportResult:
-    """Export a state and write it to a file (atomically). EXPORT_FAILED when the file cannot be written."""
-    result = export_bytes(state)
-    try:
-        atomic_write_bytes(path, result.data)
-    except OSError as exc:
-        raise BandroomError(
-            "EXPORT_FAILED",
-            f"{path} could not be written: {exc.strerror or exc}",
-            where=str(path),
-            hint="Check that the path is a file name in a folder that can be written to and has free space.",
-        ) from exc
-    return result
-
-
-def with_common_mid(store: EventStore, ws: Workspace, act: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Do what a tool or the studio was asked, then rewrite common.mid if the song changed meanwhile (tags and memos are
-    not in it). The change is already recorded, so a file that cannot be written is told as ``export_warning``
-    alongside the answer, not instead of it."""
-    since = store.latest_revision()
-    result = act()
-    if all(event.type in ANNOTATION_EVENTS for event in store.events(after=since)):
-        return result
-    try:
-        export_project(store, ws)
-    except BandroomError as exc:
-        return {**result, "export_warning": exc.to_dict()}
-    return result
+OSASCRIPT = "/usr/bin/osascript"
+# The dialog: a fixed script. What it names (the file and the revision) and how long it waits are its arguments, never
+# part of it. Cancel is the default button, so only choosing Replace replaces the file.
+DIALOG_SCRIPT = (
+    "on run argv",
+    "set {targetPath, revisionText, waitTime} to argv",
+    'set dialogReply to display dialog "Replace this file with the song at revision " & revisionText & "?" & return & return & targetPath'
+    ' & return & return & "What it holds now will be lost." buttons {"Cancel", "Replace"} default button "Cancel"'
+    ' cancel button "Cancel" with title "Bandroom export" with icon caution giving up after (waitTime as integer)',
+    'if gave up of dialogReply then return "gave up"',
+    "return button returned of dialogReply",
+    "end run",
+)
 
 
 def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Path | None = None) -> dict[str, Any]:
-    latest = store.latest_revision()
+    """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
+    once, so the file, its revision and its counts are of that state whatever is recorded meanwhile. Without ``out``
+    the latest state goes to common.mid and an earlier one to exports/at-NNNNNN.mid."""
+    deadline = monotonic() + CALL_SECONDS
     if at_revision is not None:
         require_whole(
-            at_revision, 1, latest, "BAD_REVISION", "at_revision",
+            at_revision, 1, store.latest_revision(), "BAD_REVISION", "at_revision",
             where="at_revision",
             hint="Leave it out to export the latest state.",
         )
-    revision = latest if at_revision is None else at_revision
-    if out is not None and ws.root.resolve() not in Path(out).resolve().parents:
+    built = export_bytes(store.state_at(at_revision))
+    if out is None:
+        out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
+    entry, left = install(ws, Path(out), built, deadline)
+    return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes, "warnings": [*built.warnings, *left]}
+
+
+def install(ws: Workspace, asked: Path, built: ExportResult, deadline: float) -> tuple[Path, list[str]]:
+    """Put the file ``built`` at ``asked``: the file of that name in the folder the path actually leads to, which is
+    inside the project. A new file is put there only if no other appeared meanwhile; a file already there is replaced
+    only when the person confirms it before ``deadline``, and only if it is still the file they were asked about.
+    Gives the file's path, and what was left over after it was written."""
+    root = ws.root.resolve()
+    folder, name = asked.parent.resolve(), asked.name
+    if folder != root and root not in folder.parents:
         raise BandroomError(
             "OUTSIDE_PROJECT",
-            f"{out} is outside the project folder {ws.root}",
+            f"{asked} is outside the project folder {ws.root}",
             where="output",
             hint=f"Write it inside the project folder, for example {ws.exports_dir / 'song.mid'}; copy it elsewhere from there.",
         )
-    if out is None:
-        out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{revision:06d}.mid"
-    result = write_midi(store.state_at(at_revision), out)
-    return {"path": str(out), "revision": revision, "tracks": result.tracks, "notes": result.notes, "warnings": result.warnings}
+    entry = folder / name
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        before = _found(entry)
+    except OSError as exc:
+        raise _not_written(entry, exc) from exc
+    if before is not None:
+        if stat.S_ISDIR(before.st_mode):
+            raise BandroomError("EXPORT_FAILED", f"{entry} could not be written: it is a folder", where=str(entry), hint="Give a file name.")
+        refused = confirm_replace(entry, built.revision, int(deadline - monotonic()) - ASK_MARGIN)
+        if refused is not None:
+            raise BandroomError(
+                "EXPORT_FAILED",
+                f"{entry} was not replaced: {refused}. The file there is as it was.",
+                where=str(entry),
+                hint="Export again when the person can answer, or ask them to move the file first.",
+            )
+    try:
+        staged = staged_bytes(folder, name, built.data)
+    except OSError as exc:
+        raise _not_written(entry, exc) from exc
+    try:
+        with folder_lock(folder) as held:
+            _same_folder(folder, held, entry)
+            if before is None:
+                os.link(staged.name, name, src_dir_fd=held, dst_dir_fd=held)  # fails if a file appeared meanwhile
+            else:
+                now = _found_in(held, name)
+                if now is None or _identity(now) != _identity(before):
+                    raise BandroomError(
+                        "EXPORT_FAILED",
+                        f"{entry} was not replaced: it changed while the person was asked, and is left as it is now.",
+                        where=str(entry),
+                        hint="Export again to be asked about the file as it is now.",
+                    )
+                os.replace(staged.name, name, src_dir_fd=held, dst_dir_fd=held)
+    except BaseException as exc:
+        _drop(staged)
+        if isinstance(exc, FileExistsError):
+            raise BandroomError(
+                "EXPORT_FAILED",
+                f"{entry} was not written: another file was put there meanwhile, and is left as it is.",
+                where=str(entry),
+                hint="Export again to be asked whether to replace it.",
+            ) from exc
+        if isinstance(exc, OSError):
+            raise _not_written(entry, exc) from exc
+        raise
+    left = []
+    if before is None:  # the file is a second name of the temporary one, which is not wanted now
+        try:
+            discard(staged)
+        except OSError as exc:
+            logging.getLogger(__name__).error("Could not remove %s", staged, exc_info=exc)
+            left.append(f"The file was written, but its temporary copy {staged} could not be removed ({exc.strerror or exc}); it can be deleted.")
+    return entry, left
 
 
-def rmidi_plan(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
-    """What the studio needs to build the RMIDI download, from one read of the song: the MIDI inside it (the RMIDI
-    route's bytes), and for each sound it selects, the preset to copy and the numbers its copy takes there. The preset
-    is the one the engine assigned where the song first selects that sound in the studio's performance, with the bank
-    it came from (its soundfont, content and bank LSB as the engine held it): the page copies that preset and resolves
-    none. Refused without held state, which is what says which preset plays."""
-    built = export_bytes(state, route="rmidi")
-    engine = held(ws, state)
-    played = held_series(state, engine)
-    if played is None:
-        why = engine.unavailable or {}
-        raise BandroomError(why.get("code", "NO_ENGINE"), why.get("message", "The synthesizer's sounds cannot be read"), where=why.get("where"), hint=why.get("hint"))
-    sounds = []
-    for copy in built.copies or []:
-        channel, tick = copy["first_use"]  # where the song first selects the sound, as the build recorded it
-        preset = value_at(played.presets[channel], tick)
-        bank = played.bank(preset)
-        sounds.append({
-            "name": preset["name"],
-            "bank": bank.describe(tuple(name for name in BANK_FIELDS if name != "name")),
-            # the preset as the engine captured it (``engine/held.mjs``), but for its bank's id: the bank is given above
-            "preset": {key: value for key, value in preset.items() if key != "bank"},
-            "drums": copy["drums"], **{key: copy[key] for key in ("to_program", "to_bank", "to_bank_lsb")},
-        })
-    title = (state.get("song") or {}).get("title") or ws.root.name
-    return {"revision": built.revision, "performance": engine.performance, "sounds": sounds, "title": title,
-            "midi": base64_text(built.data)}
+def confirm_replace(entry: Path, revision: int, seconds: int) -> str | None:
+    """Ask the person on this computer whether to replace the file at ``entry`` with the song at ``revision``, waiting
+    ``seconds`` at most. None when they chose Replace; otherwise why the file is not replaced. No argument of a tool
+    or a command answers for them."""
+    if seconds < 1:
+        return "no time was left to ask the person"
+    try:
+        done = run_dialog(dialog_command(entry, revision, seconds), seconds + ASK_MARGIN / 2)
+    except subprocess.TimeoutExpired:
+        return "the person did not answer in time"
+    except OSError as exc:
+        logging.getLogger(__name__).error("The replace dialog could not be shown", exc_info=exc)
+        return "the person could not be asked on this computer"
+    answer = done.stdout.strip()
+    if done.returncode == 0 and answer == b"Replace":
+        return None
+    if done.returncode == 0 and answer == b"gave up":
+        return "the person did not answer in time"
+    if b"(-128)" in done.stderr:  # the Cancel button
+        return "the person chose Cancel"
+    logging.getLogger(__name__).error("The replace dialog failed (%s): %s", done.returncode, done.stderr.decode("utf-8", "replace").strip())
+    return "the person could not be asked on this computer"
+
+
+def dialog_command(entry: Path, revision: int, seconds: int) -> list[str]:
+    return [OSASCRIPT, *(part for line in DIALOG_SCRIPT for part in ("-e", line)), str(entry), str(revision), str(seconds)]
+
+
+def run_dialog(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    """Show the dialog and wait for it apart from this process: nothing reaches its input, its output is kept from
+    this process's own (an MCP server's is the protocol), and it is given none of this process's environment (an
+    agent's token is in it)."""
+    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, env={}, timeout=timeout, check=False)
+
+
+def _found(path: Path) -> os.stat_result | None:
+    """The entry at ``path`` itself (a link is not followed), or None when there is none."""
+    try:
+        return os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _found_in(folder: int, name: str) -> os.stat_result | None:
+    try:
+        return os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _identity(found: os.stat_result) -> tuple[int, ...]:
+    """What tells the file the person was asked about from any other: the entry, and its last change."""
+    return (found.st_dev, found.st_ino, found.st_mode, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def _same_folder(folder: Path, held: int, entry: Path) -> None:
+    """The folder locked is still the one found inside the project, by the same path."""
+    locked, now = os.fstat(held), os.stat(folder)
+    if folder.resolve() != folder or (locked.st_dev, locked.st_ino) != (now.st_dev, now.st_ino):
+        raise BandroomError("EXPORT_FAILED", f"{entry} was not written: its folder changed meanwhile.", where=str(entry), hint="Export again.")
+
+
+def _drop(staged: Path) -> None:
+    """Remove the temporary file of an export that was not put in place; a failure to is told on the error output."""
+    try:
+        discard(staged)
+    except OSError as exc:
+        logging.getLogger(__name__).error("Could not remove %s", staged, exc_info=exc)
+
+
+def _not_written(entry: Path, exc: OSError) -> BandroomError:
+    return BandroomError(
+        "EXPORT_FAILED",
+        f"{entry} could not be written: {exc.strerror or exc}",
+        where=str(entry),
+        hint="Check that the path is a file name in a folder that can be written to and has free space.",
+    )

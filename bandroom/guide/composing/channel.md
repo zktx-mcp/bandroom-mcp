@@ -66,5 +66,5 @@ Channel mode messages change how the channel plays from a position in the song o
 
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
 - Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (see `song_info`).
-- Bandroom writes section starting values for controllers used in clips (see `automation`). A `reset_all_controllers` message is a separate event on the channel.
+- Bandroom writes section starting values for controllers used in clips except portamento control (84). See `automation`. A `reset_all_controllers` message is a separate event on the channel.
 - `get_state` with `detail="track"` shows `mode_messages`; the studio marks them under the piano roll.

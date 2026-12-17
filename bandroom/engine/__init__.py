@@ -1,14 +1,26 @@
 """The studio performance, and what the synthesizer holds over it.
 
-A studio performance is the song as the studio plays it: the studio route's bytes (``export_bytes``) and the banks
-they are played with. It is decided here, once: the studio's page loads exactly these banks, in this order, and plays
-these bytes; the server's engine run does the same. A performance is known by its inputs, each bank by its content.
+A studio performance is the song as the studio plays it: the file's bytes with their schedule (``export_bytes``: every
+message in the order it is sent, timed on the song's time map) and the soundfonts they are played with. It is decided
+here, once, from one look at ``soundfonts/``: the default soundfont, then each other soundfont an instrument use names,
+in the folder's order, each known by its path and content (SHA-256) and loaded with its role (the default, or an
+alternate a use binds). Every instrument use's bank select and program change carries its binding: the soundfont the
+use names (``Scheduled.use``), the default one when it names none. The numbers sent are the instrument's own, as in the
+file. The studio's page
+loads exactly these soundfonts in this order and plays this schedule; the server's engine run does the same. A
+performance is known by all of these together (``Performance.id``).
+
+A soundfont the song needs that is not there or cannot be read refuses the performance (SOUNDFONT_MISSING,
+BAD_SOUNDFONT), as does one that changes while it is read (SOUNDFONT_CHANGED): nothing is played in its place, and
+the reads give what is written and its time with no held values. Editing and the MIDI file are not affected.
 
 What the synthesizer holds is decided by one engine file, the vendored ``spessasynth_core`` the studio plays with.
-The server runs that same file in Node (``held.mjs``) on one performance and hands on what it read; nothing here
-interprets it. Runs are kept by performance, so a performance runs once. When there is no performance (the build
-refused, there is no default soundfont) or no run of it (no Node, the engine failed, nothing was dispatched) the answer
-says so and carries no held state.
+The server runs that same file in Node (``held.mjs`` and its RMIDI observer) through the studio's
+dispatcher on one performance, advancing the clock without making samples, and hands on what it read in its
+engine-neutral terms: each selection with the schedule message that made it, and what the engine holds before the
+first group and after each one. Completed runs are kept by performance. Which instrument use each
+schedule message makes is the performance's (``Held.uses``), read with the run. When there is no performance or no run
+of it (no Node, the engine failed) the answer says so and carries no held state.
 """
 
 from __future__ import annotations
@@ -17,97 +29,112 @@ import hashlib
 import json
 import shutil
 import subprocess
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from threading import Timer
+from time import monotonic
 from pathlib import Path
 from typing import Any
 
-from bandroom.core.held import Bank, Held
-from bandroom.jsonutil import base64_text, json_text
+from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
 from bandroom.errors import BandroomError
-from bandroom.export.smf import ExportResult, export_bytes
-from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_name, studio_bank_lsb
+from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_bytes
+from bandroom.jsonutil import base64_text, canonical_json, json_text
+from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_name, soundfont_path
 from bandroom.workspace import Workspace
 
 HELPER = Path(__file__).with_name("held.mjs")
-RATE = 48_000  # the run advances the clock only; the rate sets its steps, not what is read after each tick
+RATE = 48_000  # the run advances the clock only; the rate sets the frames the schedule maps to, not what is read
 TIMEOUT_S = 300
 KEPT = 8  # runs kept, by performance
 
 
 @dataclass(frozen=True)
 class Performance:
-    """The song as the studio performs it: the studio route's bytes and the banks they are played with, in the order
-    the synthesizer loads them: the default soundfont at bank LSB 0, then each soundfont the bytes select at its own
-    bank LSB, in bank LSB order."""
+    """The song as the studio performs it: the file's bytes and schedule, and the soundfonts they are played with, in
+    the order the synthesizer loads them (the default first)."""
 
     revision: int  # the song's revision the bytes were built from
     midi: bytes
+    schedule: tuple[Scheduled, ...]
     banks: tuple[Bank, ...]
-    # Soundfonts the song names that this performance holds no bank for: those not in soundfonts/ or that cannot be
-    # read (``missing``), and readable ones the studio gives no bank LSB of their own (``unassigned``:
-    # ``soundfont.studio_bank_lsb``). The performance is known by its bytes and banks (``id``); these say what was
-    # found when it was decided.
-    missing: tuple[str, ...] = ()
-    unassigned: tuple[str, ...] = ()
+
+    def binding(self, message: Scheduled) -> str | None:
+        """The bank an instrument use's bank select and program change bind (the soundfont the use names, the default
+        one when it names none), by its id; None for any other message."""
+        if message.use is None:
+            return None
+        named = message.use.soundfont
+        return next(bank.id for bank in self.banks if (bank.soundfont == named if named else bank.role == DEFAULT))
+
+    @property
+    def uses(self) -> tuple[InstrumentUse | None, ...]:
+        """The instrument use each schedule message makes, by its place in the schedule (None for a message that makes
+        none)."""
+        return tuple(m.use for m in self.schedule)
+
+    def rows(self, *, standalone: list[Scheduled] | tuple[Scheduled, ...] | None = None) -> list[dict[str, Any]]:
+        """The schedule as the dispatcher takes it: each message's tick, seconds, bytes, origin and, for a use's bank
+        select and program change, its binding. A standalone schedule has no bindings."""
+        return [
+            {"tick": m.tick, "seconds": m.seconds, "data": list(m.data), "origin": m.origin,
+             **({"binding": binding} if standalone is None and (binding := self.binding(m)) is not None else {})}
+            for m in (self.schedule if standalone is None else standalone)
+        ]
 
     @property
     def id(self) -> str:
         digest = hashlib.sha256(self.midi)
+        digest.update(canonical_json([[m.tick, m.origin, self.binding(m)] for m in self.schedule]).encode("utf-8"))
         for bank in self.banks:
-            digest.update(b"\n" + bank.id.encode("utf-8"))
+            digest.update(b"\n" + canonical_json([bank.id, bank.role]).encode("utf-8"))
         return digest.hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        """As the studio's page reads it: one answer, so the bytes and the banks are of one read."""
+        """As the studio's page reads it: one answer, so the schedule, the file it is of (base64) and the banks are of
+        one read."""
         return {
             "revision": self.revision,
             "performance": self.id,
-            "midi": base64_text(self.midi),
             "banks": [bank.describe() for bank in self.banks],
-            "missing": list(self.missing),
-            "unassigned": list(self.unassigned),
+            "schedule": self.rows(),
+            "midi": base64_text(self.midi),
         }
 
 
 def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
-    """The song as the studio performs it now. Refused when there is none: the build refused, or no default
-    soundfont can be played. Each readable soundfont the song names is held at the bank LSB the studio gives it, the
-    default one being held already; one that is not there or cannot be read is reported as missing, and a readable one
-    given no bank LSB as unassigned. The bytes select what the assignment gives (``soundfont_patch``): a soundfont's
-    own bank LSB when it has one, one that cannot be read included, and 0, the default soundfont's position, when it
-    has none (one not in soundfonts/, or past the assigned ones). Which preset the synthesizer then assigns is its own
-    choice (``held``)."""
-    folder = soundfont_folder(ws)  # one look at soundfonts/: the bank LSBs, the default and the banks are of the same files
-    assigned = studio_bank_lsb(ws, folder)
-    built = _studio_bytes(ws, state, assigned)
+    """The song as the studio performs it now. Refused when there is none: the build refused, or a soundfont it needs
+    (the default one, or one an instrument use names) is not there, cannot be read or changed while it was read."""
+    folder = soundfont_folder(ws)  # one look at soundfonts/: the default, the order and the banks are of the same files
+    built = _file_bytes(ws, state)
     default = soundfont_name(ws, chosen_soundfont(ws, None, folder))
-    readable = {str(row["soundfont"]): row for row in soundfont_list(ws, folder) if "error" not in row}
-    if default not in readable:
-        raise BandroomError(
-            "BAD_SOUNDFONT", f"The default soundfont {default} cannot be played", where="soundfont",
-            hint="get_sounds says why. Put a readable .sf2 or .sf3 soundfont directly in soundfonts/.",
-        )
-    selected = built.selected or ()
-    held_here = [name for name in selected if name in readable and name in assigned]
-
-    def bank(name: str) -> Bank:
-        return Bank(name, soundfont_digest(ws, folder, name), assigned[name], str(readable[name].get("name", "")))  # of the row's read
-
-    banks = (bank(default), *sorted((bank(name) for name in held_here if name != default), key=lambda b: b.bank_lsb))
-    missing = tuple(name for name in selected if name not in readable)
-    unassigned = tuple(name for name in selected if name in readable and name not in assigned)
-    return Performance(built.revision, built.data, banks, missing, unassigned)
+    rows = {str(row["soundfont"]): row for row in soundfont_list(ws, folder)}
+    named = {m.use.soundfont for m in built.schedule if m.use and m.use.soundfont}
+    for name in sorted(named):
+        soundfont_path(ws, name, folder)  # SOUNDFONT_MISSING when the folder has none by that path
+    needed = [default, *(name for name in rows if name in named and name != default)]  # the folder's order
+    for name in needed:
+        if "error" in rows[name]:
+            raise BandroomError(
+                "BAD_SOUNDFONT", f"Soundfont {name} cannot be played: {rows[name]['error']}", where="soundfont",
+                hint="get_sounds says why. Put a readable .sf2 or .sf3 soundfont there, or choose another sound for the tracks that name it.",
+            )
+    banks = tuple(Bank(name, soundfont_digest(ws, folder, name), DEFAULT if name == default else ALTERNATE, str(rows[name].get("name", "")))
+                  for name in needed)
+    return Performance(built.revision, built.data, tuple(built.schedule), banks)
 
 
-_BUILT: dict[tuple[str, int, tuple[tuple[str, int], ...]], ExportResult] = {}  # the last studio build, by what it is of
+_BUILT: dict[tuple[str, int], ExportResult] = {}  # the last build, by what it is of
 
 
-def _studio_bytes(ws: Workspace, state: dict[str, Any], bank_lsb_of: dict[str, int]) -> ExportResult:
-    """The studio route's bytes. A project's log only grows, so its state at a revision with the same bank LSBs gives
-    the same bytes: the last build is kept, and a performance decided again on every poll costs no build."""
-    key = (str(ws.root), state["revision"], tuple(sorted(bank_lsb_of.items())))
+def _file_bytes(ws: Workspace, state: dict[str, Any]) -> ExportResult:
+    """The file's bytes and schedule. A project's log only grows, so its state at a revision gives the same bytes: the
+    last build is kept, and a performance decided again on every poll costs no build."""
+    key = (str(ws.root), state["revision"])
     if key not in _BUILT:
-        built = export_bytes(state, route="studio", bank_lsb_of=bank_lsb_of)
+        built = export_bytes(state)
         _BUILT.clear()
         _BUILT[key] = built
     return _BUILT[key]
@@ -131,40 +158,62 @@ def held(ws: Workspace, state: dict[str, Any], decided: Performance | BandroomEr
     played = decided
     kept = _RUNS.get(played.id)
     if kept is not None:
-        return replace(kept, revision=played.revision)
-    loaded: list[tuple[Bank, bytes]] = []
-    for bank in played.banks:
-        try:
-            _, data, digest = soundfont_bytes(ws, bank.soundfont, bank.bank_lsb)  # the bytes and their content from one read
-        except BandroomError as exc:
-            return _failed(played, exc)
-        if digest != bank.sha256:
-            return _failed(played, BandroomError(
-                "SOUNDFONT_CHANGED", f"Soundfont {bank.soundfont} changed while the studio read it",
-                hint="Read the song again: it is played with the soundfont as it is now."))
-        loaded.append((bank, data))
+        # the same bytes and bindings: the same run, with the uses the performance names now (``Held.uses``)
+        return replace(kept, revision=played.revision, uses=played.uses)
+    try:
+        loaded = _load(ws, played)
+    except BandroomError as exc:
+        return _failed(played, exc, refuses=True)
     result = _run(played, loaded)
+    if result.unavailable is not None:
+        # A failure describes this attempt. It supplies no observations to reuse on a later read.
+        return result
     _RUNS[played.id] = result
     while len(_RUNS) > KEPT:
         del _RUNS[next(iter(_RUNS))]
     return result
 
 
-def _failed(ran: Performance, why: BandroomError) -> Held:
-    """A performance the engine holds nothing of, and why."""
-    return Held(ran.revision, ran.id, ran.banks, unavailable=why.to_dict())
+def _failed(ran: Performance, why: BandroomError, *, refuses: bool = False) -> Held:
+    """A performance the engine holds nothing of, and why. ``refuses``: a soundfont it needs was found missing,
+    unreadable or changed, so the performance itself cannot be played (``Held.refused``); otherwise only the run was
+    not made."""
+    return Held(ran.revision, ran.id, ran.banks, unavailable=why.to_dict(), refused=why.to_dict() if refuses else None)
+
+
+def _load(ws: Workspace, played: Performance) -> list[tuple[Bank, bytes]]:
+    loaded = []
+    for bank in played.banks:
+        _, data, digest = soundfont_bytes(ws, bank.soundfont)
+        if digest != bank.sha256:
+            raise BandroomError(
+                "SOUNDFONT_CHANGED", f"Soundfont {bank.soundfont} changed while the studio read it",
+                hint="Read the song again: it is played with the soundfont as it is now.")
+        loaded.append((bank, data))
+    return loaded
+
+
+def _node() -> str:
+    node = shutil.which("node")
+    if node is None:
+        raise BandroomError("NO_ENGINE", "Node.js is needed to read what the synthesizer holds, and it was not found",
+                            hint="Install Node.js 22 or later and start Bandroom again.")
+    return node
+
+
+def _header(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> dict[str, Any]:
+    return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "size": len(data)} for bank, data in loaded]}
 
 
 def _run(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> Held:
     def without(why: BandroomError) -> Held:
         return _failed(ran, why)
 
-    node = shutil.which("node")
-    if node is None:
-        return without(BandroomError("NO_ENGINE", "Node.js is needed to read what the synthesizer holds, and it was not found",
-                                     hint="Install Node.js 22 or later and start Bandroom again."))
-    header = {"rate": RATE, "midi": len(ran.midi), "banks": [{"id": bank.id, "size": len(data)} for bank, data in loaded]}
-    stdin = b"".join([json_text(header).encode("utf-8"), b"\n", ran.midi, *(data for _, data in loaded)])
+    try:
+        node = _node()
+    except BandroomError as exc:
+        return without(exc)
+    stdin = b"".join([json_text(_header(ran, loaded)).encode("utf-8"), b"\n", *(data for _, data in loaded)])
     try:
         done = subprocess.run([node, str(HELPER)], input=stdin, capture_output=True, timeout=TIMEOUT_S, check=False)
     except subprocess.TimeoutExpired:
@@ -173,21 +222,85 @@ def _run(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> Held:
         failure = done.stderr.decode("utf-8", "replace").strip()[-800:] or None
         return without(BandroomError("ENGINE_FAILED", "The synthesizer engine failed on this song", hint=failure))
     run = json.loads(done.stdout)
-    states = _states(run["ticks"])
-    if len(states) < 2:
-        return without(BandroomError("NOTHING_DISPATCHED", "The song sends nothing to the synthesizer, so it holds nothing from it"))
-    (_, *start), *ticks = states  # the first row is the start (tick -1)
-    return Held(ran.revision, ran.id, ran.banks, run["duration"], tuple(start), ticks)
+    start = (run["start"]["song"], dict(enumerate(run["start"]["parts"])))
+    selections = tuple(Selection(row["index"], row["tick"], row["part"], row["cause"], row["sound"], row["request"], row["system"],
+                                 row["binding"], row["test"], row["term"], row["ground"]) for row in run["selections"])
+    return Held(ran.revision, ran.id, ran.banks, start, _states(start, run["groups"]), selections, ran.uses)
 
 
-def _states(rows: list[list[Any]]) -> list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]]:
-    """Each row's whole state, from rows that carry only what changed since the row before."""
+def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[list[Any]]) -> list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]]:
+    """Each row's whole state, from what the engine starts with and rows that carry only what changed since the row
+    before."""
     out: list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]] = []
-    song: dict[str, Any] = {}
-    channels: dict[int, dict[str, Any]] = {}
+    song, parts = start
     for tick, changed in rows:
         song = changed.get("song", song)
-        if "channels" in changed:
-            channels = {**channels, **{int(index): state for index, state in changed["channels"].items()}}
-        out.append((tick, song, channels))
+        if "parts" in changed:
+            parts = {**parts, **{int(index): state for index, state in changed["parts"].items()}}
+        out.append((tick, song, parts))
     return out
+
+
+class FileCheck:
+    """One source observation and its candidates. The helper keeps the decoded banks for this request alone."""
+
+    def __init__(self, process: subprocess.Popen[bytes], deadline: float):
+        assert process.stdin and process.stdout
+        self.input, self.output = process.stdin, process.stdout
+        self.deadline = deadline
+
+    def send(self, message: dict[str, Any], blobs: Iterator[bytes]) -> dict[str, Any]:
+        if monotonic() >= self.deadline:
+            raise TimeoutError
+        header = json_text(message, compact=True).encode("utf-8")
+        self.input.write(len(header).to_bytes(4))
+        self.input.write(header)
+        for data in blobs:
+            self.input.write(data)
+        self.input.flush()
+        row = self.output.readline()
+        if not row:
+            raise EOFError
+        return json.loads(row)
+
+    def check(self, played: Performance, built: ExportResult | None, copies: list[dict[str, Any]]) -> dict[str, Any]:
+        midi, schedule = (built.data, built.schedule) if built else (played.midi, played.schedule)
+        answer = self.send({"copies": copies, "size": len(midi), "schedule": played.rows(standalone=schedule)},
+                           iter((midi,)))
+        if size := answer.pop("size", 0):
+            data = self.output.read(size)
+            if len(data) != size:
+                raise EOFError
+            answer["data"] = data
+        return answer
+
+
+@contextmanager
+def file_check(ws: Workspace, played: Performance, title: str, deadline: float) -> Iterator[tuple[FileCheck, dict[str, Any]]]:
+    """A request owns one clock-only receiver comparison. The deadline covers all candidates together."""
+    node = _node()
+    loaded = _load(ws, played)
+    try:
+        with subprocess.Popen([node, str(HELPER), "rmidi"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            check = FileCheck(child, deadline)
+            stop = Timer(max(0, deadline - monotonic()), child.kill)
+            stop.start()
+            try:
+                header = {**_header(played, loaded), "title": title}
+                evidence = check.send(header, (data for _, data in loaded))
+                loaded.clear()
+                yield check, evidence
+            finally:
+                try:
+                    check.input.close()
+                    if child.wait(timeout=max(0, deadline - monotonic())):
+                        raise EOFError
+                finally:
+                    stop.cancel()
+                    if child.poll() is None:
+                        child.kill()
+    except (EOFError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        # Diagnostics stay in the host log, including an earlier operation error on cleanup failure.
+        traceback.print_exc()
+        why = "ran out of time" if monotonic() >= deadline else "could not finish checking the file"
+        raise BandroomError("ENGINE_FAILED", f"The RMIDI check {why}", hint="Check the studio server log. Regular MIDI is independent.") from exc

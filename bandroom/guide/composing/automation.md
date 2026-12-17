@@ -37,11 +37,16 @@ Controller names:
 | `brightness` (74), `resonance` (71) | Tone: darker below 64, brighter above. |
 | `attack` (73), `release` (72), `decay` (75) | Envelope: below 64 faster, above 64 slower. A slower attack softens entries. |
 | `vibrato_rate` (76), `vibrato_depth` (77), `vibrato_delay` (78) | Vibrato character; 64 is the instrument's own. |
-| `portamento` (65), `portamento_time` (5), `legato` (68) | Glide between notes: switch on (127) and set the time. |
+| `portamento` (65), `portamento_time` (5) | Glide between notes: switch on (127) and set the time. |
+| `legato` (68) | With the legato footswitch on (127), a melodic part continues a sounding note without a new attack if the next key arrives before you release the first. Off (0) restores the previous mode. The switch alone cannot choose among several sounding keys held down together. |
 | `volume` (7), `pan` (10), `reverb` (91), `chorus` (93), `delay` (94) | Volume, pan and effect sends, when they must change during a section. |
 | `breath` (2) | Breath controller, for instruments that respond to it. |
 
 Any other controller number may be used, except the reserved ones, which the export writes from proper settings: bank select (0, 32) comes with the instrument (see `instruments`); data entry and parameter numbers (6, 38, 96–101) carry the track's tuning and bend range (see `channel`) and the clip's `parameters`; channel mode messages (120–127) are the track's `mode_messages` (see `channel`).
+
+Portamento control (84) sets the starting pitch for the next note's glide, even with portamento (65) off. Set `portamento_time` above zero to glide between different pitches. On a melodic part, a sounding held note on the named key continues into the new note. If that key is silent, legato can still continue the sounding note from the commanded pitch. The new key's release then controls the note.
+
+Controller 84 is sent only at its points and where it moves between them in the bars that play, with no starting value, return or carried value. The next Note On uses up the command. A system reset also drops it. The controller value in `detail="performed"` can stay after the command is used, so it does not say a command is waiting.
 
 How curves behave:
 
@@ -49,8 +54,9 @@ How curves behave:
 - Where bars stop playing inside an occurrence, a curve with a value written exactly where the playing resumes plays that; otherwise one that changed in the bars that do not play arrives at the value it reached there, and one that changed nothing there goes on as it played (see `structure`).
 - A curve is drawn on the section's written bars, with every point it keeps. Points left past the end when a section plays fewer bars stay (listed in `not_played`) and still shape the curve: a move toward one goes on toward it up to where the playing stops, and a point exactly where the song ends is reached there when the curve moves to it from an earlier point. To take such points away, `unset` the field (see below).
 - **Values move between every two neighbouring points.** To hold a value and change it later, repeat it just before the change. A scoop at bar 7 after two quiet bars is `[["5:4:80", 0], ["7:2:470", 0], ["7:3:0", -0.4], ["7:3:100", 0]]`; without the second point the pitch would drift flat across both bars. The same goes for vibrato that should stay at 0 between long notes.
-- Bend, pressure and controllers act on the whole track. When legato notes overlap, the tail of the first is bent with the second. Key pressure acts on the notes of its pitch only.
-- **Section starts.** At each occurrence, Bandroom prepares starting values for the active clips’ controllers, bend and pressure, even if this track has no clip in that section. The starting levels for volume, pan, reverb, chorus and delay come from the track mix when set. Other starting values are 64 for balance and controllers 71–78, 127 for expression and 0 for the rest, including bend and pressure. A point at `1:1:0` can override the starting value.
+- Every point is sent where it plays, even one repeating the value before it (it restores a value a reset changed); values between points are sent only where they change.
+- Bend, pressure and controllers act on the whole track. If two notes sound together, both follow a pitch bend. Key pressure acts on the notes of its pitch only.
+- **Section starts.** At each occurrence, Bandroom prepares starting values for the active clips’ controllers, bend and pressure, even if this track has no clip in that section. The starting levels for volume, pan, reverb, chorus and delay come from the track mix when set. Other starting values are 64 for balance and controllers 71–78, 127 for expression and 0 for the rest, including bend and pressure. Portamento control (84) is the exception: it gets no starting value (see above). A point at `1:1:0` can override the starting value.
 - Read `detail="performed"` to check the values the synthesizer reports. A reset or an instrument change can affect them even if the written curve repeats the same value.
 - One curve per controller, per pitch and per NRPN in a clip. Points you write must be inside the bars the section plays, before its end.
 - The field names are exactly `controllers`, `key_pressure` and `parameters` (lists), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists the clip's curves that send something where the section plays.

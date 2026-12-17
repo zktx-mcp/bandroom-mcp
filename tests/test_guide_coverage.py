@@ -30,8 +30,8 @@ from .conftest import new_occurrences, payload, registered_tools, tool, use_soun
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
 # itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
 NOT_MET_BY_TOOLS = {
-    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_AVAILABLE", "NOT_FOUND", "PORT_IN_USE",
-    "TOO_MANY_SOUNDS", "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
+    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
+    "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
     "BAD_MCP_JSON", "NON_ASCII_PATH", "NOT_A_PROJECT", "NO_PYTHON", "OUTSIDE_PROJECT", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "BAD_MIDI",
     "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "LIBRARY_MISSING", "NO_HISTORY", "NO_PROJECT", "UNKNOWN_EVENT",
@@ -106,7 +106,7 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("get_state views", ["summary", "section", "notes", "clip"]),
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
-        ("write responses", ["written", "range", "lyrics", "automation", "export_warning", "changes_by_others"]),
+        ("write responses", ["written", "range", "lyrics", "automation", "changes_by_others"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
         ("change types", list(EVENT_TYPES)),
     ],

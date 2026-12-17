@@ -7,8 +7,8 @@
     config.json      machine-local settings: agent tokens
     cache/           the selection made in the studio, and the revision each agent last saw
   soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect downloads a missing one)
-  common.mid         always the latest export
-  exports/           point-in-time exports
+  common.mid         where an export of the latest state goes, written only when one is asked for
+  exports/           where an export of an earlier revision goes
   AGENTS.md          project instructions for the assistant
   .mcp.json          tells the MCP client how to start the Bandroom MCP server
 ```
@@ -19,12 +19,15 @@ data anywhere else on the computer.
 
 from __future__ import annotations
 
+import fcntl
 import hmac
 import json
 import os
 import secrets
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -115,19 +118,48 @@ def find_workspace(start: Path) -> Workspace:
 # --- files ---------------------------------------------------------------
 
 
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+def staged_bytes(folder: Path, name: str, data: bytes, *, mode: int | None = None) -> Path:
+    """``data`` in a new temporary file in ``folder``, beside where ``name`` goes, for the caller to put in place; none
+    is left when this fails."""
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         if mode is not None:
             os.chmod(tmp, mode)
+    except BaseException:
+        discard(Path(tmp))
+        raise
+    return Path(tmp)
+
+
+def discard(path: Path) -> None:
+    """Remove a temporary file that is not wanted, if it is there."""
+    if os.path.lexists(path):
+        os.unlink(path)
+
+
+def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = staged_bytes(path.parent, path.name, data, mode=mode)
+    try:
         os.replace(tmp, path)
     except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        discard(tmp)
         raise
+
+
+@contextmanager
+def folder_lock(folder: Path) -> Iterator[int]:
+    """An exclusive lock on ``folder`` for the short time a Bandroom process reads and changes what it holds, so two
+    of them do not act on the same file at once; the folder's open descriptor, to act on its entries by. Programs
+    other than Bandroom do not take it."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)  # which releases the lock
 
 
 def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None:
@@ -238,25 +270,29 @@ def _seen_path(ws: Workspace) -> Path:
     return ws.cache_dir / "seen.json"
 
 
-def _seen(ws: Workspace) -> dict[str, Any]:
-    """The revision each agent has seen, as the file holds it; none when it is missing, cannot be read or holds no
-    object."""
-    path = _seen_path(ws)
-    try:
+@contextmanager
+def seen_revisions(ws: Workspace) -> Iterator[dict[str, Any]]:
+    """The revision each agent has seen, as the file holds it (none when there is no file yet), for one Bandroom
+    process at a time: the cache folder stays locked (``folder_lock``) from this read until the caller has kept what it
+    told (``keep_seen``). A file that cannot be read or holds no object is an error, and is left as it is."""
+    ws.cache_dir.mkdir(parents=True, exist_ok=True)
+    with folder_lock(ws.cache_dir):
+        path = _seen_path(ws)
         seen = read_json(path) if path.exists() else {}
-    except (OSError, ValueError):
-        return {}
-    return seen if isinstance(seen, dict) else {}
+        if not isinstance(seen, dict):
+            raise ValueError(f"{path} holds no object")
+        yield seen
 
 
-def last_seen_revision(ws: Workspace, agent: str) -> int | None:
-    value = _seen(ws).get(agent)
+def last_seen(seen: dict[str, Any], agent: str) -> int | None:
+    """The revision ``agent`` has seen, from ``seen_revisions``; None before its first answer."""
+    value = seen.get(agent)
     return value if is_whole(value) else None
 
 
-def save_seen_revision(ws: Workspace, agent: str, revision: int) -> None:
-    seen = _seen(ws)
-    seen[agent] = revision
-    path = _seen_path(ws)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, seen)
+def keep_seen(ws: Workspace, seen: dict[str, Any], agent: str, revision: int) -> None:
+    """Keep ``revision`` as what ``agent`` has seen, inside ``seen_revisions``: never lower than what is kept, and every
+    other agent's as it was read."""
+    kept = last_seen(seen, agent)
+    if kept is None or kept < revision:
+        write_json(_seen_path(ws), {**seen, agent: revision})

@@ -41,3 +41,6 @@ function forWorklet(address) {
 
 // The address to give audioWorklet.addModule.
 export const workletModule = () => forWorklet(new URL("/static/engine/worklet.js", location.href).href);
+
+// The song processor's name, as worklet.js registers it.
+export const SONG_PROCESSOR = "bandroom-song";

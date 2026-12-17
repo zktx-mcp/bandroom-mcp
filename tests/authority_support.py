@@ -6,7 +6,9 @@ import base64
 import functools
 import io
 import json
+import re
 import subprocess
+import struct
 from http.client import HTTPResponse
 from pathlib import Path
 from urllib.parse import urlencode
@@ -53,19 +55,35 @@ class _Stream:
         self.output.write(data)
 
 
-def request(session, path, body=None):
-    """Exercise HTTP parsing, routing, action dispatch and serialization without binding a port."""
+def _handle(session, target, body=None):
+    """Exercise HTTP parsing, routing, action dispatch and serialization without binding a port: one request for
+    ``target`` (a path and query, as the page asks it)."""
     server = StudioServer.__new__(StudioServer)
     server.ws, server.store, server.server_port = session["ws"], session["store"], 8765
     method = "GET" if body is None else "POST"
     data = b"" if body is None else json.dumps(body).encode()
-    headers = (f"{method} /api/{path} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n"
+    headers = (f"{method} {target} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n"
                f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n")
     stream = _Stream(headers.encode() + data)
     StudioHandler(stream, ("127.0.0.1", 0), server)
     with HTTPResponse(_Stream(stream.output.getvalue())) as response:
         response.begin()
         return response.status, response.read(), response.headers
+
+
+def request(session, path, body=None):
+    """A request to the studio's API (``/api/<path>``)."""
+    return _handle(session, f"/api/{path}", body)
+
+
+def import_map(session):
+    """The import map of the page the studio serves (``/``), as the page's script element holds it: the text
+    engine.js reads."""
+    status, data, _ = _handle(session, "/")
+    assert status == 200, data[:300]
+    found = re.findall(r'<script type="importmap">(.*?)</script>', data.decode("utf-8"), re.DOTALL)
+    assert len(found) == 1, "the page holds one import map"
+    return found[0]
 
 
 def studio(session, path="song", body=None):
@@ -78,6 +96,35 @@ def download(session, path):
     status, data, _ = request(session, path)
     assert status == 200, (path, data[:500])
     return data
+
+
+def chunks(data):
+    """Independent RIFF reader, checking sizes and word padding at each level."""
+    at = 0
+    while at < len(data):
+        kind, size = struct.unpack_from("<4sI", data, at)
+        at += 8
+        assert at + size <= len(data)
+        yield kind, data[at:at + size]
+        at += size
+        if size % 2:
+            assert data[at:at + 1] == b"\0"
+            at += 1
+    assert at == len(data)
+
+
+def unpack_rmidi(answer):
+    (kind, file), = chunks(base64.b64decode(answer["data"]))
+    assert kind == b"RIFF" and file[:4] == b"RMID"
+    (first, midi), (info, meta), (bank, sf) = chunks(file[4:])
+    assert first == b"data" and midi[:4] == b"MThd"
+    assert info == b"LIST" and meta[:4] == b"INFO" and dict(chunks(meta[4:]))[b"DBNK"] == b"\0\0"
+    assert bank == b"RIFF" and sf[:4] == b"sfbk"
+    sections = {block[:4]: dict(chunks(block[4:])) for kind, block in chunks(sf[4:]) if kind == b"LIST"}
+    phdr = sections[b"pdta"][b"phdr"]
+    headers = {(program, number): name.rstrip(b"\0").decode("latin1")
+               for name, program, number in struct.iter_unpack("<20sHH14x", phdr[:-38])}
+    return midi, headers, sections
 
 
 def studio_midi(session):
@@ -125,28 +172,29 @@ def engine(**job):
 
 
 @functools.cache
-def bank(sounds=SOUNDS):
-    return base64.b64decode(engine(make=sounds))
+def bank(sounds=SOUNDS, generators=()):
+    """The technical fixture bank: the engine's own sample bank with ``sounds`` as its presets, and ``generators``,
+    (SF2 generator number, value) pairs, set on its one instrument's global zone. A tuple of values sets each local zone in
+    order instead. None removes the global generators."""
+    return base64.b64decode(engine(make=sounds, generators=None if generators is None else dict(generators)))
 
 
-def install(session, sounds=SOUNDS):
+def install(session, sounds=SOUNDS, generators=()):
     folder = session["ws"].soundfonts_dir
     # Replace just the sample-free file from the isolated project fixture.
     (folder / "Default.sf3").rename(folder / DEFAULT)
-    (folder / DEFAULT).write_bytes(bank(sounds))
+    (folder / DEFAULT).write_bytes(bank(sounds, generators))
     return folder
 
 
-def play(session, *, channel=0, extra=None):
-    """Run the actual studio inputs through the independent player, with the default bank first."""
-    files = {DEFAULT: 0}
-    if extra:
-        files.update(extra)
-    banks = {}
-    for name, lsb in files.items():
-        query = urlencode({"soundfont": name, "bank_lsb": lsb})
-        data = download(session, "soundfont?" + query)
-        banks[name] = base64.b64encode(data).decode()
-    midi = studio_midi(session)
-    result = engine(midi=base64.b64encode(midi).decode(), banks=banks, channel=channel)
+def play(session, *, channel=0):
+    """Run the actual studio inputs through the independent player: the performance the page is given, its banks as
+    the studio serves their files, and its schedule with each use's binding."""
+    played = studio(session)["playback"]
+    banks = []
+    for row in played["banks"]:
+        status, data, headers = request(session, "soundfont?" + urlencode({"soundfont": row["soundfont"]}))
+        assert status == 200 and headers["X-Soundfont-Sha256"] == row["sha256"], (row, data[:300])
+        banks.append({**row, "data": base64.b64encode(data).decode()})
+    result = engine(schedule=played["schedule"], banks=banks, channel=channel)
     return {int(tick): state for tick, state in result.items()}

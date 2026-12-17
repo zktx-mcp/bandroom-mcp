@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import struct
+import subprocess
 import threading
 import urllib.error
 from collections.abc import Iterator
@@ -22,6 +23,7 @@ from mcp import Client
 
 from bandroom.core.held import Held
 from bandroom import soundfont
+from bandroom.core import exports
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
 from bandroom.core.tracks import create_track, set_track
@@ -44,14 +46,15 @@ def multibyte(template: str) -> str:
 # --- the machine ---------------------------------------------------------------------------------------------------
 
 
+def chunk(kind: bytes, data: bytes) -> bytes:
+    return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
+
+
 def soundfont_file(presets: list[tuple[str, int, int]], *, name: str = "", copyright: str = "") -> bytes:
     """A soundfont laid out as real ones are (an INFO list, the samples, the preset data) with a preset list of
     (name, program, bank) and no sounds in it, enough for Bandroom and the synthesizer engine to read: the preset data
     has every chunk the format requires, each with only its closing record. Text chunks end in a zero and pad to even
     sizes."""
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
 
     texts = [(b"INAM", name), (b"ICOP", copyright)]
     info = b"INFO" + chunk(b"ifil", struct.pack("<HH", 2, 1)) + b"".join(chunk(kind, text.encode("latin-1") + b"\0") for kind, text in texts if text)
@@ -92,6 +95,30 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     return home
+
+
+@pytest.fixture(autouse=True)
+def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """No test shows a dialog: asking the person whether to replace a file fails as it does where no one can be asked,
+    unless the test gives their answer (``person_answers``). The commands that would have shown one, in order."""
+    shown: list[list[str]] = []
+
+    def no_one_to_ask(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        shown.append(command)
+        raise OSError("no dialog is shown in the tests")
+
+    monkeypatch.setattr(exports, "run_dialog", no_one_to_ask)
+    return shown
+
+
+def person_answers(monkeypatch: pytest.MonkeyPatch, shown: list[list[str]], stdout: bytes = b"Replace\n", returncode: int = 0, stderr: bytes = b"") -> None:
+    """Every replace dialog from here on is answered as osascript reports the person's answer: Replace by default."""
+
+    def answered(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+        shown.append(command)
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    monkeypatch.setattr(exports, "run_dialog", answered)
 
 
 # --- projects and tool calls ---------------------------------------------------------------------------------------

@@ -1,0 +1,452 @@
+"""The studio's song processor, the actual worklet.js over the vendored engine, loaded by the page's own loader
+(engine.js) with the import map of the page the studio serves, and driven as the page drives it with the studio's own
+performance (/api/song) and soundfont bytes (/api/soundfont), through the shared test host (song_processor.mjs). Each
+scene's stereo output is one song-only WAV file (in the test's temporary folder; pytest's --basetemp chooses where),
+written by the engine's own writer and read here on its own, which the checks below read and a person can listen to:
+the song processor's output alone, never a combined preview. What is checked is kept apart: the answers the page is
+given (delivery), the messages each instance's engine was handed with its voices just before each, the decisions the
+engine reported, the actual voice pool, and the output samples."""
+
+from __future__ import annotations
+
+import array
+import base64
+import json
+import math
+import struct
+import subprocess
+from pathlib import Path
+from urllib.parse import urlencode
+
+import pytest
+
+from bandroom import engine as engine_module
+from bandroom.core.layout import song_layout
+from bandroom.export.tempo import time_map
+from bandroom.studio import server as studio_server
+
+from .authority_support import BAR, DEFAULT, SOUNDS, ask, bank, import_map, install, request, start, studio, track_row, write
+
+HOST = Path(__file__).with_name("song_processor.mjs")
+QUANTUM = 128
+GM2_ON = [126, 127, 9, 3]  # GM2 System On, without F0 and F7
+
+
+class Page:
+    """What the page knows of the song when it asks: the studio's song (/api/song) and the time map its playback is
+    timed by, the server's own (``time_map``), both of one revision."""
+
+    def __init__(self, session):
+        self.song = studio(session)
+        state = session["store"].state
+        assert self.song["revision"] == state["revision"]
+        self.times = time_map(state, song_layout(state))
+
+    def prepare(self, generation, tick):
+        """The page's prepare message for the song's performance through a tick (playback.js ``prepareAt``)."""
+        playback = self.song["playback"]
+        return {"send": {"type": "prepare", "generation": generation, "performance": playback["performance"],
+                         "banks": [{key: row[key] for key in ("id", "role", "sha256")} for row in playback["banks"]],
+                         "target": {"tick": tick, "seconds": self.times.seconds(tick)}}}
+
+
+def song_only(path, rate):
+    """A scene's one output file, read on its own: its RIFF chunks walked, its format chunk checked (IEEE float, two
+    channels at ``rate``, 32 bits), and its data chunk's samples, interleaved."""
+    data = path.read_bytes()
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE" and struct.unpack_from("<I", data, 4)[0] == len(data) - 8
+    chunks, at = {}, 12
+    while at < len(data):
+        name, size = data[at:at + 4], struct.unpack_from("<I", data, at + 4)[0]
+        assert name not in chunks, name
+        chunks[name] = data[at + 8:at + 8 + size]
+        at += 8 + size + size % 2
+    tag, channels, sample_rate, _, block, bits = struct.unpack_from("<HHIIHH", chunks[b"fmt "])
+    assert (tag, channels, sample_rate, block, bits) == (3, 2, rate, 8, 32)
+    samples = array.array("f")
+    samples.frombytes(chunks[b"data"])
+    return samples
+
+
+def scene(session, tmp_path, name, steps, *, rate=48_000):
+    """Run a scene through the host: the song as the studio reads it now, its banks as the studio serves them, the
+    page's import map as the studio serves the page. The host's record (song_processor.mjs) and the scene's one
+    song-only stereo output (interleaved floats)."""
+    page = Page(session)
+    playback = page.song["playback"]
+    files = {}
+    for row in playback["banks"]:
+        status, data, headers = request(session, "soundfont?" + urlencode({"soundfont": row["soundfont"]}))
+        assert status == 200 and headers["X-Soundfont-Sha256"] == row["sha256"], (row, data[:300])
+        files[row["id"]] = base64.b64encode(data).decode()
+    wav, result = tmp_path / f"{name}.song-only.wav", tmp_path / f"{name}.json"
+    job = {"rate": rate, "importmap": import_map(session), "playback": playback, "files": files, "steps": steps(page),
+           "wav": str(wav), "result": str(result)}
+    run = subprocess.run(["node", str(HOST)], input=json.dumps(job), capture_output=True, encoding="utf-8", timeout=300)
+    assert run.returncode == 0, run.stderr
+    out = json.loads(result.read_text(encoding="utf-8"))
+    assert out["label"] == "song-only"
+    samples = song_only(wav, rate)
+    assert len(samples) == 2 * out["frames"]
+    return page.song, out, samples
+
+
+def peak(samples, first_frame, last_frame):
+    return max((abs(x) for x in samples[2 * first_frame:2 * last_frame]), default=0.0)
+
+
+def reply(out, generation, kind):
+    """The processor's one acknowledgment of this kind for this request. A callback can post other replies too."""
+    answer, = [a for a in out["answers"] if a["generation"] == generation and a["type"] == kind]
+    return answer
+
+
+def pool_at(out, frame):
+    """The active voices of the playing instance once it has played to ``frame``: after the quantum whose position
+    answer gives that frame."""
+    quantum, = [a["quantum"] for a in out["answers"] if a["type"] == "position" and a["frame"] == frame]
+    return out["voices"][quantum]
+
+
+def accepted(out):
+    """The notes the engine accepted, by key: their ids (one note of each key in these scenes)."""
+    notes = {t["key"]: t["note"] for t in out["transitions"] if t["kind"] == "accept"}
+    assert len(notes) == sum(t["kind"] == "accept" for t in out["transitions"])
+    return notes
+
+
+def realized(out, note):
+    """How the engine realized a note, in order: each "realize" decision's operation, with the decision."""
+    return [(t["operation"], t) for t in out["transitions"] if t["kind"] == "realize" and t["note"] == note]
+
+
+def test_stopped_while_a_fresh_instance_is_prepared_the_asked_position_stays(empty, tmp_path):
+    # A song plays to its end; Play from bar 1 beat 3 starts a fresh preparation; Stop comes before it plays. The
+    # finished instance's position is no answer to that Stop: the page keeps the tick it asked for, and nothing waits.
+    install(empty)
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    song, out, _ = scene(empty, tmp_path, "stop-while-preparing", lambda page: [
+        page.prepare(1, 0), {"supply": True}, {"until": "ended", "limit": 1000},
+        page.prepare(2, 960), {"send": {"type": "pause", "generation": 3}},
+    ])
+    ended = reply(out, 1, "ended")
+    assert (ended["finished"], ended["tick"]) == (True, song["total_ticks"])  # the end is its last group's tick
+    paused = reply(out, 3, "paused")
+    assert paused == {"quantum": paused["quantum"], "type": "paused", "generation": 3}
+
+
+def test_a_pause_on_a_group_boundary_answers_with_the_groups_tick(empty, tmp_path):
+    # At 44.1 kHz and 120 BPM, tick 2009 is at frame 92288.4375; the cursor delivers it at 92288, the end of quantum
+    # 721. Paused there, the answer gives the group's tick, which that frame read through the time map does not.
+    install(empty)
+    start(empty, 2, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty, notes=[{"position": "2:1:89", "pitch": 64, "duration": "4n"}])
+    _, out, _ = scene(empty, tmp_path, "pause-on-a-group", lambda page: [
+        page.prepare(1, 0), {"supply": True}, {"quanta": 721}, {"send": {"type": "pause", "generation": 2}},
+        {"send": {"type": "resume", "generation": 3}},
+    ], rate=44_100)
+    paused, playing = reply(out, 2, "paused"), reply(out, 3, "playing")
+    assert (paused["type"], paused["frame"], paused["tick"], paused["finished"]) == ("paused", 92288, BAR + 89, False)
+    assert (playing["type"], playing["generation"], playing["tick"]) == ("playing", 3, BAR + 89)
+
+
+def test_one_content_is_parsed_once_and_a_cancelled_requests_banks_go_with_it(empty, tmp_path):
+    folder = install(empty)
+    # the same content under a second path, after the default one by name: the default soundfont and an alternate one
+    (folder / "Twin.sf2").write_bytes((folder / DEFAULT).read_bytes())
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    ask(empty, "create_track", track="Alt", instrument=40, soundfont="Twin.sf2")
+    write(empty)
+    write(empty, "Alt")
+    song, out, _ = scene(empty, tmp_path, "bank-ownership", lambda page: [
+        page.prepare(1, 0), {"supply": True}, {"send": {"type": "pause", "generation": 2}},  # cancelled before it plays
+        page.prepare(3, 0), {"supply": True}, {"until": "position", "limit": 4},
+    ])
+    banks = song["playback"]["banks"]
+    assert {row["soundfont"]: row["role"] for row in banks} == {DEFAULT: "default", "Twin.sf2": "alternate"}
+    assert len({row["id"] for row in banks}) == 2 and len({row["sha256"] for row in banks}) == 1
+    ids = {row["soundfont"]: row["id"] for row in banks}
+    first, again = reply(out, 1, "need"), reply(out, 3, "need")
+    assert len(first["banks"]) == 1 and first["banks"][0] in ids.values() and first["schedule"] is True
+    assert again["banks"] == first["banks"] and again["schedule"] is False
+    assert "performance" not in reply(out, 2, "paused")
+    assert not any(a["type"] == "failed" or (a["generation"] == 1 and a["type"] == "playing") for a in out["answers"])
+    # Both bindings used one loader result. Cancellation released them and the next request parsed fresh content.
+    cancelled, active = out["banks"]
+    assert cancelled == {"generation": 1, "loaded": dict.fromkeys(ids.values(), 1), "parses": 1, "remaining": []}
+    assert active == {"generation": 3, "loaded": dict.fromkeys(ids.values(), 2), "parses": 2}
+    playing = reply(out, 3, "playing")
+    assert (playing["performance"], playing["tick"], playing["frame"]) == (song["playback"]["performance"], 0, 0)
+    attacks = [t for t in out["transitions"] if t.get("operation") == "attack"]
+    assert sorted((t["generation"], t["origin"], t["material"]["soundBank"]) for t in attacks) == sorted([
+        (3, track_row(song)["id"], ids[DEFAULT]), (3, track_row(song, "Alt")["id"], ids["Twin.sf2"]),
+    ])
+    serviced = reply(out, 3, "position")
+    assert (serviced["performance"], serviced["frame"]) == (playing["performance"], QUANTUM)
+    assert {v["note"] for v in out["voices"][serviced["quantum"]]} == {t["note"] for t in attacks}
+
+
+def test_the_song_only_output_of_one_interval_follows_the_mute(empty, tmp_path):
+    # The same interval twice, its track muted in the second: the one output file each time is what both read.
+    install(empty)
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    origin = track_row(studio(empty))["id"]
+    heard = []
+    for name, mute in (("open", []), ("muted", [origin])):
+        _, out, samples = scene(empty, tmp_path, f"mute-{name}", lambda page, mute=mute: [
+            {"send": {"type": "mute", "origins": mute}}, page.prepare(1, 0), {"supply": True}, {"quanta": 100},
+        ])
+        assert out["frames"] == 100 * QUANTUM
+        heard.append(peak(samples, 0, out["frames"]))
+    assert heard[0] > 0 and heard[1] == 0
+
+
+@pytest.mark.parametrize("command", [False, True])
+def test_legato_switched_on_over_one_sounding_note_takes_it_over_without_a_second_attack(empty, tmp_path, command):
+    # A note attacked in poly mode, the legato footswitch on in the middle of it, and a second key before the first is
+    # released (MIDI 1.0, Legato Footswitch). The new key takes over the sounding voices: the engine decides a take-over
+    # by the footswitch and realizes the new note by moving those voices, and the pool gains none.
+    install(empty)
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    controls = [{"controller": "legato", "shape": "step", "points": [["1:1:240", 127]]}]
+    if command:
+        # The command names an unsounding key. Its pitch starts the glide, while 60 supplies the voices.
+        controls.extend([{"controller": "portamento_time", "points": [["1:2:0", 32]]},
+                         {"controller": 84, "points": [["1:2:0", 62]]}])
+    write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": 720},
+                        {"position": "1:2:0", "pitch": 64, "duration": "4n"}], controllers=controls)
+    name = "legato-command" if command else "legato-mid-note"
+    _, out, _ = scene(empty, tmp_path, name, lambda page: [page.prepare(1, 0), {"supply": True}, {"quanta": 376}])
+    notes = accepted(out)
+    # at 48 kHz and 120 BPM the second key (tick 480) is at frame 24000, inside quantum 187
+    transfer, = [t for t in out["transitions"] if t["kind"] == "transfer"]
+    assert (transfer["frame"], transfer["cause"], transfer["source"], transfer["note"]) == (24000, "legato", notes[60], notes[64])
+    (operation, moved), = realized(out, notes[64])
+    assert operation == "transfer"
+    before, after = pool_at(out, 23936), pool_at(out, 24064)
+    assert before and {v["note"] for v in before} == {notes[60]}, "the first note no longer sounds where the second key comes"
+    assert {v["note"] for v in after} == {notes[64]} and [v["sample"] for v in after] == [v["sample"] for v in before]
+    assert {v["start"] for v in after} == {0}
+    if command:
+        used, = [t for t in out["transitions"] if t["kind"] == "portamentoConsumed"]
+        assert (used["from"], used["source"], used["note"]) == (62, notes[60], notes[64])
+        assert moved["zones"] and all(z["glide"]["from"] == 62 for z in moved["zones"])
+        assert sorted(v["tuningCents"] for v in after) == sorted(v["tuningCents"] + 200 for v in before)
+    lifted, = [t for t in out["transitions"] if t["kind"] == "keyUp"]
+    ended, = [t for t in out["transitions"] if t["kind"] == "end"]
+    assert (lifted["frame"], lifted["note"], lifted["transferredTo"]) == (36000, notes[60], notes[64])
+    assert (ended["frame"], ended["note"], ended["reason"]) == (48000, notes[64], "noteOff")
+
+
+# The engine's sample bank (the technical fixture) with its one instrument decaying to a sustain level 60 dB below its
+# peak in a second, and releasing as fast as the volume envelope allows: a released voice falls past its sustain level
+# within a few hundred frames, so where its release starts decides whether the re-damper (GM2 3.3.7) catches it. The
+# bank's own zone holds a constant level (sustain 0), which no released level is below, so it is never caught: it could
+# not tell two release starts apart by a hold.
+DECAY_TO_SUSTAIN = ((36, 0), (37, 600), (38, -7200))  # decayVolEnv (timecents), sustainVolEnv (cB), releaseVolEnv
+
+
+def test_a_release_starts_at_its_own_frame_however_the_engine_is_moved_to_it(empty, tmp_path):
+    # A piano note (program 0, GM2) shorter than the engine's minimum length, so its release is decided for a frame no
+    # message falls on, and the damper down soon after it. Played after an activation at beat 2 (frame 24000, half a
+    # render quantum off the frames the preparation's spans start at) and prepared from the start through tick 1440,
+    # the engine is moved in spans that start at different frames around that release. The release starts at its own
+    # frame either way, so the level the damper decides on, the hold, and what the cut at tick 1440 starts again agree.
+    install(empty, generators=DECAY_TO_SUSTAIN)
+    start(empty, 1, bpm=120)
+    ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": GM2_ON}])
+    ask(empty, "create_track", track="Lead", instrument=0)
+    write(empty, notes=[{"position": "1:2:24", "pitch": 60, "duration": 24, "velocity": 96}],
+          controllers=[{"controller": "sustain", "shape": "step", "points": [["1:1:0", 0], ["1:2:63", 127]]}])
+    _, played, _ = scene(empty, tmp_path, "beat-2-played", lambda page: [
+        page.prepare(1, 480), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 374},
+        {"send": {"type": "pause", "generation": 2}}, {"send": {"type": "resume", "generation": 3}}, {"quanta": 4},
+    ])
+    _, prepared, _ = scene(empty, tmp_path, "tick-1440-prepared", lambda page: [
+        page.prepare(1, 1440), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 3},
+    ])
+    paused = reply(played, 2, "paused")
+    assert paused["frame"] == 72000  # the cut of the played history is at tick 1440 too
+
+    def at_damper(out):
+        delivery, = [d for d in out["deliveries"] if d["data"][0] & 0xF0 == 0xB0 and d["data"][1:] == [64, 127]]
+        # Oscillator phase is not part of the hold decision.
+        return delivery["frame"], [{k: value for k, value in v.items() if k != "cursor"} for v in delivery["voices"]]
+
+    frame, voices = at_damper(played)
+    assert voices and all(v["release"] is not None and v["released"] == v["release"] for v in voices)
+    assert at_damper(prepared) == (frame, voices)  # the release, and the level the damper decides on, are the same
+    release = voices[0]["release"]
+
+    def next_span(out):
+        """Where the first span at or after the release starts: where a release taken at a span's start would start."""
+        return min(s["frame"] for s in out["spans"] if s["frame"] >= release)
+
+    assert next_span(played) != next_span(prepared), "the two histories no longer move through different spans there"
+
+    def decided(out):
+        return [(t["frame"], t["kind"], t.get("cause")) for t in out["transitions"] if t["kind"] in ("hold", "restart", "end")]
+
+    assert decided(played) == decided(prepared)
+    assert pool_at(played, 72512) == pool_at(prepared, 72512)
+
+
+@pytest.mark.parametrize("target,fraction,time", [(64, 0, 0), (61, 0, 32), (61, 64, 32), (64, 74, 32)])
+def test_a_tuned_key_taken_over_sounds_where_the_new_key_sounds(empty, tmp_path, target, fraction, time):
+    # The original instant move from 61.5 to 64, a glide within one integral key, exact unison and a
+    # fractional destination. MIDI Tuning Standard frequency data gives the high fraction byte in 128ths.
+    install(empty)
+    start(empty, 1, bpm=120)
+    tuning = [60, 61, 64, 0]
+    if fraction:
+        tuning.extend([target, target, fraction, 0])
+    ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": [127, 127, 8, 2, 40, len(tuning) // 4, *tuning]}])
+    ask(empty, "create_track", track="Lead", instrument=40)
+    controls = [{"controller": 84, "shape": "step", "points": [["1:2:0", 60]]}]
+    if time:
+        controls.append({"controller": "portamento_time", "points": [["1:2:0", time]]})
+    write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": "2n"},
+                        {"position": "1:2:0", "pitch": target, "duration": "2n"}], controllers=controls)
+    name = f"tuned-{target}-{fraction}" if time else "tuned-take-over"
+    _, out, _ = scene(empty, tmp_path, name, lambda page: [
+        page.prepare(1, 0), {"supply": True}, {"quanta": 250},
+        {"send": {"type": "pause", "generation": 2}}, {"send": {"type": "resume", "generation": 3}}, {"quanta": 2},
+    ])
+    notes = accepted(out)
+    (attack, struck), = realized(out, notes[60])
+    assert (attack, struck["zoneKey"]) == ("attack", 61)  # the tuning reached the engine: 60 is selected where it puts it
+    transfer, = [t for t in out["transitions"] if t["kind"] == "transfer"]
+    assert (transfer["frame"], transfer["cause"], transfer["source"], transfer["note"]) == (24000, "portamentoControl", notes[60], notes[target])
+    (moved, take_over), (restarted, later) = realized(out, notes[target])
+    assert (moved, restarted) == ("transfer", "restart") and later["zoneKey"] == target
+    assert {z["targetKey"] for z in take_over["zones"]} == {z["targetKey"] for z in later["zones"]} == {later["zoneKey"]}
+    destination = target + fraction / 128
+    # CC5=32 runs at 1191 sixteenths of a semitone per second in the Sound Canvas rate table.
+    seconds = abs(destination - 61.5) * 16 / 1191 if time else 0
+    glides = [z["glide"] for z in take_over["zones"]]
+    for glide in glides:
+        if seconds:
+            assert glide["from"] == 61.5 and glide["seconds"] == seconds
+        else:
+            assert glide is None
+    assert all(z["glide"] is None for z in later["zones"])
+
+    def sounding(record, frame, pitch):
+        voices = pool_at(record, frame)
+        assert voices and {v["note"] for v in voices} == {accepted(record)[target]}
+        assert all(math.isfinite(v["cursor"]) for v in voices)
+        # The fixture has two layers rooted at 65, with fine tunings of 0 and -9 cents.
+        expected = [2 ** (((pitch - 65) * 100 + fine) / 1200) for fine in (-9, 0)]
+        assert sorted(v["ratio"] for v in voices) == pytest.approx(expected)
+        return sorted((v["sample"], v["targetKey"]) for v in voices)
+
+    opening = 61.5 if seconds else destination
+    zones = sounding(out, 24064, opening)
+    if seconds:
+        # The next span begins 64 frames into the glide, at the same rate in either direction.
+        advance = math.copysign(64 * 1191 / (16 * 48000), destination - opening)
+        assert sounding(out, 24192, opening + advance) == zones
+    # At 64 + 74/128 the last step at this rate is less than a cent. The ratio must reach the endpoint.
+    assert sounding(out, 32000, destination) == sounding(out, 32128, destination) == zones
+
+    # Check the cut in the take-over's own group once for each operation (instant and gliding).
+    if fraction:
+        return
+    _, onset, _ = scene(empty, tmp_path, name + "-onset", lambda page: [
+        page.prepare(1, 480), {"supply": True}, {"until": "playing", "limit": 100},
+    ])
+    (moved, _), (restarted, again) = realized(onset, accepted(onset)[target])
+    assert (moved, restarted, again["zoneKey"]) == ("transfer", "restart", 61)  # 60's zones, selected where 60 sounds
+    assert {z["targetKey"] for z in again["zones"]} == {target}
+    assert [z["glide"] for z in again["zones"]] == glides and sounding(onset, 24128, opening) == zones
+
+
+def test_a_held_transfer_restarts_with_its_material_outside_the_zone_range(empty, tmp_path):
+    install(empty)
+    start(empty, 1, bpm=120)
+    # Program 73 admits key 11. Its transferred program 40 material instead sounds at -1.
+    ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": [127, 127, 8, 2, 73, 1, 11, 12, 0, 0]}])
+    ask(empty, "create_track", track="Lead", instrument=40, coarse_tuning=-12, gs={"scale_tuning": [0] * 11 + [5]})
+    ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 1, "beat": 2, "instrument": 73}])
+    write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": "2n"},
+                        {"position": "1:2:0", "pitch": 11, "duration": "2n"}],
+          controllers=[{"controller": 84, "points": [["1:2:0", 60]]}])
+    _, out, _ = scene(empty, tmp_path, "shifted", lambda page: [
+        page.prepare(1, 0), {"supply": True}, {"quanta": 250},
+        {"send": {"type": "pause", "generation": 2}}, {"send": {"type": "resume", "generation": 3}}, {"quanta": 2},
+    ])
+    target = accepted(out)[11]
+    (move, _), (restart, again) = realized(out, target)
+    assert (move, restart, again["zoneKey"], again["material"]["program"]) == ("transfer", "restart", 48, 40)
+    for frame in (32000, 32128):
+        voices = pool_at(out, frame)
+        assert {(v["note"], v["targetKey"]) for v in voices} == {(target, -1)}
+        assert sorted(v["tuningCents"] for v in voices) == [-6604, -6595]
+
+
+def test_a_glide_uses_each_layer_scale_and_both_octave_offsets(empty, tmp_path):
+    install(empty, generators=((56, (100, 50)),))
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=40, gs={"scale_tuning": [50, -50] + [0] * 10})
+    write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": "2n"},
+                        {"position": "1:2:0", "pitch": 61, "duration": "2n"}],
+          controllers=[{"controller": 84, "points": [["1:2:0", 60]]},
+                       {"controller": "portamento_time", "points": [["1:2:0", 32]]}])
+    _, out, _ = scene(empty, tmp_path, "octave", lambda page: [page.prepare(1, 0), {"supply": True}, {"quanta": 200}])
+    (op, transfer), = realized(out, accepted(out)[61])
+    assert op == "transfer"
+    # A one-key move and a 100-cent drop in octave tuning cancel on the first
+    # layer. The second moves down 50 cents and keeps its -9 cents of fine tuning.
+    glides = [z["glide"] for z in transfer["zones"]]
+    assert glides.count(None) == 1
+    moving, = [g for g in glides if g is not None]
+    assert moving["cents"] == -50 and moving["seconds"] == 8 / 1191
+    for frame, second in ((23936, -209), (24064, -209), (25600, -259)):
+        assert sorted(v["tuningCents"] for v in pool_at(out, frame)) == [-450, second]
+
+
+def test_a_soundfont_lost_between_the_two_reads_of_one_answer_refuses_its_playback(empty, monkeypatch):
+    monkeypatch.setattr("bandroom.engine._RUNS", {})  # no run of this performance kept from another test
+    folder = install(empty)
+    start(empty)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    decide = studio_server.performance
+
+    def decided_then_replaced(ws, state):
+        played = decide(ws, state)
+        (folder / DEFAULT).write_bytes(bank(tuple(("Sea Flute" if p == 73 else name, p, b) for name, p, b in SOUNDS)))
+        return played
+
+    monkeypatch.setattr(studio_server, "performance", decided_then_replaced)
+    song = studio(empty)
+    assert song["held_unavailable"]["code"] == song["playback"]["unavailable"]["code"] == "SOUNDFONT_CHANGED"
+    assert "schedule" not in song["playback"]
+
+
+def test_a_run_that_cannot_be_made_leaves_the_playback(empty, monkeypatch):
+    monkeypatch.setattr("bandroom.engine._RUNS", {})
+    install(empty)
+    start(empty)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 40}])
+    write(empty)
+    with monkeypatch.context() as missing:
+        missing.setattr(engine_module.shutil, "which", lambda name: None)  # no Node: nothing held is read
+        song = studio(empty)
+    assert song["held_unavailable"]["code"] == "NO_ENGINE"
+    assert song["playback"]["performance"] and song["playback"]["schedule"]
+    row = track_row(song)
+    assert row["channel"] is not None and row["program"] == 73 and row["sounds"] == []
+    # A new request can read the identical performance once the engine is available.
+    again = studio(empty)
+    assert again["playback"]["performance"] == song["playback"]["performance"]
+    assert again["held_unavailable"] is None
+    assert [(tick, part["sound"]["program"]) for tick, (part,) in track_row(again)["sounds"]] == [(0, 73), (BAR, 40)]

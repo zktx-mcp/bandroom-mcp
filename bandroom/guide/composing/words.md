@@ -36,6 +36,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
 | sound | What an instrument plays, from a soundfont in `soundfonts/` (the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
+| RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
 | mix | A track's five mix settings: volume, pan, and the reverb, chorus and delay sends. |
 | effects | The reverb, chorus and delay the whole song uses, and its equalizer. |

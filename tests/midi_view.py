@@ -29,9 +29,14 @@ class Msg:
         return values[name]
 
 
+def song_bytes(session) -> bytes:
+    """The song of a session as an export writes it now, without writing a file."""
+    return export_bytes(session["store"].state).data
+
+
 def exported(session) -> MidiFile:
     """The song of a session as an export writes it now."""
-    return read_midi(export_bytes(session["store"].state).data)
+    return read_midi(song_bytes(session))
 
 
 def written(path: Path) -> MidiFile:

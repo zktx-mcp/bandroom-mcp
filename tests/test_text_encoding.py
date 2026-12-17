@@ -31,6 +31,8 @@ def unnamed_encodings(path: Path) -> list[str]:
         name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ""
         if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id[:1].isupper() and not node.func.value.id.isupper():
             continue  # a class's own constructor, such as EventStore.open(path); not a constant such as GOLDEN.open()
+        if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "os" and name == "open":
+            continue  # os.open(path, flags, mode) returns a file descriptor, not a text stream: its mode is the new file's permissions, and it takes no encoding
         if name in TEXT_CALLS and "b" not in mode_of(node, name) and not any(k.arg == "encoding" for k in node.keywords):
             found.append(f"{path.relative_to(ROOT)}:{node.lineno} {name}(...)")
     return found

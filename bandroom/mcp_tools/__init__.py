@@ -1,11 +1,13 @@
-"""MCP tools. Every tool runs through ``tool``, which identifies the caller once; the tool checks its input and calls core."""
+"""MCP tools. ``BandroomServer.call_tool`` identifies the caller once per call, and ``Calls.answer`` finishes every
+answer, failure or not; the tool checks its input and calls core."""
 
 from __future__ import annotations
 
 import contextvars
 import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from itertools import groupby
 from typing import Any, Literal
 
@@ -18,7 +20,7 @@ from bandroom.core import tagging, tags, views
 from bandroom.core.answers import answer_text, write_answer
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
-from bandroom.core.exports import export_project, with_common_mid
+from bandroom.core.exports import export_project
 from bandroom.core.project import guide_file
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
@@ -39,40 +41,83 @@ from bandroom.export.effects import SETTINGS
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.jsonutil import either
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
-from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, last_seen_revision, load_config, save_seen_revision
+from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions
 
 
-def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str | None) -> None:
+class Calls:
+    """Who makes each call to this server, and what every answer ends with. ``token`` is the one the client started
+    this server with; it says which agent is calling."""
+
+    def __init__(self, store: EventStore, ws: Workspace, token: str | None) -> None:
+        self.store, self.ws, self.token = store, ws, token
+        self._calling: contextvars.ContextVar[str] = contextvars.ContextVar("calling")
+
+    def identify(self) -> tuple[str | None, BandroomError | None]:
+        """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
+        that is wrong in itself is told that first."""
+        try:
+            return identify(self.token, self.ws), None
+        except BandroomError as exc:
+            return None, exc
+        except Exception as exc:
+            logging.getLogger(__name__).error("Identifying the caller failed", exc_info=exc)
+            return None, _unexpected("Identifying the caller")
+
+    @contextmanager
+    def made_by(self, agent: str) -> Iterator[None]:
+        """The tool's own work, done as ``agent`` (``caller``) and only inside this."""
+        entered = self._calling.set(agent)
+        try:
+            yield
+        finally:
+            self._calling.reset(entered)
+
+    def caller(self) -> str:
+        """The agent making the current call."""
+        return self._calling.get()
+
+    def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
+        """Every answer of a call, failure or not. An identified caller's carries what others changed after the
+        revision it was last answered at (``changes_by_others``) at its top level, beside everything else it says. One
+        state read after the call's own work gives both the end of what is told and where tags are now, so whatever is
+        recorded later is told next time; the first answer tells nothing and begins from there. The answer is made
+        before its revision is kept as seen, so an answer that cannot be made is not taken as told: that failure is
+        raised as it is. A seen-revision file that cannot be read or written does not change what the call did: the
+        answer goes out as it is (with the news when only keeping failed), the file is left as it is, and why goes to
+        the error output."""
+        if agent is None:
+            return _answer(body, is_error=is_error)
+        told: dict[str, Any] | None = None
+        made: CallToolResult | None = None
+        try:
+            with seen_revisions(self.ws) as seen:
+                since = last_seen(seen, agent)
+                state = self.store.state
+                others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
+                told = {**body, "changes_by_others": others} if others else body
+                made = _answer(told, is_error=is_error)
+                keep_seen(self.ws, seen, agent, state["revision"])
+        except Exception as exc:
+            if told is not None and made is None:
+                raise  # the answer itself could not be made
+            logging.getLogger(__name__).error("What %s has seen could not be read or kept", agent, exc_info=exc)
+        return made if made is not None else _answer(body, is_error=is_error)
+
+
+def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token: str | None) -> None:
     """``token`` is the one the client started this server with; it says which agent is calling."""
 
-    calling: contextvars.ContextVar[str] = contextvars.ContextVar("calling")
-
-    def caller() -> str:
-        """The agent making the current call, identified once by ``tool``."""
-        return calling.get()
+    calls = mcp.calls = Calls(store, ws, token)
+    caller = calls.caller
 
     def tool(description: str) -> Callable[[Callable[..., dict[str, Any]]], Any]:
-        """Register a tool. Every call runs the same steps around the tool's own work: it is made by the agent the
-        token names; common.mid is rewritten when the song changed meanwhile (a failure is told as
-        ``export_warning``, since the change is recorded); what others changed since this agent's last call is added
-        (``changes_by_others``) and where the agent is now remembered. A failure is answered by ``BandroomServer``."""
+        """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
+        identified. A failure is answered by ``BandroomServer`` the same way."""
 
         def register(fn: Callable[..., dict[str, Any]]) -> Any:
             @functools.wraps(fn)
             def run(*args: Any, **kwargs: Any) -> CallToolResult:
-                agent = identify(token, ws)
-                entered = calling.set(agent)
-                try:
-                    result = with_common_mid(store, ws, lambda: fn(*args, **kwargs))
-                finally:
-                    calling.reset(entered)
-                seen = last_seen_revision(ws, agent)
-                if seen is not None:
-                    others = song_history.changes_by_others(store, agent, seen)
-                    if others:
-                        result["changes_by_others"] = others
-                save_seen_revision(ws, agent, store.latest_revision())
-                return _answer(result)
+                return calls.answer(caller(), fn(*args, **kwargs))
 
             return mcp.tool(description=description, structured_output=False)(run)
 
@@ -122,7 +167,6 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         state = store.state  # one read: a performed read's held values are of this state's performance
         held = (engine_held(ws, state),) if with_held else ()
         return view(state, *held, *(given[name] for name in takes))
-
 
     @tool(
         "Edit shared sections, the order of occurrences, or settings for an occurrence. "
@@ -430,8 +474,9 @@ def register_tools(mcp: MCPServer, store: EventStore, ws: Workspace, token: str 
         return guide(topic)
 
     @tool(
-        "Export MIDI. Without at_revision, writes the latest state to common.mid in the project folder. "
-        "With at_revision, writes the song as it was after that revision to exports/."
+        "Export MIDI when the person asks for a file. Without at_revision, writes the latest state to common.mid in the project folder. "
+        "With at_revision, writes the song as it was after that revision to exports/at-NNNNNN.mid. The answer's revision is the one the file holds. "
+        "A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
     )
     def export_midi(at_revision: int | None = None) -> dict[str, Any]:
         return export_project(store, ws, at_revision=at_revision)
@@ -531,6 +576,7 @@ class BandroomServer(MCPServer):
     INTERNAL_ERROR (details go to the server's error output)."""
 
     _accepted: dict[str, dict[str, Any]] | None = None  # each tool's arguments and their JSON schemas
+    calls: Calls  # who makes each call and what every answer ends with (``register_tools``)
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._values: dict[str, Callable[[dict[str, Any]], Any]] = {}  # each tool's check of its argument values
@@ -547,6 +593,7 @@ class BandroomServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self._accepted is None:
             self._accepted = {tool.name: (tool.input_schema or {}).get("properties", {}) for tool in await self.list_tools()}
+        agent, unidentified = self.calls.identify()  # once per call, before anything else, so every answer can carry the news
         try:
             if name not in self._accepted:
                 raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
@@ -556,21 +603,28 @@ class BandroomServer(MCPServer):
                 self._values[name](arguments or {})
             except ValidationError as exc:
                 raise _argument_error(exc, self._accepted[name]) from exc
-            try:
-                return await super().call_tool(name, arguments, context)
-            except ToolError as exc:
-                if isinstance(exc.__cause__, BandroomError):
-                    raise exc.__cause__ from None
-                if isinstance(exc.__cause__, ValidationError):
-                    raise _argument_error(exc.__cause__, self._accepted[name]) from exc
-                logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
-                raise BandroomError(
-                    "INTERNAL_ERROR",
-                    f"{name} failed unexpectedly",
-                    hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
-                ) from exc
+            if agent is None:
+                raise unidentified or _unexpected("Identifying the caller")
+            with self.calls.made_by(agent):
+                try:
+                    return await super().call_tool(name, arguments, context)
+                except ToolError as exc:
+                    if isinstance(exc.__cause__, BandroomError):
+                        raise exc.__cause__ from None
+                    if isinstance(exc.__cause__, ValidationError):
+                        raise _argument_error(exc.__cause__, self._accepted[name]) from exc
+                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
+                    raise _unexpected(name) from exc
         except BandroomError as exc:
-            return _answer(exc.to_dict(), is_error=True)
+            return self.calls.answer(agent, exc.to_dict(), is_error=True)
+
+
+def _unexpected(what: str) -> BandroomError:
+    return BandroomError(
+        "INTERNAL_ERROR",
+        f"{what} failed unexpectedly",
+        hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
+    )
 
 
 _KINDS = {"integer": "a whole number", "number": "a number", "string": "text", "boolean": "true or false", "object": "an object", "array": "a list"}

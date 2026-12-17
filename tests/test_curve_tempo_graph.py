@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 from fractions import Fraction
+from pathlib import Path
 
 import mido
 import pytest
 
+from .midi_view import song_bytes
 from .conftest import (
     error,
     new_occurrences,
@@ -73,10 +76,16 @@ def clip(s):
     return call(s, "get_state", detail="clip", section="A", track="Lead")
 
 
-# Read tracks separately. Iterating a MidiFile itself would convert delta times to seconds.
+# Read tracks separately. Iterating a MidiFile itself would convert delta times to seconds. The song as it is now is
+# read as an export writes it; an earlier revision is exported with export_midi, and its file is then removed, so the
+# next export of that revision writes a new one rather than asking to replace it.
 def midi(s, revision=None):
-    path = s["ws"].common_mid if revision is None else call(s, "export_midi", at_revision=revision)["path"]
-    file = mido.MidiFile(path, charset="utf8")
+    if revision is None:
+        file = mido.MidiFile(file=io.BytesIO(song_bytes(s)), charset="utf8")
+    else:
+        path = Path(call(s, "export_midi", at_revision=revision)["path"])
+        file = mido.MidiFile(path, charset="utf8")
+        path.unlink()
     assert file.type == 1 and file.ticks_per_beat == Q
     tracks = {}
     for i, track in enumerate(file.tracks):
@@ -735,13 +744,12 @@ def test_a_future_only_curve_takes_no_channel_until_an_ending_holds_it(empty):
     for i in range(15):
         name = f"Strings {i + 1}"
         call(empty, "create_track", track=name, instrument="Violin")
-        assert "export_warning" not in write(empty, [NOTE], track=name)
-    assert "Lead" not in midi(empty)  # its only point is past what plays
-    held = settings(empty, appended_bars={"bars": 1})
-    assert held["export_warning"]["code"] == "TOO_MANY_TRACKS"
+        write(empty, [NOTE], track=name)
+    assert "Lead" not in midi(empty)  # its only point is past what plays, so the sixteen tracks fit
+    settings(empty, appended_bars={"bars": 1})  # recorded, though the song no longer fits
     assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
-    cleared = call(empty, "delete_track", track="Strings 15")
-    assert "export_warning" not in cleared
+    assert not empty["ws"].common_mid.exists()
+    call(empty, "delete_track", track="Strings 15")
     assert at(cc(midi(empty), 11), 2 * BAR) == 52
 
 

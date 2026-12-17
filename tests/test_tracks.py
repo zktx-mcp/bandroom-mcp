@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
@@ -16,7 +15,7 @@ from bandroom.midi.read import read_midi
 from bandroom.studio.server import StudioServer
 
 from .conftest import build_song, error, get, payload, post, tool
-from .midi_view import programs, written
+from .midi_view import programs
 
 
 def test_program_by_number_or_name() -> None:
@@ -84,9 +83,9 @@ def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, projec
     assert status == 200 and body["instrument_name"] == "Violin"
     author, type_, payload = studio.store.conn.execute("SELECT author, type, payload FROM events ORDER BY revision DESC LIMIT 1").fetchone()
     assert (author, type_) == ("human", "track_updated") and json.loads(payload)["library"][0]["item_id"] == "gm.violin"
-    # common.mid follows the change.
-    assert os.path.getsize(project.workspace.common_mid) > 0
-    assert programs(written(project.workspace.common_mid))[0] == 40
+    # The song's MIDI has the change, and the studio wrote no file for it.
+    assert programs(read_midi(export_bytes(studio.store.state).data))[0] == 40
+    assert not project.workspace.common_mid.exists()
     # An instrument is a name, a number or numbers, as the tools take it.
     status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": ["Flute"]})
     assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")

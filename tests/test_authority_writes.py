@@ -10,6 +10,7 @@ import pytest
 
 from .authority_support import ask, events, install, request, start, studio, track_ref, track_row, write
 from .conftest import REFERENCE_FORM, error, opened, payload, reference_name, reference_song, tool
+from .midi_view import song_bytes
 
 
 @pytest.fixture
@@ -198,7 +199,7 @@ def test_an_instrument_undone_before_the_pick_is_registered_with_that_pick(empty
             result = tool(empty, "set_track", {"track": "Lead", "instrument": 73})
     chosen = payload(result)
     assert chosen["revision"] == undos[0]["revision"] + 1
-    assert [m.program for _, m in events(empty["ws"].common_mid.read_bytes(), "Lead") if m.type == "program_change"] == [73]
+    assert [m.program for _, m in events(song_bytes(empty), "Lead") if m.type == "program_change"] == [73]
     undo = ask(empty, "revert")
     assert [row["revision"] for row in undo["undone"]] == [chosen["revision"]]
     assert chosen["instrument"] not in ask(empty, "get_state", detail="song")["library"]["instrument"]

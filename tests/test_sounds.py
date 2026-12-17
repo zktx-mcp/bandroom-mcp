@@ -11,7 +11,7 @@ from bandroom.errors import BandroomError
 from bandroom.soundfont import read_presets
 
 from .conftest import new_occurrences, OTHER, PRESETS, error, payload, soundfont_file, tool, use_soundfonts
-from .midi_view import track, written
+from .midi_view import exported, track
 
 
 def picks(midi, index: int) -> list[tuple[int, str, int]]:
@@ -44,6 +44,15 @@ def test_the_preset_list_is_read_without_the_samples(tmp_path) -> None:
     assert err.value.code == "BAD_SOUNDFONT"
 
 
+def test_the_first_header_is_active_before_sorting_offers(empty):
+    use_soundfonts(empty["ws"], {"Test.sf2": [("Zulu", 40, 0), ("Alpha", 40, 0), ("Zulu", 40, 8)]})
+    listed = payload(tool(empty, "get_sounds", {"program": 40}))
+    assert [(s["name"], s["bank"]) for s in listed["sounds"]] == [("Zulu", 0), ("Zulu", 8)]
+    assert error(tool(empty, "create_track", {"track": "Solo", "instrument": "Alpha"}))["code"] == "BAD_INSTRUMENT"
+    chosen = payload(tool(empty, "create_track", {"track": "Solo", "instrument": {"program": 40, "bank": 8}}))
+    assert chosen["instrument_name"] == "Zulu" and chosen["bank"] == 8
+
+
 def test_get_sounds_lists_variations_and_drum_kits(on_test_font) -> None:
     listed = payload(tool(on_test_font, "get_sounds"))
     assert listed["soundfont"] == "Test.sf2" and listed["variations"] == 1 and len(listed["drum_kits"]) == 2
@@ -70,7 +79,7 @@ def test_a_variation_and_a_drum_kit_reach_the_midi(on_test_font) -> None:
     assert error(tool(on_test_font, "set_track", {"track": "Keys", "instrument": "Brush"}))["code"] == "BAD_INSTRUMENT"  # a kit only on a drum track
     for name, pitch in (("Keys", "C4"), ("Drums", 38)):
         payload(tool(on_test_font, "write_clips", {"track": name, "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": pitch, "duration": "4n"}]}]}))
-    midi = written(on_test_font["ws"].common_mid)
+    midi = exported(on_test_font)
     assert picks(midi, 1)[:3] == [(0, "bank", 8), (0, "bank_lsb", 0), (0, "program", 0)]
     assert [m.program for _, m in track(midi, 2) if m.type == "program_change"] == [40]
     assert {m.channel for _, m in track(midi, 2) if m.type == "note_on"} == {9}  # the first drum track plays on channel 10
@@ -88,7 +97,7 @@ def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
     changed = payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": changes}))
     assert changed["instrument_changes"] == [{"bar": 3, "instrument": "sound.mellow_grand_piano@1"}, {"bar": 4, "beat": 3, "instrument": "gm.string_ensemble_1@1"}]
     payload(tool(on_test_font, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
-    assert picks(written(on_test_font["ws"].common_mid), 1) == [
+    assert picks(exported(on_test_font), 1) == [
         (0, "bank", 0), (0, "bank_lsb", 0), (0, "program", 4),  # every instrument selects its bank
         (3840, "bank", 8), (3840, "bank_lsb", 0), (3840, "program", 0),
         (5760 + 960, "bank", 0), (5760 + 960, "bank_lsb", 0), (5760 + 960, "program", 48),
@@ -138,7 +147,7 @@ def test_a_second_drum_track_gets_its_own_channel_as_a_drum_part(on_test_font) -
         payload(tool(on_test_font, "create_track", {"track": name, "instrument": "drums"}))
         payload(tool(on_test_font, "write_clips", {"track": name, "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 42, "duration": "8n"}]}]}))
     payload(tool(on_test_font, "set_track", {"track": "Perc", "instrument": "Brush"}))
-    midi = written(on_test_font["ws"].common_mid)
+    midi = exported(on_test_font)
     drums, perc = track(midi, 1), track(midi, 2)
     assert {m.channel for _, m in drums if m.type == "note_on"} == {9} and {m.channel for _, m in perc if m.type == "note_on"} == {0}
     assert [list(m.data) for _, m in perc if m.type == "sysex"] == [[0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x15, 0x01, 0x19]]  # part 1 is a drum part
@@ -182,21 +191,18 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
     # the MIDI file names each instrument, with its soundfont when that is not the default one, and sends bank LSB 0
     for name in ("Keys", "EP"):
         payload(tool(fonts, "write_clips", {"track": name, "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
-    midi = written(fonts["ws"].common_mid)
+    midi = exported(fonts)
     names = {i: [m.name for _, m in track(midi, i) if m.type == "instrument_name"] for i in (1, 3)}
     assert names == {1: ["Concert Grand (piano/Concert.sf2)"], 3: ["Mellow Grand Piano", "Concert Grand (piano/Concert.sf2)"]}
     assert {value for i in (1, 3) for _, kind, value in picks(midi, i) if kind == "bank_lsb"} == {0}
 
 
-def test_a_soundfont_moves_to_its_own_bank_lsb(on_test_font, tmp_path) -> None:
+def test_a_soundfont_is_served_as_it_is(on_test_font) -> None:
     from bandroom.soundfont import soundfont_bytes
 
+    # the file's bytes, unchanged, with the hash of those bytes: every synthesizer reads the soundfont's own numbers
     assert soundfont_bytes(on_test_font["ws"], None) == ("Test.sf2", soundfont_file(PRESETS), hashlib.sha256(soundfont_file(PRESETS)).hexdigest())
-    moved = tmp_path / "moved.sf2"
-    moved.write_bytes(soundfont_bytes(on_test_font["ws"], "Test.sf2", 3)[1])
-    banks = [int.from_bytes(read_presets(moved)[i + 22 : i + 24], "little") for i in range(0, 38 * len(PRESETS), 38)]
-    assert banks == [3 << 8 | bank for _, _, bank in PRESETS]
-    assert int.from_bytes(read_presets(moved)[-16:-14], "little") == 0  # the end marker is left alone
+    assert soundfont_bytes(on_test_font["ws"], "Test.sf2")[1] == (on_test_font["ws"].soundfonts_dir / "Test.sf2").read_bytes()
 
 
 def test_without_a_default_soundfont_the_error_names_the_others(fonts) -> None:

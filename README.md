@@ -28,7 +28,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 - macOS
 - Python 3.11 or later
 - An AI app that can run local MCP servers over standard input and output (stdio)
-- A web browser for the studio, and Node.js 22 or later for the server to read synthesizer values
+- A web browser for the studio, and Node.js 22 or later for the server to read synthesizer values and check RMIDI downloads
 - An internet connection when creating a project, to download its soundfont (about 40 MB). `bandroom connect` retries if the project has no default soundfont. Bandroom does not connect to the internet otherwise.
 
 ## Install
@@ -56,7 +56,9 @@ Then:
 2. Ask for music, for example: "Write an 8-bar piano intro in A minor, slow and quiet."
 3. Ask to hear it, for example: "Open the studio." The assistant starts the studio and gives you its address (`http://127.0.0.1:8765/` unless that port is busy).
 4. In the studio, drag over tracks and bars to make a selection, then tell the assistant what to change there ("make this part louder"). Press **Tag** to name the selection and write a memo about it. The assistant can read and answer memos too.
-5. Before taking `common.mid` into your DAW, check for export warnings. If you want a specific revision, ask the assistant to export it to a separate file with `export_midi`.
+5. Click a track’s sound to try sounds in the studio. Applying one uses the current file at that path and the selected numbers. A replacement since preview can go unnoticed.
+6. To take the song into your DAW, press **Download MIDI** in the studio, or ask the assistant for a MIDI file: it writes `common.mid`, or a specific revision to `exports/`. If a file is already there, a dialog on your computer asks whether to replace it. Only **Replace** replaces it.
+7. **Download RMIDI** checks and packages MIDI with its sounds. If numbers collide, the file can select a pitched sound at a different bank or a kit to another program. The studio shows those changes or explains why it cannot supply the file. Check it in the intended player and check soundfont licenses before sharing.
 
 ## What is in a project folder
 
@@ -65,8 +67,8 @@ Then:
 | `.bandroom/project.db` | Every change to the song, in order. This is the song itself; the other files are made from it. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
 | `soundfonts/` | Bandroom tries to download MuseScore_General (MIT) and its license at setup. It checks each download against a fixed size and hash. The first eligible `.sf2` or `.sf3` file by name directly in this folder is the default. Tracks can also use files in subfolders. |
-| `common.mid` | Default MIDI export. Song edits trigger an export attempt. Tags and memos do not. A failed export can leave an earlier file here. |
-| `exports/` | MIDI files of earlier revisions |
+| `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
+| `exports/` | Where exports of earlier revisions go |
 | `AGENTS.md` | Project instructions for the assistant. Ask it to read this file if your app does not load it automatically. |
 | `.mcp.json` | Local MCP server settings include the Python that runs Bandroom, this folder and the token. Keep it out of version control. If you move the folder or reinstall Bandroom, run `bandroom connect` in the folder |
 
@@ -76,7 +78,7 @@ Then:
 |---|---|
 | `bandroom init [PATH]` | Create a project in a folder |
 | `bandroom connect [PATH]` | Rewrite `.mcp.json` for this project and Python. Retry the soundfont download if no default file is present directly in `soundfonts/`. |
-| `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one |
+| `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
 | `bandroom doctor [PATH]` | Check Python, the project and its files |
 | `bandroom studio [PATH] [--port N]` | Open the studio on `127.0.0.1` (first free port from 8765) |
 | `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
@@ -86,7 +88,7 @@ Then:
 | Tool | What it does |
 |---|---|
 | `join` | Which agent is calling, its role, and a summary of the song |
-| `get_state` | Read the summary, song, track, section, clip or notes. Use `detail="performed"` with `bars` for timing and available synthesizer values. |
+| `get_state` | Read the summary, song, track, section, clip or notes. Use `detail="song"` for song info, chords, effects and the library. Use `detail="performed"` with `bars` for timing and available synthesizer values. |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played by people |
 | `get_selection` | The tracks and bars selected in the studio |
 | `set_structure` | Section grids and chords, occurrence order and settings |
@@ -111,4 +113,4 @@ python3.11 -m venv .venv
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0); their licenses are in `bandroom/studio/static/vendor/`. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.
+MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0); their licenses are in `bandroom/studio/static/vendor/`. Its core file is spessasynth_core 4.4.16 as Bandroom changed it; `bandroom/studio/static/vendor/README.md` says which file changed and from what release. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.

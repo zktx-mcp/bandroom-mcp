@@ -1,5 +1,6 @@
-// Independent player for the studio MIDI and banks. Resolve the browser's
-// bare imports without changing any source in the vendored engine.
+// Independent player for the studio's performance: its banks, loaded in its order with their roles, and its schedule,
+// each message handed to the vendored engine in turn with its origin and binding, with neither the studio's dispatcher
+// nor its reads. Resolve the browser's bare imports without changing any source in the vendored engine.
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
 
@@ -11,11 +12,20 @@ const imports = {
 const hook = `const imports = ${JSON.stringify(imports)};
 export function resolve(name, context, next) { return next(imports[name] ?? name, context); }`;
 register("data:text/javascript," + encodeURIComponent(hook), import.meta.url);
-const { BasicMIDI, BasicPreset, BasicSoundBank, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer } =
+const { BasicPreset, BasicSoundBank, SoundBankLoader, SpessaSynthProcessor } =
   await import(new URL("spessasynth_core/index.js", vendor));
 
-function bankFile(sounds) {
+// The engine's own sample bank, its presets named and numbered as `sounds` give them, all on its one instrument, with
+// `generators` sets global values, arrays set local values in zone order. Null removes global generators.
+function bankFile(sounds, generators = {}) {
   const bank = SoundBankLoader.fromArrayBuffer(BasicSoundBank.getSampleSoundBankFile());
+  const global = bank.instruments[0].globalZone;
+  if (generators === null) global.generators.length = 0;
+  else for (const [type, value] of Object.entries(generators)) {
+    if (Array.isArray(value))
+      value.forEach((n, i) => bank.instruments[0].zones[i].setGenerator(Number(type), n));
+    else global.setGenerator(Number(type), value);
+  }
   for (const [index, [name, program, bankNumber]] of sounds.entries()) {
     const preset = index ? new BasicPreset(bank) : bank.presets[0];
     preset.name = name;
@@ -34,35 +44,29 @@ function bankFile(sounds) {
 
 const bytes = encoded => Uint8Array.from(Buffer.from(encoded, "base64")).buffer;
 
-async function play({ midi, banks, channel }) {
+async function play({ schedule, banks, channel }) {
   const synth = new SpessaSynthProcessor(48000);
-  const sources = new Map();
-  for (const [file, data] of Object.entries(banks)) {
-    const bank = SoundBankLoader.fromArrayBuffer(bytes(data));
-    sources.set(bank, file);
-    synth.soundBankManager.addSoundBank(bank, file);
+  const files = new Map();
+  for (const { id, role, soundfont, data } of banks) {
+    files.set(id, soundfont);
+    synth.soundBankManager.addSoundBank(SoundBankLoader.fromArrayBuffer(bytes(data)), id, 0, true, role);
   }
   await synth.ready;
-  const seq = new SpessaSynthSequencer(synth);
-  seq.skipToFirstNoteOn = false;
-  seq.loopCount = 0;
-  seq.loadNewSongList([BasicMIDI.fromArrayBuffer(bytes(midi))]);
 
   const states = {};
-  const dispatch = seq.processEvent.bind(seq);
-  seq.processEvent = (event, track) => {
-    dispatch(event, track);
+  for (const { tick, data, origin, binding } of schedule) {
+    // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same.
+    if (data[0] !== 0xff) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding });
     const c = synth.midiChannels[channel];
     const p = c.preset;
-    // Overwrite within a tick, never across ticks, even in the same block.
-    // Copy the live values here, before the sequencer can stop and release pedals.
-    states[event.ticks] = {
+    // Overwrite within a tick, never across ticks.
+    states[tick] = {
       system: synth.midiParameters.system,
       master: synth.midiParameters.volume,
       reverb: synth.gsReverbProcessor.level,
       sound: p && {
         name: p.name, program: p.program, bank: p.bankMSB, bank_lsb: p.bankLSB,
-        soundfont: sources.get(p.parentSoundBank),
+        soundfont: files.get(p.soundBankID),
       },
       coarse_tuning: c.midiParameters.keyShift,
       bend_range: c.midiParameters.pitchWheelRange,
@@ -75,17 +79,9 @@ async function play({ midi, banks, channel }) {
         return [key, { pitch: drum.pitchCoarse, level: drum.level }];
       })),
     };
-  };
-  // Render into throwaway buffers. The server is free to advance without rendering.
-  const left = new Float32Array(128), right = new Float32Array(128);
-  seq.play();
-  for (let block = 0; !seq.isFinished && !seq.paused; block++) {
-    if (block > (seq.duration + 1) * 48000 / 128) throw Error("Sequencer did not finish");
-    seq.processTick();
-    synth.process(left, right, 0, 128);
   }
   return states;
 }
 
 const job = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(job.make ? bankFile(job.make) : await play(job)));
+process.stdout.write(JSON.stringify(job.make ? bankFile(job.make, job.generators) : await play(job)));

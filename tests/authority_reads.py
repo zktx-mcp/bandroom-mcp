@@ -44,8 +44,7 @@ def point(pair):
 def lane(view, name, track="Lead"):
     """Read a named series, retaining coincident values in order: a studio lane, or a performed bar's value (one
     value over the bar, from its start, or [position, value] where it changes inside it)."""
-    row = track_row(view, track)
-    row = row.get("held", row)
+    row = held(view, track)
     curves = row.get("automation", row.get("lanes", row))
     if isinstance(curves, list):
         curve, = [c for c in curves if c["name"] == name]
@@ -77,7 +76,12 @@ def breakpoint_rows(song):
 
 
 def held(view, name="Lead"):
+    """What a track holds on the one part that receives its channel: a performed bar's values on that part, or the
+    studio's track row."""
     row = track_row(view, name)
+    if "parts" in row:
+        part, = row["parts"].values()
+        return part
     return row.get("held", row)
 
 

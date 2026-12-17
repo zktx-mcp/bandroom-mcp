@@ -73,12 +73,14 @@ def parse_presets(phdr: bytes) -> list[Sound]:
     """The presets in a ``phdr`` chunk's data, without its end marker, in program and bank order."""
     if len(phdr) % PRESET_RECORD.size:
         raise BandroomError("BAD_SOUNDFONT", "The soundfont's preset list is cut short")
-    out = []
+    # SF2 §7.2: the first PHDR at an address is active, regardless of
+    # display order. Equal names at different addresses remain distinct.
+    active: dict[tuple[int, int], Sound] = {}
     for _, (raw, program, bank, *_) in preset_records(phdr):
         name = soundfont_text(raw)
         if program in DATA_BYTES and (bank in DATA_BYTES or bank == DRUM_BANK):
-            out.append(Sound(name, program, bank))
-    return sorted(set(out), key=lambda s: (s.drums, s.program, s.bank, s.name))
+            active.setdefault((program, bank), Sound(name, program, bank))
+    return sorted(active.values(), key=lambda s: (s.drums, s.program, s.bank, s.name))
 
 
 def sound_list(sounds: list[Sound], *, program: int | None = None, search: str | None = None) -> dict[str, Any]:

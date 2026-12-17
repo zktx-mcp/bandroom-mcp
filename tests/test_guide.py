@@ -55,7 +55,7 @@ def code_words() -> set[str]:
 
 
 def test_every_text_an_ai_reads_names_only_what_there_is(song):
-    """A name written as code (`set_track`, `set_track(track, ...)`, `export_warning`) is a tool, an argument, a guide
+    """A name written as code (`set_track`, `set_track(track, ...)`, `changes_by_others`) is a tool, an argument, a guide
     topic, a JSON literal, or a word Bandroom's code uses. A tool that is renamed or removed leaves its old name unknown
     wherever it is still written, as long as no tool name is also a word of the code."""
     tools = registered_tools(song)

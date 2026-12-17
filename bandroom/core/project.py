@@ -7,12 +7,10 @@ from dataclasses import dataclass
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Any
 
 from bandroom.core.events import EventStore
 from bandroom.core.state import LIBRARY_ADDED, NEW_SONG, PROJECT_CREATED
 from bandroom.errors import BandroomError
-from bandroom.core.exports import write_midi
 from bandroom.soundfont import install_default
 from bandroom.workspace import (
     MAIN_AGENT_ID,
@@ -63,9 +61,8 @@ def create_project(
     drafts = (draft, draft.with_name(f"{draft.name}-wal"), draft.with_name(f"{draft.name}-shm"))
     _remove(drafts)  # from an init that was cut off
     try:
-        state = _first_events(draft, title=title or root.name, key=key, bpm=bpm, time_sig=time_sig, main_app=main_app)
+        _first_events(draft, title=title or root.name, key=key, bpm=bpm, time_sig=time_sig, main_app=main_app)
         ws.exports_dir.mkdir(exist_ok=True)
-        write_midi(state, ws.common_mid)
         write_mcp_json(ws, token)
         write_guide(ws)
         os.rename(draft, ws.db_path)  # closed, so SQLite has folded its write-ahead log into the file
@@ -78,8 +75,8 @@ def create_project(
     return InitResult(ws, MAIN_AGENT_ID)
 
 
-def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> dict[str, Any]:
-    """Record the song and its main agent; the state they make."""
+def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> None:
+    """Record the song and its main agent."""
     with EventStore.open(db_path) as store:
         store.append(
             "human",
@@ -96,7 +93,6 @@ def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: 
                 "description": "The main agent: the AI app the person talks to.",
             },
         )
-        return store.state
 
 
 def _remove(paths: tuple[Path, ...]) -> None:

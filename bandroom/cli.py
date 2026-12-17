@@ -45,10 +45,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.set_defaults(handler=_connect)
 
-    p = sub.add_parser("export", help="write MIDI for the latest revision or an earlier one")
+    p = sub.add_parser(
+        "export",
+        help="write MIDI for the latest revision or an earlier one; a file already there is replaced only if you choose Replace in the dialog that asks",
+    )
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.add_argument("--at-revision", type=int, help="export the song as it was after this revision")
-    p.add_argument("-o", "--output", type=Path, help="output file inside the project folder (default: common.mid, or exports/ with --at-revision)")
+    p.add_argument("-o", "--output", type=Path, help="output file inside the project folder (default: common.mid, or exports/at-NNNNNN.mid with --at-revision)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project")

@@ -214,6 +214,8 @@ button:disabled { opacity: .45; cursor: default; }
 .sounds-font[aria-pressed="true"], .sounds-row[aria-pressed="true"] { border-color: var(--accent); background: #1b2a3c; }
 .sounds-row.current { color: var(--accent); }
 .sounds-font:disabled { opacity: .5; cursor: default; }
+.sounds-status:not(:empty), .rmidi-result { padding: 6px 14px; overflow-wrap: anywhere; }
+.rmidi-result { overflow: auto; white-space: pre-line; max-height: 20vh; background: var(--panel); }
 .sounds-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
 .head .lock {
   position: absolute;

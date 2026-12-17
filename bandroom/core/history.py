@@ -233,20 +233,21 @@ MEMO_TEXT = "Memo text: get_tags with tag= its tag, else target; deleted=true if
 CHANGES_SHOWN = 2  # changes by others told in one answer: every answer carries them, so they are bounded by how many are told
 
 
-def changes_by_others(store: EventStore, author: str, since: int) -> dict[str, Any] | None:
-    """The changes made after revision ``since`` by anyone but ``author``, or None if there are none.
+def changes_by_others(store: EventStore, author: str, since: int, state: dict[str, Any]) -> dict[str, Any] | None:
+    """The changes made after revision ``since`` by anyone but ``author``, up to and including ``state``'s revision
+    (where each tag is now is read from ``state``, so a change after it is not told here), or None if there are none.
 
     A memo written more than once is one change, told by its latest writing (whether it calls ``author`` too).
     ``CHANGES_SHOWN`` of the changes are told, oldest first: memos that call ``author`` are chosen before anything
     else, since they are addressed to it, then the latest. The others are counted (``not_shown``, and
     ``not_shown_mentions_you`` for the memos among them that call it) and read with get_history, from the revision
     given back to ``since``. ``read_more`` says where a memo's text is read and where the others are."""
-    events = [event for event in store.events(after=since) if event.author != author]
+    events = [event for event in store.events(after=since, until=state["revision"]) if event.author != author]
     if not events:
         return None
     latest = {_address(event): event for event in events if _memo_text(event)}
     events = [event for event in events if not _memo_text(event) or latest[_address(event)] is event]
-    tags_now = tags_by_revision(store.state)
+    tags_now = tags_by_revision(state)
     news = [_told(_brief(event), event, author, tags_now) for event in events]
     first = sorted(news, key=lambda change: (not change.get("mentions_you"), -change["revision"]))[:CHANGES_SHOWN]
     shown = sorted(first, key=lambda change: change["revision"])

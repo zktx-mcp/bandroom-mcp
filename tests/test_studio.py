@@ -11,6 +11,7 @@ from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
 from bandroom.studio.server import StudioServer
 
+from .authority_support import unpack_rmidi
 from .conftest import new_occurrences, OTHER, PRESETS, get, post, request, soundfont_file, studio_midi, use_soundfonts
 
 
@@ -115,10 +116,9 @@ def test_without_a_port_it_moves_past_a_busy_one(project: InitResult, store: Eve
 
 
 def test_song_tells_the_studio_each_tracks_midi_channel(studio: StudioServer) -> None:
-    # The studio mutes a track by its channel, so it must match the MIDI the studio plays.
+    # The parts that receive a track are read by its channel, so it must match the MIDI the studio plays.
     song = json.loads(get(studio, "/api/song")[1])
     assert {t["track"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
-    assert song["channels"] == 16  # a MIDI file's channels, among which the preview looks for a free one
 
 
 def test_the_studio_gets_every_bar(studio: StudioServer) -> None:
@@ -146,13 +146,6 @@ def test_a_body_that_is_not_a_json_object_is_refused(studio: StudioServer, body:
 def test_an_unknown_page_is_not_found(studio: StudioServer) -> None:
     status, raw, _ = get(studio, "/api/nothing")
     assert status == 404 and json.loads(raw)["error"]["code"] == "NOT_FOUND"
-
-
-@pytest.mark.parametrize("bank_lsb", ["128", "-1", "x"])
-def test_a_soundfont_bank_outside_0_to_127_is_refused(studio: StudioServer, bank_lsb: str) -> None:
-    status, raw, _ = get(studio, f"/api/soundfont?bank_lsb={bank_lsb}")
-    error = json.loads(raw)["error"]
-    assert status == 400 and (error["code"], error["where"]) == ("BAD_ARGUMENT", "bank_lsb")
 
 
 def test_hidden_files_are_not_soundfonts(studio: StudioServer) -> None:
@@ -186,23 +179,25 @@ def _picks(data: bytes) -> dict[str, list[tuple[str, int]]]:
     return out
 
 
-def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer) -> None:
+def test_each_soundfont_is_played_as_it_is_known_by_its_content(studio: StudioServer) -> None:
     from bandroom.core.tracks import create_track
 
     sounds = _fonts(studio)
     create_track(studio.store, "ai.main", "Keys", "Mellow Grand Piano", sounds=sounds)
     create_track(studio.store, "ai.main", "Grand", "Bright Grand", soundfont="piano/Other.sf2", sounds=sounds)
     listed = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
-    assert [(f["soundfont"], f["bank_lsb"]) for f in listed] == [("Default.sf2", 0), ("piano/Concert.sf2", 1), ("piano/Other.sf2", 2)]
+    assert [f["soundfont"] for f in listed] == ["Default.sf2", "piano/Concert.sf2", "piano/Other.sf2"]
+    assert all(f["bank_id"] == f"{f['soundfont']}@{f['sha256']}" for f in listed)  # a bank is its path and content
     offered = json.loads(get(studio, "/api/sounds?soundfont=piano/Other.sf2")[1])
+    assert (offered["soundfont"], offered["bank_id"]) == ("piano/Other.sf2", listed[2]["bank_id"])
     bright, kit = offered["sounds"][1:3]
     assert {k: kit[k] for k in ("name", "program", "bank", "drums", "group")} == {"name": "Studio Kit", "program": 0, "bank": 0, "drums": True, "group": "Drum kits"}
-    # what a track change names each by, a drum kit by its program, and what the studio's route sends for it, at the
-    # bank LSB the studio gives its soundfont
-    assert (kit["instrument"], kit["patch"]) == ({"program": 0, "drums": True}, {"program": 0, "bank": 0, "bank_lsb": 2})
-    assert (bright["instrument"], bright["patch"]) == ({"program": 0, "bank": 1, "drums": False}, {"program": 0, "bank": 1, "bank_lsb": 2})
-    status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2&bank_lsb=2")
-    assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2" and body.startswith(b"RIFF")
+    # what a track change names each by, a drum kit by its program, and the numbers the file sends for it: its own
+    assert (kit["instrument"], kit["patch"]) == ({"program": 0, "drums": True}, {"program": 0, "bank": 0, "bank_lsb": 0})
+    assert (bright["instrument"], bright["patch"]) == ({"program": 0, "bank": 1, "drums": False}, {"program": 0, "bank": 1, "bank_lsb": 0})
+    status, body, headers = get(studio, "/api/soundfont?soundfont=piano/Other.sf2")
+    assert status == 200 and headers["X-Soundfont-Name"] == "piano/Other.sf2"
+    assert body == (studio.ws.soundfonts_dir / "piano" / "Other.sf2").read_bytes()  # the file as it is
     assert get(studio, "/api/soundfont?soundfont=../x.sf2")[0] == 404  # not one of the soundfonts
     # A soundfont replaced under the same path is told apart, so the page reads its sounds and loads it again.
     replaced = studio.ws.soundfonts_dir / "piano" / "Other.sf2"
@@ -212,28 +207,20 @@ def test_each_soundfont_gets_its_own_bank_lsb_in_the_studio(studio: StudioServer
     again = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
     assert [f["sha256"] == g["sha256"] for f, g in zip(listed, again)] == [True, True, False]
     assert get(studio, "/api/soundfont?soundfont=piano/Other.sf2")[2]["X-Soundfont-Sha256"] == again[2]["sha256"]
-    played = json.loads(get(studio, "/api/song")[1])["playback"]
-    # the banks it is played with: the default soundfont at 0, and each soundfont the MIDI selects at its own bank LSB
-    assert [(b["soundfont"], b["bank_lsb"], b["sha256"]) for b in played["banks"]] == [(again[0]["soundfont"], 0, again[0]["sha256"]), ("piano/Other.sf2", 2, again[2]["sha256"])]
+    song = json.loads(get(studio, "/api/song")[1])
+    played = song["playback"]
+    # the banks it is played with: the default soundfont, then each soundfont an instrument use names, as they are now
+    assert [(b["soundfont"], b["role"], b["sha256"]) for b in played["banks"]] == [
+        ("Default.sf2", "default", again[0]["sha256"]), ("piano/Other.sf2", "alternate", again[2]["sha256"])]
+    # the file the studio plays is the downloaded one, with each sound's own numbers
     playback = _picks(base64.b64decode(played["midi"]))
+    assert playback == _picks(get(studio, "/api/song.mid")[1])
     assert playback["Mellow Grand Piano"] == [("msb", 8), ("lsb", 0), ("program", 0)]
-    assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 2), ("program", 0)]
-    assert _picks(get(studio, "/api/song.mid")[1])["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
-    # Past the 127th soundfont after the default one the studio gives no bank LSB: the list and the offer name no bank
-    # for it, and the performance holds none for it and says so, not as missing; the bytes send what they sent before.
-    for n in range(126):
-        (studio.ws.soundfonts_dir / "z").mkdir(exist_ok=True)
-        (studio.ws.soundfonts_dir / "z" / f"{n:03}.sf2").write_bytes(soundfont_file(OTHER))
-    last = "z/125.sf2"
-    create_track(studio.store, "ai.main", "Last", "Bright Grand", soundfont=last, sounds=sounds)
-    row = next(f for f in json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"] if f["soundfont"] == last)
-    assert "bank_lsb" not in row and "bank_id" not in row and row["sha256"]
-    unheld = json.loads(get(studio, f"/api/sounds?soundfont={last}")[1])
-    assert "bank_id" not in unheld and "mark" not in unheld["sounds"][1] and unheld["sounds"][1]["patch"] == {"program": 0, "bank": 1, "bank_lsb": 0}
-    played = json.loads(get(studio, "/api/song")[1])["playback"]
-    assert (played["missing"], played["unassigned"]) == ([], [last])
-    assert [b["soundfont"] for b in played["banks"]] == ["Default.sf2", "piano/Other.sf2"]
-    assert _picks(base64.b64decode(played["midi"]))[f"Bright Grand ({last})"] == [("msb", 1), ("lsb", 0), ("program", 0)]
+    assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
+    # each use's bank select and program change come bound to its soundfont's bank, the default one's when it names none
+    ids = {t["track"]: t["id"] for t in song["tracks"]}
+    bound = lambda name: {row["binding"] for row in played["schedule"] if row["origin"] == ids[name] and "binding" in row}  # noqa: E731
+    assert (bound("Keys"), bound("Grand")) == ({played["banks"][0]["id"]}, {played["banks"][1]["id"]})
 
 
 def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> None:
@@ -244,16 +231,13 @@ def test_the_rmidi_file_renumbers_sounds_that_collide(studio: StudioServer) -> N
     create_track(studio.store, "ai.main", "Grand", "Concert Grand", soundfont="piano/Concert.sf2", sounds=sounds)  # also program 0, bank 0
     create_track(studio.store, "ai.main", "Kit", "drums", soundfont="piano/Concert.sf2", sounds=sounds)
     set_track(studio.store, "ai.main", "Keys", instrument_changes=[{"bar": 2, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}], sounds=sounds)
-    plan = json.loads(get(studio, "/api/rmidi")[1])
-    placed = [(s["bank"]["soundfont"], s["name"], s["to_program"], s["to_bank"]) for s in plan["sounds"]]
-    assert placed == [
-        ("Default.sf2", "Grand Piano", 0, 0),  # the song's Piano, as the synthesizer assigned it; Keys uses the same sound
-        ("Default.sf2", "Standard", 0, 0),
-        ("piano/Concert.sf2", "Concert Grand", 0, 1),  # program 0, bank 0 is taken: the next free bank at the same program
-        ("piano/Concert.sf2", "Studio Kit", 1, 0),  # drum kit program 0 is taken: a free program, since kits are chosen by program
-    ]
-    assert plan["title"] and plan["revision"] == studio.store.state["revision"]
-    rmidi = _picks(base64.b64decode(plan["midi"]))  # the MIDI those numbers are for, from the same build
+    result = json.loads(get(studio, "/api/rmidi")[1])
+    midi, headers, _ = unpack_rmidi(result)
+    assert headers == {(0, 0): "Grand Piano", (0, 128): "Standard", (0, 1): "Concert Grand", (1, 128): "Studio Kit"}
+    assert result["title"] and result["revision"] == studio.store.state["revision"]
+    assert {(m["track"], m["tick"], m["sound"]) for m in result["moves"]} == {
+        ("Grand", 0, "Concert Grand"), ("Keys", 1920, "Concert Grand"), ("Kit", 0, "Studio Kit")}
+    rmidi = _picks(midi)
     assert rmidi["Concert Grand (piano/Concert.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
     assert rmidi["Studio Kit (piano/Concert.sf2)"][-1] == ("program", 1)
     assert rmidi["Acoustic Grand Piano"] == [("msb", 0), ("lsb", 0), ("program", 0), ("msb", 1), ("lsb", 0), ("program", 0)]
@@ -273,8 +257,8 @@ def test_the_rmidi_file_carries_only_the_sounds_the_song_plays(studio: StudioSer
         create_track(studio.store, "ai.main", f"T{i}", "Grand Piano", sounds=sounds)
     create_track(studio.store, "ai.main", "Spare", "Concert Grand", soundfont="piano/Concert.sf2", sounds=sounds)
     (studio.ws.soundfonts_dir / "piano" / "Concert.sf2").unlink()
-    plan = json.loads(get(studio, "/api/rmidi")[1])
-    assert "Concert Grand" not in [s["name"] for s in plan["sounds"]]
+    _, headers, _ = unpack_rmidi(json.loads(get(studio, "/api/rmidi")[1]))
+    assert "Concert Grand" not in headers.values()
     tracks = {t["track"]: t for t in json.loads(get(studio, "/api/song")[1])["tracks"]}
     assert tracks["Keys"]["channel"] is not None and tracks["Keys"]["soundfonts"] == [None]
     assert tracks["Spare"]["channel"] is None and tracks["Spare"]["soundfonts"] == []

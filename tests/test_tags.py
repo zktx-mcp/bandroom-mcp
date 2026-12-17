@@ -272,8 +272,7 @@ def test_every_tag_tool_returns_the_change_it_recorded(two_agents: EventStore) -
 
 
 def test_an_agent_marks_moves_and_reads_tags_through_the_tools(song) -> None:
-    common = song["ws"].common_mid
-    before = (common.read_bytes(), common.stat().st_mtime_ns)
+    before = export_bytes(song["store"].state).data
     made = payload(tool(song, "create_tag", {"text": "lift here", "tracks": ["Piano"], "from_bar": 1, "to_bar": 2, "status": "open"}))
     assert (made["tag"], made["author"], made["location"]["labels"]) == ("Piano_A", "ai.main", ["Piano@1-2"])
     assert made["memos"] == [{"memo": 1, "text": "lift here", "author": "ai.main", "revision": made["revision"], "status": "open"}]
@@ -297,7 +296,8 @@ def test_an_agent_marks_moves_and_reads_tags_through_the_tools(song) -> None:
     assert payload(tool(song, "get_state"))["tag_count"] == 1 and [t["tag"] for t in payload(tool(song, "get_tags"))["tags"]] == ["Piano_A"]
     missing = error(tool(song, "get_tags", {"tag": "nope"}))
     assert (missing["code"], missing["where"]) == ("TAG_MISSING", "tag") and "Piano_A" in missing["hint"]
-    assert (common.read_bytes(), common.stat().st_mtime_ns) == before  # tags and memos are not in the music
+    assert export_bytes(song["store"].state).data == before  # tags and memos are not in the music
+    assert not song["ws"].common_mid.exists()  # and no call wrote a file
 
 
 def test_a_memo_calling_the_agent_reaches_it_with_its_next_call(studio, song) -> None:

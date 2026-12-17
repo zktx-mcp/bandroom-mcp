@@ -21,9 +21,9 @@ Read `words` first if a term here is new to you.
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
-| `export_midi` | Write the current song to `common.mid` or give `at_revision` to write a particular revision to a separate file. |
+| `export_midi` | When the person asks for a file: write the current song to `common.mid`, or give `at_revision` to write a particular revision to `exports/`. See “MIDI files”. |
 
-A successful write returns its `revision`. A result may also carry `changes_by_others` (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
+A successful write returns its `revision`. Any answer, an error too, may also carry `changes_by_others` (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
 
 **Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
@@ -34,7 +34,7 @@ A successful write returns its `revision`. A result may also carry `changes_by_o
 | `get_state` with | Returns |
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
-| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `not_played`. |
+| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library` and `not_played`. |
 | `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections. |
 | `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
@@ -53,7 +53,9 @@ A successful write returns its `revision`. A result may also carry `changes_by_o
 3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip in a call is wrong, nothing from that call is written; fix what the error points at and send the call again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
 
-Bandroom tries to update `common.mid` after a song edit. Tags and memos do not trigger an export. An `export_warning` means the edit was recorded but the file may still reflect an earlier state. Check the warning and retry with `export_midi` once the problem is resolved.
+## MIDI files
+
+Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes the latest state to `common.mid`, or with `at_revision` the song after that revision to `exports/at-NNNNNN.mid`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, the person is asked in a dialog on their computer whether to replace it; only Replace replaces it. Otherwise it stays as it was and the answer is `EXPORT_FAILED`, saying why. Tell the person, and export again only when they want it.
 
 ## Writing notes
 
@@ -83,7 +85,7 @@ Milliseconds to ticks: `ticks = ms × bpm × 480 / 60000`. At 120 BPM one tick i
 ## Limits that matter
 
 - **No note before a section starts.** The earliest position is `1:1:0`.
-- **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Controllers reset at every section start (see `automation`), under a ringing note too.
+- **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Section starting values apply even under a ringing note. Portamento control (84) gets no starting value (see `automation`).
 - **Same-pitch notes may overlap**, nest or start together on one track; the file keeps each note as written, from its start to its end.
 - **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. See `structure` and `tempo`.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).

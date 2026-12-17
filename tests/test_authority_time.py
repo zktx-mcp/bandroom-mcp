@@ -9,6 +9,7 @@ import pytest
 from .authority_reads import at, bar, bar_rows, breakpoint_rows, lane, performed
 from .authority_support import BAR, Q, ask, events, install, play, start, studio, write
 from .conftest import new_occurrences, registered_tools
+from .midi_view import song_bytes
 
 
 def midi_clock(data):
@@ -43,7 +44,7 @@ def test_the_page_receives_timed_breakpoints_through_the_end(arrival, bars):
     empty = arrival
     if bars == 2:
         ask(empty, "set_structure", sections=[{"name": "A", "bars": 2}])
-    clock = midi_clock(empty["ws"].common_mid.read_bytes())
+    clock = midi_clock(song_bytes(empty))
     end = bars * BAR
     assert max(clock) == end
     assert clock[2 * BAR][1] == pytest.approx(90 if bars == 3 else 60)

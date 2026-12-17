@@ -1,7 +1,5 @@
 import sys
 
-import pytest
-
 from bandroom.cli import main
 from bandroom.core.events import EventStore
 from bandroom.dsl import compile_notes
@@ -154,16 +152,13 @@ def test_export_errors_are_clear(project, tmp_path, capsys, monkeypatch):
     assert "OUTSIDE_PROJECT" in err and str(root / "exports" / "song.mid") in err
 
 
-@pytest.mark.parametrize("in_the_way", [".mcp.json", "common.mid"])
-def test_an_init_that_cannot_write_a_file_leaves_no_project(tmp_path, capsys, in_the_way):
+def test_an_init_that_cannot_write_a_file_leaves_no_project(tmp_path, capsys):
     root = tmp_path / "song"
     root.mkdir()
-    if in_the_way == ".mcp.json":
-        (root / ".mcp.json").write_text("[1,2", encoding="utf-8")  # not JSON: init will not overwrite it
-    else:
-        (root / "common.mid").mkdir()  # a folder where the MIDI file goes
+    (root / ".mcp.json").write_text("[1,2", encoding="utf-8")  # not JSON: init will not overwrite it
     assert main(["init", str(root)]) == 1
     assert "hint:" in capsys.readouterr().err
     assert not (root / ".bandroom" / "project.db").exists()
-    (root / in_the_way).unlink() if in_the_way == ".mcp.json" else (root / in_the_way).rmdir()
+    (root / ".mcp.json").unlink()
     assert main(["init", str(root)]) == 0 and (root / "AGENTS.md").is_file()
+    assert not (root / "common.mid").exists()  # init writes no MIDI file

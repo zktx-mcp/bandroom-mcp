@@ -114,6 +114,7 @@ class Curve:
     number: int | None  # the controller number, the pitch for key pressure, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
     shapes: tuple[str, ...]  # the shape of the move from each point to the next
+    indices: tuple[int, ...]  # each point's index in the curve's written 'points' list, so a point stays the one written
     place: Place | None = None
 
     @property
@@ -168,9 +169,9 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
                 if number in seen:
                     raise BandroomError("COMPILE_ERROR", f"{form.key} {item.get(form.key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
                 seen.add(number)
-            points, shapes = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=place)
+            points, shapes, indices = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=place)
             if points:
-                out.append(Curve(form.kind, number, points, shapes, place if i is not None else None))
+                out.append(Curve(form.kind, number, points, shapes, indices, place if i is not None else None))
     return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind)), kept
 
 
@@ -235,15 +236,16 @@ _NUMBER_OF: dict[str, Callable[..., int]] = {"controller": controller_number, "p
 
 def _points(
     item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str, kept: list[tuple[Place, NotPlayedError]], place: Place
-) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...]]:
-    """The curve's points that the section's grid has a place for, and the shape of the move from each one to the next.
-    The points past the section's end (``section_ticks``) and those the grid has no place for are added to ``kept``, by
-    their place in the clip (the curve's ``place`` and the point's index); only the first are in the curve."""
+) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...], tuple[int, ...]]:
+    """The curve's points that the section's grid has a place for, in time order (points at one tick in their written
+    order), the shape of the move from each one to the next, and each one's index in the written list. The points past
+    the section's end (``section_ticks``) and those the grid has no place for are added to ``kept``, by their place in
+    the clip (the curve's ``place`` and the point's index); only the first are in the curve."""
     default = _shape(curve_shape(item), where=f"{where}.shape")
     points = item.get("points")
     if not isinstance(points, list) or not points:
         raise BandroomError("COMPILE_ERROR", "A curve needs a non-empty 'points' list", where=f"{where}.points", hint='Give [position, value] pairs, like [["1:1:0", 60], ["2:1:0", 110]].')
-    out: list[tuple[int, float, str]] = []
+    out: list[tuple[int, float, str, int]] = []
     for i, point in enumerate(points):
         at = f"{where}.points[{i}]"
         if not isinstance(point, (list, tuple)) or len(point) not in (2, 3):
@@ -264,22 +266,29 @@ def _points(
                 "COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at,
                 hint="Keep points inside the section; the last value holds until the section ends.",
             )))
-        out.append((tick, value, shape))
+        out.append((tick, value, shape, i))
     out.sort(key=lambda point: point[0])
-    return tuple((tick, value) for tick, value, _ in out), tuple(shape for _, _, shape in out)
+    return tuple((tick, value) for tick, value, _, _ in out), tuple(shape for _, _, shape, _ in out), tuple(i for *_, i in out)
 
 
-def sample(curve: Curve, step: int) -> list[tuple[int, float]]:
-    """The curve as (tick, value) pairs: each point, and values every ``step`` ticks between points.
+# Where a sampled value comes from: a point of the curve, or a step filled in between two of them.
+POINT = "point"
+FILL = "fill"
+
+
+def sample(curve: Curve, step: int) -> list[tuple[int, float, tuple[str, int]]]:
+    """The curve as (tick, value, origin): each point (``POINT``), and values every ``step`` ticks between points
+    (``FILL``), strictly between them. The origin is what made the value and the written point it comes from (its index
+    in the curve's written list, ``Curve.indices``): (``POINT``, the point) or (``FILL``, the point the move starts from).
 
     Values are not rounded here: ``midi_value`` gives what MIDI carries.
     """
-    out: list[tuple[int, float]] = [curve.points[0]]
-    for ((t0, v0), (t1, v1)), shape in zip(zip(curve.points, curve.points[1:]), curve.shapes):
+    out: list[tuple[int, float, tuple[str, int]]] = [(*curve.points[0], (POINT, curve.indices[0]))]
+    for n, (((t0, v0), (t1, v1)), shape) in enumerate(zip(zip(curve.points, curve.points[1:]), curve.shapes)):
         move = _MOVES[shape]
         if move is not None and v0 != v1:
-            out.extend(steps_between(t0, v0, t1, v1, step, move))
-        out.append((t1, v1))
+            out.extend((tick, value, (FILL, curve.indices[n])) for tick, value in steps_between(t0, v0, t1, v1, step, move))
+        out.append((t1, v1, (POINT, curve.indices[n + 1])))
     return out
 
 

@@ -152,7 +152,8 @@ def check(feature: str, midi: MidiFile) -> None:
             return [v for t, v in [(0, 100), *curve(number)] if t <= tick][-1]
         assert at(71, 480) == 80 and at(11, 480) == 88  # a quarter of the way: linear has moved a quarter, smooth about a sixth
         cutoff = [t for t, value in nrpn_values(lead, 1, 32) if 0 < t < B_START]
-        assert cutoff[0] > 480 and cutoff[-1] == 1920  # one curve: a held first segment (its own step), then a line
+        # one curve: a held first segment (its own step), its end point sent though it holds the same value, then a line
+        assert cutoff[0] == 480 and cutoff[1] > 480 and cutoff[-1] == 1920
     elif feature == "pressure.channel":
         values = [m.value for m in msgs if m.type == "aftertouch"]
         assert values[0] == 0 and max(values) == 90

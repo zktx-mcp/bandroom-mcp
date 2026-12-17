@@ -458,8 +458,7 @@ def test_a_track_whose_clips_are_all_out_of_the_song_plays_nothing(empty) -> Non
 def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
     build(empty)
     for i in range(15):  # 16 pitched tracks with Lead; only Lead plays
-        made = payload(tool(empty, "create_track", {"track": f"T{i}", "instrument": i}))
-        assert "export_warning" not in made
+        payload(tool(empty, "create_track", {"track": f"T{i}", "instrument": i}))
     state = empty["store"].state
     assert [name for name, sent in sending(state).tracks.items() if sent.channel is None] == [f"T{i}" for i in range(15)]
     assert export_bytes(state).tracks == 2  # the conductor and Lead
@@ -472,13 +471,14 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
     payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [], "texts": []}))
     for i in range(15):
         written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
-    assert written["export_warning"]["code"] == "TOO_MANY_TRACKS" and "automation" in written["export_warning"]["hint"]
+    assert "export_warning" not in written and not empty["ws"].common_mid.exists()  # writing writes no file
     # The studio is told why a track has no channel: here it plays and none is left.
     assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T14"} == {(None, True)}
-    assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
+    refused = error(tool(empty, "export_midi"))
+    assert refused["code"] == "TOO_MANY_TRACKS" and "automation" in refused["hint"] and not empty["ws"].common_mid.exists()
     # Emptying one track is the way out the guide gives.
-    emptied = payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    assert "export_warning" not in emptied and export_bytes(empty["store"].state).tracks == 16
+    payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
+    assert export_bytes(empty["store"].state).tracks == 16
 
 
 def test_instrument_suggestions() -> None:

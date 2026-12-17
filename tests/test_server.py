@@ -157,10 +157,10 @@ def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
 
 
 def test_export_midi_says_when_the_file_cannot_be_written(song):
-    song["ws"].common_mid.unlink()
     song["ws"].common_mid.mkdir()
     refused = error(tool(song, "export_midi"))
     assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
+    assert song["ws"].common_mid.is_dir()
 
 
 def test_an_sdk_that_reads_arguments_some_other_way_stops_the_server_at_start(empty, monkeypatch):

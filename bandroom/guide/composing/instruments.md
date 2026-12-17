@@ -28,7 +28,7 @@ A track starts with one instrument and may switch instruments during the song. F
 
 ## More sounds in the soundfont
 
-A soundfont can offer variations and drum kits alongside the General MIDI sounds. Check `get_sounds` for the selected file.
+A soundfont can offer variations and drum kits alongside the General MIDI sounds. Check `get_sounds` for the selected file. If two entries share a program and bank in that file, only its first entry at those numbers is active. The same name at other numbers can still be selected by number.
 
 - **Variations**: another sound at the same program number, such as `Mellow Grand Piano` at program 0. `get_sounds()` says which programs have them; `get_sounds(program=0)` or `get_sounds(search="piano")` lists them with their `bank`.
 - **Drum kits** have program numbers. The available kits depend on the soundfont. Use `get_sounds()` to list those in the default file.
@@ -51,12 +51,22 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 
 - General MIDI 2 devices choose variations with bank 121 and the bank LSB; Yamaha XG devices with bank 0 and the bank LSB. A drum kit takes `program` and `bank_lsb`, not `bank`.
 - Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
-- The standard MIDI export sends the stored numbers. Studio playback uses the bank LSB to select a soundfont, and the RMIDI download can move sounds to different numbers. The performed read reports the studio synthesizer’s assigned `sound` when available (see `performed`).
+- The standard MIDI export and studio playback send the stored numbers. Studio playback looks for them in the soundfont the instrument names, or in the default one when it names none. The performed read reports the sound the studio synthesizer selected (see `performed`). The RMIDI download can move sounds to different numbers.
 - The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
 
 ## In the MIDI file
 
 A track with a channel sends bank select (CC0 and CC32) followed by a program change. The instrument name includes the soundfont path when the instrument names another file. An external player may choose a different sound if the requested one is missing. The studio’s RMIDI download (`.rmi`) embeds a sound bank. Check it separately in the intended player.
+
+## Preview and download
+
+The studio lets the person try a listed sound independently of the song. Use, Enter or double-click sets the track’s starting instrument by its numbers in the file currently at that path. Replacing the file between preview and application can change the result without warning. Later instrument changes remain in place. The song records the instrument definition. It does not keep a copy of the external file. Check the current selection in the performed read when a bar is available.
+
+The studio checks RMIDI only when the person requests a download, even before the first bar. The result belongs to that request. Song detail does not check the file or report whether it was saved.
+
+- The studio shows numbers changed in that file only, with the sound, soundfont, tick and receiving part. The studio counts parts from one and the performed read counts from zero. Setup is at tick zero.
+- When sounds compete, a melody can use another bank at the same program and a kit can use another program. Raw system messages stay unchanged. The check includes silent selections, the embedded sound bank and the receiver’s decisions when reading the file alone. It does not listen to audio or guarantee the same result in other players.
+- If the file cannot be supplied, the studio gives the reason and identifies conflicting sounds when known. A track may be absent for setup or a song-wide message. See `errors` for the causes. Regular MIDI remains a separate operation.
 
 ## Changing instrument during the song
 

@@ -1,4 +1,4 @@
-"""The synthesizer engine is one file, the vendored release, for the page and the server, and what it held at each
+"""The synthesizer engine is one file, the vendored build, for the page and the server, and what it held at each
 dispatched tick is what the studio and the AI's reads show."""
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import pytest
 from .authority_reads import at, bar, lane
 from .authority_support import BAR, Q, ask, events, install, play, start, studio, track_row, write
 from .conftest import new_occurrences
+from .midi_view import song_bytes
 
 PACKAGE = Path(__file__).parents[1] / "bandroom"
 CORE = PACKAGE / "studio/static/vendor/spessasynth_core"
@@ -24,13 +25,17 @@ def test_the_audio_processor_does_not_ship_another_engine():
     assert copies == {CORE / "index.js"}
 
 
-def test_engine_is_the_unmodified_release():
-    # SHA-256 of the two JavaScript modules in spessasynth_core 4.4.16 dist.
+def test_engine_is_the_changed_build_its_notice_names():
+    # SHA-256 of the two JavaScript modules: index.js as Bandroom changed and built it from spessasynth_core 4.4.16
+    # (the release's was b243c2f52da92614142b1e10441c1f6d4ebd83ea85b1c472e382d81fc6446a62), the runtime as released.
+    # The vendor notice names the changed file by the same digest.
+    notice = (CORE.parent / "README.md").read_text(encoding="utf-8")
     for name, digest in {
-        "index.js": "b243c2f52da92614142b1e10441c1f6d4ebd83ea85b1c472e382d81fc6446a62",
+        "index.js": "26753e012374e52498969857dd3bc3dd87efc4a0db121b28c5f265569cf28576",
         "rolldown-runtime-D8jQpDG7.js": "a83931411698d3bbecc61f7d68f11b1653219778388942ccee581b460e5417ba",
     }.items():
         assert hashlib.sha256((CORE / name).read_bytes()).hexdigest() == digest
+    assert "26753e012374e52498969857dd3bc3dd87efc4a0db121b28c5f265569cf28576" in notice
 
 
 def test_a_curve_without_notes_still_has_distinct_ticks_in_one_audio_block(empty):
@@ -53,17 +58,18 @@ def test_a_curve_without_notes_still_has_distinct_ticks_in_one_audio_block(empty
 
 
 @pytest.mark.parametrize("reader", ["studio", "performed"])
-def test_the_last_tick_is_observed_before_pedal_cleanup(empty, reader):
+def test_the_pedal_lift_and_the_silent_last_bar_are_observed(empty, reader):
     install(empty)
     ask(empty, "set_structure", sections=[{"name": "A", "bars": 3}, {"name": "B", "bars": 1}],
         occurrences=new_occurrences("A", "B"))
     ask(empty, "create_track", track="Lead", instrument=0)
     write(empty, notes=[{"position": "3:1:0", "pitch": 60, "duration": "1n"}])
-    end = 3 * BAR
-    sent = events(empty["ws"].common_mid.read_bytes(), "Lead")
+    end = 3 * BAR  # the last note and its automatic pedal end here; bar 4 is the song's too, and silent
+    sent = events(song_bytes(empty), "Lead")
     assert any(t == end and m.type == "control_change" and m.control == 64 and m.value == 0 for t, m in sent)
     states = play(empty)
-    assert max(states) == end and states[end]["cc"][64] == 127
+    # every message at the pedal's tick is held there, and the song goes on to its End of Track
+    assert max(states) == 4 * BAR and states[end]["cc"][64] == 0
     view = studio(empty) if reader == "studio" else bar(empty, 4)
     assert at(lane(view, "sustain"), end) == states[end]["cc"][64]
     if reader == "studio":  # the export added the pedal and no clip writes one: the lane says so
@@ -110,7 +116,8 @@ def test_the_studio_shows_every_held_value_the_performed_read_gives(empty):
     lanes = {c["name"]: c["points"] for c in track_row(view, "Drums")["lanes"]}
     assert lanes["drum 42 level"] == [[0, 90]] and len(lanes["expression"]) == 2
     first = bar(empty, 1)  # the first bar read gives every value
-    assert lanes.keys() == first["tracks"]["Drums"].keys() - {"sound"}
+    part, = first["tracks"]["Drums"]["parts"].values()  # of the one part that receives the track's channel
+    assert lanes.keys() == part.keys() - {"sound"}
     song = {c["name"]: c["points"] for c in view["synthesizer"]["lanes"]}
     assert len(song["master volume"]) == 2 and len(song["gsReverb level"]) == 1
     assert song.keys() == first["synthesizer"].keys()

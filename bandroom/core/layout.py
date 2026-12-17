@@ -4,21 +4,42 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import Any, NamedTuple
 
 from bisect import bisect_left, bisect_right
 
 from bandroom.core.inputs import find_name
-from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, Curve, midi_value, sample
-from bandroom.dsl.clip_fields import BEND, KEY_PRESSURE
+from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, FILL, POINT, Curve, midi_value, sample
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE
 from bandroom.dsl.compile import Compiled, compile_clip
 from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig, shifted
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import same_value, within
-from bandroom.midi.numbers import DATA_BYTES
+from bandroom.midi.numbers import DATA_BYTES, PORTAMENTO_CONTROL
 from bandroom.spans import last_at
 
 ADDRESS_FIELDS = ("bar", "appended_bar", "pass", "beat", "tick")
+
+# Where a value a curve has on an occurrence's written form comes from, besides a sample a stretch reads (``POINT``,
+# ``FILL``): the value where the lane starts again, an appended bar's hold of the section's written end, and what the
+# written form's end carries (``Occurrence.lay``).
+RETURN = "return"
+HOLD = "hold"
+END = "end"
+
+
+class Laid(NamedTuple):
+    """Where a value a curve has on an occurrence's written form comes from, decided where it is laid there
+    (``Occurrence.lay``) and kept with the value wherever it is sent (``curve_events``): what laid it (``POINT``,
+    ``FILL``, ``RETURN``, ``HOLD``, ``END``); the pass of the section it is laid on (None on appended bars); and the
+    sample it reads (``sample``): its tick from the section's start, and the written point it is or moves from (its
+    index in the curve's written list). A return to the value before the curve's first point reads no sample: both
+    None. A tick on the written form answers another question (where on the form), and is not kept."""
+
+    by: str
+    pass_: int | None
+    tick: int | None
+    point: int | None
 
 # Each setting of one occurrence, by its name, with the names its value is written with (an object's fields; for a
 # list of positioned entries, one entry's), in the order the settings are read and shown in.
@@ -111,20 +132,26 @@ def continued_grid(rows: tuple[Any, ...], section: Grid | None, section_bars: in
     return Grid(signatures)
 
 
-def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, song_end: int, returns: frozenset[int] = frozenset()) -> list[tuple[int, Any]]:
-    """What a lane plays in an occurrence: (song tick, value), in order. ``events`` are the lane's changes on the
-    occurrence's written form (``lane_changes``), (tick, value, arrives), in order; nothing else decides what it
-    sends, and everything this gives is sent.
+def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, song_end: int, returns: dict[int, Any] | None = None,
+                  changes: list[int] | None = None) -> list[tuple[int, Any]]:
+    """What a lane plays in an occurrence: (song tick, value), in order. ``events`` are the lane's values on the
+    occurrence's written form that it places, (tick, value, arrives), in order: its changes (``lane_changes``), and for
+    a curve also the values placed where they equal the one before (``curve_events``); ``changes`` are the ticks of
+    those that change the lane (all of them unless given). Nothing else decides what it sends, and everything this
+    gives is sent. A value is passed on as given, so what a caller keeps with it (a curve's ``Laid``) stays with it.
 
     A run of played bars starts with what is written on its first tick. Where nothing is, a lane that changed in the
     written bars skipped before the run sends the value it reached there, so a transition can jump; a lane that
     changed nothing there sends nothing, and what played before stays. What the written form does inside the run
     follows. Nothing passes the run's end, except at the song's end, which carries the values the lane moves to there
     (``arrives``: a move's value or its target, not a value that starts there, such as a jump, a key change or a
-    curve's first point). Where a played run reaches a tick where the lane returns to a value (``returns``: a
-    curve's repeat passes, where ``Occurrence.lay`` gives one), the value the lane holds there is sent again: the pass
-    plays it, though nothing was written to change it, so it is no change for a run that starts after skipped bars."""
+    curve's first point). Where a played run reaches a tick where the lane returns to a value (``returns``, by tick: a
+    curve's repeat passes, where ``Occurrence.lay`` gives one, each with the value it returns to as ``events`` give
+    values), that value is sent again: the pass plays it, though nothing was written to change it (it is the value
+    the lane holds there), so it is no change for a run that starts after skipped bars."""
+    returns = returns or {}
     ticks = [tick for tick, _, _ in events]
+    changed = ticks if changes is None else changes
     out: list[tuple[int, Any]] = []
     skipped_from = 0
     for run in occurrence.runs:
@@ -132,14 +159,16 @@ def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, s
         prior = last_at(ticks, run.written_start)
         if lo < first:
             out.extend((run.start, value) for _, value, _ in events[lo:first])
-        elif bisect_left(ticks, skipped_from) < lo or (prior is not None and run.written_start in returns):
+        elif prior is not None and run.written_start in returns:
+            out.append((run.start, returns[run.written_start]))  # nothing placed at the run's start: the lane returns there
+        elif bisect_left(changed, skipped_from) < bisect_left(changed, run.written_start):
             out.append((run.start, events[prior][1]))  # nothing at the run's start: the last change before it
         end = bisect_left(ticks, run.written_end)
         inside = [(run.song_tick(tick), value) for tick, value, _ in events[first:end]]
-        for tick in returns:
+        for tick, value in returns.items():
             i = last_at(ticks, tick)
             if run.written_start < tick < run.written_end and i is not None and ticks[i] != tick:
-                inside.append((run.song_tick(tick), events[i][1]))
+                inside.append((run.song_tick(tick), value))
         out.extend(sorted(inside, key=lambda event: event[0]))
         if run.song_tick(run.written_end) == song_end:
             out.extend((song_end, value) for _, value, arrives in events[end:bisect_right(ticks, run.written_end)] if arrives)
@@ -147,27 +176,58 @@ def played_events(events: list[tuple[int, Any, bool]], occurrence: Occurrence, s
     return out
 
 
+def changes_lane(values: list[tuple[Any, ...]]) -> list[bool]:
+    """The one decision of which of a lane's values on an occurrence's written form, in order, each with its value
+    second, change the lane: the first always, then each that differs from the one before it. It is made on what is
+    written, before any of it is left out of play (``played_events``)."""
+    return [not i or point[1] != values[i - 1][1] for i, point in enumerate(values)]
+
+
 def lane_changes(values: list[tuple[int, Any, bool]]) -> list[tuple[int, Any, bool]]:
-    """A lane's values on an occurrence's written form, (tick, value, arrives), kept where each differs from the one
-    before it (the first always): its changes, decided on what is written before any of it is left out of play
-    (``played_events``)."""
-    return [point for i, point in enumerate(values) if not i or point[1] != values[i - 1][1]]
+    """A lane's values on an occurrence's written form, (tick, value, arrives), kept where they change the lane
+    (``changes_lane``)."""
+    return [point for point, change in zip(values, changes_lane(values)) if change]
 
 
-def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any = None, bend_range: float = DEFAULT_BEND_RANGE) -> list[tuple[int, Any]]:
-    """What a curve sends in an occurrence, (song tick, value), in order: its changes on the occurrence's written
-    form (``lane_changes``), each value as MIDI carries it (``midi_value``) at the tick where the lane first holds it,
-    as the occurrence plays them (``played_events``); a repeat's later pass sends again the value ``Occurrence.lay``
-    returns it to at its start, where it gives one. ``rest`` is what the lane holds before the curve's first point,
-    which a later pass returns to: the controller's default, or for a parameter the value last sent, as sent; None
-    when not known."""
-    found: dict[int, Any] = {}
-    for tick, value in sample(curve, BEND_STEP if curve.kind == BEND else CONTROLLER_STEP):
-        found[tick] = midi_value(curve, value, bend_range)
-    laid = occurrence.lay(list(found.items()), rest)
-    restarts = occurrence.restarts()
-    returns = frozenset(tick for tick, _, _ in laid if tick in restarts)
-    return played_events(lane_changes(laid), occurrence, song_end, returns)
+def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any = None, bend_range: float = DEFAULT_BEND_RANGE) -> list[tuple[int, Any, Laid]]:
+    """What a curve sends in an occurrence, (song tick, value, laid), in order, ``laid`` being where the value comes
+    from as ``Occurrence.lay`` laid it (``Laid``: what laid it, the pass, the sample tick and the written point), kept
+    with the value from there on, for comparing what is written with what is sent: its values on the occurrence's
+    written form (``Occurrence.lay``), each as MIDI carries it (``midi_value``), one per tick (the tick's last, with
+    its origin: of points written at one tick, the last written), as the occurrence plays them (``played_events``). A
+    point a stretch reads, on every pass, and a value the lane arrives at at the written form's end are placed even
+    where they equal the value before; a filled step, the value a repeat's later pass starts again from and an
+    appended bar's hold only where they differ from it. Only the values that change the lane carry it over skipped
+    bars, each with where it was laid. A repeat's later pass sends again the value ``Occurrence.lay`` returns it to at
+    its start, where it gives one, as laid there. A portamento control (``PORTAMENTO_CONTROL``) places only its points
+    and filled steps that lie in played bars: nothing carries, returns or arrives. ``rest`` is what the lane holds
+    before the curve's first point, which a later pass returns to: the controller's default, or for a parameter the
+    value last sent, as sent; None when not known."""
+    found: dict[int, tuple[Any, tuple[str, int]]] = {}
+    for tick, value, origin in sample(curve, BEND_STEP if curve.kind == BEND else CONTROLLER_STEP):
+        found[tick] = midi_value(curve, value, bend_range), origin
+    laid = occurrence.lay([(tick, value, origin) for tick, (value, origin) in found.items()], rest)
+    if curve.kind == CONTROLLER and curve.number == PORTAMENTO_CONTROL:
+        placed = _placed([(tick, value, False, at) for tick, value, _, at in laid if at.by in (POINT, FILL)])
+        played = played_events([(tick, (value, at), arrives) for tick, value, arrives, _, at in placed], occurrence, song_end, changes=[])
+    else:
+        restarts = occurrence.restarts()
+        returns = {tick: (value, at) for tick, value, _, at in laid if tick in restarts}
+        placed = _placed(laid)
+        played = played_events([(tick, (value, at), arrives) for tick, value, arrives, _, at in placed], occurrence, song_end, returns,
+                               changes=[tick for tick, _, _, change, _ in placed if change])
+    return [(tick, value, at) for tick, (value, at) in played]
+
+
+def _placed(laid: list[tuple[int, Any, bool, Laid]]) -> list[tuple[int, Any, bool, bool, Laid]]:
+    """The values of a curve laid on a written form (``Occurrence.lay``) that are placed, as (tick, value, arrives,
+    change, laid): each that changes the lane (``changes_lane``), and a point a stretch reads or a value that arrives at
+    the written form's end where it does not."""
+    out: list[tuple[int, Any, bool, bool, Laid]] = []
+    for (tick, value, arrives, at), change in zip(laid, changes_lane(laid)):
+        if change or at.by == POINT or (at.by == END and arrives):
+            out.append((tick, value, arrives, change, at))
+    return out
 
 
 @dataclass(frozen=True)
@@ -227,12 +287,13 @@ class Occurrence:
         follows = lambda before, after: before.written_start + before.ticks == after.written_start and before.end == after.start
         return tuple(Run(run[0].written_start, run[-1].written_start + run[-1].ticks, run[0].start) for run in groups(self.rows, follows))
 
-    def stretches(self) -> list[tuple[int, int, int, bool]]:
+    def stretches(self) -> list[tuple[int, int, int, int | None]]:
         """The written form as stretches that read the section's ticks one after another, in order: (written start,
-        first section tick, end section tick, appended). Appended bars read no ticks: they hold the section's written end."""
+        first section tick, end section tick, pass). Appended bars (pass None) read no ticks: they hold the section's
+        written end."""
         end = self.grid.bar_end(self.written_bars)
         return [
-            (part[0].start, end, end, True) if part[0].pass_ is None else (part[0].start, *source_ticks(self.grid, part), False)
+            (part[0].start, end, end, None) if part[0].pass_ is None else (part[0].start, *source_ticks(self.grid, part), part[0].pass_)
             for part in groups(self.written, source_follows)
         ]
 
@@ -247,32 +308,40 @@ class Occurrence:
             end = last
         return frozenset(out)
 
-    def lay(self, samples: list[tuple[int, Any]], rest: Any = None) -> list[tuple[int, Any, bool]]:
-        """A lane drawn on the section's grid (``samples``: (section tick, value), in order, one per tick) laid on the
-        occurrence's written form, as (tick, value, arrives): each stretch reads its ticks; where the lane starts again
-        (``restarts``), a lane with values before it starts from the value there (``rest`` before the first sample,
-        when known); appended bars hold the value at the section's written end; and the written form's end carries
-        what the lane reaches there. A value arrives when the lane moves to it: not the first sample, which nothing
-        leads to, and not one where the lane starts again."""
-        ticks = [tick for tick, _ in samples]
+    def lay(self, samples: list[tuple[int, Any, tuple[str, int]]], rest: Any = None) -> list[tuple[int, Any, bool, Laid]]:
+        """A curve drawn on the section's grid (``samples``: (section tick, value, origin), in order, one per tick; the
+        origin a ``sample``'s, (``POINT`` or ``FILL``, written point)) laid on the occurrence's written form, as (tick,
+        value, arrives, laid), ``laid`` deciding here where the value comes from (``Laid``): each stretch reads its
+        ticks, each value as its sample's origin on the stretch's pass; where the lane starts again (``restarts``), a
+        lane with values before it starts from the value there, the sample before that section tick (``rest`` before the
+        first sample, when known: no sample) (``RETURN``); appended bars hold the sample at the section's written end
+        (``HOLD``, no pass); and the written form's end carries what the lane reaches there, the last stretch's sample
+        at its end (``END``). A value arrives when the lane moves to it: not the first sample, which nothing leads to,
+        and not one where the lane starts again."""
+        ticks = [tick for tick, _, _ in samples]
         opening = ticks[0] if ticks else None
         restarts = self.restarts()
-        out: list[tuple[int, Any, bool]] = []
+        out: list[tuple[int, Any, bool, Laid]] = []
         end: int | None = None
-        appended = False
-        for start, first, last, appended in self.stretches():
+        pass_: int | None = None
+        for start, first, last, pass_ in self.stretches():
             again = start in restarts
+            appended = pass_ is None
             if again and out:
                 i = last_at(ticks, first)
                 value = rest if i is None else samples[i][1]
                 if not (i is not None and ticks[i] == first) and value is not None:
-                    out.append((start, value, False))
+                    at = Laid(RETURN, pass_, None, None) if i is None else Laid(RETURN, pass_, ticks[i], samples[i][2][1])
+                    out.append((start, value, False, at))
             lo, hi = bisect_left(ticks, first), (bisect_right if appended else bisect_left)(ticks, last)
-            out.extend((shifted(tick, first, start), value, tick != opening and not (again and tick == first)) for tick, value in samples[lo:hi])
+            out.extend((shifted(tick, first, start), value, tick != opening and not (again and tick == first),
+                        Laid(HOLD if appended else by, pass_, tick, point))
+                       for tick, value, (by, point) in samples[lo:hi])
             end = last
-        if end is not None and not appended:
+        if end is not None and pass_ is not None:
             lo, hi = bisect_left(ticks, end), bisect_right(ticks, end)
-            out.extend((self.written_length, value, tick != opening) for tick, value in samples[lo:hi])
+            out.extend((self.written_length, value, tick != opening, Laid(END, pass_, tick, point))
+                       for tick, value, (_, point) in samples[lo:hi])
         return out
 
     def position_bar(self, item: dict[str, Any]) -> Bar | None:
@@ -408,9 +477,10 @@ class Layout:
         )
 
     def sends(self, curve: Curve, occurrence: Occurrence) -> bool:
-        """Whether a curve sends anything in the occurrence, by the export's own projection (``curve_events``). It gives something exactly when the curve's first value on the written form plays or is
-        carried into a played run, so neither the value the lane holds before it nor the track's bend range changes
-        the answer."""
+        """Whether a curve sends anything in the occurrence, by the export's own projection (``curve_events``). It gives
+        something exactly when the curve's first value on the written form plays or is carried into a played run (a
+        portamento control's, only when one of its points or filled steps lies in a played run: nothing carries it), so
+        neither the value the lane holds before it nor the track's bend range changes the answer."""
         return bool(curve_events(curve, occurrence, self.end))
 
     def curve_plays(self, curve: Curve, occurrence: Occurrence, *, drums: bool) -> bool:

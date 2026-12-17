@@ -1,0 +1,320 @@
+// The RMIDI side of held.mjs. Each comparison has two fresh receivers. Neither one renders.
+// Source numbers and bindings identify material only in the first. In the second the reopened
+// header is the only way to name it. The Python sender owns the proposed placements and SMF.
+import { readSync } from "node:fs";
+import { isDeepStrictEqual as equal } from "node:util";
+import {
+  BasicMIDI, BasicSoundBank, GeneratorTypes, Modulator, SoundBankCloner, SoundBankLoader, sf2Overrides,
+  presetIdentity, zonePreset, soundingPitch, soundKey, senseVelocity, rhythmGroupOf, rhythmKeyRespondsToNoteOff,
+  MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT,
+} from "spessasynth_core";
+
+// A 4-byte length and one JSON header followed by the files it sizes. Return one line,
+// followed only on successful download by exactly the checked RIFF buffer.
+function take(size, first = false) {
+  const bytes = Buffer.alloc(size);
+  for (let at = 0; at < size;) {
+    const count = readSync(0, bytes, at, size - at, null);
+    if (!count && first && !at) return null;
+    if (!count) throw new Error("Incomplete input to RMIDI check");
+    at += count;
+  }
+  return bytes;
+}
+
+function request() {
+  const length = take(4, true);
+  return length && JSON.parse(take(length.readUInt32BE()).toString("utf8"));
+}
+
+const send = (data) => new Promise((resolve, reject) =>
+  process.stdout.write(data, (error) => error ? reject(error) : resolve()));
+const reply = (body) => send(JSON.stringify(body) + "\n");
+
+const fileKey = (program, bank) => program * 129 + bank;
+const address = (p) => fileKey(p.program, p.isGMGSDrum ? 128 : p.bankMSB);
+const physical = (p) => JSON.stringify([p.soundBank, p.program, p.bankMSB, p.bankLSB, p.isGMGSDrum]);
+
+// Resolve by the selected bank's own address, including the first PHDR where an address repeats.
+// A GS user set itself has no header. Its committed key resolution is recorded at use.
+function inventory(banks, sound) {
+  const sources = [], presets = [], ids = new Map();
+  function identify(p) {
+    if (!p) return null;
+    if (!p.soundBank) return "user:" + p.program;
+    const key = physical(p);
+    if (ids.has(key)) return ids.get(key);
+    const bank = banks.find((b) => b.id === p.soundBank);
+    const preset = bank?.source.presets.find((q) => q.matches(p));
+    if (!preset || preset.name !== p.name) throw new Error("Missing source header");
+    const id = sources.length;
+    sources.push(sound(p));
+    presets.push(preset);
+    ids.set(key, id);
+    return id;
+  }
+  return { identify, sources, presets };
+}
+
+// A receiver observation is positional, even for identical selections in one delivery.
+// Observe the attack inputs before the decision to transfer an existing voice. A clock
+// cannot decide whether that voice will still exist when samples are actually rendered.
+async function observe(run, job, banks, identify) {
+  const loaded = new Map(), rows = [], effects = [], deliveries = [], material = [];
+  const scopes = new Map(), keys = new Map();
+  let missing = false;
+  function use(c, note, index, velocity) {
+    const { key, part, rhythm, soundPreset: preset } = note;
+    const pitch = soundingPitch.call(c, key, preset, rhythm);
+    const zoneKey = soundKey.call(c, key, preset, rhythm);
+    const target = zoneKey < 0 ? undefined : zonePreset(preset, zoneKey);
+    const identity = presetIdentity(preset);
+    const source = target && identify(presetIdentity(target.preset));
+    if (zoneKey >= 0 && (!target || typeof source !== "number")) missing = true;
+    if (target && target.preset !== preset) material.push({ index, part, source, key: target.key });
+    const gm2 = rhythm && c.channelSystem === "gm2";
+    const groups = gm2 ? [rhythmGroupOf(preset, key), rhythmKeyRespondsToNoteOff(preset, key)] : null;
+    effects.push([index, part, "key", key, rhythm, identify(identity), pitch, zoneKey, source,
+      target?.key, groups, rhythm ? { ...c.drumParams[key] } : null]);
+    if (!keys.has(part)) keys.set(part, new Map());
+    const earlier = keys.get(part);
+    earlier.set(JSON.stringify([identify(identity), identity.program, key, rhythm]), { key, preset, rhythm });
+    if (!target) return;
+    // A split into aliases must not split the scope of the same exclusive class on this part.
+    // Compare the relationship, not the absolute preset number or sample name.
+    const parameters = preset.getVoiceParameters(zoneKey, senseVelocity.call(c, velocity));
+    for (const { generators } of parameters) {
+      const group = generators[GeneratorTypes.exclusiveClass];
+      if (!group) continue;
+      const scope = [part, group, source].join("/");
+      if (!scopes.has(scope)) scopes.set(scope, new Map());
+      const aliases = scopes.get(scope);
+      if (!aliases.has(target.preset)) aliases.set(target.preset, aliases.size);
+      effects.push([index, part, "exclusive", group, aliases.get(target.preset)]);
+    }
+  }
+
+  await run(job, banks, {
+    selected(row, synth, p) {
+      if (row.index < 0) {
+        loaded.set(row.part, { row, p });
+        return;
+      }
+      const previous = synth.midiChannels[row.part].preset;
+      const reselected = p?.isDrum && row.system === "gs" && previous
+        ? physical(presetIdentity(previous)) === physical(p) : false;
+      rows.push({ ...row, source: identify(p), reselected });
+    },
+    start(synth) {
+      if (loaded.size !== synth.midiChannels.length) missing = true;
+      for (const { row, p } of loaded.values()) rows.push({ ...row, source: identify(p) });
+    },
+    transition(t, index, synth) {
+      if (index < 0) return;
+      const c = synth.midiChannels[t.part];
+      switch (t.kind) {
+        case "deliver":
+          deliveries.push([index, t.parts]);
+          break;
+        case "accept":
+        case "transfer":
+        case "recover": {
+          const note = c.notes.find((n) => n.id === t.note);
+          use(c, note, index, note.soundVelocity);
+          break;
+        }
+        case "ignore":
+        case "partState":
+        case "end":
+        case "hold":
+        case "keyUp":
+        case "cut":
+          effects.push([index, t.part, t.kind, t.key, t.field, t.value, t.reason, t.cause, t.classes]);
+          break;
+        case "realize":
+          // Glide inputs and retained material are decisions, not evidence of voice survival.
+          effects.push([index, t.part, t.operation, t.zoneKey, t.sourceKey, identify(t.material), identify(t.preset),
+            t.zones.map((zone) => zone.glide), t.shift]);
+          break;
+      }
+    },
+    after(synth, message, index) {
+      if (message.data[0] !== 0xf0) return;
+      // Later tuning can affect retained material even after its part has changed program.
+      for (const [part, known] of keys) {
+        const c = synth.midiChannels[part];
+        for (const { key, preset, rhythm } of known.values()) {
+          effects.push([index, part, "tuning", key, identify(presetIdentity(preset)),
+            soundingPitch.call(c, key, preset, rhythm)]);
+        }
+      }
+    },
+    group(synth, tick) {
+      // A bank byte can also drive a GS or XG controller. Read the receiver's
+      // computed outputs for affected parts, including during held notes.
+      for (const [part, known] of keys) {
+        const c = synth.midiChannels[part];
+        const m = c.matrix;
+        if (!m.active) continue;
+        const offsets = new Set([MATRIX_CHANNEL_ROW]);
+        for (const { key } of known.values())
+          if (m.perNoteRows || (m.polyPressureActive && c.polyPressures[key]))
+            offsets.add(key * MATRIX_DESTINATION_COUNT);
+        for (const offset of offsets)
+          effects.push([tick, part, "matrix", m.system, offset, m.outputs.slice(offset, offset + MATRIX_DESTINATION_COUNT)]);
+      }
+    },
+  });
+  return { rows, deliveries, material, effects, missing };
+}
+
+function difference(a, b) {
+  if (!equal(a.deliveries, b.deliveries)) return "A message reached different parts";
+  if (a.rows.length !== b.rows.length) return "The number of selections changed";
+  for (const [n, row] of a.rows.entries()) {
+    const other = b.rows[n];
+    if (row.index !== other.index || row.part !== other.part || row.cause !== other.cause ||
+        row.system !== other.system || row.reselected !== other.reselected || row.source !== other.source ||
+        row.sound?.drum_kit !== other.sound?.drum_kit)
+      return "A different sound or kit setup was selected at tick " + Math.max(0, row.tick) + ", receiver part " + row.part + " (counting from zero)";
+  }
+  if (!equal(a.material, b.material)) return "The committed drum mapping changed";
+  if (!equal(a.effects, b.effects)) {
+    const first = a.effects.find((row, i) => !equal(row, b.effects[i])) ?? b.effects[a.effects.length];
+    return "The receiver changed " + first[2] + " on receiver part " + first[1] + " (counting from zero)";
+  }
+}
+
+const effective = (...lists) => Modulator.getLatestOnly(lists.flat());
+
+function assemble(title, copies, presets) {
+  const sources = new Set(copies.map(({ source }) => presets[source].parentSoundBank));
+  const bank = BasicSoundBank.forSF2Presets([...sources]);
+  bank.soundBankInfo.name = title;
+  const sessions = new Map();
+  for (const { source, program, bank: number } of copies) {
+    const preset = presets[source];
+    const from = preset.parentSoundBank;
+    if (!sessions.has(from))
+      sessions.set(from, new SoundBankCloner(bank, { reuseByName: false, reuseChildren: "none" }));
+    const cloner = sessions.get(from);
+    const first = cloner.created.instruments.length;
+    const copy = cloner.clonePreset(preset);
+    for (const instrument of cloner.created.instruments.slice(first)) {
+      const global = instrument.globalZone;
+      const added = sf2Overrides(from, bank, global.modulators);
+      cloner.cloneCurvesOf(added);
+      global.addModulators(...added);
+    }
+    // PHDR identity is the number. A name shared by other addresses
+    // may be kept as it was in the source (SF2 §7.2).
+    copy.name = preset.name;
+    copy.program = program;
+    copy.bankMSB = number === 128 ? 0 : number;
+    copy.bankLSB = 0;
+    copy.isGMGSDrum = number === 128;
+  }
+  bank.flush();
+  return bank.writeSF2({ writeExtendedLimits: false, software: "Bandroom" });
+}
+
+// Compare the linked graph after serialization. Links are by object within a bank,
+// never by display name. Both directions matter, including the second stereo side.
+function compareBank(bank, copies, presets) {
+  const forward = new Map(), reverse = new Map();
+  function link(a, b, check) {
+    if (!a || !b) return a === b;
+    if (forward.has(a) || reverse.has(b)) return forward.get(a) === b && reverse.get(b) === a;
+    forward.set(a, b);
+    reverse.set(b, a);
+    return check(a, b);
+  }
+  function sample(a, b) {
+    for (const field of ["sampleType", "originalKey", "pitchCorrection", "sampleRate", "sampleLength", "loopStart", "loopEnd"])
+      if (a[field] !== b[field]) return false;
+    const from = a.getPlayableAudio(), to = b.getPlayableAudio();
+    if (!from || !to || from.length !== to.length) return false;
+    // Every SF2 point is exactly representable. Vorbis decoding can exceed
+    // full scale and has to be quantized to the destination's 24-bit PCM.
+    const compressed = a.getRawData() instanceof Uint8Array;
+    for (let n = 0; n < from.length; ++n) {
+      const expected = compressed ? Math.max(-1, Math.min(1 - 2 ** -23, from[n])) : from[n];
+      if (Math.abs(expected - to[n]) > (compressed ? 2 ** -24 : 0)) return false;
+    }
+    return link(a.linkedSample, b.linkedSample, sample);
+  }
+  const generators = (z) => z.generators.map((g) => [g.type, g.value]).sort(([a], [b]) => a - b);
+  function zone(a, b) {
+    return equal(a.keyRange, b.keyRange) && equal(a.velRange, b.velRange) && equal(generators(a), generators(b));
+  }
+  function mods(a, b) {
+    const active = (list) => list.filter((m) => m.transformAmount !== 0);
+    const x = active(a), y = active(b);
+    return x.length === y.length && x.every((m) => y.some((other) => Modulator.isIdentical(m, other, true)));
+  }
+  function layer(a, b, da, db, child) {
+    if (!zone(a.globalZone, b.globalZone) || a.zones.length !== b.zones.length) return false;
+    return a.zones.every((z, i) => {
+      const w = b.zones[i];
+      return zone(z, w) && mods(effective(da, a.globalZone.modulators, z.modulators),
+        effective(db, b.globalZone.modulators, w.modulators)) && child(z, w);
+    });
+  }
+  if (bank.presets.length !== copies.length) return false;
+  return copies.every(({ source, program, bank: number }) => {
+    const a = presets[source], b = bank.presets.find((p) => address(p) === fileKey(program, number));
+    if (!b || b.bankLSB !== 0) return false;
+    return layer(a, b, [], [], (z, w) =>
+      link(z.instrument, w.instrument, (x, y) =>
+        layer(x, y, a.parentSoundBank.effectiveDefaultModulators, bank.effectiveDefaultModulators,
+          (u, v) => link(u.sample, v.sample, sample))));
+  });
+}
+
+async function candidate(run, job, reference, presets, next) {
+  const smf = take(next.size);
+  const file = BasicMIDI.wrapSMF(smf, assemble(job.title, next.copies, presets), job.title);
+  const extracted = BasicMIDI.extractRMIDI(file);
+  if (!extracted.bank || extracted.dbnk !== 0 || !smf.equals(extracted.data))
+    throw new Error("The RMIDI wrapper changed the SMF or bank offset");
+  const source = SoundBankLoader.fromArrayBuffer(extracted.bank);
+  if (!compareBank(source, next.copies, presets)) {
+    await reply({ incomplete: "The reloaded sound bank did not preserve the selected material" });
+    return;
+  }
+  const ids = new Map(next.copies.map((c) => [fileKey(c.program, c.bank), c.source]));
+  const identify = (p) => !p ? null : p.soundBank ? ids.get(address(p)) : "user:" + p.program;
+  for (const p of source.presets) {
+    if (p.isDrum !== presets[ids.get(address(p))].isDrum) {
+      await reply({ changed: "A copied sound changed between pitched and drum playback" });
+      return;
+    }
+  }
+  const actual = await observe(run, { schedule: next.schedule, rate: job.rate }, [{ source, id: "embedded" }], identify);
+  if (actual.missing) {
+    await reply({ incomplete: "No resolved source for a selected key" });
+    return;
+  }
+  const changed = difference(reference, actual);
+  if (changed) {
+    await reply({ changed });
+    return;
+  }
+  await reply({ matched: true, size: file.byteLength });
+  await send(Buffer.from(file));
+}
+
+export async function checkFile(run, sound) {
+  const job = request();
+  await BasicSoundBank.ready;
+  const banks = job.banks.map((b) => ({ ...b, source: SoundBankLoader.fromArrayBuffer(take(b.size).buffer) }));
+  const { identify, sources, presets } = inventory(banks, sound);
+  const reference = await observe(run, job, banks, identify);
+  const { rows, deliveries, material, missing } = reference;
+  const selections = rows.map(({ index, part, tick, source, request, cause }) =>
+    ({ index, part, tick, source, request, cause }));
+  await reply({ rows: selections, deliveries, material, missing, sources });
+  for (let next; (next = request());) {
+    await candidate(run, job, reference, presets, next);
+  }
+}

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 
 from .conftest import new_occurrences, error, payload, tool
-from .midi_view import track, written
+from .midi_view import exported, track
 
 
 BAR = 1920
@@ -20,7 +20,7 @@ def build(empty):
 
 
 def metas(empty, index):
-    return [(t, m.type, m.text) for t, m in track(written(empty["ws"].common_mid), index) if m.type in ("marker", "cue_marker", "text", "copyright", "program_name", "device_name")]
+    return [(t, m.type, m.text) for t, m in track(exported(empty), index) if m.type in ("marker", "cue_marker", "text", "copyright", "program_name", "device_name")]
 
 
 def test_the_song_carries_copyright_sequence_number_smpte_start_markers_cue_points_and_texts(empty) -> None:
@@ -34,7 +34,7 @@ def test_the_song_carries_copyright_sequence_number_smpte_start_markers_cue_poin
     assert done["copyright"] == "(c) 2026 Someone" and done["smpte_offset"]["frames"] == 29 and done["markers"] == [{"bar": 3, "text": "drop"}]
     state = payload(tool(empty, "get_state", {"detail": "song"}))
     assert state["sequence_number"] == 7 and state["cue_points"] == [{"bar": 1, "beat": 3, "text": "door"}]
-    conductor = track(written(empty["ws"].common_mid), 0)
+    conductor = track(exported(empty), 0)
     head = [m.type for t, m in conductor if t == 0][:4]
     assert head == ["sequence_number", "track_name", "copyright", "smpte_offset"]  # the order the SMF specification asks for
     smpte = next(m for _, m in conductor if m.type == "smpte_offset")
@@ -122,7 +122,7 @@ def test_writing_a_whole_list_keeps_what_the_song_does_not_play_until_unset_name
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))  # the song reaches bar 4 again
     assert (BAR * 3, "marker", "out") in metas(empty, 0)
     # General MIDI programs, counted from 0: flute 73, clarinet 71, oboe 68.
-    assert [(t, m.program) for t, m in track(written(empty["ws"].common_mid), 1) if m.type == "program_change"] == [(0, 73), (BAR, 71), (BAR * 3, 68)]
+    assert [(t, m.program) for t, m in track(exported(empty), 1) if m.type == "program_change"] == [(0, 73), (BAR, 71), (BAR * 3, 68)]
     # unset names a list and takes it away whole, what is kept included.
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
     # A kept entry given back changed is a place the song does not have, refused; an empty list over kept entries only changes nothing.

@@ -1,12 +1,25 @@
 # Third-party files
 
-Unmodified release files, pinned. The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. Nothing is built.
+Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. Nothing is built when Bandroom runs.
 
 | Folder | Package | Version | License | Files taken |
 |---|---|---|---|---|
 | `spessasynth_lib/` | [spessasynth_lib](https://github.com/spessasus/spessasynth_lib) | 4.4.13 | Apache-2.0 | `dist/index.js` |
-| `spessasynth_core/` | [spessasynth_core](https://github.com/spessasus/spessasynth_core) | 4.4.16 | Apache-2.0 | `dist/index.js`, `dist/rolldown-runtime-D8jQpDG7.js` |
+| `spessasynth_core/` | [spessasynth_core](https://github.com/spessasus/spessasynth_core) | 4.4.16 | Apache-2.0 | `dist/index.js` changed by Bandroom (below), `dist/rolldown-runtime-D8jQpDG7.js` |
 | `fflate/` | [fflate](https://github.com/101arrowz/fflate) | 0.8.4 | MIT | `esm/browser.js` |
 | `stb-vorbis/` | [stb-vorbis](https://www.npmjs.com/package/stb-vorbis) | 0.0.8 | Apache-2.0 | `dist/index.js` |
 
-Each folder keeps the package's `LICENSE`. To update, download the new release, replace the files above, and check playback in the screen.
+Each folder keeps the package's `LICENSE`. To update a release file, download the new release, replace the files above, and check playback in the screen.
+
+## Changed file: `spessasynth_core/index.js`
+
+This file is not the one released. Bandroom changed spessasynth_core 4.4.16's source and built this file from it; it stays under the package's license (Apache-2.0, `spessasynth_core/LICENSE`). `rolldown-runtime-D8jQpDG7.js` and `LICENSE` are the release's, unchanged.
+
+- Changed: SHA-256 `26753e012374e52498969857dd3bc3dd87efc4a0db121b28c5f265569cf28576`.
+- Released `dist/index.js` it replaces: SHA-256 `b243c2f52da92614142b1e10441c1f6d4ebd83ea85b1c472e382d81fc6446a62`.
+
+Bandroom sends this receiver each message with who sent it (its origin), the group of messages it belongs to and, on a bank select, the soundfont it binds (`../engine/dispatcher.js`). The server's engine run (`bandroom/engine/held.mjs`) reads the receiver’s selections and held values. For RMIDI, `bandroom/engine/rmidi.mjs` also compares the source performance with the completed file, using the receiver’s material, tuning, rhythm and controller decisions. Both server paths advance the clock without rendering audio. The worklet plays the song.
+
+The changed Core exposes the receiver and SoundFont decisions used by those comparisons. It reads and writes the low sample bytes in SoundFont 2.04 and can wrap and extract an exact Standard MIDI File without rewriting its events.
+
+A plain release file does not have these changes: a newer release replaces this file only with Bandroom's changes carried over to it.

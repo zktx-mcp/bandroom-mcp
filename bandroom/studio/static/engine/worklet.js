@@ -1,10 +1,15 @@
-// The studio's audio worklet: the worklet side of spessasynth_lib 4.4.13 (its src/worklet_processor.ts and
-// src/synthesizer/worklet/worklet_synthesizer_core.ts, as its processor's source map gives them) written as plain
-// JavaScript over the vendored engine files, unchanged. So the sound comes from the same spessasynth_core file the
-// server's engine run loads, not from a copy bundled into a processor. engine.js loads it (a worklet takes no import
-// map, so the loader points these import names at the files the page's import map names).
-import { BasicMIDI, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils } from "spessasynth_core";
+// The studio's audio worklet, over the vendored engine files, unchanged, so the sound comes from the same
+// spessasynth_core file the server's engine run loads, not from a copy bundled into a processor. engine.js loads it (a
+// worklet takes no import map, so the loader points these import names at the files the page's import map names).
+// It registers two processors:
+// - the song processor (below): the song as the studio performs it, on instances of the engine of its own, driven by
+//   the one dispatcher (dispatcher.js) the server's engine run uses too;
+// - the worklet side of spessasynth_lib 4.4.13 (its src/worklet_processor.ts and
+//   src/synthesizer/worklet/worklet_synthesizer_core.ts, as its processor's source map gives them) written as plain
+//   JavaScript: the synthesizer the sound picker's preview plays on, and the library's offline path.
+import { BasicMIDI, BasicSoundBank, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
 import { BasicSynthesizerCore, DEFAULT_SEQUENCER_OPTIONS } from "spessasynth_lib";
+import { ScheduleCursor, managedEngine } from "./dispatcher.js";
 
 // src/utils/other.ts
 const ConsoleColors = SpessaSynthCoreUtils.ConsoleColors;
@@ -104,3 +109,239 @@ class WorkletSynthesizerProcessor extends AudioWorkletProcessor {
 
 registerProcessor(WORKLET_PROCESSOR_NAME, WorkletSynthesizerProcessor);
 SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized);
+
+// --- the song ---------------------------------------------------------------------------------------------------------
+// The song processor plays one performance (the server's: its schedule and its banks) on an instance of the engine of
+// its own. It owns what it holds: the banks it has parsed and the schedule it was given. The page (playback.js) sends
+// requests, each with its generation, and this answers each with it:
+// - prepare {generation, performance, banks: [{id, role, sha256}], target: {tick, seconds}}: the instance playing stops
+//   being serviced at once (its voices end with no output; it stays, parked, until another instance takes its place),
+//   and from then on its position is no longer the transport's. When this holds the performance's schedule and every
+//   bank it names, a fresh instance with those banks at their own ids and roles is prepared through the target;
+//   otherwise "need" {generation, banks: [id], schedule: whether it is needed} says what it lacks (one id for each
+//   content it does not hold), and the page answers with supply {generation, add: {id: bytes}, schedule?}. A
+//   preparation moves the fresh instance with the same dispatcher and actual elapsed samples, rendered into buffers no
+//   one hears, in slices of PREPARE_FRAMES; once it reaches the target the instance takes the place of the one
+//   there was, and plays from there with the one cut at an audio start ("playing"). A bank's content (its SHA-256) is
+//   parsed once and shared by every instance here, each holding it under its own id (path and content); content no
+//   instance here and no waiting request names is let go once a request is taken, fails or is followed by another, and
+//   once an instance takes its place. An instance let go releases its banks without destroying them.
+// - pause {generation}: a preparation not yet done is let go, and the instance stops being serviced; its voices end
+//   with no output, and what it decided stays. "paused" with its position when its position is the transport's (it was
+//   playing, paused or ended, and no preparation has parked it since); otherwise "paused" with none: the page keeps
+//   the position it asked for, and nothing waits there.
+// - resume {generation}: the paused instance plays on from its position, with the one cut at an audio start.
+// - mute {origins}: the origins (track ids) whose voices sound with no output, on every instance.
+// Answers: {type, generation, performance?, frame?, tick?, finished?, error?}: "need" as above, "position" with each
+// render quantum played, "ended" once the song's last group is delivered (the instance stops), "failed" with what
+// failed. A request older than the newest one taken changes nothing and is not answered; so is a supply for any other
+// request than the one that needs it. A request that fails, or is followed by another before its instance takes its
+// place, changes nothing but the banks parsed for it. A position is the cursor's (ScheduleCursor.position): the
+// instance's own frame, counted from the song's start; the tick of the group it is at, null between groups; and
+// whether its song has ended, so it cannot play on. The performance is the one that instance plays.
+// The name the page creates its node with (playback.js).
+const SONG_PROCESSOR_NAME = "bandroom-song";
+// The frames a preparation renders per render quantum: a bound on the work done in one quantum, chosen and not
+// measured; how long a preparation takes is measured on actual use. Where a slice ends decides nothing the engine
+// decides at a time (managedEngine in dispatcher.js).
+const PREPARE_FRAMES = 2048;
+
+const songBanks = new Map(); // a bank's content (its SHA-256) -> the bank as parsed, shared by every instance here
+// The buffers a preparation renders into: what it renders is not heard, and they are cleared before each slice.
+let scratch = [new Float32Array(0), new Float32Array(0)];
+const scratchOf = (frames) => (scratch[0].length >= frames ? scratch : (scratch = [new Float32Array(frames), new Float32Array(frames)]));
+
+class SongProcessor extends AudioWorkletProcessor {
+    generation = 0; // the newest request taken
+    schedule = null; // { performance, messages }: the schedule given last
+    pending = null; // { generation, performance, banks, target }: a preparation waiting for what this lacks
+    // { generation, performance, banks, synth, engine, cursor, playing, current }: current while its position is the
+    // transport's, until a preparation parks it
+    live = null;
+    candidate = null; // { generation, performance, banks, synth, engine, cursor, target }
+    muted = [];
+
+    constructor() {
+        super();
+        // the decoder for compressed (.sf3) samples first, as the library's own processor does
+        void BasicSoundBank.ready.then(() => {
+            this.port.onmessage = (e) => this.take(e.data);
+        });
+    }
+
+    take(m) {
+        if (m.type === "mute") {
+            this.muted = m.origins;
+            for (const instance of [this.live, this.candidate]) instance?.synth.setMutedOrigins(m.origins);
+            return;
+        }
+        if (m.generation < this.generation) return;
+        if (m.type === "supply" && (m.generation !== this.generation || this.pending?.generation !== m.generation)) return;
+        this.generation = m.generation;
+        try {
+            if (m.type === "prepare") this.prepare(m);
+            else if (m.type === "supply") this.supply(m);
+            else if (m.type === "pause") this.pause(m.generation);
+            else if (m.type === "resume") this.resume(m.generation);
+        } catch (error) {
+            this.fail(m.generation, error);
+        }
+        this.keepHeld();
+    }
+
+    prepare(m) {
+        this.letGo("candidate");
+        this.pending = null;
+        if (this.live) {
+            // silent at once; it stays until another instance takes its place, and its position is not the transport's
+            this.live.playing = false;
+            this.live.current = false;
+        }
+        const request = { generation: m.generation, performance: m.performance, banks: m.banks, target: m.target };
+        const lacking = new Map(); // each content this does not hold, by the first id that names it
+        for (const { id, sha256 } of m.banks) if (!songBanks.has(sha256) && !lacking.has(sha256)) lacking.set(sha256, id);
+        const schedule = this.schedule?.performance !== m.performance;
+        if (lacking.size || schedule) {
+            this.pending = request;
+            this.port.postMessage({ type: "need", generation: m.generation, banks: [...lacking.values()], schedule });
+        } else this.build(request);
+    }
+
+    supply(m) {
+        const request = this.pending;
+        this.pending = null;
+        // what is parsed for the request goes with it if it fails here (``keepHeld``)
+        for (const [id, bytes] of Object.entries(m.add)) {
+            const named = request.banks.find((b) => b.id === id);
+            if (!named) throw new Error(`The preparation names no bank ${id}`);
+            songBanks.set(named.sha256, SoundBankLoader.fromArrayBuffer(bytes));
+        }
+        if (m.schedule) this.schedule = { performance: request.performance, messages: m.schedule };
+        this.build(request);
+    }
+
+    /** A fresh instance of a request's performance, to be prepared through its target. */
+    build(request) {
+        if (this.schedule?.performance !== request.performance) throw new Error(`The song processor holds no schedule of ${request.performance}`);
+        const synth = new SpessaSynthProcessor(sampleRate);
+        try {
+            for (const { id, role, sha256 } of request.banks) {
+                const bank = songBanks.get(sha256);
+                if (!bank) throw new Error(`The song processor holds no bank ${id}`);
+                synth.soundBankManager.addSoundBank(bank, id, 0, true, role);
+            }
+            synth.setMutedOrigins(this.muted);
+            const engine = managedEngine(synth);
+            const cursor = new ScheduleCursor(this.schedule, sampleRate, engine);
+            this.candidate = { ...request, synth, engine, cursor };
+        } catch (error) {
+            synth.destroy();
+            throw error;
+        }
+    }
+
+    pause(generation) {
+        this.letGo("candidate");
+        this.pending = null;
+        const live = this.live;
+        if (live) live.playing = false;
+        if (!live?.current) {
+            // nothing it decided is where the transport is: no position
+            this.port.postMessage({ type: "paused", generation });
+            return;
+        }
+        live.generation = generation;
+        this.answer("paused", live);
+    }
+
+    resume(generation) {
+        const live = this.live;
+        if (!live?.current || live.cursor.finished) {
+            this.fail(generation, new Error("The song processor holds no paused song to play on"));
+            return;
+        }
+        live.generation = generation;
+        this.start(live);
+    }
+
+    start(live) {
+        live.cursor.activate();
+        live.playing = true;
+        this.answer("playing", live);
+    }
+
+    /** One slice of the preparation: true once its instance has taken the place of the one there was. */
+    prepareSlice(candidate) {
+        const budget = PREPARE_FRAMES;
+        const [left, right] = scratchOf(budget);
+        left.fill(0, 0, budget);
+        right.fill(0, 0, budget);
+        if (!candidate.cursor.prepare(candidate.target, budget, (offset, frames) => candidate.engine.render(left, right, offset, frames)))
+            return false;
+        this.candidate = null;
+        this.letGo("live");
+        const { generation, performance, banks, synth, engine, cursor } = candidate;
+        this.live = { generation, performance, banks, synth, engine, cursor, playing: false, current: true };
+        this.start(this.live);
+        return true;
+    }
+
+    process(_inputs, outputs) {
+        const [left, right] = outputs[0];
+        const candidate = this.candidate;
+        if (candidate) {
+            try {
+                if (this.prepareSlice(candidate)) this.keepHeld();
+            } catch (error) {
+                this.fail(candidate.generation, error);
+                this.keepHeld();
+            }
+        }
+        const live = this.live;
+        if (live?.playing) {
+            try {
+                live.cursor.service(left.length, (offset, frames) => live.engine.render(left, right, offset, frames));
+                if (live.cursor.finished) {
+                    live.playing = false;
+                    this.answer("ended", live);
+                } else this.answer("position", live);
+            } catch (error) {
+                this.letGo("live");
+                this.fail(live.generation, error);
+                this.keepHeld();
+            }
+        }
+        return true;
+    }
+
+    /** Lets an instance go: it stops at once and releases its banks. */
+    letGo(which) {
+        this[which]?.synth.destroy();
+        this[which] = null;
+    }
+
+    /**
+     * Lets go of each parsed content no instance here and no request waiting for what this lacks names: what was parsed
+     * for a request that failed or was followed by another goes with it, unless another holder names it too.
+     */
+    keepHeld() {
+        const held = new Set();
+        for (const holder of [this.live, this.candidate, this.pending]) for (const { sha256 } of holder?.banks ?? []) held.add(sha256);
+        for (const content of [...songBanks.keys()]) if (!held.has(content)) songBanks.delete(content);
+    }
+
+    /** A request that failed: what it was preparing is let go, and what there was before it stays. */
+    fail(generation, error) {
+        this.letGo("candidate");
+        this.pending = null;
+        this.port.postMessage({ type: "failed", generation, error: { code: "ENGINE_FAILED", message: `The studio's synthesizer failed: ${error?.message ?? error}` } });
+    }
+
+    /** An answer about an instance: its generation and performance, and where it is (ScheduleCursor.position). */
+    answer(type, live) {
+        const { frame, tick, finished } = live.cursor.position;
+        this.port.postMessage({ type, generation: live.generation, performance: live.performance, frame, tick, finished });
+    }
+}
+
+registerProcessor(SONG_PROCESSOR_NAME, SongProcessor);

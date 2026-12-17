@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from bandroom.dsl.automation import Curve, sample
+from bandroom.dsl.automation import FILL, POINT, Curve, sample
 from bandroom.export.mix import PEDAL_GAP_TICKS as GAP
 from bandroom.export.smf import sending
 from bandroom.midi.numbers import PAN, REVERB, SUSTAIN, VOLUME
@@ -37,10 +37,11 @@ NOTE = {"position": "1:1:0", "pitch": "E5", "duration": 1440, "velocity": 70}
 
 
 def test_sampling_fills_between_points() -> None:
-    line = Curve("controller", 11, ((0, 60), (100, 110)), ("linear", "linear"))
-    assert sample(line, 20) == [(0, 60), (20, 70.0), (40, 80.0), (60, 90.0), (80, 100.0), (100, 110)]
-    assert sample(Curve("controller", 11, ((0, 60), (100, 110)), ("step", "step")), 20) == [(0, 60), (100, 110)]
-    smooth = sample(Curve("controller", 11, ((0, 0), (100, 100)), ("smooth", "smooth")), 20)
+    line = Curve("controller", 11, ((0, 60), (100, 110)), ("linear", "linear"), (1, 0))  # written last point first
+    # each value with where it comes from: a written point, or a step filled in on the move from one
+    assert sample(line, 20) == [(0, 60, (POINT, 1)), *((t, v, (FILL, 1)) for t, v in ((20, 70.0), (40, 80.0), (60, 90.0), (80, 100.0))), (100, 110, (POINT, 0))]
+    assert sample(Curve("controller", 11, ((0, 60), (100, 110)), ("step", "step"), (0, 1)), 20) == [(0, 60, (POINT, 0)), (100, 110, (POINT, 1))]
+    smooth = sample(Curve("controller", 11, ((0, 0), (100, 100)), ("smooth", "smooth"), (0, 1)), 20)
     assert smooth[1][1] < 20 and smooth[-2][1] > 80 and smooth[3][1] > 50  # slow, fast, slow
 
 
@@ -128,9 +129,10 @@ def test_bend_and_pressure_and_release_velocity(empty) -> None:
     bends = [(t, m.pitch) for t, m in events if m.type == "pitchwheel" and t < 3840]
     assert bends[0] == (0, -4096) and bends[-1] == (120, 0) and len(bends) == 13  # a scoop from a semitone below, in 10-tick steps
     pressure = [(t, m.value) for t, m in events if m.type == "aftertouch" and t < 3840]
-    # Starts from 0 at the section start; a smooth curve reaches its last value a step early and does not repeat it.
-    assert pressure[0] == (0, 0) and pressure[-1][1] == 90 and 1400 <= pressure[-1][0] <= 1440
-    assert [value for _, value in pressure].count(90) == 1
+    # Starts from 0 at the section start. The smooth curve's last sample before its written end (89.544 at 1:3:460)
+    # rounds to 90; the written point at 1:4:0 is sent too, at its own tick, as every point a curve reads is.
+    assert pressure[0] == (0, 0) and pressure[-1] == (1440, 90)
+    assert [t for t, value in pressure if value == 90] == [1420, 1440]
     assert [m.velocity for t, m in events if m.type == "note_off" and t < 3840] == [40]
 
 

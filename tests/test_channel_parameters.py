@@ -4,12 +4,13 @@ and how curves move from point to point."""
 from __future__ import annotations
 
 from bandroom.core.views import timeline
-from bandroom.export.smf import export_bytes, own_patch, soundfont_patch
+from bandroom.core.state import written_patch
+from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 
 from .conftest import nothing_held
 from .conftest import new_occurrences, error, payload, tool, use_soundfonts
-from .midi_view import exported, track, written
+from .midi_view import exported, track
 
 BAR = 1920
 
@@ -22,7 +23,7 @@ def lead_song(empty):
 
 
 def lead(empty):
-    return track(written(empty["ws"].common_mid), 1)
+    return track(exported(empty), 1)
 
 
 def test_tuning_is_read_back_and_reset_takes_it_away(empty) -> None:
@@ -142,16 +143,14 @@ def test_an_instrument_by_its_numbers(empty) -> None:
     assert changed["instrument_changes"] == [{"bar": 2, "instrument": "sound.program_16_bank_lsb_5@1"}]
 
 
-def test_the_studio_plays_a_bank_lsb_as_the_sound_its_soundfont_has(empty) -> None:
+def test_the_studio_plays_the_bank_lsb_the_file_sends(empty) -> None:
     lead_song(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "instrument": {"program": 0, "bank": 8, "bank_lsb": 3}}))
     body = {"program": 0, "bank": 8, "bank_lsb": 3}
-    assert own_patch(body) == (0, 8, 3)  # what the MIDI file sends
-    assert soundfont_patch({"other.sf2": 1})(body) == (0, 8, 0)  # the studio: the default soundfont's place, where its sound is
-    assert soundfont_patch({"other.sf2": 1})({**body, "soundfont": "other.sf2"}) == (0, 8, 1)
+    assert written_patch(body) == (0, 8, 3)  # what the MIDI file sends: the written bank LSB selects, in the studio too
     state = empty["store"].state
-    played = track(read_midi(export_bytes(state, route="studio", bank_lsb_of={}).data), 1)
-    assert [(m.control, m.value) for _, m in played if m.type == "control_change" and m.control in (0, 32)] == [(0, 8), (32, 0)]
+    played = track(read_midi(export_bytes(state).data), 1)  # the one file the studio plays and the person downloads
+    assert [(m.control, m.value) for _, m in played if m.type == "control_change" and m.control in (0, 32)] == [(0, 8), (32, 3)]
     assert timeline(state, nothing_held(state["revision"]))["tracks"][0]["bank_lsb"] == 3
     payload(tool(empty, "set_track", {"track": "Lead", "instrument": 73}))
     state = empty["store"].state

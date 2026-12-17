@@ -164,23 +164,17 @@ def test_a_revert_reaches_another_process(project) -> None:
         other.close()
 
 
-def test_a_midi_file_that_cannot_be_written_does_not_hide_the_change(studio: StudioServer, monkeypatch) -> None:
-    from bandroom.core import exports
+def test_a_change_writes_no_midi_file(studio: StudioServer) -> None:
     from bandroom.workspace import MAIN_AGENT_ID, load_config
 
     song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["agents"][MAIN_AGENT_ID]["token"]}
-
-    def refuse(path, data):
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(exports, "atomic_write_bytes", refuse)
     before = studio.store.latest_revision()
-    # From the studio: the undo is made and answered, with the trouble told alongside.
+    # From the studio and from a tool: the change is recorded and answered, and only an export writes the file.
     status, body = post(studio, "/api/undo")
-    assert status == 200 and body["revision"] == before + 1 and body["export_warning"]["code"] == "EXPORT_FAILED"
-    # From a tool: the change is recorded and its revision returned.
+    assert status == 200 and body["revision"] == before + 1 and "export_warning" not in body
     changed = payload(tool(song, "set_track", {"track": "Piano", "style": "sparse, low"}))
-    assert changed["revision"] == before + 2 and changed["export_warning"]["code"] == "EXPORT_FAILED" and changed["export_warning"]["hint"]
+    assert changed["revision"] == before + 2 and "export_warning" not in changed
+    assert not studio.ws.common_mid.exists()
 
 
 def test_a_revert_to_the_song_as_it_already_is_is_refused_and_keeps_the_redo(store: EventStore) -> None:

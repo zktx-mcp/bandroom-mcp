@@ -8,8 +8,10 @@ automatic pedal, then the automation written in the clips.
 
 The reset comes at the start of every section, whether the track has a clip
 there or not, so a section sounds the same wherever it plays and whatever came
-before it. NRPN values are the exception: a parameter's resting value depends
+before it. NRPN values are an exception: a parameter's resting value depends
 on the synthesizer, so a parameter keeps its last value until a clip sets it.
+Portamento Control (CC84) is the other: one message affects only the next
+note, so it holds no value to reset.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of, controlle
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
 from bandroom.export.mix import pedal_changes, section_lifts, track_mix
 from bandroom.core.state import body_drums
-from bandroom.midi.numbers import SUSTAIN
+from bandroom.midi.numbers import PORTAMENTO_CONTROL, SUSTAIN
 
 
 @dataclass
@@ -36,6 +38,13 @@ class Automation:
     bend_range: int | float = DEFAULT_BEND_RANGE
     written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
+    # where each value above comes from, by (kind, tick, number: the controller, the pitch of a key pressure, the NRPN;
+    # None for bend and pressure), written by the same step that lays the value, so the one that wins a tick names it:
+    # ("mix",), ("reset", occurrence id), ("pedal", occurrence id), or ("curve", occurrence id, the curve's kind and
+    # number, its place in the clip (``Curve.place``), where its value was laid: ``Laid``, as ``curve_events`` keeps it
+    # with the value). Not sent and no part of the sound: it is for comparing what is written with what is sent
+    # (``Scheduled.source``).
+    sources: dict[tuple[str, int, int | None], tuple[Any, ...]] = field(default_factory=dict)
 
     @property
     def pedalled_without_curve(self) -> bool:
@@ -56,7 +65,15 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
         return defaults.get(number, controller_rest(number))
 
     out = Automation(bend_range=bend_range_of(track))
-    out.controllers = {(0, number): value for number, value in defaults.items()}
+    lanes = {CONTROLLER: out.controllers, BEND: out.bends, PRESSURE: out.pressures, KEY_PRESSURE: out.key_pressures, PARAMETER: out.parameters}
+
+    def lay(kind: str, at: int, number: int | None, value: Any, source: tuple[Any, ...]) -> None:
+        """A value of a lane from a tick on, and where it comes from: a later one at the same tick replaces both."""
+        lanes[kind][at if number is None else (at, number)] = value
+        out.sources[(kind, at, number)] = source
+
+    for number, value in defaults.items():
+        lay(CONTROLLER, 0, number, value, ("mix",))
 
     automation = {section: clip.curves for section, clip in compiled.items()}
     out.written = {c.number for found in automation.values() for c in found if c.kind == CONTROLLER and c.number is not None}
@@ -71,20 +88,21 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     sections = (state.get("structure") or {}).get("sections", {})
     parameters: dict[int, tuple[int, int | None]] = {}
 
-    def reset(at: int) -> None:
-        """Every controller the track uses anywhere back to its default, and bend and pressure to rest."""
-        for number in sorted(out.written):
-            out.controllers[(at, number)] = rest_of(number)
+    def reset(at: int, source: tuple[Any, ...]) -> None:
+        """Every controller the track uses anywhere back to its default (but Portamento Control, which holds none),
+        and bend and pressure to rest."""
+        for number in sorted(out.written - {PORTAMENTO_CONTROL}):
+            lay(CONTROLLER, at, number, rest_of(number), source)
         if uses_bend:
-            out.bends[at] = 0
+            lay(BEND, at, None, 0, source)
         if uses_pressure:
-            out.pressures[at] = 0
+            lay(PRESSURE, at, None, 0, source)
         for pitch in pressed:
-            out.key_pressures[(at, pitch)] = 0
+            lay(KEY_PRESSURE, at, pitch, 0, source)
 
     for occurrence in layout.occurrences:
         at = occurrence.start_tick
-        reset(at)  # every section starts clean, whether or not the track has a clip there
+        reset(at, ("reset", occurrence.id))  # every section starts clean, whether or not the track has a clip there
         if occurrence.section not in automation:
             continue
         here = automation[occurrence.section]
@@ -101,7 +119,7 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
                     first, end = span.source
                     changes.extend(span.song_tick(tick) for tick in lifts if first <= tick < end)
             for tick, value in pedal_changes(changes, at + occurrence.ticks):
-                out.controllers[(tick, SUSTAIN)] = value
+                lay(CONTROLLER, tick, SUSTAIN, value, ("pedal", occurrence.id))
                 out.pedalled = True
         for curve, number, outside in standing.curves:
             if outside:
@@ -111,15 +129,9 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
                 else parameters.get(number) if curve.kind == PARAMETER
                 else 0
             )
-            for at, value in curve_events(curve, occurrence, layout.end, rest, out.bend_range):
-                if curve.kind == CONTROLLER:
-                    out.controllers[at, number] = value
-                elif curve.kind == BEND:
-                    out.bends[at] = value
-                elif curve.kind == PRESSURE:
-                    out.pressures[at] = value
-                elif curve.kind == KEY_PRESSURE:
-                    out.key_pressures[at, number] = value
-                else:
-                    out.parameters[at, number] = parameters[number] = value
+            lane = None if curve.kind in (BEND, PRESSURE) else number
+            for tick, value, laid in curve_events(curve, occurrence, layout.end, rest, out.bend_range):
+                lay(curve.kind, tick, lane, value, ("curve", occurrence.id, curve.kind, curve.number, curve.place, laid))
+                if curve.kind == PARAMETER:
+                    parameters[number] = value
     return out

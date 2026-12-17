@@ -38,6 +38,7 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
             payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "2n"}]}]}))
             payload(tool(session, "set_effects", {"reverb": {"type": "plate"}}))
             payload(tool(session, "export_midi", {"at_revision": 3}))
+            payload(tool(session, "export_midi"))
             payload(tool(session, "revert"))
             with serving(session["ws"], session["store"]) as server:
                 assert get(server, "/api/song")[0] == 200 and get(server, "/api/soundfont")[0] == 200

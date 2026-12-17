@@ -10,7 +10,7 @@ from bandroom.core.tracks import set_track
 from bandroom.workspace import MAIN_AGENT_ID
 
 from .conftest import new_occurrences, error, opened, payload, reference_clips, reference_song, tool
-from .midi_view import named, track, written
+from .midi_view import exported, named, song_bytes, track
 
 
 NOTES_A = [
@@ -40,8 +40,9 @@ def test_ai_builds_a_song_from_nothing(empty) -> None:
     # Off-grid ticks survive, and the song reads back as written.
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]
     assert notes[0] == ["1:1:7", "C4", 444, 82]
-    # common.mid followed every write: both tracks, the flute's program, the drum channel.
-    midi = written(empty["ws"].common_mid)
+    # The song's MIDI has every write: both tracks, the flute's program, the drum channel. No file was written for it.
+    assert not empty["ws"].common_mid.exists()
+    midi = exported(empty)
     lead, drums = named(midi, "Lead"), named(midi, "Drums")
     assert midi.track_count == 3 and [m.program for _, m in lead if m.type == "program_change"] == [73]
     assert {m.channel for _, m in drums if m.type == "note_on"} == {9}
@@ -102,7 +103,7 @@ def test_writing_a_tracks_clips_on_a_full_song_takes_under_300_ms(empty) -> None
     for velocity in (90, 91, 92):  # each call changes a note, so each compiles and saves the track again
         clips[0]["notes"][0]["velocity"] = velocity
         start = time.perf_counter()
-        payload(tool(empty, "write_clips", {"track": "Piano", "clips": clips}))  # the whole call: compile, record, common.mid
+        payload(tool(empty, "write_clips", {"track": "Piano", "clips": clips}))  # the whole call: compile, record, answer
         took.append(time.perf_counter() - start)
     assert min(took) < 0.3, f"write_clips took {[round(t * 1000) for t in took]} ms"
 
@@ -130,7 +131,7 @@ def read_hits(empty):
 
 
 def hit_messages(empty):
-    midi = written(empty["ws"].common_mid)
+    midi = exported(empty)
     markers = [(at, m.text) for at, m in track(midi, 0) if m.type == "marker" and m.text.startswith("hit")]
     programs = [(at, m.program) for at, m in named(midi, "Lead") if m.type == "program_change"]
     return markers, programs
@@ -403,14 +404,14 @@ def test_delete_resolution_can_also_unset_the_affected_list(empty, field, value)
     assert changed["deleted"] == refusal["affected"][0]["items"]
     state = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
     assert (state["time_sig"], state["occurrence_settings"]) == ("3/4", [])
-    resolved_midi = empty["ws"].common_mid.read_bytes()
+    resolved_midi = song_bytes(empty)
     payload(tool(empty, "revert"))
     restored = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
     assert restored["time_sig"] == "4/4" and len(restored["occurrence_settings"][0][field]) == 2
     payload(tool(empty, "revert", {"to_revision": changed["revision"]}))
     redone = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
     assert (redone["time_sig"], redone["occurrence_settings"]) == ("3/4", [])
-    assert empty["ws"].common_mid.read_bytes() == resolved_midi
+    assert song_bytes(empty) == resolved_midi
 
 
 def test_a_trimmed_signature_change_is_reported_and_returns_on_extension(empty):
@@ -427,7 +428,7 @@ def test_a_trimmed_signature_change_is_reported_and_returns_on_extension(empty):
     extended = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
     assert extended["returned"] == shortened["not_played"]
     assert "not_played" not in extended
-    midi = written(empty["ws"].common_mid)
+    midi = exported(empty)
     assert [(t, m.numerator, m.denominator) for t, m in track(midi, 0) if m.type == "time_signature"] == [
         (0, 4, 4), (3840, 3, 4),
     ]
@@ -439,7 +440,7 @@ def test_rebar_uses_stored_signature_changes_unless_cleared(empty):
     payload(tool(empty, "set_structure", {**rebar, "sections": [{"name": "A", "time_sig": "3/4"}]}))
     redrawn = payload(tool(empty, "set_structure", {**rebar, "sections": [{"name": "A", "time_sig": "4/4"}]}))
     assert redrawn["bar_count"] == 3
-    midi = written(empty["ws"].common_mid)
+    midi = exported(empty)
     assert [(t, m.numerator, m.denominator) for t, m in track(midi, 0) if m.type == "time_signature"] == [
         (0, 4, 4), (1920, 2, 4),
     ]

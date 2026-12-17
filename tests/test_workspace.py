@@ -17,9 +17,10 @@ from .conftest import REAL_DOWNLOADS, fake_fetch
 
 def test_init_creates_the_project_folder(project):
     ws = project.workspace
-    for path in (ws.db_path, ws.config_path, ws.common_mid, ws.mcp_json, ws.agent_guide):
+    for path in (ws.db_path, ws.config_path, ws.mcp_json, ws.agent_guide):
         assert path.is_file(), path
     assert ws.exports_dir.is_dir() and ws.cache_dir.is_dir()
+    assert not ws.common_mid.exists()  # written only when an export is asked for
 
     config = load_config(ws)
     token = config["agents"][MAIN_AGENT_ID]["token"]

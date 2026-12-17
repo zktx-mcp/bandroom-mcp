@@ -25,7 +25,7 @@ let tagMarks = []; // where each tag is drawn (by its revision), for picking it 
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
 let selected = null; // the id of the track shown in the piano roll
-// muted: ids of tracks switched off for listening. Only the studio's playback
+// muted: ids of tracks switched off for listening, changed only by ``setMuted``. Only the studio's playback
 // changes; the song and its MIDI export are untouched.
 // The row of each of the current song's tracks by its id, made when the song is read (`load`).
 let trackRows = new Map();
@@ -68,15 +68,15 @@ function lastStartAt(rows, value, column = 0) {
 // the end. Between two of them seconds follow ticks in a straight line, so the page only interpolates, both ways, and
 // keeps the song's time without adding up a tempo of its own.
 
-// The two breakpoints around a value in a column (0: ticks, 1: seconds), the last span's for a value past the end.
-function span(value, column) {
-  const points = studio.song?.time_map ?? [];
+// The two breakpoints of a time map around a value in a column (0: ticks, 1: seconds), the last span's for a value
+// past the end.
+function span(value, column, points) {
   const i = Math.max(0, Math.min(lastStartAt(points, value, column), points.length - 2));
   return [points[i], points[i + 1]];
 }
 
-function interpolate(value, from, to) {
-  const [a, b] = span(value, from);
+function interpolate(value, from, to, points = studio.song?.time_map ?? []) {
+  const [a, b] = span(value, from, points);
   if (!a) return 0;
   if (!b || b[from] === a[from]) return a[to];
   return a[to] + ((value - a[from]) * (b[to] - a[to])) / (b[from] - a[from]);
@@ -84,6 +84,9 @@ function interpolate(value, from, to) {
 
 studio.toSeconds = (tick) => interpolate(tick, 0, 1);
 studio.toTick = (seconds) => interpolate(seconds, 1, 0);
+// The same through a time map the page keeps (a performance's, which the song read now may no longer have).
+export const secondsIn = (timeMap, tick) => interpolate(tick, 0, 1, timeMap);
+export const tickIn = (timeMap, seconds) => interpolate(seconds, 1, 0, timeMap);
 studio.bpmAt = (tick) => spanAt(studio.song?.time_map ?? [], tick)?.[2]; // the BPM the time map gives from there on
 
 // --- data ------------------------------------------------------------------
@@ -94,13 +97,14 @@ export async function request(path, init) {
   const res = await fetch(path, init);
   if (res.ok) return res;
   const body = await res.json().catch(() => null);
-  throw body?.error ?? { code: `HTTP_${res.status}`, message: res.statusText || "The studio server refused the request" };
+  if (body?.error) throw { ...body.error, refused: res.status === 400, revision: body.revision };
+  throw { code: `HTTP_${res.status}`, message: res.statusText || "The studio server failed to answer" };
 }
 
 // A GET without a body, a POST with one: its JSON answer.
-export async function api(path, body) {
+export async function api(path, body, signal) {
   const init = body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  return (await request(path, init)).json();
+  return (await request(path, { ...init, signal })).json();
 }
 
 // The bytes of a file the studio server makes (the song's MIDI, a soundfont).
@@ -108,11 +112,11 @@ export async function bytes(path) {
   return (await request(path, { cache: "no-store" })).arrayBuffer();
 }
 
-// A bank's soundfont as the studio server sends it for the bank ({soundfont, bank_lsb, sha256}: moved to its bank LSB),
-// read whole; `progress` is told the soundfont's name and the share read (0-1) when the size is known. Null when the
-// soundfont's content is no longer the one the bank names: replaced since it was read.
-export async function bankBytes(bank, progress = () => {}) {
-  const res = await request(`/api/soundfont?soundfont=${encodeURIComponent(bank.soundfont)}&bank_lsb=${bank.bank_lsb}`, { cache: "no-store" });
+// A bank's soundfont file as it is ({soundfont, sha256}), read whole; `progress` is told the soundfont's name and the
+// share read (0-1) when the size is known. Null when the soundfont's content is no longer the one the bank names:
+// replaced since it was read.
+export async function bankBytes(bank, progress = () => {}, signal) {
+  const res = await request(`/api/soundfont?soundfont=${encodeURIComponent(bank.soundfont)}`, { cache: "no-store", signal });
   if (res.headers.get("X-Soundfont-Sha256") !== bank.sha256) {
     await res.body?.cancel();
     return null;
@@ -141,17 +145,28 @@ export async function bankBytes(bank, progress = () => {}) {
 // Bytes the server sent inside a JSON answer (base64), so that they belong to that answer's one read.
 export const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
 
-// A change the person makes: sent to the studio server, then the song read again. What went wrong is shown under
-// source: the refusal, or the warning that common.mid did not follow the change. done(answer) runs before the song
-// is drawn again.
-export async function change(path, body, source, done) {
+// A response to the edit and a refresh of the picture are separate operations.
+// A lost reply gives no permission to repeat a write. A saved edit clears what its source reported before.
+export async function change(path, body, source, done, label = "Change") {
+  let data;
   try {
-    const data = await api(path, body);
-    showError(data.export_warning ?? null, source);
-    done?.(data);
+    data = await api(path, body);
+  } catch (err) {
+    const reason = err.refused ? { ...err, message: `${label} refused. ${err.message}` } : {
+      code: "UNCONFIRMED", message: `${label} may have been saved. ${err.message ?? err}`,
+      hint: "Reload and check the song before trying again.",
+    };
+    showError(reason, source);
+    return reason;
+  }
+  const saved = `${label} saved at revision ${data.revision}`;
+  showError(null, source);
+  done?.(data);
+  try {
     await load();
   } catch (err) {
-    showError(err, source);
+    showError({ code: "REFRESH_FAILED", message: `${saved}. Could not refresh the song. ${err.message ?? err}`,
+      hint: "Reload to see the saved edit." }, Symbol("refresh"));
   }
 }
 
@@ -185,7 +200,8 @@ async function load() {
   trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
   const shownBefore = selected;
   if (trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
-  for (const id of studio.muted) if (trackRow(id) < 0) studio.muted.delete(id);
+  setMuted([...studio.muted].filter((id) => trackRow(id) >= 0)); // a track the song no longer has is not muted
+  if (studio.playhead != null) studio.playhead = inSong(studio.playhead); // where it was, within this song, before it is drawn
   render();
   if (selected !== shownBefore) centerRollVertically();
   loadSelection();
@@ -374,7 +390,7 @@ function channelNote(t) {
         ? "finds no channel: the song has more playing tracks than a MIDI file carries, so the file is not rewritten until tracks are emptied, deleted or combined"
         : "plays nothing, so it gave its channel up: its sound settings are not sent",
     );
-  if (t.bank || t.bank_lsb) parts.push(`program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`); // the written numbers, each given
+  if (t.bank || t.bank_lsb) parts.push(`Written at start: program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
@@ -392,28 +408,65 @@ async function setOwner(track, owner, button) {
   button.disabled = false;
 }
 
-// The sound a track plays at a tick, as the synthesizer holds it: the preset it assigned, from the track's
-// sounds (a series of [tick, sound]). Null when there is none to read.
-export function soundingAt(t, tick) {
-  return spanAt(t.sounds ?? [], tick)?.[1] ?? null;
+// What a track's parts have selected where the playhead is, as the synthesizer holds it, for every display of it (the
+// head's button and hover text, the piano roll's title, the picker's current mark): each part that receives the
+// track's channel there, with its sound (a chosen preset or null with a sound_reason distinguishing a miss from
+// an unobserved selection). The list is empty where no part receives the channel. Null when the track has
+// no channel or what the synthesizer holds cannot be read.
+export function soundsHere(t) {
+  if (t.channel == null || studio.song.held_unavailable) return null;
+  return spanAt(t.sounds, studio.playhead ?? 0)?.[1] ?? [];
 }
 
-// The sound a track plays where the playhead is, chosen here for every display of it (the head's hover text, its
-// button, the piano roll's title, the picker's current mark): the preset the synthesizer assigned there, or, when the
-// synthesizer's sounds cannot be read, the written instrument. The two stay apart: ``sound`` is the assigned preset
-// (null when there is none to read), ``name`` and ``soundfont`` what is shown, the written ones in its place.
-export function soundHere(t) {
-  const sound = soundingAt(t, studio.playhead ?? 0);
-  return sound ? { sound, name: sound.name, soundfont: sound.soundfont } : { sound: null, name: t.instrument_name, soundfont: t.soundfont ?? null };
+// A sound's soundfont as the head shows it: none for the default one (the bank the performance holds as default).
+function shownFile(sound) {
+  const bank = studio.song.playback?.banks?.find((b) => b.id === sound.bank_id);
+  return bank?.role === "default" ? null : sound.soundfont ?? null;
 }
 
-// A track head's hover text: the track, the sound it plays where the playhead is, and what it sets on its channel.
+// What a track's head says of its sound where the playhead is (``soundsHere``): the name on its button, the soundfont
+// file beside it, and the lines of its hover text. A part is named as the studio counts parts, from 1 (part 0 of the
+// reads is Part 1). What a part selected is what a new attack there starts with, not what a sounding voice uses: a
+// voice keeps the preset it started with, also when a later note takes it over, and the reads say nothing of voices
+// (``held_limit``, the last line). A preset is given by where its soundfont files it: a kit of the drum bank by its
+// program, any other preset by its program and bank, and whether the synthesizer takes it as a drum kit.
+// The written starting instrument stays in the editing information even without a selection.
+function soundText(t) {
+  const here = soundsHere(t);
+  const written = `Written at start: ${t.instrument_name}${t.soundfont ? ` from ${t.soundfont}` : ""}`;
+  if (!here) {
+    // what the file sends of a track without a channel (none when the song cannot be sent)
+    const still = t.exclusive_played?.length ? " Its exclusive events are still sent." : "";
+    if (t.channel == null) return { name: "no channel", file: null, lines: [`The track has no channel, so no part receives its channel messages.${still}`, written] };
+    return { name: "read unavailable", file: null, lines: ["What the synthesizer holds cannot be read.", written] };
+  }
+  const limit = studio.song.held_limit;
+  if (!here.length) return { name: "not received", file: null, lines: [`No part receives channel ${t.channel + 1} here.`, written, limit] };
+  const numbers = (s) =>
+    `program ${s.program}, bank ${s.bank}, bank LSB ${s.bank_lsb}${s.drum_bank ? " in the drum bank" : s.drums ? ", a drum kit to the synthesizer" : ""}`;
+  const parts = here.map(({ part, sound, sound_reason }) => {
+    const who = `Part ${part + 1}`;
+    if (!sound) {
+      if (sound_reason.code === "no_preset") {
+        return { name: "no preset", file: null, line: `${who} found no preset for ${numbers(sound_reason.requested)}` };
+      }
+      return { name: "selection unknown", file: null, line: `${who} has no recorded selection here.` };
+    }
+    const file = shownFile(sound);
+    const locator = sound.drum_bank ? `drum bank, program ${sound.program}` : numbers(sound);
+    return { name: sound.name, file, line: `${who} has selected ${sound.name}${file ? ` from ${file}` : ""} (${locator})` };
+  });
+  const files = [...new Set(parts.map((p) => p.file))];
+  return { name: [...new Set(parts.map((p) => p.name))].join(" + "), file: files.length === 1 ? files[0] : null, lines: [...parts.map((p) => p.line), written, limit] };
+}
+
+// A track head's hover text: the track, its selection at the playhead, and what it sets on its channel.
 function headTitle(t) {
-  return `${t.track}\n${soundHere(t).name}${channelNote(t)}${t.owner === "human" ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
+  return `${t.track}\n${soundText(t).name}${channelNote(t)}${t.owner === "human" ? "\nlocked: the AI may not change it" : ""}${t.style ? "\n" + t.style : ""}`;
 }
 
-// The track's sound: a button that opens the sound picker (sounds.js). It names the sound the track plays where
-// the playhead is; one from a soundfont other than the default one shows that soundfont's file.
+// The track's sound: a button that opens the sound picker (sounds.js). It names the selection where the
+// playhead is; one from a soundfont other than the default one shows that soundfont's file.
 function instrumentPicker(t) {
   const button = document.createElement("button");
   button.type = "button";
@@ -428,11 +481,8 @@ function instrumentPicker(t) {
 }
 
 function fillPicker(button, t) {
-  const { sound, name, soundfont } = soundHere(t);
-  // the default soundfont is the bank the performance loads first; a sound from it shows no file
-  const file = sound && soundfont === studio.song.playback?.banks?.[0]?.soundfont ? null : soundfont;
-  const numbers = sound ? `program ${sound.program}${sound.drums ? "" : `, bank ${sound.bank}`}` : "";
-  const title = `${sound ? `Plays here: ${name}${file ? ` from ${file}` : ""} (${numbers})\nThe track's instrument: ${t.instrument_name}` : `${name}${file ? ` from ${file}` : ""}`}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
+  const { name, file, lines } = soundText(t);
+  const title = `${lines.join("\n")}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
   const shown = `${name}|${file ?? ""}|${title}`; // all the button shows
   if (button.dataset.shown === shown) return;
   button.dataset.shown = shown;
@@ -446,7 +496,7 @@ function fillPicker(button, t) {
   button.title = title;
 }
 
-// Every display of the sound a track plays where the playhead is, brought up to date: each head's button and hover
+// Every display of the selection where the playhead is, brought up to date: each head's button and hover
 // text, and the sound picker's current mark when it is open.
 function updateSounding() {
   for (const button of document.querySelectorAll("#heads .instrument")) {
@@ -460,10 +510,17 @@ function updateSounding() {
   studio.onSounding?.();
 }
 
+// The one change of the muted set: every change, the person's and the one a song read makes, goes to playback too
+// (``studio.onMute``), so what plays and what the heads show are the same set.
+function setMuted(ids) {
+  const next = new Set(ids);
+  if (next.size === studio.muted.size && [...next].every((id) => studio.muted.has(id))) return;
+  studio.muted = next;
+  studio.onMute?.();
+}
+
 function toggleMute(id) {
-  if (studio.muted.has(id)) studio.muted.delete(id);
-  else studio.muted.add(id);
-  if (studio.onMute) studio.onMute();
+  setMuted(studio.muted.has(id) ? [...studio.muted].filter((other) => other !== id) : [...studio.muted, id]);
   renderHeads();
   drawArrange();
 }
@@ -615,7 +672,7 @@ function rollRows(track) {
 function drawRoll() {
   const index = trackRow(selected);
   const track = studio.song.tracks[index];
-  $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${soundHere(track).name}` : "Piano roll";
+  $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${soundText(track).name}` : "Piano roll";
   const rows = rollRows(track);
   const kh = track?.drums ? DRUM_KEY_H : KEY_H;
   const rowOf = new Map(rows.map((p, i) => [p, i]));
@@ -670,18 +727,22 @@ function drawRoll() {
   }
 
   if (studio.playhead != null) drawHead(ctx, studio.playhead * scale, h);
-  drawCurves(track, w, scale, total);
+  drawCurves();
 }
 
 // --- automation ------------------------------------------------------------------
-// Under the piano roll: what the synthesizer holds on the selected track's
-// channel besides its notes, and under that, what it holds for the whole song:
-// the values the AI's performed read shows (the engine's), each as a lane, a
-// value that stays the same as a flat one; and on the track, the channel mode
-// messages the song sends there as a last row of marks. Each value holds until
-// the next one. Every lane is drawn over the full height between its lowest and
-// highest value; one with no range (a value that never changes, or that is not
-// a number, such as the system) sits in the middle, marked where it changes.
+// Under the piano roll: what the synthesizer holds for the selected track besides
+// its notes, and under that, what it holds for the whole song: the values the
+// AI's performed read shows (the engine's), each as a lane, a value that stays
+// the same as a flat one. A track's lanes are those of the parts that receive its
+// channel (first, which parts those are), each named with its part when there
+// are several, and each drawn only where its part receives the track's channel
+// (its spans); and on the track, the channel mode messages the song sends there
+// as a last row of marks. Each value holds until the next one, and a value a
+// part no longer holds is not drawn from there. Every lane is drawn over the full
+// height between its lowest and highest value; one with no range (a value that
+// never changes, or that is not a number, such as the system) sits in the
+// middle, marked where it changes.
 
 const hiddenCurves = new Set(); // "<owner>:<curve name>" of automation switched off in a list
 
@@ -697,33 +758,77 @@ const heldText = (name, value) =>
   typeof value !== "number" ? (typeof value === "string" ? value : JSON.stringify(value))
   : name === "bend" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}` : String(Math.round(value * 100) / 100);
 
-function drawCurves(track, w, scale, total) {
-  drawLanes(PANELS.track, track?.id, track?.lanes ?? [], track?.mode_messages_played ?? [], w, scale, total);
-  drawLanes(PANELS.song, "song", studio.song.synthesizer?.lanes ?? [], [], w, scale, total);
+function drawCurves() {
+  if (!studio.song) return;
+  const track = trackWithId(selected);
+  drawLanes(PANELS.track, track?.id, trackLanes(track), track?.mode_messages_played ?? []);
+  drawLanes(PANELS.song, "song", studio.song.synthesizer?.lanes ?? [], []);
+}
+
+// A track's lanes as the panel lists them: which parts receive its channel ("none" where no part does), then the
+// values of each of those parts, with the part in the name when there are several.
+function trackLanes(track) {
+  if (!track?.receivers.length) return [];
+  const receiving = { name: "receiving parts", points: track.receivers.map(([tick, parts]) => [tick, parts.length ? parts.map((p) => p + 1).join(", ") : "none"]) };
+  const several = new Set(track.lanes.map((c) => c.part)).size > 1;
+  return [receiving, ...track.lanes.map((c) => (several ? { ...c, label: `part ${c.part + 1} ${c.name}` } : c))];
+}
+
+// What switches a lane off in a panel: its owner, its part (when it is a part's) and its name.
+const laneKey = (owner, c) => `${owner}:${c.part ?? ""}:${c.name}`;
+
+// The stretches a lane has values in, as [start, end) ticks: a part's lane on a track only where the part receives the
+// track's channel (its spans), any other lane over the whole song.
+const laneSpans = (c) => c.spans ?? [[0, Infinity]];
+
+// A lane's value at a tick; undefined outside its stretches.
+function laneValue(c, tick) {
+  if (!laneSpans(c).some(([start, end]) => start <= tick && tick < end)) return undefined;
+  return spanAt(c.points, tick)?.[1];
 }
 
 // One panel's lanes: ``owner`` keys what is switched off, ``modes`` is a series of [tick, the messages sent there],
 // null where none are.
-function drawLanes(panel, owner, automation, modes, w, scale, total) {
+function drawLanes(panel, owner, automation, modes) {
   const named = (messages) => messages.map((m) => m.replaceAll("_", " ")).join(", "); // one label for one tick's messages
   const sent = modes.filter(([, messages]) => messages); // where messages are sent: a mark each
-  $(panel.box).hidden = !automation.length && !sent.length;
-  if (!automation.length && !sent.length) return;
+  const box = $(panel.box);
+  panel.owner = owner;
+  panel.lanes = automation;
+  box.hidden = !automation.length && !sent.length;
+  if (box.hidden) {
+    panel.hoverY = null;
+    $(panel.keys).title = "";
+    return;
+  }
+  // The full list sets the scroll extent and the shared vertical scale of every curve. Only the visible
+  // rectangle needs pixels. The two canvases stay at the top of the viewport as their contents scroll.
+  const plot = $(panel.scroll);
   const h = Math.max(CURVE_MIN_H, (automation.length + (sent.length ? 1 : 0)) * CURVE_ROW_H + 8);
+  plot.style.height = `${h}px`;
+  const height = Math.min(h, box.clientHeight);
+  const w = plot.clientWidth;
+  const top = box.scrollTop;
+  const left = rollOffset();
+  const scale = rollScale();
+  const total = totalTicks();
   const pad = 6;
   const share = (c, v) => (c.max > c.min ? (v - c.min) / (c.max - c.min) : 0.5); // a curve with no room sits in the middle
   const y = (c, v) => pad + (1 - share(c, v)) * (h - 2 * pad);
 
   // the list: color, name, and the value where the playhead is; the name takes the room the value leaves, and the
   // whole name and value are given on hover (``curveAt``)
-  const keys = canvas2d($(panel.keys), HEAD_W, h);
-  automation.forEach((c, i) => {
-    const off = hiddenCurves.has(`${owner}:${c.name}`);
+  const keys = canvas2d($(panel.keys), HEAD_W, height);
+  keys.translate(0, -top);
+  if (panel.hoverY != null) showLaneTitle(panel);
+  for (let i = Math.max(0, curveRow(top)); i < automation.length && i <= curveRow(top + height); i++) {
+    const c = automation[i];
+    const off = hiddenCurves.has(laneKey(owner, c));
     const cy = 4 + i * CURVE_ROW_H + CURVE_ROW_H / 2;
     keys.globalAlpha = off ? 0.35 : 1;
     keys.fillStyle = CURVE_COLORS[i % CURVE_COLORS.length];
     keys.fillRect(8, cy - 4, 8, 8);
-    const value = spanAt(c.points, studio.playhead ?? 0)?.[1];
+    const value = laneValue(c, studio.playhead ?? 0);
     const shown = value == null ? "" : fitText(keys, heldText(c.name, value), 54);
     keys.fillStyle = "#aab0bb";
     keys.textAlign = "left";
@@ -733,7 +838,7 @@ function drawLanes(panel, owner, automation, modes, w, scale, total) {
       keys.fillStyle = "#d7dbe2";
       keys.fillText(shown, HEAD_W - 8, cy);
     }
-  });
+  }
   keys.globalAlpha = 1;
   if (sent.length) {
     const cy = 4 + automation.length * CURVE_ROW_H + CURVE_ROW_H / 2;
@@ -750,10 +855,12 @@ function drawLanes(panel, owner, automation, modes, w, scale, total) {
     }
   }
 
-  // the lane
-  const ctx = canvas2d($(panel.lane), w, h);
+  // Draw all curves in the original song coordinates. Clipping to the viewport keeps steps that cross an
+  // edge even when both their points are outside it, and preserves the gaps between reception spans.
+  const ctx = canvas2d($(panel.lane), w, height);
   ctx.fillStyle = "#1a1c21";
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, w, height);
+  ctx.translate(-left, -top);
   for (const line of beatLines()) {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
@@ -763,25 +870,28 @@ function drawLanes(panel, owner, automation, modes, w, scale, total) {
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
   ctx.fillStyle = "#2c3038"; // the middle: where a pitch bend rests
-  ctx.fillRect(0, Math.round(h / 2), w, 1);
+  ctx.fillRect(left, Math.round(h / 2), w, 1);
   automation.forEach((c, i) => {
-    if (hiddenCurves.has(`${owner}:${c.name}`) || !c.points.length) return;
+    if (hiddenCurves.has(laneKey(owner, c)) || !c.points.length) return;
     const color = CURVE_COLORS[i % CURVE_COLORS.length];
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    let last = y(c, c.points[0][1]);
-    ctx.moveTo(c.points[0][0] * scale, last);
-    for (const [tick, value] of c.points.slice(1)) {
-      ctx.lineTo(tick * scale, last); // hold
-      last = y(c, value);
-      ctx.lineTo(tick * scale, last); // then step
+    for (const [from, to] of laneSpans(c)) {
+      let last = null; // the height of the value held up to here; null where the part holds none
+      for (const [tick, value] of c.points) {
+        if (tick < from || tick >= to) continue;
+        if (last !== null) ctx.lineTo(tick * scale, last); // hold
+        const next = value == null ? null : y(c, value);
+        if (next !== null) (last === null ? ctx.moveTo(tick * scale, next) : ctx.lineTo(tick * scale, next)); // then step
+        last = next;
+      }
+      if (last !== null) ctx.lineTo(Math.min(to, total) * scale, last); // held to the stretch's end
     }
-    ctx.lineTo(total * scale, last);
     ctx.stroke();
     if (c.min === undefined) { // not a number: a step cannot show it, so each change is marked
       ctx.fillStyle = color;
-      for (const [tick] of c.points.slice(1)) ctx.fillRect(Math.round(tick * scale) - 1, Math.round(last) - 5, 2, 10);
+      for (const [tick] of c.points.slice(1)) ctx.fillRect(Math.round(tick * scale) - 1, Math.round(y(c, 0)) - 5, 2, 10);
     }
   });
   // mode messages: a mark across the lane and the message's name
@@ -796,39 +906,50 @@ function drawLanes(panel, owner, automation, modes, w, scale, total) {
   }
   if (studio.playhead != null) {
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.round(studio.playhead * scale), 0, 1, h);
+    ctx.fillRect(Math.min(Math.round(studio.playhead * scale), $("roll").clientWidth - 1), 0, 1, h);
   }
-  $(panel.scroll).scrollLeft = $("roll-scroll").scrollLeft;
 }
 
-$("roll-scroll").addEventListener("scroll", () => {
-  for (const panel of Object.values(PANELS)) $(panel.scroll).scrollLeft = $("roll-scroll").scrollLeft;
-});
+const rollOffset = () => $("roll-scroll").scrollLeft;
+$("roll-scroll").addEventListener("scroll", drawCurves);
 
-const laneLabel = (c) => (c.automatic ? `${c.name} (automatic)` : c.name);
+const laneLabel = (c) => (c.automatic ? `${c.label ?? c.name} (automatic)` : c.label ?? c.name);
+const curveRow = (y) => Math.floor((y - 4) / CURVE_ROW_H);
 
-// The lane whose name is under the pointer in a panel's list, and whose lanes they are.
-function curveAt(kind, e) {
-  const owner = kind === "song" ? "song" : selected;
-  const lanes = kind === "song" ? studio.song.synthesizer?.lanes : trackWithId(selected)?.lanes;
-  const curve = lanes?.[Math.floor((e.clientY - $(PANELS[kind].keys).getBoundingClientRect().top - 4) / CURVE_ROW_H)];
-  return curve ? { owner, curve } : null;
+// The plot's top is the origin of the full list, even when its canvas shows only the lower rows.
+function curveAt(panel, clientY) {
+  return panel.lanes[curveRow(clientY - $(panel.scroll).getBoundingClientRect().top)];
 }
 
-for (const [kind, panel] of Object.entries(PANELS)) {
+function showLaneTitle(panel) {
+  const curve = panel.hoverY == null ? null : curveAt(panel, panel.hoverY);
+  const value = curve && laneValue(curve, studio.playhead ?? 0);
+  const title = curve ? `${laneLabel(curve)}${value == null ? "" : `: ${heldText(curve.name, value)}`}` : "";
+  if ($(panel.keys).title !== title) $(panel.keys).title = title;
+}
+
+for (const panel of Object.values(PANELS)) {
+  // The plot container supplies the full height. It must let both sticky canvases follow the outer
+  // panel's vertical scroll, so it clips without creating a second scroll container.
+  $(panel.scroll).style.overflow = "clip";
+  for (const id of [panel.keys, panel.lane]) Object.assign($(id).style, { position: "sticky", top: "0" });
+  $(panel.box).addEventListener("scroll", drawCurves);
   // a click on a name switches its lane off or on
   $(panel.keys).addEventListener("click", (e) => {
-    const hit = curveAt(kind, e);
-    if (!hit) return;
-    const key = `${hit.owner}:${hit.curve.name}`;
+    const curve = curveAt(panel, e.clientY);
+    if (!curve) return;
+    const key = laneKey(panel.owner, curve);
     if (!hiddenCurves.delete(key)) hiddenCurves.add(key);
-    drawRoll();
+    drawCurves();
   });
   // hovering a name gives it whole, with its value where the playhead is
   $(panel.keys).addEventListener("mousemove", (e) => {
-    const hit = curveAt(kind, e);
-    const value = hit && spanAt(hit.curve.points, studio.playhead ?? 0)?.[1];
-    $(panel.keys).title = hit ? `${laneLabel(hit.curve)}${value == null ? "" : `: ${heldText(hit.curve.name, value)}`}` : "";
+    panel.hoverY = e.clientY;
+    showLaneTitle(panel);
+  });
+  $(panel.keys).addEventListener("mouseleave", () => {
+    panel.hoverY = null;
+    showLaneTitle(panel);
   });
 }
 
@@ -860,7 +981,7 @@ function centerRollVertically() {
 
 const HEAD_GRAB_PX = 8; // how close to the line a press grabs it
 
-const inSong = (tick) => Math.max(0, Math.min(totalTicks(), tick)); // held within the song
+export const inSong = (tick) => Math.max(0, Math.min(totalTicks(), tick)); // held within the song shown
 const snapTo = (tick, step) => inSong(Math.round(tick / step) * step);
 // The nearest beat line of the bar the tick is in, its end included; halfway between two, the later one.
 function snapBeat(tick) {
@@ -999,7 +1120,7 @@ function clearUnlessInside(spot) {
 
 document.addEventListener("click", (e) => {
   if (!selection) return;
-  if (e.target.closest("button, input, select, textarea, a, #selection, #arrange, #roll, #automation")) return;
+  if (e.target.closest("button, input, select, textarea, a, #selection, #arrange, #roll, .automation")) return;
   saveSelection(null);
 });
 
@@ -1012,16 +1133,16 @@ document.addEventListener("click", (e) => {
 //   lane:  on a track lane: drag to select tracks and bars, or click to choose the track and jump to its bar
 //   beat:  on the piano roll or the automation lane: jump to the nearest beat
 
-function timelineView(id, pxPerTick) {
+function timelineView(id, pxPerTick, offset = () => 0) {
   const canvas = $(id);
   const rect = () => canvas.getBoundingClientRect();
-  return { canvas, rect, tick: (e) => (e.clientX - rect().left) / pxPerTick(rect()), px: (tick) => tick * pxPerTick(rect()) };
+  return { canvas, rect, tick: (e) => (e.clientX - rect().left + offset()) / pxPerTick(rect()), px: (tick) => tick * pxPerTick(rect()) - offset() };
 }
 const views = {
   arrange: timelineView("arrange", (rect) => rect.width / totalTicks()),
   roll: timelineView("roll", rollScale),
-  curves: timelineView("curve-lane", rollScale),
-  song: timelineView("song-lane", rollScale),
+  curves: timelineView("curve-lane", rollScale, rollOffset),
+  song: timelineView("song-lane", rollScale, rollOffset),
 };
 
 const nearHead = (view, e) => studio.playhead != null && Math.abs(e.clientX - view.rect().left - view.px(studio.playhead)) <= HEAD_GRAB_PX;

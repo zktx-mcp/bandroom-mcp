@@ -29,9 +29,8 @@ from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from typing import IO, TypeVar
 
-from bandroom.core.sounds import PRESET_BANK_AT, Sound, is_soundfont_name, parse_presets, preset_records, soundfont_text
+from bandroom.core.sounds import Sound, is_soundfont_name, parse_presets, soundfont_text
 from bandroom.errors import BandroomError
-from bandroom.midi.numbers import DATA_BYTE_MAX
 from bandroom.workspace import Workspace
 
 T = TypeVar("T")
@@ -89,8 +88,7 @@ class Folder:
     """What ``soundfonts/`` holds, seen once for one request: every soundfont by its name there (``soundfont_name``),
     folders included, the default first, then by path; which one is the default (``_default_of``); and what the
     request read of each file's own lists (``_lists_of``), read once. What one request decides from the folder (the
-    default, the order, the bank LSBs, the listing, a soundfont found by its name, its sounds and the content its
-    digest names) is decided from the same files and, for each file, from one state of it. A file the request found
+    default, the order, the listing, a soundfont found by its name, its sounds and the content its digest names) is decided from the same files and, for each file, from one state of it. A file the request found
     gone or changed (``failed``) stays so for the whole request, by whatever name it is asked for again
     (``_observed``): it is never read again as another choice."""
 
@@ -337,31 +335,18 @@ def soundfont_digest(ws: Workspace, folder: Folder, name: str) -> str:
     return digest.hexdigest()
 
 
-def soundfont_bytes(ws: Workspace, soundfont: str | None, bank_lsb: int = 0) -> tuple[str, bytes, str]:
-    """A soundfont's path inside ``soundfonts/``, its file (the default one unless named) with every preset moved
-    to bank LSB ``bank_lsb`` (the high byte of its bank number, as the studio's synthesizer reads it) so several
-    soundfonts can play side by side (0 leaves the file as it is), and the SHA-256 of the file as it was read for
-    them: what those bytes are of."""
-    name, (data, digest) = _read(ws, soundfont, lambda path: _moved_to_bank_lsb(path, bank_lsb))
+def soundfont_bytes(ws: Workspace, soundfont: str | None) -> tuple[str, bytes, str]:
+    """A soundfont's path inside ``soundfonts/``, its file as it is (the default one unless named) and the SHA-256 of
+    those bytes: what they are of."""
+    name, (data, digest) = _read(ws, soundfont, _content)
     return name, data, digest
 
 
 def _content(path: Path) -> tuple[bytes, str]:
-    """One read of a soundfont: its bytes and their SHA-256. Every answer about the content it read (moved bytes,
+    """One read of a soundfont: its bytes and their SHA-256. Every answer about the content it read (its bytes,
     preset list, hash) is made from these bytes, never from another read of the path."""
     data = path.read_bytes()
     return data, hashlib.sha256(data).hexdigest()
-
-
-def _moved_to_bank_lsb(path: Path, bank_lsb: int) -> tuple[bytes, str]:
-    data, digest = _content(path)
-    if not bank_lsb:
-        return data, digest
-    _, phdr, at = _lists(io.BytesIO(data), path.name)  # where the presets are in the bytes read, not in the file now
-    out = bytearray(data)
-    for record, _ in preset_records(phdr):
-        out[at + record + PRESET_BANK_AT + 1] = bank_lsb  # the bank's high byte
-    return bytes(out), digest
 
 
 _INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright"}  # what the soundfont list shows of its own description
@@ -441,17 +426,6 @@ def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T], folde
 def _unreadable(ws: Workspace, path: Path, exc: BandroomError) -> BandroomError:
     """A chosen soundfont that cannot be read as one (BAD_SOUNDFONT), refused with the other soundfonts."""
     return BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}")
-
-
-def studio_bank_lsb(ws: Workspace, folder: Folder | None = None) -> dict[str, int]:
-    """The bank LSB the studio gives each soundfont (as ``folder`` saw them, when given): the default one 0, the others
-    1, 2, ... in list order up to 127. A soundfont past the 127th other one has none: it is left out, never given 0,
-    which is the default one's. The one assignment: the studio's MIDI, the banks the page loads, the picker's lists
-    and the engine run all take it from here."""
-    seen = _seen(ws, folder)
-    others = [name for name, p in seen.paths.items() if p != seen.default]
-    default = {soundfont_name(ws, seen.default): 0} if seen.default is not None else {}
-    return {**default, **{name: n for n, name in enumerate(others[:DATA_BYTE_MAX], start=1)}}  # bank LSBs 1 to 127
 
 
 def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str, object]]:

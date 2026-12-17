@@ -32,10 +32,11 @@
       <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
     </span>
     <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
-    <button id="download-rmidi" type="button" title="Download the song as an RMIDI file (.rmi): the MIDI with the sounds it uses inside, so it sounds the same in other players that read RMIDI. Check the soundfonts' licenses before you share it.">Download RMIDI</button>
+    <button id="download-rmidi" type="button" title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
   </div>
 
   <div id="error" class="error" hidden></div>
+  <div id="rmidi-result" class="rmidi-result" role="status" hidden></div>
 
   <div id="lyrics" class="lyrics" hidden>
     <div id="lyrics-now" class="lyrics-now fits"></div>
@@ -85,8 +86,9 @@
       <div id="sounds-fonts" class="sounds-fonts" title="The soundfonts in this project's soundfonts/ folder"></div>
       <div id="sounds-list" class="sounds-list"></div>
     </div>
+    <div id="sounds-status" class="sounds-status" role="status"></div>
     <div class="sounds-foot">
-      <span class="hint">Click a sound to hear it. Add soundfonts by putting .sf2 or .sf3 files in soundfonts/, in folders if you like.</span>
+      <span class="hint">Add .sf2 or .sf3 files under soundfonts/. Click to preview. Use, Enter or double-click sets the track’s starting instrument by path and numbers in the current file. A replacement since preview can go unnoticed.</span>
       <span class="spacer"></span>
       <button id="sounds-cancel" type="button">Cancel</button>
       <button id="sounds-use" type="button" disabled>Use this sound</button>
