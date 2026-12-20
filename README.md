@@ -105,6 +105,8 @@ Errors come back as `{code, message, where, hint}`. `where` points at the wrong 
 
 ## Development
 
+The Git checkout includes the managed engine source and offline verification instructions in `engine/spessasynth_core/README.md`.
+
 ```bash
 python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"

@@ -9,7 +9,7 @@ Release files, pinned, and one file Bandroom changed (below). The screen loads t
 | `fflate/` | [fflate](https://github.com/101arrowz/fflate) | 0.8.4 | MIT | `esm/browser.js` |
 | `stb-vorbis/` | [stb-vorbis](https://www.npmjs.com/package/stb-vorbis) | 0.0.8 | Apache-2.0 | `dist/index.js` |
 
-Each folder keeps the package's `LICENSE`. To update a release file, download the new release, replace the files above, and check playback in the screen.
+Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses. Check playback in the studio after any update.
 
 ## Changed file: `spessasynth_core/index.js`
 

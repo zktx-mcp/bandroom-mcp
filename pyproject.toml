@@ -27,5 +27,8 @@ path = "bandroom/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["bandroom"]
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/engine/spessasynth_core", "/build"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,237 @@
+{
+  "runtime": {
+    "fflate": {
+      "version": "0.8.4",
+      "url": "https://registry.npmjs.org/fflate/-/fflate-0.8.4.tgz",
+      "file": "fflate-0.8.4.tgz",
+      "bytes": 184029,
+      "sha256": "fb742a2bbbd6a68afe814a60ae109e18433e2fee4a6a4980f3dec0141306c952"
+    },
+    "stb-vorbis": {
+      "version": "0.0.8",
+      "url": "https://registry.npmjs.org/stb-vorbis/-/stb-vorbis-0.0.8.tgz",
+      "file": "stb-vorbis-0.0.8.tgz",
+      "bytes": 61658,
+      "sha256": "7180207d7f1fae576e54f8a875a1e3d30220b399eccdc93c2dacab3550bfe0b8"
+    }
+  },
+  "build": {
+    "@oxc-project/types": {
+      "version": "0.155.0",
+      "url": "https://registry.npmjs.org/@oxc-project/types/-/types-0.155.0.tgz",
+      "file": "@oxc-project--types-0.155.0.tgz",
+      "bytes": 7629,
+      "sha256": "fdc38c0c4ee5fecf7e6f90093be14cc828d4453f81fd847c659de871c0c44853"
+    },
+    "@quansync/fs": {
+      "version": "1.0.0",
+      "url": "https://registry.npmjs.org/@quansync/fs/-/fs-1.0.0.tgz",
+      "file": "@quansync--fs-1.0.0.tgz",
+      "bytes": 3328,
+      "sha256": "c149ea0326af5b2a833247083f806f8d5581d888113e6c162bb94697259d3866"
+    },
+    "@rolldown/binding-darwin-arm64": {
+      "version": "1.2.15",
+      "url": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.2.15.tgz",
+      "file": "@rolldown--binding-darwin-arm64-1.2.15.tgz",
+      "bytes": 7537415,
+      "sha256": "7e76cf1bedecbb4c13d04df74d4604ad99f934425b519d265fa0acda442ebbf5"
+    },
+    "@rolldown/pluginutils": {
+      "version": "1.0.1",
+      "url": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.0.1.tgz",
+      "file": "@rolldown--pluginutils-1.0.1.tgz",
+      "bytes": 6681,
+      "sha256": "13fcb3423d37f95a8e861c172e4b62fd24f22412be4e942087367242476e3400"
+    },
+    "@yuku-core/binding-darwin-arm64": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/@yuku-core/binding-darwin-arm64/-/binding-darwin-arm64-0.19.0.tgz",
+      "file": "@yuku-core--binding-darwin-arm64-0.19.0.tgz",
+      "bytes": 250406,
+      "sha256": "dd5f6255a6b5e769d696e0483fc5e2dddd8f133cbc1444dc60807136bfdfd8e4"
+    },
+    "@yuku-toolchain/types": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/@yuku-toolchain/types/-/types-0.19.0.tgz",
+      "file": "@yuku-toolchain--types-0.19.0.tgz",
+      "bytes": 11384,
+      "sha256": "c2b873d4020e1d285c18dee79c8faf44c2675796a46498b96359350ec573ad6a"
+    },
+    "cac": {
+      "version": "7.1.0",
+      "url": "https://registry.npmjs.org/cac/-/cac-7.1.0.tgz",
+      "file": "cac-7.1.0.tgz",
+      "bytes": 13451,
+      "sha256": "e8fb4a02c14dfb9d88488183ed4e20f67a408071677307862c93acffd26ee70e"
+    },
+    "defu": {
+      "version": "6.1.7",
+      "url": "https://registry.npmjs.org/defu/-/defu-6.1.7.tgz",
+      "file": "defu-6.1.7.tgz",
+      "bytes": 4897,
+      "sha256": "c9a6777f6837633e4eba91ed78dbd0be2d27ab0d9c53948dac6b927c819fbcd3"
+    },
+    "dts-resolver": {
+      "version": "3.0.0",
+      "url": "https://registry.npmjs.org/dts-resolver/-/dts-resolver-3.0.0.tgz",
+      "file": "dts-resolver-3.0.0.tgz",
+      "bytes": 2942,
+      "sha256": "365fcea095e942a48f3a05680433f2822a3bfe7fec5225590cde700d9a734cd4"
+    },
+    "empathic": {
+      "version": "2.1.0",
+      "url": "https://registry.npmjs.org/empathic/-/empathic-2.1.0.tgz",
+      "file": "empathic-2.1.0.tgz",
+      "bytes": 5482,
+      "sha256": "8f2f5d2aba4ca39b4bf16ee4a07380c2b4c1b01eb5273d471417cd2b96decffa"
+    },
+    "fdir": {
+      "version": "6.5.0",
+      "url": "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz",
+      "file": "fdir-6.5.0.tgz",
+      "bytes": 9742,
+      "sha256": "241ddcd9f31e2a1fca405326017dbb8333ce174198e887f0f96387c29f0d365e"
+    },
+    "get-tsconfig": {
+      "version": "5.0.0-beta.6",
+      "url": "https://registry.npmjs.org/get-tsconfig/-/get-tsconfig-5.0.0-beta.6.tgz",
+      "file": "get-tsconfig-5.0.0-beta.6.tgz",
+      "bytes": 34520,
+      "sha256": "d7a390a678fb8bbf1fc8524f7b54154a94f28c3013f7443ee2081e9ea6ae99bf"
+    },
+    "hookable": {
+      "version": "6.1.2",
+      "url": "https://registry.npmjs.org/hookable/-/hookable-6.1.2.tgz",
+      "file": "hookable-6.1.2.tgz",
+      "bytes": 7654,
+      "sha256": "24cad484d81ea7ccc280f6796a95b2f0ce2789243414dc54d5397b6324497e14"
+    },
+    "import-without-cache": {
+      "version": "0.4.1",
+      "url": "https://registry.npmjs.org/import-without-cache/-/import-without-cache-0.4.1.tgz",
+      "file": "import-without-cache-0.4.1.tgz",
+      "bytes": 3384,
+      "sha256": "21d6428e245824c1987fff12309765e3f515e601d5146626655cc741ebfc580b"
+    },
+    "obug": {
+      "version": "3.0.0",
+      "url": "https://registry.npmjs.org/obug/-/obug-3.0.0.tgz",
+      "file": "obug-3.0.0.tgz",
+      "bytes": 9311,
+      "sha256": "ecfec0c0318c048b6abde3c42f3a1c3fc35b3f69392a4b262b848aab76ff3d11"
+    },
+    "picomatch": {
+      "version": "4.0.7",
+      "url": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz",
+      "file": "picomatch-4.0.7.tgz",
+      "bytes": 24326,
+      "sha256": "697b463be3cdbd9ffc8f4194fd5019a69ddf95875fb703d78b2b115cc9e740a8"
+    },
+    "quansync": {
+      "version": "1.0.0",
+      "url": "https://registry.npmjs.org/quansync/-/quansync-1.0.0.tgz",
+      "file": "quansync-1.0.0.tgz",
+      "bytes": 5071,
+      "sha256": "79ff9faf2d1e62ce5fe30b70cbe5718e1bd6a69777f10d0a65a0d209c6da201a"
+    },
+    "resolve-pkg-maps": {
+      "version": "1.0.0",
+      "url": "https://registry.npmjs.org/resolve-pkg-maps/-/resolve-pkg-maps-1.0.0.tgz",
+      "file": "resolve-pkg-maps-1.0.0.tgz",
+      "bytes": 5194,
+      "sha256": "4a7cbdb7054b1dd6e466067129be9577b495ff69d02064913e1723405db0df76"
+    },
+    "rolldown": {
+      "version": "1.2.15",
+      "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.2.15.tgz",
+      "file": "rolldown-1.2.15.tgz",
+      "bytes": 203090,
+      "sha256": "0f4e689f37f168b87605f3b9756b150c63bd1cb52bd04ba5d90e156794625067"
+    },
+    "rolldown-plugin-dts": {
+      "version": "0.29.0-beta.2",
+      "url": "https://registry.npmjs.org/rolldown-plugin-dts/-/rolldown-plugin-dts-0.29.0-beta.2.tgz",
+      "file": "rolldown-plugin-dts-0.29.0-beta.2.tgz",
+      "bytes": 33683,
+      "sha256": "8ce14932f008d0d764ac8815f4c0a5307767204c4fc2ac92970d9f83a26a78a5"
+    },
+    "tinyexec": {
+      "version": "1.3.1",
+      "url": "https://registry.npmjs.org/tinyexec/-/tinyexec-1.3.1.tgz",
+      "file": "tinyexec-1.3.1.tgz",
+      "bytes": 9187,
+      "sha256": "540b804f39c7716c232252085e4d43d9b10e2d89db39faaa1b31ed8cd93e2f1f"
+    },
+    "tinyglobby": {
+      "version": "0.2.17",
+      "url": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
+      "file": "tinyglobby-0.2.17.tgz",
+      "bytes": 7873,
+      "sha256": "afb4afae9175f8b873ac13e1d21cea0997a0bcb40c3598613a834490058cb562"
+    },
+    "tree-kill": {
+      "version": "1.2.2",
+      "url": "https://registry.npmjs.org/tree-kill/-/tree-kill-1.2.2.tgz",
+      "file": "tree-kill-1.2.2.tgz",
+      "bytes": 3243,
+      "sha256": "4a188633a6c3f39f12dca8b38bd682081e499459f6f07f362996d3e860e66061"
+    },
+    "tsdown": {
+      "version": "0.23.2",
+      "url": "https://registry.npmjs.org/tsdown/-/tsdown-0.23.2.tgz",
+      "file": "tsdown-0.23.2.tgz",
+      "bytes": 54746,
+      "sha256": "637b6ca53321237e78fc7b7230b48982fc1adcebd33de6417fa9aafcf672c6fd"
+    },
+    "typescript": {
+      "version": "6.0.3",
+      "url": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+      "file": "typescript-6.0.3.tgz",
+      "bytes": 4515854,
+      "sha256": "33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a"
+    },
+    "unconfig-core": {
+      "version": "7.5.0",
+      "url": "https://registry.npmjs.org/unconfig-core/-/unconfig-core-7.5.0.tgz",
+      "file": "unconfig-core-7.5.0.tgz",
+      "bytes": 2583,
+      "sha256": "94d4ba5f47188808fa160eede68e0b39deb0fa82bd40db9fd2bdc233f915eed8"
+    },
+    "verkit": {
+      "version": "0.5.0",
+      "url": "https://registry.npmjs.org/verkit/-/verkit-0.5.0.tgz",
+      "file": "verkit-0.5.0.tgz",
+      "bytes": 18157,
+      "sha256": "aae8a137e3ab55fcb49f77cbe89b2538d7e6af07b5019a1d670af9c0b25a51fd"
+    },
+    "yuku-ast": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/yuku-ast/-/yuku-ast-0.19.0.tgz",
+      "file": "yuku-ast-0.19.0.tgz",
+      "bytes": 17718,
+      "sha256": "814a2f6f00797e5a7880f42b8afb856e80694b49121464a591ad9dd5db6c2137"
+    },
+    "yuku-codegen": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/yuku-codegen/-/yuku-codegen-0.19.0.tgz",
+      "file": "yuku-codegen-0.19.0.tgz",
+      "bytes": 30464,
+      "sha256": "c836e4666aa8db2c64f87c433d26cf14d35ce3c02061722bc9b4e4770e7f2491"
+    },
+    "yuku-core": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/yuku-core/-/yuku-core-0.19.0.tgz",
+      "file": "yuku-core-0.19.0.tgz",
+      "bytes": 2451,
+      "sha256": "1557c0193248809f31cd5fb47a431785697d3d4e8682eb96e1249261d3052242"
+    },
+    "yuku-parser": {
+      "version": "0.19.0",
+      "url": "https://registry.npmjs.org/yuku-parser/-/yuku-parser-0.19.0.tgz",
+      "file": "yuku-parser-0.19.0.tgz",
+      "bytes": 12193,
+      "sha256": "3655d771568e9e326a99ff5e43a6e72d4150f8098125c125e9e05d20c13172e5"
+    }
+  }
+}
