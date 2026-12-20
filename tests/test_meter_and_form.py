@@ -121,13 +121,14 @@ def sound(session) -> list[list[tuple[int, str]]]:
 # --- the tools ---------------------------------------------------------------------------------------------------------
 
 
-def test_twenty_three_tools_with_tempo_written_where_it_belongs(empty) -> None:
+def test_twenty_four_tools_with_tempo_written_where_it_belongs(empty) -> None:
     tools = {t.name: set(t.input_schema["properties"]) for t in registered_tools(empty)}
     assert sorted(tools) == sorted([
-        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_history", "get_tags", "export_midi", "set_structure",
+        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_history", "get_tags", "export_midi", "listen", "set_structure",
         "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "revert", "create_tag", "set_tag",
         "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo",
     ])  # fmt: skip
+    assert tools["listen"] == {"bars"}
     assert tools["set_structure"] == {"sections", "occurrences", "occurrence_settings", "time_sig_resolution"}
     assert tools["set_song_info"] == {
         "title", "bpm", "key", "time_sig", "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts",

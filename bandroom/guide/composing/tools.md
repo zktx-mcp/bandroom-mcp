@@ -22,6 +22,7 @@ Read `words` first if a term here is new to you.
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
 | `export_midi` | When the person asks for a file: write the current song to `common.mid`, or give `at_revision` to write a particular revision to `exports/`. See “MIDI files”. |
+| `listen` | When the person lets you listen in this project: the common audio output of song `bars`, as WAV audio after the JSON. The person can play the same audio in the studio. See `listening`. |
 
 A successful write returns its `revision`. Any answer, an error too, may also carry `changes_by_others` (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
 

@@ -7,6 +7,7 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 - Read the song with `get_state`. Use `detail="song"`, `detail="track"` or `detail="section"` for settings. Use `detail="notes"` for section notes and `detail="performed"` with `bars` for timing and available synthesizer values. Read `detail="clip"` before changing a clip.
 - When the person says "this part", "here" or "the selected part", call `get_selection`: it returns the tracks and bars they selected in the studio.
 - Before writing or changing music, read `get_guide`: how to use the tools, what a song can express, and how to make the notes sound played rather than mechanical.
+- If the person lets an AI listen in this project (in the studio), call `listen` with `bars` whenever you need to hear part of the song; it gives the common audio output as WAV audio, which the person can play in the studio by its `output_id`. Without that, it refuses with `LISTENING_NOT_ALLOWED`. Say you heard something only if you actually heard the audio (see `get_guide('listening')`).
 - No MIDI file is written until someone asks for one. When the person wants a file, call `export_midi`: it writes `common.mid`, or with `at_revision` that revision to `exports/`, and answers with the revision the file holds. If a file is already there, a dialog on this computer asks the person whether to replace it; if they do not choose Replace, the file stays as it was and the answer is `EXPORT_FAILED`. Tell them; do not retry on your own.
 - Keep every file you make for this song inside this folder. Bandroom keeps nothing about the song anywhere else.
 - Never edit files in `.bandroom/` directly. Use the MCP tools for changes. `revert` acts on the song. Tags and memos have separate delete and restore tools.
@@ -15,10 +16,11 @@ This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for th
 
 ## Studio
 
-The person sees and hears the song in a local web page, selects tracks and bars to talk about, tags them and writes memos, changes instruments, locks tracks you should not change, and undoes or redoes changes there.
+The person sees and hears the song in a local web page, selects tracks and bars to talk about, tags them and writes memos, changes instruments, locks tracks you should not change, and undoes or redoes changes there. In its **AI listening** window they turn AI listening on or off and play each common audio output released for you.
 
 - When they ask to see or hear the song, start the studio in the background: `bandroom studio` in this folder. If `bandroom` is not on PATH, use the Python from `.mcp.json`: `<python> -m bandroom studio`.
-- It prints the address (`http://127.0.0.1:<port>/`). Open it for them if you have a browser tool; otherwise give them the address.
+- It starts a local server and prints the address (`http://127.0.0.1:<port>/`); it opens no browser. Open that address only in your app's embedded browser, never in an external browser. If you cannot, tell the person, and do not offer an external browser instead.
 - If you started one earlier in this session, open the same address again instead of starting another. A second one takes the next free port.
+- `listen` does not need the studio: Bandroom's server makes the audio, with the studio open or closed.
 - Tracks use the first eligible `.sf2` or `.sf3` file by name directly in `soundfonts/` unless they name another. Files in subfolders can be selected by path. If `bandroom init` could not download the soundfont and there is no default file, `bandroom connect` retries. Pass any `NO_SOUNDFONT` hint to the person.
 - **Download RMIDI** packages MIDI and a sound bank in an `.rmi` file. The studio checks the file when the person requests it and shows any number changes or why it could not supply the file. A song read cannot confirm a download or save. Ask the person to check the result in the intended player and the soundfont licenses before sharing it.

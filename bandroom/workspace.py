@@ -6,6 +6,7 @@
     project.db       event log (the source of truth)
     config.json      machine-local settings: agent tokens
     cache/           the selection made in the studio, and the revision each agent last saw
+    listening/       the person's listening permission, and each common audio output released for an AI (bandroom/listening.py)
   soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect downloads a missing one)
   common.mid         where an export of the latest state goes, written only when one is asked for
   exports/           where an export of an earlier revision goes
@@ -22,6 +23,7 @@ from __future__ import annotations
 import fcntl
 import hmac
 import json
+import logging
 import os
 import secrets
 import sys
@@ -137,6 +139,15 @@ def discard(path: Path) -> None:
     """Remove a temporary file that is not wanted, if it is there."""
     if os.path.lexists(path):
         os.unlink(path)
+
+
+def drop(path: Path) -> None:
+    """``discard``, where a file that cannot be removed changes nothing of what was done or why something failed: it is
+    left, and told on the error output."""
+    try:
+        discard(path)
+    except OSError as exc:
+        logging.getLogger(__name__).error("Could not remove %s", path, exc_info=exc)
 
 
 def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:

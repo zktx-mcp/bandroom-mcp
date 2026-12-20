@@ -18,17 +18,18 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person or another agent wrote there, or answer them. |
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |
+| `listening` | The person lets you listen, or you want to: what `listen` gives, what the person hears, and what you may say you heard. |
 | `errors` | A call was refused: what each error code means and what to do. |
 
 Call `get_guide` with one of these names to read it. Each example in the guide starts with the tool it is for (`json set_structure`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
 
-## Working without ears
+## Listening, and working without it
 
-You can write notes and measure them, but you cannot hear the result. The person's ears decide.
+You can write notes and measure them. You hear the result only if the person lets you listen in this project and your app actually plays you the audio `listen` gives (see `listening`). Either way, the person's ears decide.
 
 - Write a little, let the person listen in the studio, change it, repeat.
 - Use numbers to catch mistakes (overlapping notes, notes stuck exactly on the beat grid), not as proof that it sounds good.
-- When you report, separate what you checked from what you could not.
+- When you report, separate what you checked, what you actually heard and what you could not check. Audio that Bandroom put in an answer to your app is not proof that your app received it or that you heard it.
 
 ## Order of work
 

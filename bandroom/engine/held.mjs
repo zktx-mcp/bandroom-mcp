@@ -13,7 +13,8 @@
 // - what the engine holds before the first group, and after each group is delivered (the song's last group, its End of
 //   Track, included).
 //
-// The RMIDI check uses this same clock and selection record with the framed exchange in rmidi.mjs.
+// The RMIDI check uses this same clock and selection record with the framed exchange in rmidi.mjs. The common audio
+// output (held.mjs audio, audio.mjs) runs the studio's own song processor on the engine file loaded here, with sound.
 // Held input on stdin: one line of JSON {"rate", "schedule": [{tick, seconds, data, origin, binding}], "banks": [{"id",
 // "role", "size"}]}, then each bank's bytes, in that order. Output on stdout: JSON {"start": held, "groups": [[tick,
 // changed], ...], "selections": [selection, ...]}: "groups" has one row per delivered group in time order, each with
@@ -159,10 +160,8 @@ async function readHeld(job, banks) {
   }));
 }
 
-if (process.argv[2] === "rmidi") {
-  const { checkFile } = await import("./rmidi.mjs");
-  await checkFile(run, sound);
-} else {
+// The job on stdin (one line of JSON, then each bank's bytes in its order), with each bank's bytes as its own buffer.
+function readJob() {
   const input = readFileSync(0);
   const end = input.indexOf(10);
   const job = JSON.parse(input.subarray(0, end).toString("utf8"));
@@ -170,7 +169,20 @@ if (process.argv[2] === "rmidi") {
   const banks = job.banks.map((bank) => {
     const part = input.subarray(at, at + bank.size);
     at += bank.size;
-    return { ...bank, source: SoundBankLoader.fromArrayBuffer(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength)) };
+    return { ...bank, bytes: part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength) };
   });
-  await readHeld(job, banks);
+  return { job, banks };
+}
+
+if (process.argv[2] === "rmidi") {
+  const { checkFile } = await import("./rmidi.mjs");
+  await checkFile(run, sound);
+} else if (process.argv[2] === "audio") {
+  // The common audio output: the studio's song processor itself, on the engine file loaded above (audio.mjs)
+  const { commonAudio } = await import("./audio.mjs");
+  const { job, banks } = readJob();
+  await commonAudio(job, banks);
+} else {
+  const { job, banks } = readJob();
+  await readHeld(job, banks.map(({ bytes, ...bank }) => ({ ...bank, source: SoundBankLoader.fromArrayBuffer(bytes) })));
 }

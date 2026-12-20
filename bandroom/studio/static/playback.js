@@ -187,7 +187,12 @@ function pause() {
   shown();
 }
 
+// While something else is heard alone (``studio.holdPlay``), nothing starts the song: no Play, by button or key, and no
+// Play that was waiting for sound to start when the hold began.
+let held = false;
+
 async function toggle() {
+  if (held) return;
   if (transport.playing) return pause(); // what plays or is being prepared stops, whatever the song has now
   if (!studio.song?.tracks.length) return;
   try {
@@ -196,6 +201,7 @@ async function toggle() {
     showError(err, "sound");
     return;
   }
+  if (held) return;
   play();
 }
 
@@ -222,6 +228,12 @@ document.addEventListener("song", () => {
 studio.onMute = () => engine?.node.port.postMessage({ type: "mute", origins: [...studio.muted] });
 
 studio.togglePlay = toggle;
+// Something else is heard alone (the common audio outputs, listening.js): holding stops the song where it is, a
+// preparation not yet playing included, and nothing starts it until the hold ends (``toggle``).
+studio.holdPlay = (on) => {
+  held = on;
+  if (held && transport.playing) pause();
+};
 $("play").addEventListener("click", toggle);
 
 // --- the engine -------------------------------------------------------------------------------------------------------

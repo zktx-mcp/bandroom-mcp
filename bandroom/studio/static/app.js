@@ -208,17 +208,23 @@ async function load() {
   document.dispatchEvent(new CustomEvent("song", { detail: studio.song }));
 }
 studio.reload = load;
+// Whether `project` (the open event log a server answer names) is the project of the song shown.
+studio.isShown = (project) => studio.song != null && JSON.stringify(studio.song.project ?? null) === JSON.stringify(project ?? null);
 studio.selection = () => selection;
 studio.redraw = () => studio.song && drawArrange();
 
 async function poll() {
   try {
-    const { revision, can_undo, can_redo, performance } = await api("/api/status");
+    const { project, revision, can_undo, can_redo, performance, listening } = await api("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
-    // the picture follows the log's revision; the sound and the held values follow the performance, which a
-    // soundfont replaced with no change to the song changes too
-    if (!studio.song || revision !== studio.song.revision || performance !== (studio.song.playback.performance ?? null)) await load();
+    // whether an AI may listen, and the newest common audio output given, in the project the server has open:
+    // independent of the song's revision, and offered only for the song shown when that is this project's
+    studio.onListening?.(listening, project);
+    // the picture is of one project (another may be served at this address later, whatever its revision) and follows
+    // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
+    // change to the song changes too
+    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (studio.song.playback.performance ?? null)) await load();
     setLive(true);
     showError(null, "server");
   } catch (err) {

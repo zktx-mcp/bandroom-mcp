@@ -7,6 +7,7 @@ cached state. Rejected events are never recorded.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -45,10 +46,27 @@ class EventStore:
         # The latest state, caught up with what other processes record: replaying the whole log on every read costs a
         # deep copy per revert in it, which grows with the log. A past state is replayed from the start.
         self._state = replay.replay(conn)
+        # The log file this store reads, by device and inode, as it was when opened (``open``); None when not known.
+        # The connection stays on that file whatever its folder is called later.
+        self.log_file: tuple[int, int] | None = None
 
     @classmethod
     def open(cls, db_path: Path) -> EventStore:
-        return cls(connect(db_path))
+        store = cls(connect(db_path))
+        found = os.stat(db_path)
+        store.log_file = (found.st_dev, found.st_ino)
+        return store
+
+    def log_at(self, db_path: Path) -> list[int] | None:
+        """The log this store reads, as [device, inode], when ``db_path`` names that very file now; None when it names
+        another file or none (its folder was moved or swapped while this store was open), so what is kept beside
+        ``db_path`` is not this log's project. A lookup that fails otherwise shows neither, and is raised as it is."""
+        try:
+            found = os.stat(db_path)
+        except FileNotFoundError:
+            return None
+        here = (found.st_dev, found.st_ino)
+        return list(here) if self.log_file is not None and here == self.log_file else None
 
     def close(self) -> None:
         self.conn.close()

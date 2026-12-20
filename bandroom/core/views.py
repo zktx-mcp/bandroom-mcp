@@ -777,6 +777,17 @@ def _bar_range(bars: Any, total: int) -> tuple[int, int]:
     return first_bar, last_bar
 
 
+def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
+    """The song bars ``bars`` ("9" or "9-12", as a performed read takes them) as the common audio output plays them:
+    the first and last bar, and the time map's seconds where the first starts and the last ends, exact (a read shows
+    them rounded)."""
+    layout = song_layout(state)
+    first, last = _bar_range(bars, layout.total_bars)
+    times = time_map(state, layout)
+    return {"from_bar": first, "to_bar": last,
+            "start": times.seconds(layout.bars[shifted(first, 1, 0)].start), "end": times.seconds(layout.bars[shifted(last, 1, 0)].end)}
+
+
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
     layout = song_layout(state)
     section = layout.section(section, where="section", retained=True)

@@ -183,7 +183,7 @@ def own_bytes(answer) -> int:
 
 
 def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
-    """Sizes are of the text an agent reads, the only form an answer takes, on the reference song with its names in
+    """Sizes are of the text an agent reads, the only form these reads take, on the reference song with its names in
     multibyte letters. The summary leaves out what is one level down and says where; the history gives one page and says how to
     read the rest."""
     reference_song(empty, in_multibyte=True)

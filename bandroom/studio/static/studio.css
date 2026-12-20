@@ -54,6 +54,17 @@ button, .button {
 }
 button:hover, .button:hover { background: #333944; }
 button:disabled { opacity: .45; cursor: default; }
+
+/* AI listening: the permission, the outputs given and the one that plays (listening.js) */
+dialog.listening { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
+.listening-about { margin: 10px 14px; color: var(--dim); }
+.listening-allow { display: block; margin: 0 14px 10px; }
+.listening-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
+.listening-row { flex: none; text-align: left; } /* each row keeps its height; the list scrolls instead */
+.listening-row[aria-pressed="true"] { border-color: var(--accent); }
+.listening-play { display: flex; flex-direction: column; gap: 6px; margin: 10px 14px; }
+.listening-play audio { width: 100%; }
 .position { font-variant-numeric: tabular-nums; min-width: 64px; }
 
 .error {
@@ -217,6 +228,10 @@ button:disabled { opacity: .45; cursor: default; }
 .sounds-status:not(:empty), .rmidi-result { padding: 6px 14px; overflow-wrap: anywhere; }
 .rmidi-result { overflow: auto; white-space: pre-line; max-height: 20vh; background: var(--panel); }
 .sounds-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+/* AI listening's two choices, On and Off, under what they are for. */
+fieldset.listening-allow { border: 0; margin: 0; min-width: 0; }
+fieldset.listening-allow legend { padding: 0; }
+fieldset.listening-allow label { margin-right: 12px; }
 .head .lock {
   position: absolute;
   top: 8px;

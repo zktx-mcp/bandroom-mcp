@@ -53,6 +53,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song and selects tracks and bars. |
+| listening permission | Whether the person lets an AI listen in this project. Only the person turns it on or off, in the studio. |
+| common audio output | The sound of song bars as the studio plays the song from its beginning, which `listen` puts in its answer as WAV audio. Each one has an `output_id` that never names another, and the person can play the very same audio in the studio. Bandroom knows it put it in the answer, not whether your app received it or you heard it. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. It describes each performed span. |

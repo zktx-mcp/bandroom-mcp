@@ -146,7 +146,11 @@ export class ScheduleCursor {
         this.host.cut(this.onset);
     }
 
-    /** @private */
+    /**
+     * The instance's frame for seconds on the schedule's time map: the one conversion of the song's time to frames,
+     * for the schedule's groups and for any other time the instance is asked about (a preparation's target, the
+     * bounds of the common audio output).
+     */
     frameOf(seconds) {
         return Math.round(seconds * this.sampleRate);
     }

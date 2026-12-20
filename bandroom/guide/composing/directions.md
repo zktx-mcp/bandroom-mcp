@@ -78,4 +78,4 @@ Tips:
 
 Directions about the whole track rather than its notes go to other tools: a different instrument, volume, pan or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_structure` (see `tempo`).
 
-After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths), and that you have not heard it. Ask the person to listen to that part.
+After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths). Say that you have not heard it, unless you listened to it with `listen` and actually heard the audio; then name the `output_id` you heard (see `listening`). Ask the person to listen to that part.

@@ -21,6 +21,9 @@ same standard one. Both come from the one build (``export_bytes``) and name the
 revision they were built from; the browser saves the download where the person
 chooses. The server writes no MIDI file into the project.
 
+The person lets an AI listen, or stops it, here only (``/api/listening``), and plays each common audio output released
+for an AI, by its output number, as the very bytes that were released (``/api/listening/output``; ``bandroom.listening``).
+
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
 (see ``core/selection.py``), track changes and undo/redo, which go through the
@@ -59,6 +62,7 @@ from bandroom.core.state import patch_numbers, written_patch
 from bandroom.export.smf import ExportResult, export_bytes
 from bandroom.soundfont import request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace
+from bandroom import listening
 from bandroom.studio import DEFAULT_PORT, HOST
 
 PORT_TRIES = 20
@@ -168,6 +172,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._soundfont(query.get("soundfont"))
         elif path == "/api/selection":
             self._json({"selection": load_selection(self.server.ws, self.server.store.state)})
+        elif path == "/api/listening":
+            self._json({"project": self._project(), **listening.listening(self.server.ws, self.server.store)})
+        elif path == "/api/listening/output":
+            self._output(query.get("output_id"))
         else:
             self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
@@ -196,6 +204,14 @@ class StudioHandler(BaseHTTPRequestHandler):
             return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._body())
         if path in ("/api/undo", "/api/redo"):
             return lambda: write_answer((history.undo if path == "/api/undo" else history.redo)(store, "human"))
+        if path == "/api/listening":
+
+            def allow() -> dict[str, Any]:
+                body = self._body()
+                check_argument_names(path, body, ("allowed", "project"))
+                return listening.set_allowed(ws, store, body.get("allowed"), body.get("project"))
+
+            return allow
         return None
 
     def _body(self) -> dict[str, Any]:
@@ -249,25 +265,45 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def _status(self) -> dict[str, Any]:
         """Where the song is in its history, and the performance the studio plays now (null when there is none): what
-        the page polls to know whether its picture and its sound are still current."""
+        the page polls to know whether its picture and its sound are still current, and of which project (``_project``)."""
         log, state = self.server.store.read()
         try:
             played = performance(self.server.ws, state).id
         except BandroomError:
             played = None
-        return {**history.position(log, state).status(), "performance": played}
+        return {"project": self._project(), **history.position(log, state).status(), "performance": played,
+                "listening": listening.status(self.server.ws, self.server.store)}
+
+    def _project(self) -> list[int] | None:
+        """The project this server reads: its open event log (``EventStore.log_file``). Every answer that belongs to one
+        project names it, so the page knows what it shows; another project may be served at this address later."""
+        found = self.server.store.log_file
+        return list(found) if found else None
+
+    def _output(self, output_id: str | None) -> None:
+        """A common audio output as it was released for an AI, by its output number: the stored WAV bytes, checked
+        against the SHA-256 its release recorded. None by that number, or not as it was kept, is not found (404); what
+        cannot be read or refused otherwise is answered as any other error (400)."""
+        try:
+            entry, data = listening.output_audio(self.server.ws, self.server.store, output_id)
+        except BandroomError as exc:
+            if exc.code not in ("NO_SUCH_OUTPUT", "OUTPUT_CHANGED"):
+                raise
+            self._error(404, exc)
+            return
+        self._bytes(data, "audio/wav", headers={"X-Output-Id": str(entry["output_id"]), "X-Output-Sha256": entry["sha256"]})
 
     def _song(self) -> dict[str, Any]:
         """The song from one read: the picture with what the synthesizer holds over it, and the performance the
         studio plays (``playback``), or why there is none. A soundfont the held read finds missing, unreadable or
         changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it."""
-        ws, state = self.server.ws, self.server.store.state
+        ws, state, project = self.server.ws, self.server.store.state, self._project()
         try:
             played = performance(ws, state)  # decided once for the picture and the playback alike
         except BandroomError as exc:
-            return {**timeline(state, held(ws, state, exc)), "playback": {"unavailable": exc.to_dict()}}
+            return {"project": project, **timeline(state, held(ws, state, exc)), "playback": {"unavailable": exc.to_dict()}}
         read = held(ws, state, played)
-        return {**timeline(state, read), "playback": {"unavailable": read.refused} if read.refused else played.to_dict()}
+        return {"project": project, **timeline(state, read), "playback": {"unavailable": read.refused} if read.refused else played.to_dict()}
 
     def _midi(self, built: ExportResult) -> None:
         """MIDI bytes with the revision they were built from (``X-Revision``), so the page knows which song it plays."""

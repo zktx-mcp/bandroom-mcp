@@ -33,6 +33,7 @@
     </span>
     <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
     <button id="download-rmidi" type="button" title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
+    <button id="listening-open" type="button" title="Whether an AI may listen in this project, and the audio released for it">AI listening: not known</button>
   </div>
 
   <div id="error" class="error" hidden></div>
@@ -95,6 +96,34 @@
     </div>
   </dialog>
 
+  <dialog id="listening-dialog" class="listening">
+    <div class="sounds-bar"><strong>AI listening</strong></div>
+    <p class="listening-about">
+      If you let an AI listen, it can ask Bandroom for the common audio output of any bars whenever it needs it, with the
+      studio open or closed: the song as the studio plays it from its beginning, cut to those bars (tracks switched off
+      here are not switched off in it). Bandroom puts that audio in its answer to the connected AI app, which may pass it
+      on to an external model. Bandroom cannot tell whether the app received it or the AI heard it. Every output released
+      stays in this project (<code>.bandroom/listening</code>), also after you stop; stopping refuses the AI's next
+      requests.
+    </p>
+    <fieldset id="listening-allowed" class="listening-allow">
+      <legend>Let an AI listen in this project (<span id="listening-song"></span>)</legend>
+      <label><input type="radio" name="listening-allowed" value="on"> On</label>
+      <label><input type="radio" name="listening-allowed" value="off"> Off</label>
+    </fieldset>
+    <div id="listening-list" class="listening-list" title="The common audio outputs released for an AI, newest first"></div>
+    <div class="listening-play">
+      <span id="listening-label" class="fits"></span>
+      <audio id="listening-audio" controls preload="none"></audio>
+    </div>
+    <div id="listening-status" class="sounds-status" role="status"></div>
+    <div class="sounds-foot">
+      <span class="hint">An output plays alone: the song stops while this is open.</span>
+      <span class="spacer"></span>
+      <button id="listening-close" type="button">Close</button>
+    </div>
+  </dialog>
+
   <!-- The server puts vendor/imports.json here: the one map of the engine's import names to its files. -->
   <script type="importmap">{"imports": IMPORTS}</script>
   <script type="module" src="/static/app.js"></script>
@@ -103,5 +132,6 @@
   <script type="module" src="/static/tags.js"></script>
   <script type="module" src="/static/sounds.js"></script>
   <script type="module" src="/static/rmidi.js"></script>
+  <script type="module" src="/static/listening.js"></script>
 </body>
 </html>

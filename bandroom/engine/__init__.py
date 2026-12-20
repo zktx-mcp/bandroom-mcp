@@ -21,12 +21,17 @@ engine-neutral terms: each selection with the schedule message that made it, and
 first group and after each one. Completed runs are kept by performance. Which instrument use each
 schedule message makes is the performance's (``Held.uses``), read with the run. When there is no performance or no run
 of it (no Node, the engine failed) the answer says so and carries no held state.
+
+The common audio output (``common_audio``) is the one sound the server makes, for an AI the person lets listen
+(``bandroom.listening``): not another renderer, but the studio's own song processor (``worklet.js``) run in Node on the
+same performance, from the song's beginning, as the page runs it at Play.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 import subprocess
 import traceback
@@ -201,8 +206,15 @@ def _node() -> str:
     return node
 
 
+def _engine_failed(message: str, done: subprocess.CompletedProcess[bytes]) -> BandroomError:
+    """ENGINE_FAILED for an engine run that ended with an error. What the engine wrote about it goes to this process's
+    own log only, never into an answer, which can reach an AI app and can hold this computer's paths."""
+    logging.getLogger(__name__).error("%s (exit status %s): %s", message, done.returncode, done.stderr.decode("utf-8", "replace").strip()[-800:])
+    return BandroomError("ENGINE_FAILED", message, hint="What the engine reported is in Bandroom's log on this computer. Editing and the MIDI file are not affected.")
+
+
 def _header(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> dict[str, Any]:
-    return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "size": len(data)} for bank, data in loaded]}
+    return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
 
 
 def _run(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> Held:
@@ -219,8 +231,7 @@ def _run(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> Held:
     except subprocess.TimeoutExpired:
         return without(BandroomError("ENGINE_FAILED", f"The synthesizer engine did not finish the song in {TIMEOUT_S} seconds"))
     if done.returncode != 0:
-        failure = done.stderr.decode("utf-8", "replace").strip()[-800:] or None
-        return without(BandroomError("ENGINE_FAILED", "The synthesizer engine failed on this song", hint=failure))
+        return without(_engine_failed("The synthesizer engine failed on this song", done))
     run = json.loads(done.stdout)
     start = (run["start"]["song"], dict(enumerate(run["start"]["parts"])))
     selections = tuple(Selection(row["index"], row["tick"], row["part"], row["cause"], row["sound"], row["request"], row["system"],
@@ -239,6 +250,32 @@ def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[
             parts = {**parts, **{int(index): state for index, state in changed["parts"].items()}}
         out.append((tick, song, parts))
     return out
+
+
+def common_audio(ws: Workspace, played: Performance, start: float, end: float, deadline: float) -> tuple[int, bytes]:
+    """The common audio output of ``played`` from ``start`` to ``end`` seconds on the song's time map: the stereo output
+    of the studio's own song processor (``held.mjs audio``), playing the song from its beginning as the page does at
+    Play, at ``RATE``, rendered in whole render quanta and cut to those seconds, which its dispatcher turns into frames;
+    it ends where the song's last group is delivered, whatever is asked after it. Its frame count and its samples,
+    interleaved 32-bit floats. Refused when a bank is no longer the one the performance names (SOUNDFONT_CHANGED),
+    without Node (NO_ENGINE), or when the engine fails or does not finish before ``deadline`` (ENGINE_FAILED)."""
+    loaded = _load(ws, played)
+    node = _node()
+    header = {**_header(played, loaded), "performance": played.id, "start": start, "end": end}
+    stdin = b"".join([json_text(header).encode("utf-8"), b"\n", *(data for _, data in loaded)])
+    try:
+        done = subprocess.run([node, str(HELPER), "audio"], input=stdin, capture_output=True, timeout=max(0.0, deadline - monotonic()), check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise BandroomError("ENGINE_FAILED", "The synthesizer engine did not finish the requested bars in time",
+                            hint="Ask for fewer bars, or bars nearer the song's start.") from exc
+    if done.returncode != 0:
+        raise _engine_failed("The synthesizer engine could not play the requested bars", done)
+    end_of_header = done.stdout.index(b"\n")
+    made = json.loads(done.stdout[:end_of_header])
+    samples = done.stdout[end_of_header + 1:]
+    if len(samples) != made["frames"] * 2 * 4:
+        raise BandroomError("ENGINE_FAILED", "The synthesizer engine's audio was cut short")
+    return made["frames"], samples
 
 
 class FileCheck:

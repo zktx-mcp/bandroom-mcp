@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import AudioContent, CallToolResult, TextContent
 from pydantic import ValidationError
 
 from bandroom.core import tagging, tags, views
@@ -39,7 +39,8 @@ from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS
 from bandroom.export.mix import MIX_LEVELS
-from bandroom.jsonutil import either
+from bandroom.jsonutil import base64_text, either
+from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
 from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions
 
@@ -76,32 +77,48 @@ class Calls:
         """The agent making the current call."""
         return self._calling.get()
 
-    def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
+    def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None) -> CallToolResult:
         """Every answer of a call, failure or not. An identified caller's carries what others changed after the
         revision it was last answered at (``changes_by_others``) at its top level, beside everything else it says. One
         state read after the call's own work gives both the end of what is told and where tags are now, so whatever is
         recorded later is told next time; the first answer tells nothing and begins from there. The answer is made
         before its revision is kept as seen, so an answer that cannot be made is not taken as told: that failure is
-        raised as it is. A seen-revision file that cannot be read or written does not change what the call did: the
+        raised as it is. The seen-revision file is the folder's, so it is read and kept only while the folder holds the
+        log this server reads (``EventStore.log_at``): a folder moved or swapped since is one whose file cannot be
+        read. A seen-revision file that cannot be read or written does not change what the call did: the
         answer goes out as it is (with the news when only keeping failed), the file is left as it is, and why goes to
-        the error output."""
+        the error output.
+
+        An answer that gives a common audio output (``output``) is made only as the output is released
+        (``Output.release``): with the person's permission checked at that moment, its id in the answer and the output
+        kept in the project, on every path an answer can take, so no answer with audio exists unless the output was
+        released. An output refused or not kept raises, so the call is answered as a failure, without audio; one
+        released stays released whatever happens to the seen revision."""
+
+        def made_of(told: dict[str, Any]) -> CallToolResult:
+            if output is None:
+                return _answer(told, is_error=is_error)
+            return output.release(lambda output_id: _answer({"output_id": output_id, **told, "given": GIVEN}, audio=output.wav))
+
         if agent is None:
-            return _answer(body, is_error=is_error)
+            return made_of(body)
         told: dict[str, Any] | None = None
         made: CallToolResult | None = None
         try:
+            if self.store.log_at(self.ws.db_path) is None:
+                raise ValueError(f"{self.ws.db_path} is not the event log this server has open: its revisions are not this folder's")
             with seen_revisions(self.ws) as seen:
                 since = last_seen(seen, agent)
                 state = self.store.state
                 others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
                 told = {**body, "changes_by_others": others} if others else body
-                made = _answer(told, is_error=is_error)
+                made = made_of(told)
                 keep_seen(self.ws, seen, agent, state["revision"])
         except Exception as exc:
             if told is not None and made is None:
                 raise  # the answer itself could not be made
             logging.getLogger(__name__).error("What %s has seen could not be read or kept", agent, exc_info=exc)
-        return made if made is not None else _answer(body, is_error=is_error)
+        return made if made is not None else made_of(body)
 
 
 def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token: str | None) -> None:
@@ -110,14 +127,18 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
     calls = mcp.calls = Calls(store, ws, token)
     caller = calls.caller
 
-    def tool(description: str) -> Callable[[Callable[..., dict[str, Any]]], Any]:
+    def tool(description: str) -> Callable[[Callable[..., dict[str, Any] | Output]], Any]:
         """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
-        identified. A failure is answered by ``BandroomServer`` the same way."""
+        identified. A failure is answered by ``BandroomServer`` the same way. A tool that makes a common audio output
+        returns it (``Output``), and its answer gives it as it is released."""
 
-        def register(fn: Callable[..., dict[str, Any]]) -> Any:
+        def register(fn: Callable[..., dict[str, Any] | Output]) -> Any:
             @functools.wraps(fn)
             def run(*args: Any, **kwargs: Any) -> CallToolResult:
-                return calls.answer(caller(), fn(*args, **kwargs))
+                made = fn(*args, **kwargs)
+                if isinstance(made, Output):
+                    return calls.answer(caller(), made.said, output=made)
+                return calls.answer(caller(), made)
 
             return mcp.tool(description=description, structured_output=False)(run)
 
@@ -481,6 +502,16 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
     def export_midi(at_revision: int | None = None) -> dict[str, Any]:
         return export_project(store, ws, at_revision=at_revision)
 
+    @tool(
+        "Listen to song bars ('9' or '9-12') when the person lets an AI listen in this project (they turn it on in the studio; "
+        "otherwise the answer is LISTENING_NOT_ALLOWED). The answer gives the common audio output: the song as the studio plays it "
+        "from its beginning, cut to those bars, as WAV audio after the JSON, which names its output_id, revision, bars and seconds. "
+        "The person can play that same audio in the studio by its output_id. Bandroom cannot tell whether your app passed the audio "
+        "on or whether you heard it: report only what you actually heard (get_guide('listening'))."
+    )
+    def listen(bars: str) -> Output:
+        return common_output(ws, store, bars, caller())
+
 
 def _span(effect: str, setting: str) -> str:
     """The values an effect setting takes, as a tool's description writes them: 0-127, or -64 to 63 across zero."""
@@ -564,10 +595,14 @@ _GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], bool
 }
 
 
-def _answer(body: dict[str, Any], *, is_error: bool = False) -> CallToolResult:
-    """Every answer of a tool, failure or not: the body as compact JSON text, and only that, so every client gives
-    the agent the same thing once (the size of an answer is the size of this text)."""
-    return CallToolResult(content=[TextContent(type="text", text=answer_text(body))], is_error=is_error)
+def _answer(body: dict[str, Any], *, is_error: bool = False, audio: bytes | None = None) -> CallToolResult:
+    """Every answer of a tool, failure or not: the body as compact JSON text, so every client gives the agent the same
+    thing once (the size of a text answer is the size of this text). An answer that gives a common audio output has its
+    WAV bytes after the text, as an audio item (base64, audio/wav), and nothing else."""
+    content: list[TextContent | AudioContent] = [TextContent(type="text", text=answer_text(body))]
+    if audio is not None:
+        content.append(AudioContent(type="audio", data=base64_text(audio), mime_type="audio/wav"))
+    return CallToolResult(content=content, is_error=is_error)
 
 
 class BandroomServer(MCPServer):

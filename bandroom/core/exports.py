@@ -16,7 +16,7 @@ from typing import Any
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError, require_whole
 from bandroom.export.smf import ExportResult, export_bytes
-from bandroom.workspace import Workspace, discard, folder_lock, staged_bytes
+from bandroom.workspace import Workspace, discard, drop, folder_lock, staged_bytes
 
 CALL_SECONDS = 120  # no call takes longer, the person's answer included
 ASK_MARGIN = 10  # of those, what is kept for starting the dialog, putting the file in place and answering
@@ -105,7 +105,7 @@ def install(ws: Workspace, asked: Path, built: ExportResult, deadline: float) ->
                     )
                 os.replace(staged.name, name, src_dir_fd=held, dst_dir_fd=held)
     except BaseException as exc:
-        _drop(staged)
+        drop(staged)  # the temporary file of an export not put in place
         if isinstance(exc, FileExistsError):
             raise BandroomError(
                 "EXPORT_FAILED",
@@ -186,14 +186,6 @@ def _same_folder(folder: Path, held: int, entry: Path) -> None:
     locked, now = os.fstat(held), os.stat(folder)
     if folder.resolve() != folder or (locked.st_dev, locked.st_ino) != (now.st_dev, now.st_ino):
         raise BandroomError("EXPORT_FAILED", f"{entry} was not written: its folder changed meanwhile.", where=str(entry), hint="Export again.")
-
-
-def _drop(staged: Path) -> None:
-    """Remove the temporary file of an export that was not put in place; a failure to is told on the error output."""
-    try:
-        discard(staged)
-    except OSError as exc:
-        logging.getLogger(__name__).error("Could not remove %s", staged, exc_info=exc)
 
 
 def _not_written(entry: Path, exc: OSError) -> BandroomError:

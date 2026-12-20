@@ -1,6 +1,6 @@
 # Bandroom
 
-Bandroom lets an AI assistant write music with you. You ask for music in plain words; the AI writes it as MIDI through Bandroom's tools; you listen to it in your browser, point at parts to change, and take the finished MIDI file into your music software.
+Bandroom lets an AI assistant write music with you. You ask for music in plain words; the AI writes it as MIDI through Bandroom's tools; you listen to it in the studio, inside your AI app, point at parts to change, and take the finished MIDI file into your music software.
 
 - **What comes out** — A standard MIDI file (`.mid`) with a conductor track and instrument tracks. For recorded audio, open the MIDI file in a digital audio workstation (DAW). The studio can also download an RMIDI file (`.rmi`) with embedded sounds. Check the downloaded file in the intended player, especially if the song uses resets, several soundfonts or a final rest.
 - **How the AI connects** — Your AI app starts a local MCP (Model Context Protocol) server for the project and calls its tools.
@@ -19,7 +19,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 | Revision | The number of a change. Every change gets the next number. |
 | Agent | An AI app connected to the project. The main agent is the one you talk to; it may change the song. |
 | Style | A note kept with a track on how it should be played. It does not change the sound. |
-| Studio | The local web page where you see and hear the song and select tracks and bars. |
+| Studio | The local web page where you see and hear the song and select tracks and bars. It opens in your AI app's embedded browser. |
 | Tag, memo | A name on part of the song and notes under it, for you and the AI to talk about the music. Not in the MIDI file; undo and revert do not touch them. |
 | Soundfont | A file of instrument sounds the studio plays the song with. |
 
@@ -27,8 +27,8 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 
 - macOS
 - Python 3.11 or later
-- An AI app that can run local MCP servers over standard input and output (stdio)
-- A web browser for the studio, and Node.js 22 or later for the server to read synthesizer values and check RMIDI downloads
+- An AI app that can run local MCP servers over standard input and output (stdio), with an embedded browser for the studio
+- Node.js 22 or later for the server to read synthesizer values, check RMIDI downloads and make the audio an AI listens to
 - An internet connection when creating a project, to download its soundfont (about 40 MB). `bandroom connect` retries if the project has no default soundfont. Bandroom does not connect to the internet otherwise.
 
 ## Install
@@ -54,11 +54,12 @@ Then:
 
 1. Open the project folder in your AI app. If it reads `.mcp.json`, approve the `bandroom` server when prompted. Otherwise, use the app’s local MCP settings to load the command, arguments and environment from the `bandroom` entry. Keep the token private. Ask the assistant to read `AGENTS.md` and call `join` when it starts working on the project.
 2. Ask for music, for example: "Write an 8-bar piano intro in A minor, slow and quiet."
-3. Ask to hear it, for example: "Open the studio." The assistant starts the studio and gives you its address (`http://127.0.0.1:8765/` unless that port is busy).
+3. Ask to hear it, for example: "Open the studio." The assistant runs `bandroom studio`, which starts a local server and prints its address (`http://127.0.0.1:8765/` unless that port is busy), and opens that address in your AI app's embedded browser. The studio is not opened in an external browser.
 4. In the studio, drag over tracks and bars to make a selection, then tell the assistant what to change there ("make this part louder"). Press **Tag** to name the selection and write a memo about it. The assistant can read and answer memos too.
 5. Click a track’s sound to try sounds in the studio. Applying one uses the current file at that path and the selected numbers. A replacement since preview can go unnoticed.
 6. To take the song into your DAW, press **Download MIDI** in the studio, or ask the assistant for a MIDI file: it writes `common.mid`, or a specific revision to `exports/`. If a file is already there, a dialog on your computer asks whether to replace it. Only **Replace** replaces it.
-7. **Download RMIDI** checks and packages MIDI with its sounds. If numbers collide, the file can select a pitched sound at a different bank or a kit to another program. The studio shows those changes or explains why it cannot supply the file. Check it in the intended player and check soundfont licenses before sharing.
+7. To let the AI listen, open **AI listening** in the studio and allow it for this project. The AI can then ask for the audio of any bars; Bandroom makes that audio itself, so the studio does not need to be open. Bandroom puts that audio in its answer to your AI app, which may pass it on to an external model; Bandroom cannot tell whether the app received it or the AI actually heard it. The same window plays every piece of audio released for the AI, by its number, exactly as it was released. It stays in the project after you stop listening.
+8. **Download RMIDI** checks and packages MIDI with its sounds. If numbers collide, the file can select a pitched sound at a different bank or a kit to another program. The studio shows those changes or explains why it cannot supply the file. Check it in the intended player and check soundfont licenses before sharing.
 
 ## What is in a project folder
 
@@ -66,6 +67,7 @@ Then:
 |---|---|
 | `.bandroom/project.db` | Every change to the song, in order. This is the song itself; the other files are made from it. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
+| `.bandroom/listening/` | Whether you let an AI listen in this project, and every piece of audio released for an AI (about 11.5 MB per minute of audio) |
 | `soundfonts/` | Bandroom tries to download MuseScore_General (MIT) and its license at setup. It checks each download against a fixed size and hash. The first eligible `.sf2` or `.sf3` file by name directly in this folder is the default. Tracks can also use files in subfolders. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
 | `exports/` | Where exports of earlier revisions go |
@@ -80,7 +82,7 @@ Then:
 | `bandroom connect [PATH]` | Rewrite `.mcp.json` for this project and Python. Retry the soundfont download if no default file is present directly in `soundfonts/`. |
 | `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
 | `bandroom doctor [PATH]` | Check Python, the project and its files |
-| `bandroom studio [PATH] [--port N]` | Open the studio on `127.0.0.1` (first free port from 8765) |
+| `bandroom studio [PATH] [--port N]` | Start the studio's server on `127.0.0.1` (first free port from 8765) and print its address, for your AI app's embedded browser. It opens no browser itself. |
 | `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
 
 ## Tools the AI uses
@@ -100,6 +102,7 @@ Then:
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |
 | `export_midi` | Write MIDI for the latest or an earlier revision |
+| `listen` | Only when you allow AI listening in the studio: the audio of some bars, as the studio plays the song, made by Bandroom's server (no open studio needed) and put in the answer to the AI app |
 
 Errors come back as `{code, message, where, hint}`. `where` points at the wrong input; `hint`, when there is one, is the next step that fixes it.
 
