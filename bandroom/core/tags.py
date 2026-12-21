@@ -413,4 +413,7 @@ def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, 
 
 
 def mentions_agent(text: str, agent: str) -> bool:
-    return agent in AGENT_MENTION_RE.findall(text)
+    """Whether ``text`` calls ``agent`` as @agent_id. A period that ends the written id ends a sentence (no id ends in
+    one): "@ai.main." calls ai.main. Any other character that can continue the written id (a letter, a digit, '_',
+    '-', or a period before more of it) makes it another name."""
+    return agent in (token.rstrip(".") for token in AGENT_MENTION_RE.findall(text))

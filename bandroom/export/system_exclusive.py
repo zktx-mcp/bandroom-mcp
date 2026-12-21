@@ -8,6 +8,7 @@ System exclusive given as bytes is sent exactly as given.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,15 @@ def gs_data(address: tuple[int, int, int], values: int | list[int]) -> list[int]
     return [0x41, 0x10, 0x42, 0x12, *body, -sum(body) % DATA_BYTE_VALUES]  # the checksum is a data byte
 
 
+def gs_data_set(data: Sequence[int]) -> tuple[tuple[int, int, int], list[int]] | None:
+    """The address and data of system exclusive bytes (between F0 and F7) that are a data set exactly as ``gs_data``
+    frames one (device 10, model 42, at least one data byte and its checksum); None for any other bytes."""
+    if len(data) < 9:  # the frame, the address, a data byte and the checksum
+        return None
+    address, values = (data[4], data[5], data[6]), list(data[7:-1])
+    return (address, values) if gs_data(address, values) == list(data) else None
+
+
 RESET_MESSAGES: dict[str, list[int]] = {
     "gm_on": [0x7E, 0x7F, 0x09, 0x01],  # Universal Non-Real Time: General MIDI 1 System On
     "gs_reset": gs_data((0x40, 0x00, 0x7F), 0x00),  # Roland GS Reset: mode set to 0
@@ -32,6 +42,11 @@ RESET_MESSAGES: dict[str, list[int]] = {
 def gs_part(channel: int) -> int:
     """The GS part number of a MIDI channel (0-15): parts 1-9 are channels 1-9, part 0 is channel 10, A-F are 11-16."""
     return 0 if channel == DRUM_CHANNEL else channel + 1 if channel < DRUM_CHANNEL else channel
+
+
+def gs_channel(part: int) -> int:
+    """The MIDI channel (0-15) of a GS part number (0-15): the inverse of ``gs_part``."""
+    return DRUM_CHANNEL if part == 0 else part - 1 if part <= DRUM_CHANNEL else part
 
 
 @dataclass(frozen=True)
@@ -81,6 +96,18 @@ class Parameter:
             data = [value + self.offset]
         first, second, third = self.address
         return gs_data((first, second | part, third), data)
+
+    def value_of(self, data: list[int]) -> Any:
+        """The value a data set of this parameter carries in ``data`` (its bytes after the address, as ``message``
+        writes them), or None when they are not a value it takes."""
+        if self.kind == "choice":
+            return self.choices[data[0]] if len(data) == 1 and data[0] < len(self.choices) else None
+        if self.kind == "switch":
+            return bool(data[0]) if len(data) == 1 and data[0] in (0, 1) else None
+        values = [v - self.offset for v in data]
+        if self.kind == "scale":
+            return values if self.accepts(values) else None
+        return values[0] if len(values) == 1 and self.accepts(values[0]) else None
 
 
 def _part(block: int, address: int, kind: str = "number", **takes: Any) -> Parameter:

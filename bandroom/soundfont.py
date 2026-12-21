@@ -362,32 +362,53 @@ def _lists(f: IO[bytes], name: str) -> tuple[dict[str, str], bytes, int]:
     """Walk a soundfont's RIFF chunks: its INFO list, its preset list and where that list starts, skipping the
     samples."""
     info: dict[str, str] = {}
+    length = f.seek(0, io.SEEK_END)  # what there is to read
+    f.seek(0)
     head = f.read(12)
     if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
         raise BandroomError("BAD_SOUNDFONT", f"{name} is not a soundfont", hint="Use an .sf2 or .sf3 file.")
-    for chunk, size, at in _chunks(f, 8 + int.from_bytes(head[4:8], "little")):
+    for chunk, size, at in _chunks(f, 8 + int.from_bytes(head[4:8], "little"), length, name):
         if chunk != b"LIST":
             continue
-        kind = f.read(4)
+        if size < 4:  # a list starts with its type
+            raise _cut_short(name)
+        kind = _exactly(f, 4, name)
         if kind not in (b"INFO", b"pdta"):
             continue
-        for sub, sub_size, sub_at in _chunks(f, at + size):
+        for sub, sub_size, sub_at in _chunks(f, at + size, length, name):
             if kind == b"pdta" and sub == b"phdr":
-                return info, f.read(sub_size), sub_at
+                return info, _exactly(f, sub_size, name), sub_at
             if kind == b"INFO" and sub in _INFO_KEYS:
-                info[_INFO_KEYS[sub]] = soundfont_text(f.read(sub_size))
+                info[_INFO_KEYS[sub]] = soundfont_text(_exactly(f, sub_size, name))
     raise BandroomError("BAD_SOUNDFONT", f"{name} has no preset list", hint="Use another .sf2 or .sf3 file.")
 
 
-def _chunks(f: IO[bytes], end: int) -> Iterator[tuple[bytes, int, int]]:
-    """The RIFF chunks from where ``f`` stands up to ``end``: each one's id, size and where its data starts. After
-    each, ``f`` moves past it (its data and the pad byte an odd size has), whatever was read of it."""
+def _chunks(f: IO[bytes], end: int, length: int, name: str) -> Iterator[tuple[bytes, int, int]]:
+    """The RIFF chunks from where ``f`` stands up to ``end`` (the end of the chunk that holds them): each one's id, size
+    and where its data starts. A chunk whose header or data is not all there, within ``end`` and within the ``length``
+    of what there is to read, is refused (BAD_SOUNDFONT): the file is cut short, or its sizes disagree. After each,
+    ``f`` moves past it (its data and the pad byte an odd size has), whatever was read of it; where no further header
+    fits before ``end``, the walk ends."""
     while f.tell() + 8 <= end:
         head = f.read(8)
         size = int.from_bytes(head[4:8], "little")
         at = f.tell()
+        if len(head) < 8 or at + size > min(end, length):
+            raise _cut_short(name)
         yield head[:4], size, at
         f.seek(at + size + (size & 1))
+
+
+def _exactly(f: IO[bytes], size: int, name: str) -> bytes:
+    """``size`` bytes read from ``f``, refused (BAD_SOUNDFONT) when fewer are there."""
+    data = f.read(size)
+    if len(data) < size:
+        raise _cut_short(name)
+    return data
+
+
+def _cut_short(name: str) -> BandroomError:
+    return BandroomError("BAD_SOUNDFONT", f"{name} is cut short: a part of it is missing", hint="Use another .sf2 or .sf3 file.")
 
 
 def soundfont_sounds(ws: Workspace, soundfont: str | None = None, folder: Folder | None = None) -> tuple[str, list[Sound]]:

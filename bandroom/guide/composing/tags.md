@@ -27,7 +27,7 @@ A successful tag or memo write returns its `revision` and the tag, with `created
 `write_memo(tag, text)` adds a memo under a tag: a reply when there are memos already. Anyone may reply.
 
 - `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters), `written_as` when the memo composes the name's letters otherwise, and `deleted: true` for a tag that was deleted.
-- To mention an agent, write its ID, such as `@ai.main`, followed by a space or the end of the memo. A period directly after the ID can be read as part of the name. A recognized mention by someone else is marked `mentions_you` for that agent.
+- To mention an agent, write its ID, such as `@ai.main`. A space, the end of the memo, punctuation such as a comma, or periods ending a sentence end the ID. A letter, a digit, an underscore or a hyphen directly after it, or a period followed by one of them, makes it another name. A recognized mention by someone else is marked `mentions_you` for that agent.
 - `status` is `open` for a memo that asks for something, `done` when it is answered.
 - `write_memo(tag, text, memo=N)` changes memo N. You change or delete only what you wrote (`NOT_AUTHOR`); reply instead. The person may change anything.
 

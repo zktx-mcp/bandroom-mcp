@@ -243,6 +243,23 @@ def test_chords_read_with_a_section_out_of_the_song_can_be_sent_back(empty) -> N
     assert payload(tool(empty, "get_state", {"detail": "song"}))["chords"] == {"B": "F | G", "C": "F | G", "D": "Am | G"}
 
 
+def test_a_section_leaving_for_its_copy_takes_only_itself_sent_back(empty) -> None:
+    build(empty)
+    stored = dict(empty["store"].state["structure"]["sections"]["A"])
+    at, order = empty["store"].latest_revision(), new_occurrences("C", "B")  # C, a copy of A, takes its place
+    for row, code in (({"name": "A", "bars": 3}, "BAD_SECTION"), ({"name": "A", "chords": "Am | G"}, "BAD_SECTION"),
+                      ({"name": "A", "unset": ["chords"]}, "BAD_SECTION"), ({"name": "A", "chords": None}, "BAD_CHORDS")):
+        refused = error(tool(empty, "set_structure", {"sections": [{"name": "C", "copy_of": "A"}, row], "occurrences": order}))
+        assert refused["code"] == code and empty["store"].latest_revision() == at
+        if code == "BAD_SECTION":
+            assert refused["where"] == "sections[1]" and "'C'" in refused["hint"]
+    # A sent back as read (its chart spelled otherwise) is that section unchanged: C takes it on whole
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2, "chords": "C|G"}, {"name": "C", "copy_of": "A"}], "occurrences": order}))
+    sections = empty["store"].state["structure"]["sections"]
+    assert "A" not in sections and (sections["C"]["id"], sections["C"]["chords"]) == (stored["id"], stored["chords"])
+    assert payload(tool(empty, "get_state", {"detail": "notes", "section": "C", "track": "Lead"}))["notes"]
+
+
 
 def test_kept_twins_are_sent_back_one_for_one(empty) -> None:
     build(empty)

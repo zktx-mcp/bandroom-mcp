@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from bandroom.core.sounds import parse_presets, sound_list
+from bandroom.core.sounds import PRESET_RECORD, parse_presets, sound_list
 from bandroom.errors import BandroomError
 from bandroom.soundfont import read_presets
 
@@ -42,6 +42,28 @@ def test_the_preset_list_is_read_without_the_samples(tmp_path) -> None:
     with pytest.raises(BandroomError) as err:
         read_presets(tmp_path / "bad.sf2")
     assert err.value.code == "BAD_SOUNDFONT"
+
+
+def test_a_soundfont_cut_short_or_reading_past_its_list_is_refused(tmp_path, on_test_font) -> None:
+    whole = soundfont_file(PRESETS)
+    phdr = whole.index(b"phdr")
+    past = bytearray(whole + bytes(600))  # the preset list's size reaching past its list into bytes after it
+    past[phdr + 4:phdr + 8] = (int.from_bytes(whole[phdr + 4:phdr + 8], "little") + 400).to_bytes(4, "little")
+    cuts = (whole[:whole.index(b"pdta") - 5], whole[:whole.index(b"sdta") + 6], whole[:phdr + 8 + 2 * PRESET_RECORD.size], bytes(past))
+    for data in cuts:  # in a list's header, in the samples, at the end of a preset record, past the list
+        (tmp_path / "cut.sf2").write_bytes(data)
+        with pytest.raises(BandroomError) as err:
+            read_presets(tmp_path / "cut.sf2")
+        assert err.value.code == "BAD_SOUNDFONT" and "cut short" in err.value.message
+    (tmp_path / "none.sf2").write_bytes(soundfont_file([]))  # only the record that ends the list
+    with pytest.raises(BandroomError) as err:
+        parse_presets(read_presets(tmp_path / "none.sf2"))
+    assert err.value.code == "BAD_SOUNDFONT"
+    # in the folder, the list says so of that file, and the other soundfonts are read as before
+    (on_test_font["ws"].soundfonts_dir / "cut.sf2").write_bytes(cuts[1])  # after Test.sf2 by name: not the default
+    listed = payload(tool(on_test_font, "get_sounds"))
+    rows = {row["soundfont"]: row for row in listed["soundfonts"]}
+    assert "cut short" in rows["cut.sf2"]["error"] and "error" not in rows["Test.sf2"] and listed["soundfont"] == "Test.sf2"
 
 
 def test_the_first_header_is_active_before_sorting_offers(empty):

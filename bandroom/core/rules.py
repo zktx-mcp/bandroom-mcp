@@ -662,7 +662,8 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     _check_structure_names(p, STRUCTURE_FIELDS)
     _require_role(state, author, ("human",), "change the song structure")
     current = state.get("structure") or {"sections": {}, "occurrences": [], "occurrence_settings": []}
-    sections, edits, copies, named = _section_edits(state, current, _structure_rows(p, "sections"))
+    rows = _structure_rows(p, "sections")
+    sections, edits, copies, named = _section_edits(state, current, rows)
     given_order = _structure_rows(p, "occurrences") if "occurrences" in p else current["occurrences"]
     require(bool(given_order), "BAD_PAYLOAD", "occurrences must be a non-empty list", where="occurrences",
             hint='Give the playing order, for example [{"section": "A", "id": null}] with section A defined in sections.')
@@ -679,7 +680,12 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
         order.append({"section": name, "id": row["id"]})
     played = order_index(order).present  # the sections the new order plays
     renamed = _renamed(copies, current["occurrences"], order)
-    for source in renamed:
+    for source, successor in renamed.items():
+        if source in edits:  # the leaving section's own row: the copy taking its place carries any change
+            row = edits.pop(source)
+            named.pop(source, None)
+            where = next(f"sections[{i}]" for i, given in enumerate(rows) if given is row)
+            _leaving_row(source, successor, row, sections[source], current["sections"][source], where)
         del sections[source]
     for name in edits:
         require(name in current["sections"] or name in renamed.values() or name in played,
@@ -757,7 +763,7 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
             if "chords" not in edit:
                 continue
             section = sections[name]
-            if name in changed and isinstance(edit["chords"], str) and chord_bars(edit["chords"]) == chord_bars(original[name].get("chords")):
+            if name in changed and _same_chords(name, edit["chords"], original[name]):  # the chart as read: kept as resized
                 continue
             text = _section_chords(name, edit["chords"], section, name in played)
             if text:
@@ -984,13 +990,29 @@ def _renamed(copies: dict[str, str], before: list[dict[str, Any]], after: list[d
     return renamed
 
 
+def _leaving_row(source: str, successor: str, row: dict[str, Any], edited: dict[str, Any], stored: dict[str, Any], where: str) -> None:
+    """A row for a section that leaves the order while a copy of it takes its place (``_renamed``): taken as that section
+    sent back as read, and refused, changing nothing, if it would change the section (``edited``: as the row leaves it),
+    since the copy carries the section on."""
+    same = edited == stored and ("chords" not in row or _same_chords(source, row["chords"], stored))
+    require(same, "BAD_SECTION", f"Section {source!r} leaves the order and {successor!r} takes its place, so it cannot change here",
+            where=where, hint=f"Write the change on {successor!r}; send {source!r} as read or leave it out.")
+
+
+def _same_chords(name: str, value: Any, section: dict[str, Any]) -> bool:
+    """Whether the chords a row gives a section are the chart it keeps, bar for bar (refused unless text): the one test
+    of a chart sent back as read, for a section out of the song order and for one leaving it."""
+    require(isinstance(value, str), "BAD_CHORDS", "Chords must be text", where=f"chords.{name}")
+    return chord_bars(value) == chord_bars(section.get("chords"))
+
+
 def _section_chords(name: str, value: Any, section: dict[str, Any], active: bool) -> str:
     where = f"chords.{name}"
+    if not active:
+        require(_same_chords(name, value, section), "BAD_SECTION", f"Section {name!r} is not in the song order", where=where)
+        return section.get("chords", "")
     require(isinstance(value, str), "BAD_CHORDS", "Chords must be text", where=where)
     written, was = chord_bars(value), chord_bars(section.get("chords"))
-    if not active:
-        require(written == was, "BAD_SECTION", f"Section {name!r} is not in the song order", where=where)
-        return section.get("chords", "")
     bars = section["bars"]
     require(among(bars, len(written)) or written[bars:] == was[bars:len(written)],
             "BAD_CHORDS", f"Section {name} has {bars} bars, but its chords cover {len(written)}", where=where,
@@ -1076,7 +1098,9 @@ def _occurrence_settings(structure: dict, settings: dict, written: list[dict]) -
             after["transpose"] = value
         if "repeat_bars" in row:
             repeat = row["repeat_bars"]
-            if not isinstance(repeat, dict) or same_value(repeat) != same_value(before.get("repeat_bars")):
+            if isinstance(repeat, dict) and same_value(repeat) == same_value(before.get("repeat_bars")):
+                repeat = before["repeat_bars"]  # sent back as read (1 or 1.0 alike): the repeat as the song keeps it
+            else:
                 at = f"{where}.repeat_bars"
                 require(isinstance(repeat, dict), "BAD_SECTION", "repeat_bars must be an object", where=at,
                         hint="Give from_bar, to_bar and count.")

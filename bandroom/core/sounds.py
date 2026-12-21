@@ -71,7 +71,8 @@ def preset_records(phdr: bytes) -> Iterator[tuple[int, tuple[Any, ...]]]:
 
 def parse_presets(phdr: bytes) -> list[Sound]:
     """The presets in a ``phdr`` chunk's data, without its end marker, in program and bank order."""
-    if len(phdr) % PRESET_RECORD.size:
+    # SF2 §7.2: whole records, at least one preset and the record that ends the list
+    if len(phdr) % PRESET_RECORD.size or len(phdr) < 2 * PRESET_RECORD.size:
         raise BandroomError("BAD_SOUNDFONT", "The soundfont's preset list is cut short")
     # SF2 §7.2: the first PHDR at an address is active, regardless of
     # display order. Equal names at different addresses remain distinct.

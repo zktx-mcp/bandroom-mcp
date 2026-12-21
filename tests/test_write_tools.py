@@ -470,3 +470,14 @@ def test_structure_errors_locate_the_value_and_give_a_next_step(empty, args, cod
     refusal = error(tool(empty, "set_structure", args))
     assert (refusal["code"], refusal["where"]) == (code, where)
     assert refusal["hint"] and "Piano, Lead Vox" not in refusal["hint"]
+
+
+def test_a_repeat_sent_back_with_its_count_as_a_float_is_the_repeat_kept(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    last = {"last": "A"}
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": last, "repeat_bars": {"from_bar": 1, "to_bar": 2, "count": 2}}]}))
+    resent = {"occurrence": last, "repeat_bars": {"from_bar": 1, "to_bar": 2, "count": 2.0}}  # as a client may send 2 back
+    assert error(tool(empty, "set_structure", {"occurrence_settings": [resent]}))["code"] == "NO_CHANGE"
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{**resent, "transpose": 1}]}))
+    recorded = empty["store"].events()[-1].payload["occurrence_settings"][0]["repeat_bars"]  # as the log replays it
+    assert recorded == {"from_bar": 1, "to_bar": 2, "count": 2} and type(recorded["count"]) is int

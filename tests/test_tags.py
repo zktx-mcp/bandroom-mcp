@@ -66,6 +66,10 @@ def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(two_agents: Ev
     assert code(tagging.write_memo, two_agents, "ai.second", "hook", "done", memo=2) == "NO_CHANGE"
     assert tagging.write_memo(two_agents, "human", "hook", "edited by the person", memo=2)["memos"][1]["text"] == "edited by the person"
     assert tags.mentions_agent("ask @ai.main please", "ai.main") and not tags.mentions_agent("ask ai.main", "ai.main")
+    # periods ending a sentence end the id; what continues it makes another name, which calls only its own agent
+    assert all(tags.mentions_agent(f"over to you @ai.main{end}", "ai.main") for end in (".", "...", ",", "!"))
+    assert not any(tags.mentions_agent(f"ask @{other}.", "ai.main") for other in ("ai.main2", "ai.main.x", "ai.main-x"))
+    assert tags.mentions_agent("ask @ai.main.x.", "ai.main.x")
 
 
 def test_deleting_keeps_the_name_and_restoring_brings_memos_back(two_agents: EventStore) -> None:
