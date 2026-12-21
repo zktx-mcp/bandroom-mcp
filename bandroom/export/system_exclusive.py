@@ -168,8 +168,9 @@ def part_messages(channel: int, settings: dict[str, Any] | None) -> list[list[in
     return table_messages(PART_SETTINGS, settings, gs_part(channel))
 
 
-# Use for Rhythm Part: 1 plays the part as drums (drum map 1).
-RHYTHM_PART = _part(1, 0x15)
+# Use for Rhythm Part: 0 plays the part as an instrument (off), 1 and 2 as drums of drum map 1 or 2; the parts of one
+# drum map share its drum set (SC-8850 manual, Part Mode). Bandroom sends 1 (``drum_part_data``).
+RHYTHM_PART = _part(1, 0x15, high=2)
 
 
 def drum_part_data(channel: int) -> list[int]:

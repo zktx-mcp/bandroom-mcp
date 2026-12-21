@@ -35,6 +35,11 @@ REVERB, CHORUS, DELAY = 91, 93, 94  # the effect sends (CC94 is the GS delay sen
 # A parameter is selected by a pair of controllers, the MSB's first: registered (RPN) or not (NRPN).
 RPN = (101, 100)
 NRPN = (99, 98)
+# The NRPNs that select a SoundFont generator directly: MSB 120 with an LSB below 100 naming the generator (SoundFont
+# 2.04, section 9.6). Their data entry takes its LSB first and is applied at the MSB, so the LSB goes before CC6 and is
+# sent, as 0, for a whole value too. Other LSBs set up a selection in several messages and are not one of these.
+SF2_GENERATOR_MSB = 120
+SF2_DIRECT_GENERATORS = range(100)
 NULL_PARAMETER = (DATA_BYTE_MAX, DATA_BYTE_MAX)  # the parameter number that selects none
 # Registered parameters a track sets at its start.
 RPN_BEND_RANGE, RPN_FINE_TUNING, RPN_COARSE_TUNING, RPN_MODULATION_DEPTH_RANGE = 0, 1, 2, 5
@@ -57,7 +62,6 @@ TEXT_META = {
     "text": 0x01, "copyright": 0x02, "track_name": 0x03, "instrument_name": 0x04, "lyrics": 0x05, "marker": 0x06,
     "cue_marker": 0x07, "program_name": 0x08, "device_name": 0x09,
 }  # fmt: skip
-PROGRAM_NAME = TEXT_META["program_name"]  # the Program Name meta event, which mido has no name for
 
 # A 14-bit value: a data entry MSB and LSB, or a parameter number's two selecting bytes.
 MAX_14_BIT = DATA_BYTE_VALUES * DATA_BYTE_VALUES - 1

@@ -67,6 +67,18 @@ def test_a_value_in_128ths_reaches_the_highest_msb_and_lsb(empty) -> None:
     assert {(0, 6, 127), (0, 38, 127), (960, 6, 127), (960, 38, 64)} <= set(sent)
 
 
+def test_a_soundfont_generator_nrpn_sends_its_lsb_before_the_msb(empty) -> None:
+    lead_song(empty)
+    points = [["1:1:0", 64.5, "step"], ["1:3:0", 65, "step"]]  # a whole value after a fraction: its LSB is sent again, as 0
+    clips = {"section": "A", "kind": "notes", "notes": [], "parameters": [{"nrpn": [120, 8], "points": points}, {"nrpn": [120, 100], "points": [["1:2:0", 64.5]]}]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clips]}))
+    def entries(at):
+        return [(m.control, m.value) for t, m in lead(empty) if t == at and m.type == "control_change" and m.control in (99, 98, 6, 38)]
+    assert entries(0) == [(99, 120), (98, 8), (38, 64), (6, 64)]  # applied at CC6 as 64 * 128 + 64
+    assert entries(960) == [(99, 120), (98, 8), (38, 0), (6, 65)]  # 65 * 128, not 65 * 128 + 64
+    assert entries(480) == [(99, 120), (98, 100), (6, 64), (38, 64)]  # not a direct generator: the generic order
+
+
 def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
     lead_song(empty)
     done = payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": [{"bar": 1, "message": "mono_on", "channels": 0}, {"bar": 3, "beat": 2, "message": "poly_on"}]}))

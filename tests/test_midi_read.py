@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import io
+from itertools import accumulate
 
 import mido
 import pytest
 
 from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS
-from bandroom.export.system_exclusive import PART_SETTINGS, RESET_MESSAGES, drum_part_data, gs_data
+from bandroom.export.system_exclusive import PART_SETTINGS, RESET_MESSAGES, RHYTHM_PART, drum_part_data, gs_data, gs_part
 from bandroom.midi.compare import compare
 from bandroom.midi.read import read_midi, text_of
 
@@ -101,6 +102,13 @@ SELECTIONS = ("00 B0 00 00  00 B0 20 00  00 C0 00  00 90 3C 64", "00 B0 00 00  0
         (0, f"{PIANO_PROGRAM}  {SELECTIONS[0]}  {SELECTIONS[1]}", f"{SELECTIONS[0]}  {PIANO_PROGRAM}  {SELECTIONS[1]}",  # the same program, another bank
          ("program_name(name='Piano') naming program change 1 of channel 1 at tick 0: bank select 0, bank select LSB 0, program 0",
           "program_name(name='Piano') naming program change 2 of channel 1 at tick 0: bank select 0, bank select LSB 1, program 0")),
+        # A selection immediately after the name, or something else first: then it names none.
+        (0, f"{BASS_PROGRAM}  00 B0 07 64  00 C0 20", f"00 B0 07 64  {BASS_PROGRAM}  00 C0 20",  # a controller in between
+         ("program_name(name='Bass')", "program_name(name='Bass') naming program change 1 of channel 1 at tick 0: program 32")),
+        (0, f"{BASS_PROGRAM}  00 FF7F 01 7D  00 C0 20", f"00 FF7F 01 7D  {BASS_PROGRAM}  00 C0 20",  # a meta event in between
+         ("program_name(name='Bass')", "program_name(name='Bass') naming program change 1 of channel 1 at tick 0: program 32")),
+        (0, f"{BASS_PROGRAM}  00 B1 00 01  00 C0 20", f"00 B1 00 01  {BASS_PROGRAM}  00 C0 20",  # another channel's bank select
+         ("program_name(name='Bass')", "program_name(name='Bass') naming program change 1 of channel 1 at tick 0: program 32")),
     ],
 )
 def test_what_the_file_attaches_an_event_to_is_compared_with_it(fmt: int, left: str, right: str, shown: tuple[str, str]) -> None:
@@ -123,12 +131,20 @@ RHYTHM_1 = sysex(drum_part_data(0))  # part 1 (channel 1) plays as drums
 EFX = PART_SETTINGS["efx"]
 
 
+def drum_map(channel: int, value: int) -> str:
+    """The rhythm part setting of a channel's part (0-15): 0 off, 1 or 2 a drum map."""
+    return sysex(RHYTHM_PART.message(value, gs_part(channel)))
+
+
 @pytest.mark.parametrize(
     ("before", "first", "second"),
     [
         ("", RHYTHM_1, "00 C1 05"),  # a part setting and another channel's program
         (sysex(SETTINGS["reverb"]["level"].message(64)), RHYTHM_1, "00 C1 05"),  # after a song effect setting
         (sysex(gs_data((0x40, 0x11, 0x02), 1)) + sysex(RESET_MESSAGES["gs_reset"]), RHYTHM_1, "00 C1 05"),  # after a reset
+        ("", "00 C9 05", "00 C1 05"),  # channel 10 plays drum map 1 and channel 2 none
+        (drum_map(0, 2), "00 C0 05", "00 C9 05"),  # channel 1 plays drum map 2, channel 10 map 1
+        (drum_map(9, 0) + RHYTHM_1, "00 C0 05", "00 C9 05"),  # channel 10 taken out of drum map 1
     ],
 )
 def test_order_the_file_shows_independent_is_not_compared(before: str, first: str, second: str) -> None:
@@ -144,6 +160,9 @@ def test_order_the_file_shows_independent_is_not_compared(before: str, first: st
         (sysex(gs_data((0x40, 0x11, 0x02), 1)), RHYTHM_1, "00 C1 05"),  # after it, which part plays channel 2 is not shown
         ("", sysex(RESET_MESSAGES["gm_on"]), "00 C1 05"),  # a reset and what it would undo
         (sysex(EFX.message(True, 1)) + sysex(EFX.message(True, 2)), "00 B0 01 00", "00 B1 01 7F"),  # one shared effect's control
+        (RHYTHM_1, "00 C0 05", "00 C9 05"),  # channels 1 and 10 play drum map 1: either program selects its drum set
+        (drum_map(0, 2) + drum_map(9, 2), "00 C0 05", "00 C9 05"),  # both moved to drum map 2
+        (drum_map(0, 3), "00 C0 05", "00 C1 05"),  # a value the setting does not take shows nothing
     ],
 )
 def test_order_that_may_act_between_groups_is_compared(before: str, first: str, second: str) -> None:
@@ -248,6 +267,9 @@ def test_not_a_midi_file() -> None:
         smf("00 FF59 02 08 00"),  # a key signature of 8 sharps
         smf("00 FF59 02 00 02"),  # a key signature neither major nor minor
         smf(NOTE)[:12] + bytes([0xE7, 0x28]) + smf(NOTE)[14:],  # SMPTE time: 25 frames a second, 40 ticks a frame
+        smf("00 FF01 0A 41", NOTE),  # a text longer than what is left of its track's chunk
+        smf(f"{sysex([0x7D])}  00 3C 64"),  # a data byte after system exclusive: no running status to take
+        smf("00 90 3C 50  78 FF05 02 6C61  78 3C 00"),  # nor after a meta event (a lyric); across a delta time alone it is kept (test_spellings_...)
     ],
 )
 def test_a_file_that_cannot_be_read_as_it_is_is_refused(data: bytes) -> None:
@@ -256,10 +278,45 @@ def test_a_file_that_cannot_be_read_as_it_is_is_refused(data: bytes) -> None:
     assert exc.value.code == "BAD_MIDI" and exc.value.hint
 
 
+def test_every_delta_counts_an_unknown_meta_events_too() -> None:
+    unknown_late = "8360 FF60 01 00  00 90 3C 64  8360 80 3C 40"  # a meta event of a type with no name, at tick 480
+    midi = read_midi(smf(unknown_late))
+    assert [(e.kind, e.tick) for e in midi.track(0)] == [("unknown_meta", 480), ("note_on", 480), ("note_off", 960), ("end_of_track", 960)]
+    assert [d.group for d in compare(midi, read_midi(smf("00 FF60 01 00  8360 90 3C 64  8360 80 3C 40")))] == ["unknown_meta", "unknown_meta"]
+
+
+def vlq(number: int) -> str:
+    """A variable-length quantity, as hex."""
+    out = [number & 0x7F]
+    while number := number >> 7:
+        out.insert(0, number & 0x7F | 0x80)
+    return bytes(out).hex()
+
+
+@pytest.mark.parametrize("length", [127, 128, 129])  # 128 is the first length written in two bytes (81 00)
+def test_a_meta_events_data_is_read_as_its_length_gives_it(length: int) -> None:
+    data = bytes([0x7D, *range(length - 1)])  # sequencer-specific data, manufacturer ID first
+    (event, _) = read_midi(smf(f"00 FF7F {vlq(length)} {data.hex()}")).track(0)
+    assert (event.kind, bytes(event.get("data"))) == ("sequencer_specific", data)
+
+
+def test_unknown_meta_events_of_other_data_differ() -> None:
+    data = bytes(range(128))
+    left, right = (read_midi(smf(f"00 FF60 {vlq(len(body))} {body.hex()}")) for body in (data, b"\0" + data))
+    assert [d.group for d in compare(left, right)] == ["unknown_meta"]
+
+
+def test_a_long_text_is_read_whole() -> None:
+    text = b"a" * 1_000_001  # past the most the MIDI library reads of one message
+    (event, _) = read_midi(smf(f"00 FF01 {vlq(len(text))} {text.hex()}")).track(0)
+    assert (event.kind, len(text_of(event))) == ("text", len(text))
+
+
 def test_bandroom_files_read_back_whole() -> None:
-    """Every message of every track becomes one event: nothing in a file Bandroom wrote is dropped."""
+    """Every message of every track becomes one event at its own tick: nothing in a file Bandroom wrote is dropped."""
     for name in sorted(path.name for path in GOLDEN.glob("*.mid")):
         data = (GOLDEN / name).read_bytes()
         midi = read_midi(data)
-        assert len(midi.events) == sum(len(track) for track in mido.MidiFile(file=io.BytesIO(data)).tracks), name
+        ticks = [tick for track in mido.MidiFile(file=io.BytesIO(data)).tracks for tick in accumulate(message.time for message in track)]
+        assert [event.tick for event in midi.events] == ticks, name  # every event of every track, in file order
         assert midi.format == 1 and midi.ticks_per_beat == 480 and midi.events[-1].kind == "end_of_track"

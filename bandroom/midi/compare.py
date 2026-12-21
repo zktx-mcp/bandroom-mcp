@@ -5,8 +5,9 @@ means the same. Differences that carry no meaning are ignored: how times are spl
 On with velocity 0 written for a Note Off, and the order at one tick of events the file shows cannot act on each other.
 
 What the file attaches an event to is compared as part of it, at the event (``_attached``): a program name (FF 08)
-names the program selection that follows it in its track, its bank select and program change (RP-019), the selection
-known by its place (the channel, the tick and which of that channel's program changes at the tick it is); a channel
+names the program selection immediately after it in its track, its bank selects if any and its program change on one
+channel (RP-019; anything else in between, and it names none), the selection known by its place (the channel, the tick
+and which of that channel's program changes at the tick it is); a channel
 prefix (FF 20) gives the other meta and system exclusive events after it in its track its channel, until a channel
 message or another prefix comes. So a name, a prefix or a channel message moved across another is a difference where
 the attachment changes. A difference shows the attachment by its place and what it selects. The prefix itself is a
@@ -33,16 +34,18 @@ as Bandroom writes it). Then each part plays its own channel (``gs_channel``): m
 setting and the messages of another channel, do not act on each other, unless one receiver may take both messages
 (``_Evidence.joins``), judged by each message's channel and what it is to a receiver (``_reach``: a channel mode message
 of ``MODE_RANGE``, another controller, or another voice message): both channels' parts go through the shared insertion
-effect (``efx``), where a controller of one channel can change what the other plays; or a receiver the channel mode
+effect (``efx``), where a controller of one channel can change what the other plays; both channels' parts play one
+drum map (the rhythm part setting: part 10 plays map 1 from the start and after a reset, another part as the setting
+gives it), whose drum set either part's program selects; or a receiver the channel mode
 messages (``MODE_CONTROLLERS``) set takes both (``_takes``). A receiver takes mode messages on its basic channel only,
 the channel its mode messages came on. With Omni On, until Omni Off on its channel, it takes every other message on
 every channel; with Mono On (MIDI 1.0 Mode 4), until Poly On on its channel, every other message on the number of
 channels the message gives from its own (0: every channel from it on) and controllers on its global controller
 channel, the one below its own (16 below 1). Any other system exclusive message (of another device, or at another address, such as a part's receive channel) can change which part plays which channel or what the channels
 share, so from it on until a reset every such order is compared. What a message may add (other bytes, a part put
-through the effect, Omni On, Mono On) counts for every device it may reach; what takes evidence back (a reset, a part
-taken off the effect, Omni Off, Poly On, Mono On replacing an earlier one) only for its own device, and a reset leaves
-the channel modes as they were. A reset message or a song effect setting is compared in order with every channel
+through the effect or into a drum map, Omni On, Mono On) counts for every device it may reach; what takes evidence back
+(a reset, a part taken off the effect or out of a drum map, Omni Off, Poly On, Mono On replacing an earlier one) only
+for its own device, and a reset leaves the channel modes as they were. A reset message or a song effect setting is compared in order with every channel
 message beside it. Meta events act on no message here.
 
 This says what differs in the file, not how a synthesizer sounds it: an order reported as different can sound the same
@@ -59,7 +62,7 @@ from typing import Any
 
 from bandroom.export.effects import SETTINGS as EFFECT_SETTINGS
 from bandroom.export.system_exclusive import PART_SETTINGS, RESET_MESSAGES, RHYTHM_PART, Parameter, gs_channel, gs_data_set
-from bandroom.midi.numbers import BANK_SELECT, BANK_SELECT_LSB, CHANNELS, MODE_CONTROLLERS, MODE_RANGE
+from bandroom.midi.numbers import BANK_SELECT, BANK_SELECT_LSB, CHANNELS, DRUM_CHANNEL, MODE_CONTROLLERS, MODE_RANGE
 from bandroom.midi.read import Event, MidiFile
 
 SYSTEM_EXCLUSIVE = "system exclusive"
@@ -190,13 +193,26 @@ def _attached(midi: MidiFile) -> tuple[dict[Where, _Attachment | None], dict[Whe
                     ("program", channel, event.tick, nth),
                     f"naming program change {nth} of channel {channel + 1} at tick {event.tick}: {', '.join(facts)}",
                 )
-        named = None
-        for event in reversed(track):
-            if event.order in selections:
-                named = selections[event.order]
-            elif event.kind == PROGRAM_NAMING and named is not None:  # its program change's channel, not the prefix's
-                attached[index, event.order] = named
+        for place, event in enumerate(track):
+            if event.kind == PROGRAM_NAMING and (named := _named_selection(track[place + 1:], selections)) is not None:
+                attached[index, event.order] = named  # its program change's channel, not the prefix's
     return attached, devices
+
+
+def _named_selection(after: list[Event], selections: dict[int, _Attachment]) -> _Attachment | None:
+    """The program selection a program name names: the one immediately after it in its track (RP-019), its bank
+    selects if any, then its program change, all on one channel; None when anything else comes first."""
+    channel = None
+    for event in after:
+        if channel not in (None, _channel(event)):
+            return None
+        if event.kind == "control_change" and event.get("control") in _BANK_SELECTS:
+            channel = _channel(event)
+        elif event.kind == "program_change":
+            return selections[event.order]
+        else:
+            return None
+    return None
 
 
 def _identities(placed: list[_Placed]) -> list[tuple[Any, ...]]:
@@ -272,15 +288,22 @@ def _takes(receiver: tuple[int, int | None], channel: int, kind: str) -> bool:
     return basic <= channel < end or (kind == CONTROLLER and channel == (basic - 1) % CHANNELS)
 
 
+# The parts playing a drum map from the start and after a reset, as (channel, map): part 10 plays drum map 1, the value
+# of the rhythm part setting (``RHYTHM_PART``) for map 1.
+_DRUM_MAPS_AT_RESET = frozenset({(DRUM_CHANNEL, 1)})
+
+
 @dataclass(frozen=True)
 class _Evidence:
     """What a file shows of one device before a message is sent: whether every system exclusive message since the start
     or the last reset message is one this comparison reads (``known``), the channels whose parts go through the shared
-    insertion effect (``shared``), the channels with Omni On (``omni``) and the receivers in Mono mode, by basic channel
+    insertion effect (``shared``), the channels whose parts may play a drum map, with the map (``drums``: the parts of
+    one map share its drum set), the channels with Omni On (``omni``) and the receivers in Mono mode, by basic channel
     and channel count (``mono``)."""
 
     known: bool = True
     shared: frozenset[int] = frozenset()
+    drums: frozenset[tuple[int, int]] = _DRUM_MAPS_AT_RESET
     omni: frozenset[int] = frozenset()
     mono: frozenset[tuple[int, int]] = frozenset()
 
@@ -288,32 +311,42 @@ class _Evidence:
         """After a message (``_change``) sent to this device (``own``) or to one that may be it: only what it may add."""
         what, channel, value = change
         if what == "reset":  # the receiver back at its basic settings; its channel modes are not shown
-            return replace(self, known=True, shared=frozenset()) if own else self
+            if own:
+                return replace(self, known=True, shared=frozenset(), drums=_DRUM_MAPS_AT_RESET)
+            return replace(self, drums=self.drums | _DRUM_MAPS_AT_RESET)
         if what == "other":
             return replace(self, known=False)
         if what == "efx":
             return replace(self, shared=_held(self.shared, channel, value, own))
+        if what == "rhythm":  # the part plays drum map ``value``, or none for 0
+            kept = {drum for drum in self.drums if drum[0] != channel or not own}
+            return replace(self, drums=frozenset(kept | ({(channel, value)} if value else set())))
         if what in ("omni_on", "omni_off"):
             return replace(self, omni=_held(self.omni, channel, what == "omni_on", own))
         kept = {mono for mono in self.mono if mono[0] != channel or not own}
         return replace(self, mono=frozenset(kept | ({(channel, value)} if what == "mono_on" else set())))
 
     def joins(self, first: Reach, second: Reach) -> bool:
-        """Whether one receiver may take both messages: two parts sharing the insertion effect, or a receiver the channel
-        mode messages set, in Omni or in Mono mode (``_takes``)."""
+        """Whether one receiver may take both messages: two parts sharing the insertion effect or one drum map, or a
+        receiver the channel mode messages set, in Omni or in Mono mode (``_takes``)."""
         receivers = [*((basic, None) for basic in self.omni), *self.mono]
-        return {first[0], second[0]} <= self.shared or any(_takes(r, *first) and _takes(r, *second) for r in receivers)
+        one_map = any((first[0], kit) in self.drums and (second[0], kit) in self.drums for _, kit in self.drums)
+        return ({first[0], second[0]} <= self.shared or one_map
+                or any(_takes(r, *first) and _takes(r, *second) for r in receivers))
 
 
 def _change(event: Event) -> tuple[str, Any, Any] | None:
     """What a message may change in what its file shows (``_Evidence.after``): a reset message, other bytes, a part put
-    through the shared effect or taken off it ("efx"), or a channel mode message that sets which channels a receiver
-    takes (Omni On or Off, Mono On with its channel count, Poly On); None for anything else."""
+    through the shared effect or taken off it ("efx"), a part put into a drum map or out of one ("rhythm"), or a channel
+    mode message that sets which channels a receiver takes (Omni On or Off, Mono On with its channel count, Poly On);
+    None for anything else."""
     if event.kind == "sysex":
         message = _exclusive(event)
         if message.what in ("reset", "other"):
             return message.what, None, None
-        return ("efx", message.channel, bool(message.value)) if message.parameter is _EFX else None
+        if message.parameter is _EFX:
+            return "efx", message.channel, bool(message.value)
+        return ("rhythm", message.channel, message.value) if message.parameter is RHYTHM_PART else None
     if event.kind == "control_change" and event.get("control") in _MODES:
         return _MODES[event.get("control")], event.channel, event.get("value")
     return None

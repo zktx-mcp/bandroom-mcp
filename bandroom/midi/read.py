@@ -4,6 +4,14 @@ Only bytes go in; nothing is opened or written here. Every message is kept,
 including running-status shortcuts written out in full, system exclusive data
 and every meta event, so what a file holds can be checked without loss.
 
+The file's structure is read here, in one place (``_track``): the chunks, each
+event's delta time, running status (which only continues a channel message
+right before it: system exclusive and meta events end it, SMF 1.0) and the
+length of every event, as long as the file gives it within its chunk. An
+event's time is the sum of the deltas before it, the delta of an event of a
+kind the MIDI library has no name for included. The library only decodes the
+values of what is read here: a meta event's data as framed here, by its type.
+
 One spelling is folded into the other: a Note On with velocity 0 is a Note
 Off with release velocity 64, as the MIDI specification defines it.
 
@@ -18,14 +26,16 @@ pitch still sounding (first in, first out).
 
 from __future__ import annotations
 
-import io
+import struct
 from dataclasses import dataclass, field
 from typing import Any
 
 import mido
+from mido.messages import SPEC_BY_STATUS
+from mido.midifiles.meta import build_meta_message
 
 from bandroom.errors import BandroomError
-from bandroom.midi.numbers import NEUTRAL_RELEASE_VELOCITY, PROGRAM_NAME
+from bandroom.midi.numbers import DATA_BYTE_MAX, NEUTRAL_RELEASE_VELOCITY, TEXT_META
 
 
 @dataclass(frozen=True)
@@ -56,21 +66,111 @@ def read_midi(data: bytes) -> MidiFile:
     """Parse the bytes of a .mid file. Raises BAD_MIDI when they are not one."""
     hint = "Check that the file is a Standard MIDI File (.mid)."
     try:
-        parsed = mido.MidiFile(file=io.BytesIO(data), charset="latin1", clip=False)
-    except Exception as exc:  # the parser's errors have no common class: whatever it cannot read is not a MIDI file here
+        midi = _file(bytes(data))
+    except Exception as exc:  # whatever cannot be read, here or by the library's decoding, is not a MIDI file here
         raise BandroomError("BAD_MIDI", f"Not a readable MIDI file: {exc}", hint=hint) from exc
-    if parsed.ticks_per_beat <= 0:  # the header's top bit set: times in SMPTE frames, not in beats
+    if midi.ticks_per_beat <= 0:  # the header's top bit set: times in SMPTE frames, not in beats
         raise BandroomError("BAD_MIDI", "The file counts time in SMPTE frames, not in ticks per beat", hint=f"{hint} Save it with its times in beats.")
+    return midi
+
+
+_HEADER = struct.Struct(">hhh")  # format, number of tracks, division
+_CHUNK = struct.Struct(">4sL")  # a chunk's type and length
+_META, _EXCLUSIVE, _ESCAPE, _BEGIN = 0xFF, 0xF0, 0xF7, 0x80  # the statuses of a meta event and system exclusive events; the lowest status
+_TEXTS = {type_byte: kind for kind, type_byte in TEXT_META.items()}  # meta events that carry text, by type byte
+_NAMES = frozenset({"track_name", "instrument_name", "program_name", "device_name"})  # those whose text is a name
+
+
+def _chunk(data: bytes, at: int, kind: bytes) -> tuple[int, int]:
+    """Where the chunk of type ``kind`` at ``at`` holds its data: (start, end)."""
+    if len(data) - at < _CHUNK.size:
+        raise ValueError("the file ends before a chunk's header")
+    found, length = _CHUNK.unpack_from(data, at)
+    if found != kind:
+        raise ValueError(f"{kind.decode()} not found where a chunk starts")
+    return at + _CHUNK.size, at + _CHUNK.size + length
+
+
+def _file(data: bytes) -> MidiFile:
+    start, end = _chunk(data, 0, b"MThd")
+    if len(data[start:end]) < _HEADER.size:
+        raise ValueError("the header is too short")
+    form, count, division = _HEADER.unpack_from(data, start)
     events: list[Event] = []
-    for index, track in enumerate(parsed.tracks):
-        tick = 0
-        for order, message in enumerate(track):
-            tick += message.time
-            events.append(_event(message, tick, index, order))
-    return MidiFile(parsed.type, parsed.ticks_per_beat, len(parsed.tracks), tuple(events))
+    for index in range(count):
+        start, end = _chunk(data, end, b"MTrk")
+        if end > len(data):
+            raise ValueError(f"track {index} runs past the end of the file")
+        events += _track(data, start, end, index)
+    return MidiFile(form, division, max(count, 0), tuple(events))
 
 
-_NAMED_METAS = {PROGRAM_NAME: "program_name"}
+def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
+    """A track chunk's events, each with the sum of the deltas up to it."""
+
+    def take(count: int) -> bytes:
+        nonlocal at
+        if count > end - at:
+            raise ValueError(f"an event of track {index} runs past the end of its chunk")
+        at += count
+        return data[at - count:at]
+
+    def number() -> int:  # a variable-length quantity
+        value = 0
+        while True:
+            byte = take(1)[0]
+            value = value << 7 | byte & 0x7F
+            if byte < _BEGIN:
+                return value
+
+    out: list[Event] = []
+    tick = 0
+    running = None  # the status a data byte in its place continues: only a channel message's, right before it
+    while at < end:
+        tick += number()
+        status = take(1)[0]
+        given: list[int] = []
+        if status < _BEGIN:  # running status: the byte is the first data byte
+            if running is None:
+                raise ValueError(f"track {index} has a data byte with no channel message status right before it")
+            status, given = running, [status]
+        # A system exclusive or meta event ends running status (SMF 1.0); a channel message sets it.
+        running = status if status < _EXCLUSIVE else None
+        if status == _META:
+            type_byte = take(1)[0]
+            kind, channel, fields = _meta_fields(type_byte, take(number()))
+        elif status in (_EXCLUSIVE, _ESCAPE):
+            body = list(take(number()))
+            body = body[1:] if body[:1] == [_EXCLUSIVE] else body
+            body = body[:-1] if body[-1:] == [_ESCAPE] else body
+            kind, channel, fields = _fields(mido.Message("sysex", data=body))
+        else:
+            if status not in SPEC_BY_STATUS:
+                raise ValueError(f"undefined status byte 0x{status:02x}")
+            values = given + list(take(SPEC_BY_STATUS[status]["length"] - 1 - len(given)))
+            if any(value > DATA_BYTE_MAX for value in values):
+                raise ValueError("data byte must be in range 0..127")
+            kind, channel, fields = _fields(mido.Message.from_bytes([status, *values]))
+        out.append(_event(kind, channel, fields, tick, index, len(out)))
+    return out
+
+
+def _meta_fields(type_byte: int, body: bytes) -> tuple[str, int | None, dict[str, Any]]:
+    """A meta event from its type and its data, as ``_track`` framed them: a text kept byte for byte, one character per
+    byte (the library would decode it with a character set it keeps for the whole process); the rest as the library
+    decodes the data of that type (a channel prefix with the channel it names), an unknown type as its type byte and
+    data."""
+    if type_byte in _TEXTS:
+        kind = _TEXTS[type_byte]
+        return kind, None, {"name" if kind in _NAMES else "text": body.decode("latin-1")}
+    return _fields(build_meta_message(type_byte, list(body)))
+
+
+def _fields(message: Any) -> tuple[str, int | None, dict[str, Any]]:
+    """A decoded message's kind, channel and other values (its time is the file's, not the library's)."""
+    fields = dict(message.dict())
+    fields.pop("time", None)
+    return fields.pop("type"), fields.pop("channel", None), fields
 
 
 def _file_order(event: Event) -> tuple[int, int, int]:
@@ -78,16 +178,9 @@ def _file_order(event: Event) -> tuple[int, int, int]:
     return event.track, event.tick, event.order
 
 
-def _event(message: Any, tick: int, track: int, order: int) -> Event:
-    fields = dict(message.dict())
-    fields.pop("time", None)
-    kind = fields.pop("type")
-    channel = fields.pop("channel", None)
+def _event(kind: str, channel: int | None, fields: dict[str, Any], tick: int, track: int, order: int) -> Event:
     if kind == "note_on" and fields.get("velocity") == 0:
         kind, fields["velocity"] = "note_off", NEUTRAL_RELEASE_VELOCITY
-    if kind == "unknown_meta" and fields.get("type_byte") in _NAMED_METAS:  # meta events mido has no name for
-        kind = _NAMED_METAS[fields["type_byte"]]
-        fields = {"name": bytes(fields["data"]).decode("latin-1")}
     for name, value in fields.items():
         if isinstance(value, list):  # system exclusive data and other byte lists
             fields[name] = tuple(value)

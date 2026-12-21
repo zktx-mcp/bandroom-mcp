@@ -43,6 +43,28 @@ def test_chord_starts_follow_the_written_chords() -> None:
 
 def test_pedal_lifts_at_each_change_and_at_the_end() -> None:
     assert pedal_changes([0, 1920], 3840) == [(0, 0), (GAP, 127), (1920, 0), (1920 + GAP, 127), (3840, 0)]
+    # The same lifts given twice and out of order, as bars, chords, saved lifts and passes may give them.
+    assert pedal_changes([1920, 0, 1920], 3840) == pedal_changes([0, 1920], 3840)
+
+
+def test_a_return_never_overrides_a_later_lift() -> None:
+    # A chord shorter than the gap: its lift's return would land on or after the next lift, so it does not go down.
+    assert pedal_changes([0, 1920 - GAP, 1920], 3840) == [(0, 0), (GAP, 127), (1920 - GAP, 0), (1920, 0), (1920 + GAP, 127), (3840, 0)]
+    assert pedal_changes([0, 1896, 1920], 3840) == [(0, 0), (GAP, 127), (1896, 0), (1920, 0), (1920 + GAP, 127), (3840, 0)]
+    assert pedal_changes([0, 3840 - GAP], 3840) == [(0, 0), (GAP, 127), (3840 - GAP, 0), (3840, 0)]
+
+
+def test_the_bar_lift_comes_before_the_note_it_releases(store: EventStore) -> None:
+    """A 64th-note pickup into the next bar under a passing chord: at the bar the pedal lifts, before the pickup's Note
+    Off, and goes down again only after the new chord's note has started."""
+    build_song(store)
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "chords": "C:3.9375 G7:0.0625 | C"}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [
+        {"position": "1:1:0", "pitch": "C4", "duration": "2n"}, {"position": "1:4:450", "pitch": "B3", "duration": 30},
+        {"position": "2:1:0", "pitch": "C4", "duration": "2n"}]}]})
+    at_bar = [(m.type, m.event.get("control"), m.event.get("value"), m.event.get("note")) for t, m in track(read_midi(export_bytes(store.state).data), 1)
+              if t == 1920 and m.type in ("control_change", "note_on", "note_off") and m.event.get("control") in (None, SUSTAIN)]
+    assert at_bar == [("control_change", SUSTAIN, 0, None), ("note_off", None, None, 59), ("note_on", None, None, 60)]
 
 
 def test_export_starts_each_track_with_its_mix(store: EventStore) -> None:

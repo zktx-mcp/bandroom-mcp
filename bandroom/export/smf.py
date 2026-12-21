@@ -58,6 +58,7 @@ from bandroom.export.tempo import key_points, microseconds_per_quarter, signatur
 from bandroom.midi.numbers import (
     BANK_SELECT, BANK_SELECT_LSB, CENTER_7_BIT, CENTER_14_BIT, CHANNELS, DATA_ENTRY, DATA_ENTRY_LSB, DRUM_CHANNEL, MODE_CONTROLLERS, NRPN,
     NULL_PARAMETER, TEXT_META, RPN, RPN_BEND_RANGE, RPN_COARSE_TUNING, RPN_FINE_TUNING, RPN_MODULATION_DEPTH_RANGE, data_entry,
+    SF2_DIRECT_GENERATORS, SF2_GENERATOR_MSB,
     CENTS_PER_SEMITONE, data_entry_in_128ths, split_14_bit, whole_cents,
 )
 
@@ -66,7 +67,7 @@ OTHER_CHANNELS = [c for c in range(CHANNELS) if c != DRUM_CHANNEL]
 # The order of events on one tick, the one place it is decided: meta (a sequence number must be first);
 # sequencer-specific meta events; the system exclusive placed on the song's bars (a reset before what it would undo);
 # the song's effects; a second drum track's drum part message (it sets the part's bank and program to its own, so
-# before the program change); bank select and program change; channel mode messages (a reset of all controllers before
+# before the program change); bank select and program change, the opening one after the track's program name; channel mode messages (a reset of all controllers before
 # the setup it would undo); registered parameters; GS part settings (none of the registered parameters undoes them);
 # controllers; note off; lyric; note on.
 _META, _SEQUENCER_SPECIFIC, _EXCLUSIVE, _EFFECT, _DRUM_PART, _PROGRAM, _MODE, _REGISTERED, _PART_SETTING, _AUTOMATION, _OFF, _LYRIC, _ON = range(13)
@@ -245,10 +246,10 @@ def rpn_values(track: dict[str, Any]) -> list[tuple[int, int, int]]:
     return out
 
 
-def _parameter_messages(channel: int, select: tuple[int, int], number: int, msb: int, lsb: int | None) -> list[mido.Message]:
-    """Set a parameter: select it by the pair of controllers ``select`` (MSB first), then its data entry MSB (CC6) and,
-    when given, LSB (CC38)."""
-    pairs = [*zip(select, split_14_bit(number)), (DATA_ENTRY, msb)] + ([(DATA_ENTRY_LSB, lsb)] if lsb is not None else [])
+def _parameter_messages(channel: int, select: tuple[int, int], number: int, entry: list[tuple[int, int]]) -> list[mido.Message]:
+    """Set a parameter: select it by the pair of controllers ``select`` (MSB first), then its data ``entry``, as
+    (controller, value) in the order they are sent."""
+    pairs = [*zip(select, split_14_bit(number)), *entry]
     return [mido.Message("control_change", channel=channel, control=control, value=value) for control, value in pairs]
 
 
@@ -256,15 +257,22 @@ def rpn_messages(channel: int, values: list[tuple[int, int, int]]) -> list[mido.
     """Set registered parameters: select each (CC101, CC100), its data entry (CC6, CC38), then select none."""
     out: list[mido.Message] = []
     for number, msb, lsb in values:
-        out += _parameter_messages(channel, RPN, number, msb, lsb)
+        out += _parameter_messages(channel, RPN, number, [(DATA_ENTRY, msb), (DATA_ENTRY_LSB, lsb)])
     if out:
         out += [mido.Message("control_change", channel=channel, control=control, value=value) for control, value in zip(RPN, NULL_PARAMETER)]
     return out
 
 
 def nrpn_messages(channel: int, number: int, msb: int, lsb: int | None) -> list[mido.Message]:
-    """Set a non-registered parameter: select it (CC99, CC98), then its data entry MSB (CC6) and, when given, LSB (CC38)."""
-    return _parameter_messages(channel, NRPN, number, msb, lsb)
+    """Set a non-registered parameter: select it (CC99, CC98), then its data entry MSB (CC6) and, when given, LSB (CC38).
+    An NRPN selecting a SoundFont generator directly (``SF2_GENERATOR_MSB``, ``SF2_DIRECT_GENERATORS``) takes its LSB
+    first, 0 for a whole value, then the MSB that applies it."""
+    selector, generator = split_14_bit(number)
+    if selector == SF2_GENERATOR_MSB and generator in SF2_DIRECT_GENERATORS:
+        entry = [(DATA_ENTRY_LSB, lsb or 0), (DATA_ENTRY, msb)]
+    else:
+        entry = [(DATA_ENTRY, msb)] + ([(DATA_ENTRY_LSB, lsb)] if lsb is not None else [])
+    return _parameter_messages(channel, NRPN, number, entry)
 
 
 def mode_message(channel: int, entry: dict[str, Any]) -> mido.Message:
@@ -332,12 +340,15 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         sent = decided.tracks[track_name]
         channel = sent.channel
         clips = state["clips"].get(track_name, {})
-        # What the track carries on no channel: its names, texts, system exclusive and sequencer-specific events.
+        # What the track carries on no channel: its names, texts, system exclusive and sequencer-specific events. A
+        # program name names the program selection right after it (RP-019): with a channel it goes just before the
+        # opening selection (below); with none there is no selection, and it stays a name of the track on its own.
         own: list[Event] = []
+        program_name = text_meta("program_name", track["program_name"]) if "program_name" in track else None
         if "device_name" in track:
             own.append((0, _META, 0, text_meta("device_name", track["device_name"])))
-        if "program_name" in track:
-            own.append((0, _META, 3, text_meta("program_name", track["program_name"])))
+        if program_name is not None and channel is None:
+            own.append((0, _META, 3, program_name))
         own += _timed_texts(layout, track.get("texts"), "text", 4)
         own += sent.exclusive
         events: list[Event] = [(0, _META, 0, text_meta("track_name", track_name)), *own]
@@ -350,6 +361,8 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
             continue
         if body_drums(sent.instruments[0][2]) and channel != DRUM_CHANNEL:
             events.append((0, _DRUM_PART, 0, mido.Message("sysex", data=drum_part_data(channel))))
+        if program_name is not None:  # immediately before the opening use's bank select, with no use of its own
+            events.append((0, _PROGRAM, -1, program_name))
         for at, use, body in sent.instruments:
             events.append((at, _META, 2, text_meta("instrument_name", midi_instrument_name(body))))
             # the use goes with the messages that make it, into the schedule

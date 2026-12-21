@@ -130,7 +130,14 @@ def pedal_changes(changes: list[int], end: int) -> list[tuple[int, int]]:
     """(tick, value) sustain events for one stretch of playing.
 
     The pedal lifts at every chord change and goes down again a moment later,
-    and lifts for good at the end.
+    and lifts for good at the end. A return belongs to its own lift: it goes down only before the next lift and the
+    end, so a lift is never overridden by the return of an earlier one (``changes`` may hold a tick more than once and
+    in any order: bars, chords, saved lifts and repeated passes).
     """
-    events = [(tick, 0) for tick in changes] + [(tick + PEDAL_GAP_TICKS, DATA_BYTE_MAX) for tick in changes if tick + PEDAL_GAP_TICKS < end]
-    return sorted([*events, (end, 0)])
+    lifts = sorted(set(changes))
+    events: list[tuple[int, int]] = []
+    for tick, after in zip(lifts, [*lifts[1:], end]):
+        events.append((tick, 0))
+        if tick + PEDAL_GAP_TICKS < min(after, end):
+            events.append((tick + PEDAL_GAP_TICKS, DATA_BYTE_MAX))
+    return [*events, (end, 0)]

@@ -87,6 +87,10 @@ def test_a_track_carries_program_and_device_names_and_texts(empty) -> None:
     done = payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Soft Flute", "device_name": "Synth A", "texts": [{"bar": 3, "text": "brighter"}]}))
     assert done["program_name"] == "Soft Flute" and done["texts"] == [{"bar": 3, "text": "brighter"}]
     assert metas(empty, 1) == [(0, "device_name", "Synth A"), (0, "text", "bandroom:author=ai.main"), (0, "program_name", "Soft Flute"), (2 * BAR, "text", "brighter")]
+    sent = [m for _, m in track(exported(empty), 1)]
+    after = sent[next(n for n, m in enumerate(sent) if m.type == "program_name") + 1:]
+    change = next(n for n, m in enumerate(after) if m.type == "program_change")
+    assert all(m.type == "control_change" and m.control in (0, 32) for m in after[:change])  # just before the selection it names
     payload(tool(empty, "set_track", {"track": "Lead", "unset": ["device_name"], "texts": []}))
     assert [kind for _, kind, _ in metas(empty, 1)] == ["text", "program_name"]
     assert error(tool(empty, "set_track", {"track": "Lead", "unset": ["style"]}))["code"] == "BAD_PAYLOAD"
