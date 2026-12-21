@@ -17,9 +17,9 @@ from typing import Any
 import bandroom.core.signature as signature
 from bandroom.core.keys import KEYS
 from bandroom.core.matching import OneForOne
-from bandroom.core.layout import FIRST_POSITION, OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, OCCURRENCE_SHAPES, WRITTEN, beat_and_tick, clip_label, entry_identity, form_fields, Layout, layout_of, new_occurrence_id, Occurrence, occurrence_position_key, occurrence_section_id, order_index, packed_address, among, POSITION_FIELDS, section_grid, section_names_by_id, selector_identity, selector_key, selector_section, set_form, settings_by_selector, settings_occurrence, settings_rows, song_layout, song_position_key, stored_address, written_of
+from bandroom.core.layout import FIRST_POSITION, OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, OCCURRENCE_SHAPES, WRITTEN, beat_and_tick, beyond_bars, clip_label, entry_identity, form_fields, Layout, layout_of, new_occurrence_id, Occurrence, occurrence_position_key, occurrence_section_id, order_index, packed_address, places_entry, POSITION_FIELDS, section_grid, section_names_by_id, selector_identity, selector_key, selector_section, set_form, settings_by_selector, settings_occurrence, settings_rows, song_layout, song_position_key, stored_address, written_of
 from bandroom.core.tool_input import check_argument_names, refuse_unknown, unknown_names
-from bandroom.core.views import kept_in_place, not_played
+from bandroom.core.views import NotPlayed, carried, lines
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS, live_tags
 from bandroom.core.state import (
     ANNOTATION_KEYS,
@@ -125,20 +125,33 @@ def prepare(
 
 
 def _unchanged_hint(state: dict[str, Any], within: Callable[[tuple[Any, ...]], bool] | None) -> str:
-    """The hint of a write that changes nothing. A whole list or clip written leaves what is kept but not played in
-    place (``_taken_back``), so a write that leaves those entries out can change nothing while they still shape what
-    plays: the hint names the kept things the write reached (``within``: the lists and clips the call gives, of whose
-    they are) that such a write keeps in place (``views.kept_in_place``), and how to take them away."""
+    """The hint of a write that changes nothing. A whole list, chart or clip written keeps in place some of what it
+    holds that does not play, so a write that leaves those things out can change nothing while they still shape what
+    plays: the hint names the kept things the write reached (``within``: the lists, charts and clips the call gives,
+    of whose they are) that such a write keeps, by each write's own rule (``views.carried``), whatever the reason they
+    do not play, and how they can be taken away: ``unset`` takes a whole list, chart or automation field, but no
+    clip's notes (``_unsettable``). Things kept for another reason (a section out of the song, a setting another row
+    replaces, a transposition out of range) are replaced by such a write, or refused, and are not named."""
     hint = "The song already is this way; get_state shows it. Nothing was recorded."
     if within is None:
         return hint
-    reached = within
-    kept = not_played(state, song_layout(state), reached=lambda key: reached(key) and kept_in_place(key))
+    kept = carried(state, song_layout(state), within)
     if not kept:
         return hint
-    shown = "; ".join(kept[:3]) + ("; and more in get_state" if len(kept) > 3 else "")
-    return (f"{hint} Writing a whole list or clip keeps what it holds but does not play, which can still shape what plays "
-            f"({shown}). To take a kept list or automation field away whole, name it in unset.")
+    named = lines(kept)
+    shown = "; ".join(named[:3]) + ("; and more in get_state" if len(named) > 3 else "")
+    hint += f" This write keeps, where they are, things it holds that do not play, which can still shape what plays ({shown})."
+    if any(_unsettable(item) for item in kept):
+        hint += " unset takes a kept list, chart or automation field away whole."
+    if not all(_unsettable(item) for item in kept):
+        hint += " Kept notes are edited in the clip once the section plays their place again; unset takes no notes."
+    return hint
+
+
+def _unsettable(item: NotPlayed) -> bool:
+    """Whether ``unset`` takes a kept thing away with its whole list, chart or field: anything but a clip's note, as a
+    clip unsets only its curves (``CLIP_UNSETTABLE``; a kept clip part's key ends with what it is, field first)."""
+    return item.key[0] != "clip" or item.key[-1][0] in CLIP_UNSETTABLE
 
 
 # Which kept things (by ``NotPlayed.key``) a write reached: the parts of the song's and its tracks' lists and clips it
@@ -680,6 +693,9 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
             raise BandroomError("BAD_SECTION", f"Unknown section {given!r}", where=f"{where}.section", hint=hint)
         require("id" in row, "BAD_SECTION", "An occurrence needs an id", where=f"{where}.id",
                 hint="Copy the id from get_state, or use null to insert a new occurrence.")
+        # read as a key from here on (``order_index``, ``_renamed``): its shape first, which id it is below
+        require(row["id"] is None or isinstance(row["id"], str), "BAD_SECTION", f"An occurrence id is text or null, got {row['id']!r}",
+                where=f"{where}.id", hint="Copy an id for this section from get_state, or use null to insert.")
         order.append({"section": name, "id": row["id"]})
     played = order_index(order).present  # the sections the new order plays
     renamed = _renamed(copies, current["occurrences"], order)
@@ -717,7 +733,7 @@ def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[st
             inserted += 1
             id_ = row["id"] = new_occurrence_id(section_id, revision, inserted)
         else:
-            require(isinstance(id_, str) and occurrence_section_id(id_) == section_id and (id_ in active or ("id", id_) in settings),
+            require(occurrence_section_id(id_) == section_id and (id_ in active or ("id", id_) in settings),
                     "BAD_SECTION", f"Unknown occurrence id {id_!r} for section {name!r}", where=where,
                     hint="Copy an id for this section from get_state, or use null to insert.")
         require(id_ not in seen, "BAD_SECTION", f"Occurrence id {id_!r} is given twice", where=where,
@@ -968,7 +984,7 @@ def _section_edits(state: dict[str, Any], current: dict[str, Any], rows: list[di
 def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> list[dict[str, Any]]:
     require(isinstance(value, list), "BAD_TIME_SIG", "time_sig_changes must be a list", where=where)
     bars = section["bars"]
-    kept = [row for row in section.get("time_sig_changes", []) if not among(bars, row["bar"])]
+    kept = [row for row in section.get("time_sig_changes", []) if beyond_bars(section, row["bar"])]
     sent = _taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
     out = {row["bar"]: row for row in kept}
     for row, back in zip(value, sent):
@@ -1015,20 +1031,26 @@ def _section_chords(name: str, value: Any, section: dict[str, Any], active: bool
         require(_same_chords(name, value, section), "BAD_SECTION", f"Section {name!r} is not in the song order", where=where)
         return section.get("chords", "")
     require(isinstance(value, str), "BAD_CHORDS", "Chords must be text", where=where)
-    written, was = chord_bars(value), chord_bars(section.get("chords"))
     bars = section["bars"]
-    require(among(bars, len(written)) or written[bars:] == was[bars:len(written)],
-            "BAD_CHORDS", f"Section {name} has {bars} bars, but its chords cover {len(written)}", where=where,
+
+    def parts(chart: list[list[str]]) -> tuple[list[list[str]], list[list[str]]]:
+        # the bars the section plays, and those past them (``beyond_bars``, as ``views.classified`` marks them kept)
+        return ([chords for n, chords in enumerate(chart, 1) if not beyond_bars(section, n)],
+                [chords for n, chords in enumerate(chart, 1) if beyond_bars(section, n)])
+
+    (played, given_past), kept = parts(chord_bars(value)), parts(chord_bars(section.get("chords")))[1]
+    # bars past the section's are only the kept ones sent back as read
+    require(given_past == kept[:len(given_past)],
+            "BAD_CHORDS", f"Section {name} has {bars} bars, but its chords cover {len(played) + len(given_past)}", where=where,
             hint="'|' separates bars. Give at most one group of chords per bar.")
     grid = section_grid(section)
-    for n, chords in enumerate(written[:bars], 1):
+    for n, chords in enumerate(played, 1):
         beats = grid.time_sig(n).numerator
         require(chord_intervals(chords, beats) is not None, "BAD_CHORDS",
                 f"Bar {n} of section {name}: the chords' beats must be given for every chord and add up to {beats}, got '{' '.join(chords)}'",
                 where=f"{where}.bar{n}", hint="Leave beats out for equal shares, or give beats for every chord. Use G7 for a chord name and G:7 for a duration.")
-    result = written[:bars]
-    if was[bars:]:
-        result = [*result, *([[]] * (bars - len(result))), *was[bars:]]
+    # a chart written whole replaces the bars the section plays and keeps those past them
+    result = [*played, *([[]] * (bars - len(played))), *kept] if kept else played
     return chord_text(result)
 
 
@@ -1177,7 +1199,7 @@ def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: l
     tempo = field == "tempo_map"
     code = "BAD_TEMPO" if tempo else "BAD_KEY"
     require(isinstance(given, list), code, f"{field} must be a list", where=where)
-    held = [n for n, item in enumerate(previous) if n in gone or occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is None]
+    held = [n for n, item in enumerate(previous) if n in gone or not places_entry(occurrence, item)]
     sent = _taken_back([entry_identity(item) for item in given], [entry_identity(previous[n]) for n in held])
     out = [previous[n] for n in held if n not in gone]
     positions = set()
@@ -1402,7 +1424,8 @@ def _tuning(setting: str, value: Any) -> int | float:
         hint={
             "fine_tuning": "For example 7 for a little sharp, -12.5 for a little flat. unset: ['fine_tuning'] takes it away.",
             "coarse_tuning": "For example -12 to play an octave lower. unset: ['coarse_tuning'] takes it away.",
-            "modulation_depth_range": "How far full modulation moves the pitch, for example 0.5 (a quarter tone) or 1. unset: ['modulation_depth_range'] takes it away.",
+            "modulation_depth_range": "The vibrato depth asked for at full modulation, for example 0.5 (a quarter tone) or 1; the synthesizer decides "
+                                      "how far the pitch moves. unset: ['modulation_depth_range'] takes it away.",
         }[setting],
     )
     return int(value) if whole else value

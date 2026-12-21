@@ -98,6 +98,10 @@ def data_entry_in_128ths(value: float) -> tuple[int, int]:
     return data_entry(value * DATA_BYTE_VALUES)
 
 
+# The largest value ``data_entry_in_128ths`` carries: 127 units and 127/128 (MSB 127, LSB 127).
+MAX_IN_128THS = MAX_14_BIT / DATA_BYTE_VALUES
+
+
 def join_14_bit(msb: int, lsb: int) -> int:
     """An MSB and LSB as one 14-bit value."""
     return msb * DATA_BYTE_VALUES + lsb

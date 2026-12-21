@@ -39,6 +39,8 @@ def test_empty_list_explains_why_a_kept_marker_stayed(shortened):
     assert ask(session, "get_state", detail="song")["markers"] == [kept]
     explanation = f"{refusal['message']} {refusal['hint']}".lower()
     assert "marker" in explanation and "unset" in explanation
+    ask(session, "set_song_info", unset=["markers"])  # the advice holds: the kept marker goes with its list
+    assert not ask(session, "get_state", detail="song").get("markers")
 
 
 @pytest.mark.parametrize("spelled", [{"beat": 1, "tick": 0}, {"beat": 1.0}])
@@ -57,6 +59,7 @@ def test_a_kept_tempo_entry_sent_back_on_its_first_pass_written_out_is_the_same_
     resent = [{"occurrence": {"last": "A"}, "tempo_map": [{**entry, **spelled}]}]
     refusal = error(tool(empty, "set_structure", {"occurrence_settings": resent}))
     assert refusal["code"] == "NO_CHANGE" and ask(empty, "get_state")["revision"] == revision
+    assert "tempo_map" in refusal["hint"] and "unset" in refusal["hint"], refusal  # a list leaving it out keeps it: said so
 
 
 def test_a_write_changing_one_field_with_an_unchanged_list_sent_back_changes_that_field_alone(shortened):
@@ -77,6 +80,14 @@ def test_an_unchanged_clip_is_not_explained_by_another_clips_kept_notes(song):
     refusal = error(tool(song, "write_clips", {"track": "Piano", "clips": [clip]}))
     assert refusal["code"] == "NO_CHANGE"
     assert "Piano@A" not in refusal["hint"] and "notes[" not in refusal["hint"]
+    # its own clip without the note keeps it: said so, with the advice to edit it where it plays again and none to unset
+    # it (neither "unset takes a kept ..." nor "... name it in unset"), which a clip cannot
+    kept = error(tool(song, "write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
+    assert kept["code"] == "NO_CHANGE" and "Piano@A: notes[0]" in kept["hint"], kept
+    assert "Kept notes are edited in the clip once the section plays their place again" in kept["hint"], kept
+    assert "unset takes a kept" not in kept["hint"] and "in unset" not in kept["hint"], kept
+    assert error(tool(song, "write_clips", {"track": "Piano", "clips": [
+        {"section": "A", "kind": "notes", "notes": [], "unset": ["notes"]}]}))["code"] == "BAD_PAYLOAD"
 
 
 def test_a_clip_write_says_what_a_transposition_of_its_section_leaves_unplayed(song):
@@ -90,6 +101,29 @@ def test_a_clip_write_says_what_a_transposition_of_its_section_leaves_unplayed(s
     assert again.get("not_played"), again
     # the same clip again changes nothing, and that note is not one the write keeps in place: no advice to unset it
     refusal = error(tool(song, "write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [high, low]}]}))
+    assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
+
+
+def test_a_signature_change_of_a_section_out_of_the_song_is_not_said_to_be_kept_by_a_write(empty):
+    """A section out of the order keeps its signature change unplayed, but a list written whole replaces the changes on
+    the bars the section has: the list sent back as read changes nothing and is not explained as one a write keeps."""
+    changes = [{"bar": 2, "time_sig": "3/4"}]
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2, "time_sig_changes": changes}, {"name": "B", "bars": 1}], occurrences=new_occurrences("A", "B"))
+    ask(empty, "set_structure", occurrences=ask(empty, "get_state")["occurrences"][1:])
+    refusal = error(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig_changes": changes}]}))
+    assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
+    ask(empty, "set_structure", sections=[{"name": "A", "time_sig_changes": []}])  # as the write rules have it: replaced
+    assert not ask(empty, "get_state", detail="section", section="A").get("time_sig_changes")
+
+
+def test_marks_another_rows_setting_replaces_are_not_said_to_be_kept_by_a_write(empty):
+    """An occurrence id's marks replace the last row's at the same addresses, so those are not played; a list written
+    whole on the last row replaces them all the same (see the tempo guide), and is not explained as keeping them."""
+    a = start(empty, 2)
+    last = {"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "bpm": 90}], "key_changes": [{"bar": 2, "key": "D"}]}
+    own = {"occurrence": {"id": a}, "tempo_map": [{"bar": 2, "bpm": 100}], "key_changes": [{"bar": 2, "key": "E"}]}
+    ask(empty, "set_structure", occurrence_settings=[last, own])
+    refusal = error(tool(empty, "set_structure", {"occurrence_settings": [last]}))
     assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
 
 

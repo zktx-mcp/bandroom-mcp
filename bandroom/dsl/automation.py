@@ -10,8 +10,8 @@ A clip gives a few points; the export fills in between them::
 
 Positions are ``bar:beat:tick`` from the start of the section, like notes.
 Controller and pressure values are 0-127; bend values are semitones; a
-parameter's value is its data entry MSB 0-127, and a fraction adds the data
-entry LSB in 128ths. A point may name the shape of the move to the next point;
+parameter's value runs up to 127 and 127/128 (``MAX_IN_128THS``): its whole
+part is the data entry MSB, a fraction adds the LSB in 128ths. A point may name the shape of the move to the next point;
 otherwise the curve's ``shape`` applies.
 """
 
@@ -29,7 +29,7 @@ from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import is_number, is_whole, whole_range
 from bandroom.spans import steps_between
 from bandroom.midi.numbers import (
-    BALANCE, BREATH, CENTS_PER_SEMITONE, CENTER_7_BIT, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DATA_BYTE_MIN, DELAY, EXPRESSION, LEGATO, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
+    BALANCE, BREATH, CENTS_PER_SEMITONE, CENTER_7_BIT, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DATA_BYTE_MIN, DELAY, EXPRESSION, LEGATO, MAX_IN_128THS, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
     PORTAMENTO_TIME, REVERB, SELECTING, SOFT, SOSTENUTO, SOUND_CONTROLLERS, SUSTAIN, VOLUME, data_entry_in_128ths, join_14_bit, rounded_within,
     split_14_bit,
 )
@@ -218,7 +218,7 @@ def _shape(shape: Any, *, where: str) -> str:
 # Whether a curve's values are whole numbers, and the hint for a value that does not fit.
 WHOLE = (True, "Use a whole number in the range.")
 SEMITONES = (False, "Bends are in semitones within the bend range; decimals are fine.")
-DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LSB in 128ths (64.5 is MSB 64, LSB 64).")
+DATA_ENTRY = (False, f"NRPN values run 0 to {MAX_IN_128THS}: the whole part is the data entry MSB, a fraction adds the LSB in 128ths (64.5 is MSB 64, LSB 64).")
 
 
 # The values of each automation field's curves (``CURVES``): their range, and whether they are whole numbers with the
@@ -226,7 +226,7 @@ DATA_ENTRY = (False, "NRPN values are the data entry MSB; a fraction adds the LS
 _VALUES: dict[str, tuple[float, float, tuple[bool, str]]] = {
     "controllers": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
     "key_pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
-    "parameters": (DATA_BYTE_MIN, DATA_BYTE_MAX, DATA_ENTRY),
+    "parameters": (DATA_BYTE_MIN, MAX_IN_128THS, DATA_ENTRY),  # the MSB, and the LSB in 128ths (``midi_value``)
     "bend": (-MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES),
     "pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
 }

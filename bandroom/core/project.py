@@ -114,16 +114,30 @@ def guide_text() -> str:
 
 
 def write_guide(ws: Workspace) -> None:
-    """Create AGENTS.md, or replace the Bandroom section in an existing one."""
+    """Create AGENTS.md, add the Bandroom section at the end of one that has no marker line, or replace the section in
+    one that marks it: one GUIDE_BEGIN line, then one GUIDE_END line, as the section is written (a line that is the
+    marker alone, white space after it aside). A marker mentioned within other text marks nothing and stays as it is.
+    Marker lines otherwise (one alone, either twice, the end first) do not show where the section is, so GUIDE_MARKERS
+    refuses them and the file stays as it is: what lies between them may be the person's own text, and a section added
+    at the end would be cut out with it by the next init."""
     section = f"{GUIDE_BEGIN}\n{guide_text().strip()}\n{GUIDE_END}\n"
     if not ws.agent_guide.exists():
         atomic_write_text(ws.agent_guide, section)
         return
     text = ws.agent_guide.read_text(encoding="utf-8")
-    if GUIDE_BEGIN in text and GUIDE_END in text:
-        before, _, rest = text.partition(GUIDE_BEGIN)
-        _, _, after = rest.partition(GUIDE_END)
-        text = before + section.rstrip("\n") + after
-    else:
+    lines = text.split("\n")
+    begins = [n for n, line in enumerate(lines) if line.rstrip() == GUIDE_BEGIN]
+    ends = [n for n, line in enumerate(lines) if line.rstrip() == GUIDE_END]
+    if not begins and not ends:
         text = text.rstrip("\n") + "\n\n" + section
+    elif len(begins) == len(ends) == 1 and begins[0] < ends[0]:
+        text = "\n".join([*lines[:begins[0]], section.rstrip("\n"), *lines[ends[0] + 1:]])
+    else:
+        raise BandroomError(
+            "GUIDE_MARKERS", f"{ws.agent_guide.name} does not mark one Bandroom section: {len(begins)} {GUIDE_BEGIN} lines and "
+            f"{len(ends)} {GUIDE_END} lines" + (", the end first" if len(begins) == len(ends) == 1 else ""),
+            where=str(ws.agent_guide),
+            hint=f"Leave one {GUIDE_BEGIN} line before one {GUIDE_END} line around the Bandroom section, or remove both to have the "
+                 "section added at the end, then run bandroom init again. The file was not changed, and no song was created.",
+        )
     atomic_write_text(ws.agent_guide, text)

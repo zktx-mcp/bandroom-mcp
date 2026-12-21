@@ -15,8 +15,8 @@ from collections.abc import Callable
 from typing import Any
 
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import sha256_hex
-from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MAX, DATA_BYTE_MIN, SIGNED_7_BIT
+from bandroom.jsonutil import decimal_whole, sha256_hex
+from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MIN, MAX_IN_128THS, SIGNED_7_BIT
 
 SPECIAL_AUTHORS = ("human", "system")
 # What a new song starts with where its creator gives nothing else: its key, tempo and time signature.
@@ -36,7 +36,7 @@ TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusiv
 TUNING_SETTINGS = {
     "fine_tuning": (-CENTS_PER_SEMITONE, CENTS_PER_SEMITONE, False),
     "coarse_tuning": (*SIGNED_7_BIT, True),
-    "modulation_depth_range": (DATA_BYTE_MIN, DATA_BYTE_MAX, False),
+    "modulation_depth_range": (DATA_BYTE_MIN, MAX_IN_128THS, False),  # semitones and 128ths of one (RPN 5's MSB and LSB)
 }
 TRACK_TUNINGS = tuple(TUNING_SETTINGS)
 _TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, "gs")
@@ -273,7 +273,10 @@ def find_memo(memos: list[dict[str, Any]], number: Any) -> dict[str, Any] | None
 
 
 def _new_memo(number: int, p: dict[str, Any], author: str, revision: int) -> dict[str, Any]:
-    return {"memo": number, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False}
+    """A memo as its first writing leaves it: its ``author`` is who wrote the text it holds, and ``started_by`` who wrote
+    it first, with whom the right to change, delete and restore it stays (``tags._may_change``). ``started_by`` is
+    read from the event that wrote it first, on every replay; no answer shows it."""
+    return {"memo": number, "text": p["text"], "author": author, "started_by": author, "revision": revision, "status": p.get("status"), "deleted": False}
 
 
 def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -308,6 +311,8 @@ def _memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str
     memos = state["tags"][p["tag"]]["memos"]
     memo = find_memo(memos, p["memo"])  # the rule numbered a new one
     if memo is not None:
+        if p["text"] != memo["text"]:  # who wrote the text it holds now; a change of status alone writes none
+            memo["author"] = author
         memo.update({"text": p["text"], "revision": revision})
         if "status" in p:
             memo["status"] = p["status"]
@@ -349,10 +354,9 @@ def latest_version(state: dict[str, Any], item_id: str) -> int | None:
 
 def split_ref(ref: str) -> tuple[str, int | None]:
     if "@" in ref:
-        item_id, _, version = ref.rpartition("@")
-        if not version.isdigit():
-            return ref, None
-        return item_id, int(version)
+        item_id, _, written = ref.rpartition("@")
+        version = decimal_whole(written)
+        return (ref, None) if version is None else (item_id, version)
     return ref, None
 
 

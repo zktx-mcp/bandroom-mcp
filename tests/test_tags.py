@@ -72,6 +72,26 @@ def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(two_agents: Ev
     assert tags.mentions_agent("ask @ai.main.x.", "ai.main.x")
 
 
+def test_a_memo_is_credited_to_who_wrote_its_text_and_stays_with_who_started_it(two_agents: EventStore) -> None:
+    tagging.create_tag(two_agents, "human", tag="hook", text="the person's idea", tracks=["Piano"], from_bar=1)
+    tagging.write_memo(two_agents, "ai.second", "hook", "an answer")
+    memo = lambda: tags.view(two_agents.state, "hook")["memos"][1]  # noqa: E731
+    by = lambda author: [t["tag"] for t in tags.listing(two_agents.state, song_layout(two_agents.state), author=author)]  # noqa: E731
+    tagging.write_memo(two_agents, "human", "hook", "an answer", memo=2, status="open")  # a status alone writes no text
+    assert memo()["author"] == "ai.second" and by("ai.second") == ["hook"]
+    tagging.write_memo(two_agents, "human", "hook", "the person's answer", memo=2)
+    assert memo() == {"memo": 2, "text": "the person's answer", "author": "human", "revision": memo()["revision"], "status": "open"}
+    assert by("ai.second") == []  # the text it holds is the person's
+    replayed = two_agents.state_at(two_agents.latest_revision())["tags"]["hook"]["memos"][1]  # the log read again from the start
+    assert (replayed["author"], replayed["started_by"]) == ("human", "ai.second") and "started_by" not in memo()
+    # who started it may still change, delete and restore it; another agent may not
+    assert code(tagging.write_memo, two_agents, "ai.main", "hook", "mine now", memo=2) == "NOT_AUTHOR"
+    assert code(tagging.delete_memo, two_agents, "ai.main", "hook", 2) == "NOT_AUTHOR"
+    tagging.delete_memo(two_agents, "ai.second", "hook", 2)
+    tagging.restore_memo(two_agents, "ai.second", "hook", 2)
+    assert tagging.write_memo(two_agents, "ai.second", "hook", "agreed", memo=2)["memos"][1]["author"] == "ai.second"
+
+
 def test_deleting_keeps_the_name_and_restoring_brings_memos_back(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "ai.main", tag="hook", text="one", tracks=["Piano"], from_bar=1)
     tagging.write_memo(two_agents, "human", "hook", "two")

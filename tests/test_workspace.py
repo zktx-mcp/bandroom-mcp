@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from bandroom.core.events import EventStore
-from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project
+from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project, write_guide
 from bandroom.errors import BandroomError
 from bandroom.workspace import MAIN_AGENT_ID, TOKEN_ENV, Workspace, find_workspace, load_config
 
@@ -68,24 +68,47 @@ def test_init_keeps_other_mcp_servers_and_existing_guidance(tmp_path):
     root = tmp_path / "song"
     root.mkdir()
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"type": "stdio", "command": "x"}}}), encoding="utf-8")
-    (root / "AGENTS.md").write_text("# My notes\n\nKeep this.\n", encoding="utf-8")
+    # the markers mentioned within the person's lines are not the section's: they mark nothing
+    notes = f"# My notes\n\nKeep `{GUIDE_BEGIN}` above the generated instructions.\nProtect the score in this folder.\nKeep `{GUIDE_END}` below them.\n"
+    (root / "AGENTS.md").write_text(notes, encoding="utf-8")
     create_project(root)
 
     servers = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
     assert set(servers) == {"other", "bandroom"}
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
-    assert guide.startswith("# My notes\n\nKeep this.\n")
-    assert guide.count(GUIDE_BEGIN) == 1 and guide.count(GUIDE_END) == 1
+    assert guide.startswith(notes)
+    assert guide.splitlines().count(GUIDE_BEGIN) == 1 and guide.splitlines().count(GUIDE_END) == 1
+    write_guide(Workspace(root))  # as the next init writes it: the section it added is replaced, the notes stay
+    assert (root / "AGENTS.md").read_text(encoding="utf-8") == guide
 
 
 def test_init_replaces_an_earlier_bandroom_section_and_keeps_the_rest(tmp_path):
     root = tmp_path / "song"
     root.mkdir()
-    (root / "AGENTS.md").write_text(f"# My notes\n\n{GUIDE_BEGIN}\nan older guide\n{GUIDE_END}\n\nAfter it.\n", encoding="utf-8")
+    before = f"# My notes on `{GUIDE_BEGIN}`\n\n"
+    (root / "AGENTS.md").write_text(f"{before}{GUIDE_BEGIN}\nan older guide\n{GUIDE_END}\n\nAfter it.\n", encoding="utf-8")
     create_project(root)
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
-    assert guide.startswith(f"# My notes\n\n{GUIDE_BEGIN}\n") and guide.endswith(f"{GUIDE_END}\n\nAfter it.\n")
-    assert "an older guide" not in guide and guide.count(GUIDE_BEGIN) == 1 and "get_guide" in guide
+    assert guide.startswith(f"{before}{GUIDE_BEGIN}\n") and guide.endswith(f"{GUIDE_END}\n\nAfter it.\n")
+    assert "an older guide" not in guide and guide.splitlines().count(GUIDE_BEGIN) == 1 and "get_guide" in guide
+
+
+@pytest.mark.parametrize("text", [
+    f"Intro\n{GUIDE_END}\nPersonal text\n{GUIDE_BEGIN}\nEnd notes to keep.\n",  # the end first
+    f"Intro\n{GUIDE_BEGIN}\nPersonal text\n",  # an opening alone
+    f"Intro\n{GUIDE_END}\nPersonal text\n",  # an end alone
+    f"Intro\n{GUIDE_BEGIN}\nPersonal text, then `{GUIDE_END}`\n",  # an opening alone: the end only mentioned
+    f"{GUIDE_BEGIN}\nold\n{GUIDE_END}\nPersonal text\n{GUIDE_BEGIN}\nold\n{GUIDE_END}\n",  # two sections
+])
+def test_init_refuses_bandroom_markers_that_do_not_mark_one_section(tmp_path, text):
+    root = tmp_path / "song"
+    root.mkdir()
+    (root / "AGENTS.md").write_text(text, encoding="utf-8")
+    with pytest.raises(BandroomError) as exc:
+        create_project(root)
+    assert exc.value.code == "GUIDE_MARKERS" and exc.value.hint
+    assert (root / "AGENTS.md").read_text(encoding="utf-8") == text  # the person's text stays where it is
+    assert not Workspace(root).exists()  # no song: once the markers are put right, init runs again
 
 
 def test_find_workspace_walks_up(project):

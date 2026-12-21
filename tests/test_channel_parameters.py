@@ -40,7 +40,7 @@ def test_tuning_is_read_back_and_reset_takes_it_away(empty) -> None:
 
 def test_tuning_out_of_range_is_refused(empty) -> None:
     lead_song(empty)
-    for args in ({"fine_tuning": 101}, {"coarse_tuning": 1.5}, {"coarse_tuning": 64}, {"modulation_depth_range": -1}):
+    for args in ({"fine_tuning": 101}, {"coarse_tuning": 1.5}, {"coarse_tuning": 64}, {"modulation_depth_range": -1}, {"modulation_depth_range": 128}):
         failed = error(tool(empty, "set_track", {"track": "Lead", **args}))
         assert failed["code"] == "BAD_TUNING" and failed["where"] == next(iter(args)), args
 
@@ -50,6 +50,21 @@ def test_full_fine_tuning_is_the_highest_value_midi_carries(empty) -> None:
     payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": 100}))
     setup = [(m.control, m.value) for t, m in lead(empty) if t == 0 and m.type == "control_change" and m.control in (6, 38)]
     assert setup[0] == (6, 127) and setup[1] == (38, 127)
+
+
+def test_a_value_in_128ths_reaches_the_highest_msb_and_lsb(empty) -> None:
+    lead_song(empty)
+    for depth, lsb in ((127.5, 64), (127.9921875, 127)):  # RPN 5: the semitones in the MSB, the 128ths in the LSB
+        payload(tool(empty, "set_track", {"track": "Lead", "modulation_depth_range": depth}))
+        setup = [(m.control, m.value) for t, m in lead(empty) if t == 0 and m.type == "control_change" and m.control in (101, 100, 6, 38)]
+        assert setup[:4] == [(101, 0), (100, 5), (6, 127), (38, lsb)], depth
+    # an NRPN curve's value alike; one 128th more is past what two data bytes carry (test_a_parameter_value_out_of_range...)
+    payload(tool(empty, "set_track", {"track": "Lead", "unset": ["modulation_depth_range"]}))  # so the data entry below is the curve's alone
+    points = [["1:1:0", 127.9921875, "step"], ["1:3:0", 127.5]]
+    clip = {"section": "A", "kind": "notes", "notes": [], "parameters": [{"nrpn": [1, 32], "points": points}]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
+    sent = [(t, m.control, m.value) for t, m in lead(empty) if t < BAR and m.type == "control_change" and m.control in (6, 38)]
+    assert {(0, 6, 127), (0, 38, 127), (960, 6, 127), (960, 38, 64)} <= set(sent)
 
 
 def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
@@ -177,6 +192,6 @@ def test_a_reset_of_all_controllers_leaves_the_registered_parameters(empty) -> N
 
 def test_a_parameter_value_out_of_range_gets_the_data_entry_hint(empty) -> None:
     lead_song(empty)
-    clip = {"section": "A", "kind": "notes", "notes": [], "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 127.5]]}]}
+    clip = {"section": "A", "kind": "notes", "notes": [], "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 128]]}]}
     err = error(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
     assert err["code"] == "COMPILE_ERROR" and "data entry" in err["hint"]

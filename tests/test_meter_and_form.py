@@ -259,6 +259,16 @@ def test_wrong_structure_input_is_refused_and_nothing_is_recorded(empty, case) -
     assert empty["store"].latest_revision() == revision
 
 
+def test_an_occurrence_id_that_is_not_text_is_refused_where_it_is_given(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new("A", "B")}))
+    revision = empty["store"].latest_revision()
+    a, _ = ids(empty)
+    for id_ in (["x"], {"id": "x"}, 1):  # a list and an object cannot even be looked up
+        failed = error(tool(empty, "set_structure", {"occurrences": [{"section": "A", "id": a}, {"section": "B", "id": id_}]}))
+        assert (failed["code"], failed["where"]) == ("BAD_SECTION", "occurrences[1].id"), id_
+    assert empty["store"].latest_revision() == revision
+
+
 def test_a_setting_on_the_last_occurrence_follows_it_and_one_on_an_id_stays(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "V", "bars": 1}, {"name": "C", "bars": 1}], "occurrences": new("V", "C", "V", "C")}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))

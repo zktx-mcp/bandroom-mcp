@@ -349,6 +349,11 @@ def test_rebar_does_not_play_a_kept_entry_from_past_the_song_end(empty):
     assert redrawn["not_played"] == off and "returned" not in redrawn
     assert read_hits(empty) == written_hits
     assert hit_messages(empty) == ([], [(0, 73)])
+    # the new grid has bar 4 beat 2, yet the marker stays silent there: an empty list keeps it, and the refusal names it
+    # and how to take it away without saying the song has no place for it
+    kept = error(tool(empty, "set_song_info", {"markers": []}))
+    assert kept["code"] == "NO_CHANGE" and "markers[0] at bar 4" in kept["hint"], kept
+    assert "unset takes a kept list" in kept["hint"] and "no place" not in kept["hint"], kept
 
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
     restored = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 4}]}))

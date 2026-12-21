@@ -3,7 +3,9 @@
 A tag marks some tracks over some bars, or the whole song when it has no
 location. It holds memos: the first one says what the tag is about, the rest
 are replies. The person and every agent may write them; an agent changes or
-deletes only what it wrote, the person anything. They are about the song, not
+deletes only the tags it made and the memos it started, the person anything.
+A memo's ``author`` is who wrote its current text; the right to change it
+stays with who started it (``started_by``, kept in state, never shown). They are about the song, not
 in it: a revert leaves them as they are, and the MIDI file does not carry them.
 
 A location names tracks and sections by id, so a tag stays on the same music
@@ -104,12 +106,14 @@ def _tag_hint(state: dict[str, Any]) -> str:
     return f"Tags: {', '.join(live_tags(state)[:30]) or 'none'}. get_tags lists them."
 
 
-def _may_change(author: str, owner: str, what: str) -> None:
-    if author != "human" and author != owner:
+def _may_change(author: str, holder: str, what: str) -> None:
+    """Whether ``author`` may change, delete or restore a tag or memo: the person may, and whoever made the tag or
+    started the memo (``holder``: a tag's ``author``, a memo's ``started_by``), however its text was changed since."""
+    if author != "human" and author != holder:
         raise BandroomError(
             "NOT_AUTHOR",
-            f"This {what} was written by {owner}",
-            hint="An agent changes only what it wrote. Reply with write_memo instead, or ask the person.",
+            f"This {what} was {'started' if what == 'memo' else 'made'} by {holder}",
+            hint="An agent changes only what it made or started. Reply with write_memo instead, or ask the person.",
         )
 
 
@@ -281,8 +285,8 @@ def tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, 
 
 
 def _deletion(deleting: bool, *, of_memo: bool) -> Callable[[dict[str, Any], int, str, dict[str, Any]], tuple[str | None, dict[str, Any]]]:
-    """The rule that deletes (``deleting``) or restores a tag, or one of its memos (``of_memo``): its author may (or
-    whoever may change it), and only a deleted one is restored. Only a live tag's memos are deleted or restored."""
+    """The rule that deletes (``deleting``) or restores a tag, or one of its memos (``of_memo``): whoever may change it
+    may (``_may_change``), and only a deleted one is restored. Only a live tag's memos are deleted or restored."""
     def prepare(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
         name, tag = tag_of(state, p.get("tag"), deleted_ok=not deleting and not of_memo)
         target = _memo(tag, name, p.get("memo"), deleted_ok=not deleting) if of_memo else tag
@@ -290,7 +294,7 @@ def _deletion(deleting: bool, *, of_memo: bool) -> Callable[[dict[str, Any], int
         if not deleting:
             called = f"Memo {target['memo']} of {name!r}" if of_memo else f"Tag {name!r}"
             require(target["deleted"], "NO_CHANGE", f"{called} is not deleted", where=what)
-        _may_change(author, target["author"], what)
+        _may_change(author, target["started_by"] if of_memo else target["author"], what)
         return name, {**_recorded(name, tag), **({"memo": target["memo"]} if of_memo else {})}
     return prepare
 
@@ -311,7 +315,7 @@ def memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str,
     out: dict[str, Any] = {**_recorded(name, tag), "text": text}
     if p.get("memo") is not None:
         memo = _memo(tag, name, p["memo"])
-        _may_change(author, memo["author"], "memo")
+        _may_change(author, memo["started_by"], "memo")
         out["memo"] = memo["memo"]
         if "status" in p and status != memo["status"]:
             out["status"] = status
@@ -392,14 +396,14 @@ def _mentions(text: str, known: dict[str, str], live: set[str]) -> list[dict[str
 
 
 def authors(tag: dict[str, Any], *, with_deleted: bool) -> list[str]:
-    """Whose a tag is, as get_tags filters by author: who made it and who wrote one of its memos shown (the deleted
-    ones too, ``with_deleted``)."""
+    """Whose a tag is, as get_tags filters by author: who made it and who wrote the text one of its memos shown holds
+    (a memo's ``author``; the deleted ones too, ``with_deleted``)."""
     return sorted({tag["author"], *(m["author"] for m in tag["memos"] if shown(m, with_deleted=with_deleted))})
 
 
 def listing(state: dict[str, Any], layout: Layout, *, track: str | None = None, author: str | None = None, with_deleted: bool = False) -> list[dict[str, Any]]:
     """The tags (laid out as ``layout``), with their memos: all, or those on a track or by an author (who made the tag
-    or wrote one of the memos shown)."""
+    or wrote the text of one of the memos shown)."""
     out = []
     on = None if track is None else find_name(state["tracks"], track)
     for name, tag in state.get("tags", {}).items():

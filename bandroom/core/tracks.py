@@ -15,7 +15,7 @@ from bandroom.core.state import PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRAC
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import is_whole
+from bandroom.jsonutil import decimal_whole, is_whole
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 
 
@@ -24,7 +24,7 @@ class InstrumentText:
     """An instrument a call gives by name or number, read once; every lookup takes its forms from here.
 
     ``text`` is what was given, without white space at either end; ``number`` the whole number it is (given as a
-    number, or as digits); ``drum_word`` whether it is a word for the drum kit; ``program`` the General MIDI program it
+    number, or as decimal digits: ``decimal_whole``); ``drum_word`` whether it is a word for the drum kit; ``program`` the General MIDI program it
     names, by its number 0-127 or by its exact name (case and punctuation aside)."""
 
     given: int | str
@@ -37,7 +37,7 @@ class InstrumentText:
 def instrument_text(instrument: int | str) -> InstrumentText:
     """The one reading of an instrument given by name or number."""
     text = str(instrument).strip()
-    number = instrument if isinstance(instrument, int) else int(text) if text.isdigit() else None
+    number = instrument if isinstance(instrument, int) else decimal_whole(text)
     program = (number if number in DATA_BYTES else None) if number is not None else find_program(text)
     return InstrumentText(instrument, text, number, text.lower() in _DRUM_WORDS, program)
 
@@ -93,6 +93,9 @@ def _instrument_item(
             where="instrument",
             hint="For example 'Flute', 73, or " + _NUMBERS_HINT.removeprefix("For example "),
         )
+    if soundfont is not None and not isinstance(soundfont, str):  # compared and looked up as a path below
+        raise BandroomError("BAD_ARGUMENT", f"A soundfont is a path inside soundfonts/, got {soundfont!r}", where="soundfont",
+                            hint="get_sounds() lists the project's soundfonts by path, such as 'piano/Grand.sf2'.")
     default, listed, lost = _default_sounds(sounds)
     other = soundfont if soundfont is not None and soundfont != default else None
     if other is not None:
@@ -157,10 +160,8 @@ def _numbers(patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def _named_sound(listed: list[Sound], given: InstrumentText) -> Sound | None:
-    """The sound a soundfont lists under the given name (pitched sounds first, then drum kits); none for a number."""
-    if given.number is not None:
-        return None
-    return find_sound(listed, given.text, drums=False) or find_sound(listed, given.text, drums=True)
+    """The sound a soundfont lists under the given name (``find_sound``); none for a number."""
+    return None if given.number is not None else find_sound(listed, given.text)
 
 
 def _by_name(given: InstrumentText, listed: list[Sound], lost: BandroomError | None) -> tuple[dict[str, Any] | None, Sound | None]:

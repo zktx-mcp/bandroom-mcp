@@ -110,8 +110,14 @@ def sound_list(sounds: list[Sound], *, program: int | None = None, search: str |
     }
 
 
-def find_sound(sounds: list[Sound], name: str, *, drums: bool) -> Sound | None:
-    """A sound by its name in the soundfont, ignoring case; drum kits only for a drum track. ``name`` is the
-    instrument's text as `tracks.instrument_text` reads it."""
+def find_sound(sounds: list[Sound], name: str) -> Sound | None:
+    """A sound by its name in the soundfont. ``name`` is the instrument's text as `tracks.instrument_text` reads it.
+    A sound spelled exactly so comes before any spelled so but for case (SF2 keeps presets apart by their numbers, not
+    their names, so "Air" and "AIR" are two sounds); at each, a pitched sound before a drum kit, and the first listed."""
     wanted = name.lower()
-    return next((s for s in sounds if s.drums == drums and s.name.lower() == wanted), None)
+    for spelled in (lambda s: s.name == name, lambda s: s.name.lower() == wanted):
+        for drums in (False, True):
+            found = next((s for s in sounds if s.drums == drums and spelled(s)), None)
+            if found is not None:
+                return found
+    return None

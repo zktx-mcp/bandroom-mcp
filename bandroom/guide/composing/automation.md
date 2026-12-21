@@ -70,7 +70,7 @@ Synthesizers offer settings beyond the controllers as NRPNs: each is two numbers
 [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 100]]}, {"nrpn": [26, 38], "points": [["1:1:0", 90]]}]
 ```
 
-- Values are 0–127, the data entry MSB. A fraction adds the data entry LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
+- Values are 0 up to `127.9921875`: the whole part is the data entry MSB, a fraction adds the LSB (CC38) in 128ths: `64.5` is MSB 64, LSB 64. A curve with no fraction anywhere sends the MSB only.
 - Each value selects its NRPN again, so curves of several NRPNs may run at once. `[127, 127]` selects none and cannot be written.
 - **Parameters carry across sections.** Bandroom does not send a default NRPN value at a section start. The synthesizer decides what it retains. A value written in bars that do not play is not sent, unless it is carried to where the playing resumes in that occurrence (see `structure`) or is a point the curve moves to exactly where the song ends. Check the next section for the effect of any carried value. Give a point at `1:1:0` in every clip where the value matters.
 - What an NRPN does depends on the synthesizer. Below are the Roland GS ones; the performed read shows the values the studio's synthesizer holds for them (see `performed`). The part ones (`[1, n]`) take 64 as "as the sound is"; the drum ones set an absolute value: level and sends 0–127 (a drum's level starts at 120), pan 64 for the center, pitch 64 for as it is.

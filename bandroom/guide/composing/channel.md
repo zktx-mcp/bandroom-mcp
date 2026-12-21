@@ -12,7 +12,7 @@ Each track that plays needs a MIDI channel. See `tools` for channel limits. Besi
 |---|---|---|
 | `fine_tuning` | −100 to 100 cents, decimals allowed | Tunes the track a little sharp or flat. A copy of a part tuned 5–10 cents away from the original sounds wider and thicker. |
 | `coarse_tuning` | −64 to 63 semitones, whole | Plays every note that many semitones higher or lower: −12 is an octave down. The notes you write stay as they are. |
-| `modulation_depth_range` | 0 to 127 semitones, decimals allowed | How far the pitch wavers when `modulation` (vibrato) is at 127. 0.5 is a quarter tone up and down. |
+| `modulation_depth_range` | 0 to 127.9921875 semitones, decimals allowed | The vibrato depth asked for when `modulation` is at 127: 0.5 asks for a quarter tone up and down. How far the pitch moves depends on the synthesizer and sound. |
 
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.

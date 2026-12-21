@@ -80,6 +80,19 @@ def either(values: tuple[Any, ...]) -> str:
     return f"{', '.join(map(str, values[:-1]))} or {values[-1]}"
 
 
+def decimal_whole(text: str) -> int | None:
+    """The whole number text written in decimal digits alone stands for (``"12"`` is 12), else None: the one reading
+    of a number given as text (an instrument's, a reference's version). ``isdecimal`` admits only digits ``int`` reads;
+    Python also refuses to read text of more digits than its conversion limit (4300 unless set otherwise), and such text
+    is no number either."""
+    if not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:  # only the length limit: every decimal digit is one int reads
+        return None
+
+
 def is_whole(value: Any, low: int | None = None, high: int | None = None) -> bool:
     """A whole number (JSON's true and false are not), within ``low``-``high`` when they are given."""
     if not isinstance(value, int) or isinstance(value, bool):

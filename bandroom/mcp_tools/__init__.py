@@ -283,8 +283,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         f"mix: the track's own mix settings, any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right; "
         "reverb, chorus and delay are how much it sends into the song's effects); "
         f"left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default {DEFAULT_BEND_RANGE}, 0 to {MAX_BEND_RANGE}; a fraction is sent as cents). "
-        f"fine_tuning (cents, {_tuning_span('fine_tuning')}), coarse_tuning (semitones, {_tuning_span('coarse_tuning')}) and modulation_depth_range (semitones, how far full "
-        "modulation moves the pitch) tune the track's channel. "
+        f"fine_tuning (cents, {_tuning_span('fine_tuning')}), coarse_tuning (semitones, {_tuning_span('coarse_tuning')}) and modulation_depth_range (semitones, the vibrato depth "
+        "asked for at full modulation; the synthesizer decides how far the pitch moves) tune the track's channel. "
         "gs: settings a Roland GS synthesizer keeps for the track's part (get_guide('channel')), e.g. {'scale_tuning': [0, -10, ...], 'eq': false}. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
         "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only."
@@ -432,12 +432,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
 
     @tool(
         "Write a memo (text) under a tag. Without memo: a new memo (a reply to the ones above it); anyone may reply. "
-        "With memo (its number): change a memo you wrote. status: 'open' or 'done'. Write #name to point at a tag and @agent_id to call an agent."
+        "With memo (its number): change a memo you started. status: 'open' or 'done'. Write #name to point at a tag and @agent_id to call an agent."
     )
     def write_memo(tag: str, text: str, memo: int | None = None, status: str | None = None) -> dict[str, Any]:
         return tagging.write_memo(store, caller(), tag, text, memo=memo, status=status)
 
-    @tool("Delete a memo you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
+    @tool("Delete a memo you started: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
     def delete_memo(tag: str, memo: int) -> dict[str, Any]:
         return tagging.delete_memo(store, caller(), tag, memo)
 

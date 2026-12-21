@@ -926,6 +926,20 @@ def governed(layout: Layout, selector: dict[str, str], field: str) -> Occurrence
     return occurrence if occurrence is not None and occurrence.sources.get(field) == selector_key(selector) else None
 
 
+def places_entry(occurrence: Occurrence, item: dict[str, Any]) -> bool:
+    """Whether an occurrence's written form has a place for a positioned entry of its settings (a tempo or key mark,
+    ramp arrivals included) in the bars it plays (``Occurrence.played_tick``). A list of them written whole replaces those
+    it places and keeps the rest (``rules._occurrence_list``)."""
+    return occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is not None
+
+
+def beyond_bars(section: dict[str, Any], bar: int) -> bool:
+    """Whether bar ``bar`` of a section is past the bars it plays: a list of its time signature changes or a chord chart
+    written whole replaces what is on the bars it plays and keeps what is past them (``rules._signature_changes``,
+    ``rules._section_chords``)."""
+    return not among(section["bars"], bar)
+
+
 def selector_text(selector: dict[str, str]) -> str:
     kind, name = selector_key(selector)
     return f"occurrence_settings[{kind}={name}]"

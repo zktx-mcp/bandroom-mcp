@@ -112,6 +112,19 @@ def test_a_general_midi_name_comes_before_a_soundfont_name(on_test_font) -> None
     assert error(tool(on_test_font, "create_track", {"track": "X", "instrument": "Nothing Like This"}))["code"] == "BAD_INSTRUMENT"
 
 
+def test_a_sound_spelled_exactly_comes_before_one_differing_in_case(on_test_font) -> None:
+    # presets apart by their numbers: two pitched sounds a case apart, and a kit a case apart from a pitched sound
+    presets = [("Air", 1, 1), ("AIR", 2, 1), ("ROOM", 3, 1), ("Room", 8, 128)]
+    use_soundfonts(on_test_font["ws"], {"Test.sf2": presets, "other/Alt.sf2": presets})
+    named = lambda track, name, **kw: payload(tool(on_test_font, "create_track", {"track": track, "instrument": name, **kw}))["instrument_name"]  # noqa: E731
+    assert named("Pad", "AIR") == "AIR" and named("Pad2", "Air") == "Air"  # in one role
+    assert named("Pad3", "air") == "Air"  # spelled otherwise: the first listed, as before
+    assert named("Low", "ROOM") == "ROOM" and named("Low2", "room") == "ROOM"  # the pitched sound, exact or else first
+    payload(tool(on_test_font, "create_track", {"track": "Kit", "instrument": "drums"}))
+    assert payload(tool(on_test_font, "set_track", {"track": "Kit", "instrument": "Room"}))["instrument_name"] == "Room"  # the kit spelled so
+    assert named("Alt", "AIR", soundfont="other/Alt.sf2") == "AIR"  # another soundfont reads names alike
+
+
 def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
     payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
     payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
@@ -151,6 +164,23 @@ def test_instrument_changes_are_checked(on_test_font) -> None:
     assert bad("Drums", [{"bar": 1, "beat": 3, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT"
     assert bad("Keys", [{"bar": 1, "beat": 3, "instrument": "Nothing"}])["where"] == "instrument_changes[0].instrument"
     assert payload(tool(on_test_font, "set_track", {"track": "Drums", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"
+
+
+def test_an_instrument_or_soundfont_of_the_wrong_shape_is_refused_where_it_is_given(on_test_font) -> None:
+    payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
+    revision = on_test_font["store"].latest_revision()
+    for font in (5, ["Test.sf2"], {"path": "Test.sf2"}):  # a soundfont is a path
+        bad = error(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Flute", "soundfont": font}]}))
+        assert (bad["code"], bad["where"]) == ("BAD_ARGUMENT", "instrument_changes[0].soundfont"), font
+    # digits int cannot read (a superscript, more than it reads at once) are a name no instrument has, in a reference too
+    for name in ("²", "7" * 5000, "gm.electric_piano_1@²", "gm.electric_piano_1@" + "1" * 5000):
+        bad = error(tool(on_test_font, "create_track", {"track": "X", "instrument": name}))
+        assert (bad["code"], bad["where"]) == ("BAD_INSTRUMENT", "instrument"), name[:30]
+    assert on_test_font["store"].latest_revision() == revision
+    # digits as they are read today: a program number, also in another script's digits, and a pinned version
+    assert payload(tool(on_test_font, "create_track", {"track": "Flute", "instrument": " 73 "}))["instrument"] == "gm.flute@1"
+    assert payload(tool(on_test_font, "create_track", {"track": "Flute2", "instrument": "٧٣"}))["instrument"] == "gm.flute@1"
+    assert payload(tool(on_test_font, "create_track", {"track": "EP", "instrument": "gm.electric_piano_1@1"}))["instrument"] == "gm.electric_piano_1@1"
 
 
 def test_each_use_of_a_sound_is_pinned_to_the_version_with_its_body(on_test_font) -> None:

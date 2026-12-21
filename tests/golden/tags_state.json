@@ -134,6 +134,7 @@
      "deleted": false,
      "memo": 1,
      "revision": 15,
+     "started_by": "ai.second",
      "status": null,
      "text": "try a fill"
     }
@@ -150,6 +151,7 @@
      "deleted": false,
      "memo": 1,
      "revision": 8,
+     "started_by": "ai.main",
      "status": null,
      "text": "no drums in the first A"
     }
@@ -182,6 +184,7 @@
      "deleted": false,
      "memo": 1,
      "revision": 11,
+     "started_by": "human",
      "status": "done",
      "text": "this push is the hook\nkeep it, a little later"
     },
@@ -190,6 +193,7 @@
      "deleted": false,
      "memo": 2,
      "revision": 9,
+     "started_by": "ai.second",
      "status": null,
      "text": "agreed; @ai.main see #song"
     },
@@ -198,6 +202,7 @@
      "deleted": false,
      "memo": 3,
      "revision": 10,
+     "started_by": "ai.main",
      "status": "done",
      "text": "kept it"
     }

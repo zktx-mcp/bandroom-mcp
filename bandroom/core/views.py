@@ -9,7 +9,7 @@ from typing import Any
 
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
 from bandroom.core.gm import DRUM_NOTES, instrument_name
-from bandroom.core.layout import OCCURRENCE_FORM, OCCURRENCE_POSITIONED, OCCURRENCE_WHOLE, clip_label, Layout, Occurrence, entry_identity, governed, repeat_fits, selector_identity, selector_text, setting_rows, song_layout
+from bandroom.core.layout import OCCURRENCE_FORM, OCCURRENCE_POSITIONED, OCCURRENCE_WHOLE, beyond_bars, clip_label, Layout, Occurrence, entry_identity, governed, places_entry, repeat_fits, selector_identity, selector_text, setting_rows, settings_occurrence, song_layout
 from bandroom.core.inputs import find_name, in_song, track_of
 from bandroom.core.matching import OneForOne
 from bandroom.core.state import (
@@ -31,22 +31,20 @@ from bandroom.errors import BandroomError
 from bandroom.export.tempo import key_spans, time_map
 from bandroom.jsonutil import same_value
 
-def not_played(state: dict[str, Any], layout: Layout, *, owner: str | None = "", reached: Callable[[tuple[Any, ...]], bool] | None = None) -> list[str]:
+def not_played(state: dict[str, Any], layout: Layout, *, owner: str | None = "") -> list[str]:
     """What the song keeps but does not play, one line per list entry, tempo change, section's chords or clip:
     "markers[1] at bar 9", "Lead.mode_messages[0] at bar 5",
     "tempo_map[2] at bar 9", "chords.A: bars 5-8", "Piano@A: notes[4-9], bend.points[2]", "Piano@B: all (section B is out
     of the song)". It plays again when the song has that place again. ``owner``: all of it (""), the song's own (None)
-    or a track's (its name). ``reached``: only the things whose ``NotPlayed.key`` it accepts."""
-    items = [item for item in not_played_items(state, layout) if (owner == "" or item.owner == owner) and (reached is None or reached(item.key))]
+    or a track's (its name)."""
+    items = [item for item in not_played_items(state, layout) if owner == "" or item.owner == owner]
     return _lines(items, prefixed=owner == "")
 
 
-def kept_in_place(key: tuple[Any, ...]) -> bool:
-    """Whether the thing of ``key`` is kept because it is written where the song does not play it, so a write of its
-    whole list or clip that leaves it out keeps it in place (``rules._with_not_played``). Not so for what a
-    transposition leaves unplayed in one occurrence: notes and curves of the clip, played elsewhere, which a write of
-    the clip replaces like any other."""
-    return key[0] != "transpose"
+def carried(state: dict[str, Any], layout: Layout, reached: Callable[[tuple[Any, ...]], bool]) -> list[NotPlayed]:
+    """What the song keeps but does not play that a write of its whole list, chart or clip keeps in place when it
+    leaves it out (``Classified.carried``), of the things whose ``NotPlayed.key`` ``reached`` accepts."""
+    return [item for item in classified(state, layout).carried if reached(item.key)]
 
 
 def returned_items(before: Classified, after: Classified) -> list[NotPlayed]:
@@ -96,6 +94,10 @@ class _Entry:
     item: NotPlayed
     plays: bool
     placed: bool | None = None  # for a clip's note or key pressure point whose place plays: whether an occurrence plays it
+    # for one that does not play: whether a write of its whole list, chart or clip that leaves it out keeps it in place,
+    # by the rule that write applies (``rules._with_not_played``, ``_signature_changes``, ``_section_chords``,
+    # ``_occurrence_list``, ``_with_not_played_parts``); a whole setting of an occurrence is no list and is never so
+    carried: bool = False
 
     @property
     def performs(self) -> bool:
@@ -118,8 +120,10 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
     ids = {name: section["id"] for name, section in sections.items()}
 
     def listed(owner: str | None, holder: tuple[Any, ...], field: str, items: list[dict[str, Any]]) -> None:
-        out.extend(_Entry(NotPlayed(owner, "", text, (*holder, field, same)), not layout.not_played(item))
-                   for i, item in enumerate(items) for same, text in [_listed(field, i, item)])
+        # a list written whole keeps what it holds that does not play, at an address the song has or not (an entry a
+        # rebar left silent stays so, ``Layout.not_played``; ``rules._with_not_played``)
+        out.extend(_Entry(NotPlayed(owner, "", text, (*holder, field, same)), not kept, carried=kept)
+                   for i, item in enumerate(items) for same, text in [_listed(field, i, item)] for kept in [layout.not_played(item)])
 
     for field in SONG_PLACED:
         listed(None, ("song",), field, song.get(field) or [])
@@ -132,20 +136,29 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
             if field in row:
                 plays = occurrence is not None and (field != "repeat_bars" or repeat_fits(row[field], layout.section_lengths[occurrence.section]))
                 out.append(_Entry(NotPlayed(None, selector, field, ("settings", kind, value, field, _same(row[field])), ("settings", kind, value)), plays))
+        named = settings_occurrence(layout, row["occurrence"])  # where a write of the row's lists places them
         for field in OCCURRENCE_POSITIONED:
-            occurrence = governed(layout, row["occurrence"], field)
+            in_effect = governed(layout, row["occurrence"], field) is not None  # there: ``governed`` is ``named`` or None
             for i, item in enumerate(row.get(field, [])):
-                plays = occurrence is not None and occurrence.played_tick(item, ramp=bool(item.get("ramp"))) is not None
-                out.append(_Entry(NotPlayed(None, selector, (field, i), ("settings", kind, value, field, entry_identity(item)), ("settings", kind, value)), plays))
+                placed = named is not None and places_entry(named, item)
+                # a list written whole keeps an entry only where the named occurrence's written form has no place for
+                # it (``rules._occurrence_list``); one another row's setting replaces there is replaced, and an absent
+                # occurrence takes its lists only as read
+                out.append(_Entry(NotPlayed(None, selector, (field, i), ("settings", kind, value, field, entry_identity(item)), ("settings", kind, value)),
+                                  in_effect and placed, carried=named is not None and not placed))
     for section, data in sorted(sections.items()) if layout.bars else []:
         for i, change in enumerate(data.get("time_sig_changes", [])):
+            # a written list keeps the changes past the bars the section plays, whether it is in the song or not
             out.append(_Entry(NotPlayed(None, section, ("time_sig_changes", i), ("signature", ids[section], _same(change)), ("signature", ids[section])),
-                              layout.holds_bar(section, change["bar"])))
+                              layout.holds_bar(section, change["bar"]), carried=beyond_bars(data, change["bar"])))
         line, out_of_song = f"chords.{section}", f"all (section {section} is out of the song)"
         for n, chords in enumerate(chord_bars(data.get("chords")), start=1):
             what = out_of_song if section not in lengths else ("bar", n)
             beats = layout.grids[section].time_sig(n).numerator
-            out.extend(_Entry(NotPlayed(None, line, what, ("chord", ids[section], n, start, name), ("chord", ids[section])), layout.holds_bar(section, n))
+            # a chart written keeps the bars past those its section plays; a section out of the song takes its chart
+            # only as read (``rules._section_chords``)
+            carry = section in lengths and beyond_bars(data, n)
+            out.extend(_Entry(NotPlayed(None, line, what, ("chord", ids[section], n, start, name), ("chord", ids[section])), layout.holds_bar(section, n), carried=carry)
                        for name, start in chord_marks(chords, beats))
     for track_name, track in ordered_tracks(state):
         for field in TRACK_PLACED:
@@ -176,7 +189,8 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
                                            if here.sends(curve) else None))
             placed = {place for place, _ in transposed}  # a note or key pressure curve whose performing an occurrence decides
             performed = {place for place, entry in transposed if entry is not None and entry.plays}
-            out += [_Entry(NotPlayed(track_name, where, _numbered(place), (*holder, part_of(clip, place)), holder), False) for place in kept]
+            # a clip written whole keeps these where they are (``rules._with_not_played_parts``)
+            out += [_Entry(NotPlayed(track_name, where, _numbered(place), (*holder, part_of(clip, place)), holder), False, carried=True) for place in kept]
             for place, _ in clip_positions(clip):
                 if place not in held:
                     whole = place._replace(point=None)  # the note, or the curve of a point
@@ -206,10 +220,13 @@ def _match(key: tuple[Any, ...]) -> str:
 
 class Classified:
     """What a state plays and keeps (``classified``): the things it keeps, in the order the answers list them
-    (``kept``), and where a thing kept in an earlier state is listed in this one when it plays here (``find``)."""
+    (``kept``), those of them a whole write leaving them out keeps in place (``carried``), and where a thing kept in an
+    earlier state is listed in this one when it plays here (``find``)."""
 
     def __init__(self, entries: list[_Entry], *, keeps: bool) -> None:
         self.kept = [entry.item for entry in entries if not entry.plays] if keeps else []
+        # of those, what a write of its whole list, chart or clip that leaves it out keeps in place (``_Entry.carried``)
+        self.carried = [entry.item for entry in entries if not entry.plays and entry.carried] if keeps else []
         self._direct: dict[tuple[Any, ...], NotPlayed] = {}
         self._holders: dict[tuple[Any, ...], list[_Entry]] = {}
         for entry in entries:

@@ -33,7 +33,7 @@ A soundfont can offer variations and drum kits alongside the General MIDI sounds
 - **Variations**: another sound at the same program number, such as `Mellow Grand Piano` at program 0. `get_sounds()` says which programs have them; `get_sounds(program=0)` or `get_sounds(search="piano")` lists them with their `bank`.
 - **Drum kits** have program numbers. The available kits depend on the soundfont. Use `get_sounds()` to list those in the default file.
 
-Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. For the default soundfont, a General MIDI name takes precedence over a matching sound name. Check the returned `instrument` reference.
+Give a sound's exact name as the instrument: `create_track(track="Keys", instrument="Mellow Grand Piano")`, or `set_track(track="Drums", instrument="Brush")` on a drum track. A sound spelled exactly so comes before one that differs only in case. For the default soundfont, a General MIDI name takes precedence over a matching sound name. Check the returned `instrument` reference.
 
 ## Sounds from other soundfonts
 
