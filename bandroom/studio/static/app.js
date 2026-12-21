@@ -204,20 +204,37 @@ async function load() {
   if (studio.playhead != null) studio.playhead = inSong(studio.playhead); // where it was, within this song, before it is drawn
   render();
   if (selected !== shownBefore) centerRollVertically();
+  serving(studio.song.project);
   loadSelection();
   document.dispatchEvent(new CustomEvent("song", { detail: studio.song }));
 }
 studio.reload = load;
 // Whether `project` (the open event log a server answer names) is the project of the song shown.
 studio.isShown = (project) => studio.song != null && JSON.stringify(studio.song.project ?? null) === JSON.stringify(project ?? null);
-studio.selection = () => selection;
 studio.redraw = () => studio.song && drawArrange();
+
+// The project the server named last, in its status or with the song: it can name another project before the song of
+// that one is read. When that changes, the selection goes with the project before (``forgetSelection``) and a
+// "project" event tells the memo pad.
+let served;
+function serving(project) {
+  const named = JSON.stringify(project ?? null);
+  if (named !== served) {
+    served = named;
+    document.dispatchEvent(new CustomEvent("project"));
+    forgetSelection();
+  }
+  pointHere(); // whether a press may select follows the project served and the song shown (``load`` calls this too)
+}
+// Whether `project` is both the project of the song shown and the one the server named last.
+studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(project ?? null) === served;
 
 async function poll() {
   try {
     const { project, revision, can_undo, can_redo, performance, listening } = await api("/api/status");
     $("undo").disabled = !can_undo;
     $("redo").disabled = !can_redo;
+    serving(project);
     // whether an AI may listen, and the newest common audio output given, in the project the server has open:
     // independent of the song's revision, and offered only for the song shown when that is this project's
     studio.onListening?.(listening, project);
@@ -981,11 +998,12 @@ function centerRollVertically() {
 
 // --- moving through the song -------------------------------------------------
 // Ways to move: dragging the playhead line (in the track lanes, the piano roll
-// or the automation lane); dragging along the bar ruler; clicking a track row
-// (jumps to the start of that bar), the piano roll or the automation lane
-// (jumps to the nearest beat).
+// or the automation lane); dragging along the bar ruler or sideways over the
+// track lanes; clicking a track row (jumps to the start of that bar), the piano
+// roll or the automation lane (jumps to the nearest beat).
 
 const HEAD_GRAB_PX = 8; // how close to the line a press grabs it
+const DRAG_PX = 4; // how far a press on a track lane moves sideways before it drags the playhead rather than clicks
 
 export const inSong = (tick) => Math.max(0, Math.min(totalTicks(), tick)); // held within the song shown
 const snapTo = (tick, step) => inSong(Math.round(tick / step) * step);
@@ -1040,8 +1058,10 @@ $("undo").addEventListener("click", () => step("undo"));
 $("redo").addEventListener("click", () => step("redo"));
 
 // --- selecting a part to talk about ------------------------------------------
-// Drag over the track lanes to select tracks and whole bars. The selection is
-// saved for the AI (`get_selection`), so the person can say "make this part …".
+// Shift+click a track lane to select that bar, or Shift+drag over the lanes to
+// select tracks and whole bars. The selection is saved for the AI
+// (`get_selection`), so the person can say "make this part …", and the memo pad
+// offers a draft tag for it (tags.js).
 
 let selection = null; // {tracks: [track ids], from_bar, to_bar} as the server has it
 let pending = null; // the box being dragged
@@ -1075,17 +1095,60 @@ function boxFrom(a, b, ids) {
   return { fromRow, toRow, fromBar: Math.min(a.bar, b.bar), toBar: Math.max(a.bar, b.bar), tracks: ids.slice(fromRow, toRow + 1) };
 }
 
-async function saveSelection(box) {
+// What the page knows of the selection, told to the memo pad with each "selection" event: the server's description
+// shown (``shownSelection``), and its ``state``: "changing" while a change the person made is not answered yet,
+// "unknown" when the newest answer failed (what the server holds is not known until a later answer), else "known".
+// Only an answer to the newest change, or to a read sent after it, is shown: an earlier one is out of date.
+// A selection is of one project: what is known of it (``session``: the newest change sent, the changes not answered
+// yet, whether the newest answer failed) is the project's the server names, and starts again empty when it names
+// another (``forgetSelection``); an answer to a request of the one before changes nothing.
+let shownSelection = null;
+let sent = 0; // selection requests sent, numbering them
+const newSession = () => ({ newest: 0, changing: 0, unknown: false });
+let session = newSession();
+
+const selectionState = () => (session.changing ? "changing" : session.unknown ? "unknown" : "known");
+const tellSelection = (made = false) =>
+  document.dispatchEvent(new CustomEvent("selection", { detail: { selection: shownSelection, made, state: selectionState() } }));
+
+// ``made``: the person just selected these bars (a Shift gesture), as opposed to clearing the selection. The box being
+// saved stays drawn until its answer; a failed change reads what the server holds instead.
+async function saveSelection(box, made = false) {
+  const ours = session;
   const body = box ? { tracks: box.tracks, from_bar: box.fromBar, to_bar: box.toBar } : null; // by id: the rows the person saw
+  const number = (ours.newest = ++sent);
+  ours.changing += 1;
+  tellSelection();
   try {
-    showSelection((await api("/api/selection", { selection: body })).selection);
-    showError(null, "selection");
+    const answer = (await api("/api/selection", { selection: body })).selection;
+    if (ours !== session) return;
+    ours.changing -= 1;
+    if (number === ours.newest) {
+      ours.unknown = false;
+      showError(null, "selection");
+      showSelection(answer, made && !!box);
+    } else tellSelection();
   } catch (err) {
-    showError(err, "selection");
+    if (ours !== session) return;
+    ours.changing -= 1;
+    if (number === ours.newest) {
+      ours.unknown = true;
+      showError(err, "selection");
+      loadSelection();
+    }
+    tellSelection();
+  } finally {
+    if (box && pending === box) {
+      pending = null;
+      drawArrange();
+    }
   }
 }
 
-function showSelection(described) {
+// The selection as the server describes it, shown, and told to the memo pad: ``made`` when the person has just
+// selected it, not when it is read again with the song.
+function showSelection(described, made = false) {
+  shownSelection = described ?? null;
   selection = described ? { tracks: described.track_ids, from_bar: described.from_bar, to_bar: described.to_bar } : null;
   const bar = $("selection");
   bar.hidden = !described;
@@ -1094,15 +1157,35 @@ function showSelection(described) {
     $("selection-text").textContent = $("selection-text").title = `bars ${described.bars} · ${described.tracks.join(", ")} (${where})`;
     $("selection-copy").dataset.text = described.labels.join(", ");
   }
-  drawArrange();
+  studio.redraw(); // before the first song (``forgetSelection``) there is nothing to draw
+  tellSelection(made);
 }
 
 async function loadSelection() {
+  const ours = session;
+  const number = ++sent;
   try {
-    showSelection((await api("/api/selection")).selection);
+    const answer = (await api("/api/selection")).selection;
+    if (ours !== session || number < ours.newest) return; // a change sent since has its own answer
+    ours.unknown = false;
+    showSelection(answer);
   } catch {
-    /* the poll reports a lost server */
+    // the poll reports a lost server; until a later answer, what the server holds is not known
+    if (ours !== session || number < ours.newest) return;
+    ours.unknown = true;
+    tellSelection();
   }
+}
+
+// The server named another project: the selection shown, the box being drawn or saved and the answers still to come
+// are the old one's, so they go; the new project's selection is read with its song (``load``). Until that song is
+// shown, nothing selects or clears: there is no selection to clear, and a gesture on the old song changes no selection
+// (``ofShown``).
+function forgetSelection() {
+  session = newSession();
+  pending = null;
+  showError(null, "selection");
+  showSelection(null);
 }
 
 $("selection-clear").addEventListener("click", () => saveSelection(null));
@@ -1114,9 +1197,9 @@ $("selection-copy").addEventListener("click", async (e) => {
 });
 
 // A press anywhere else clears the selection. These keep it: the selection
-// itself, the selection bar, controls (play, undo/redo, on/off buttons), and
-// moving the playhead (its line or the ruler), so the selected part can be
-// played back.
+// itself, the selection bar, the draft tag written for it, controls (play,
+// undo/redo, on/off buttons), and moving the playhead (its line, the ruler or a
+// drag over the lanes), so the selected part can be played back.
 function clearUnlessInside(spot) {
   if (!selection) return;
   const box = selectionBox();
@@ -1126,18 +1209,20 @@ function clearUnlessInside(spot) {
 
 document.addEventListener("click", (e) => {
   if (!selection) return;
-  if (e.target.closest("button, input, select, textarea, a, #selection, #arrange, #roll, .automation")) return;
+  if (e.target.closest("button, input, select, textarea, a, #selection, .tag-draft, #arrange, #roll, .automation")) return;
   saveSelection(null);
 });
 
 // --- pointer gestures on the timelines ---------------------------------------
 // Each canvas maps a pointer to a tick its own way. A press starts one gesture,
-// decided by where it lands; moves carry it on and the release ends it.
-//   head:  on the playhead line: drag it
-//   tag:   on a tag's strip: pick that tag
-//   ruler: on the bar ruler: jump there, then drag
-//   lane:  on a track lane: drag to select tracks and bars, or click to choose the track and jump to its bar
-//   beat:  on the piano roll or the automation lane: jump to the nearest beat
+// decided by where it lands (and Shift); moves carry it on and the release ends it.
+//   select: with Shift on a track lane, wherever on it (the playhead and tag strips too): click to select that bar,
+//           drag to select tracks and whole bars
+//   head:   on the playhead line: drag it
+//   tag:    on a tag's strip: pick that tag
+//   ruler:  on the bar ruler: jump there, then drag
+//   lane:   on a track lane: drag sideways to move the playhead, or click to choose the track and jump to its bar
+//   beat:   on the piano roll or the automation lane: jump to the nearest beat
 
 function timelineView(id, pxPerTick, offset = () => 0) {
   const canvas = $(id);
@@ -1159,17 +1244,33 @@ function tagAt(view, e) {
   return tagMarks.find((m) => px >= m.x0 && px <= m.x1 && py >= m.y0 && py <= m.y1)?.tag ?? null;
 }
 
+// A gesture is of the song shown at its press, and of its project (``project``): the track ids and tags it holds are
+// that project's. Where a press lands decides its gesture whatever the project; it selects, clears the selection or
+// picks a tag only while that project is the one served (``ofShown``). So on a song another project has replaced, or
+// when that replacement comes during the gesture, a Shift press or a press on a tag strip is still that gesture and
+// does nothing (it does not move the playhead instead), and a navigating press moves the playhead and clears nothing.
+const ofShown = (gesture) => studio.isCurrent(gesture.project);
+
 function gestureAt(view, e) {
-  if (nearHead(view, e)) return { kind: "head" };
+  const project = studio.song.project;
+  // the track ids of the rows as shown at the press, which a lane gesture holds to its end
+  const ids = () => studio.song.tracks.map((t) => t.id);
+  if (view === views.arrange && e.shiftKey && !onRuler(view, e) && studio.song.tracks.length) return { kind: "select", from: laneAt(e), ids: ids(), project };
+  if (nearHead(view, e)) return { kind: "head", project };
   const tag = tagAt(view, e);
-  if (tag) return { kind: "tag", tag };
-  if (onRuler(view, e)) return { kind: "ruler" };
-  // a lane: the track ids of the rows as shown at the press, which the gesture holds to its end
-  if (view === views.arrange) return studio.song.tracks.length ? { kind: "lane", from: laneAt(e), ids: studio.song.tracks.map((t) => t.id) } : null;
-  return { kind: "beat" };
+  if (tag) return { kind: "tag", tag, project };
+  if (onRuler(view, e)) return { kind: "ruler", project };
+  if (view === views.arrange) return studio.song.tracks.length ? { kind: "lane", from: laneAt(e), ids: ids(), x: e.clientX, project } : null;
+  return { kind: "beat", project };
 }
 
+// The pointer over a timeline, by the gesture a press there would start (or the one going on): a selection that cannot
+// be made now shows as not allowed.
+const cursorOf = (gesture) =>
+  gesture?.kind === "select" ? (ofShown(gesture) ? "crosshair" : "not-allowed") : ({ head: "ew-resize", ruler: "ew-resize" })[gesture?.kind] ?? "pointer";
+
 let gesture = null; // {kind, view, ...} from press to release
+let hovering = null; // where the pointer is over the track lanes, so pressing or letting go of Shift shows what a press would do
 
 for (const view of Object.values(views)) {
   const canvas = view.canvas;
@@ -1179,53 +1280,77 @@ for (const view of Object.values(views)) {
     if (!started) return;
     gesture = { ...started, view };
     canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = cursorOf(gesture);
     e.preventDefault();
     if (gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
+    if (gesture.kind === "select" && ofShown(gesture)) {
+      pending = boxFrom(gesture.from, gesture.from, gesture.ids); // a click selects the bar it lands on
+      drawArrange();
+    }
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!studio.song?.occurrences.length) return;
     if (gesture?.view !== view) {
-      const hovered = gestureAt(view, e)?.kind;
-      canvas.style.cursor = hovered === "head" || hovered === "ruler" ? "ew-resize" : "pointer";
+      if (view === views.arrange) hovering = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+      canvas.style.cursor = cursorOf(gestureAt(view, e));
       return;
     }
     if (gesture.kind === "head" || gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
-    if (gesture.kind === "lane") {
-      const here = laneAt(e);
-      if (pending || here.bar !== gesture.from.bar || here.row !== gesture.from.row) {
-        pending = boxFrom(gesture.from, here, gesture.ids);
-        drawArrange();
-      }
+    if (gesture.kind === "lane" && (gesture.dragged ||= Math.abs(e.clientX - gesture.x) >= DRAG_PX)) seekTo(snapLine(view.tick(e)));
+    if (gesture.kind === "select") {
+      pending = ofShown(gesture) ? boxFrom(gesture.from, laneAt(e), gesture.ids) : null;
+      drawArrange();
     }
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (view === views.arrange) hovering = null;
   });
   canvas.addEventListener("pointerup", (e) => {
     if (gesture?.view !== view) return;
     const done = gesture;
     gesture = null;
-    if (done.kind === "tag") document.dispatchEvent(new CustomEvent("tag-picked", { detail: done.tag }));
+    const ours = ofShown(done);
+    if (done.kind === "tag" && ours) document.dispatchEvent(new CustomEvent("tag-picked", { detail: done.tag }));
     if (done.kind === "beat") {
-      clearUnlessInside(null);
+      if (ours) clearUnlessInside(null);
       seekTo(snapBeat(view.tick(e)));
     }
-    if (done.kind === "lane" && pending) {
-      const box = pending;
-      pending = null;
-      saveSelection(box);
-    } else if (done.kind === "lane") {
-      clearUnlessInside(done.from);
+    if (done.kind === "select" && ours && pending) saveSelection(pending, true); // drawn until the server answers
+    if (done.kind === "lane" && !done.dragged) { // a drag has moved the playhead already, and keeps the selection
+      if (ours) clearUnlessInside(done.from);
       select(done.ids[done.from.row]);
       seekTo(barStart(done.from.bar));
     }
+    // what a press here would do now, with Shift as it is at the release
+    if (view === views.arrange) hovering = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    canvas.style.cursor = cursorOf(gestureAt(view, e));
   });
   canvas.addEventListener("pointercancel", () => {
     if (gesture?.view !== view) return;
+    const was = gesture.kind;
     gesture = null;
-    if (pending) {
+    canvas.style.cursor = cursorOf(null);
+    if (was === "select" && pending) {
       pending = null;
       drawArrange();
     }
   });
 }
+
+// The cursor over the track lanes, for a pointer that has not moved: what the gesture going on does now, else what a
+// press there would do. Pressing or letting go of Shift changes it, and so does the project served or the song shown
+// (``serving``), which decide whether a selection can be made.
+function pointHere() {
+  if (gesture) gesture.view.canvas.style.cursor = cursorOf(gesture);
+  else if (hovering && studio.song?.occurrences.length) views.arrange.canvas.style.cursor = cursorOf(gestureAt(views.arrange, hovering));
+}
+function shiftCursor(e) {
+  if (e.key !== "Shift" || !hovering) return;
+  hovering.shiftKey = e.shiftKey;
+  pointHere();
+}
+document.addEventListener("keydown", shiftCursor);
+document.addEventListener("keyup", shiftCursor);
 
 export function redrawPlayhead({ follow = false } = {}) {
   if (!studio.song) return;

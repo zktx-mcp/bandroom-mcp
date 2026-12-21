@@ -4,7 +4,7 @@ The person makes a selection (see `get_selection`) and gives a direction, often 
 
 ## What they selected
 
-The person can drag over tracks and bars in the studio and then say "make this part …". `get_selection` returns:
+The person can select tracks and bars in the studio (Shift+drag, or Shift+click for one bar) and then say "make this part …". `get_selection` returns:
 
 - `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
 - `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.

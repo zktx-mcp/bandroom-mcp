@@ -384,10 +384,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         return {"soundfonts": soundfont_list(ws, folder), "soundfont": name, **sound_list(listed, program=program, search=search)}
 
     @tool(
-        "Put a tag on part of the song, or on the whole song, with a memo under it. tracks and from_bar/to_bar (bars over the whole song, "
-        "as get_selection gives them) say where; leave all three out for the whole song. tag: a name such as bass_hook (made from the track "
-        "and section when left out). text: the first memo, free text of any length; write #name to point at another tag and @agent_id to call an agent. "
-        "status: 'open' or 'done' when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
+        "Put a tag on part of the song, or on the whole song, with a first memo under it when you give text. tracks and from_bar/to_bar "
+        "(bars over the whole song, as get_selection gives them) say where; leave all three out for the whole song. tag: its name, which the "
+        "studio shows as a memo's title (#name), such as bass_hook: letters, digits, _ or -, no spaces, not one already used (made from the track "
+        "and section when left out). text: optional, the first memo, free text of any length but not blank; write #name to point at another tag "
+        "and @agent_id to call an agent. Without text the tag has no memos yet. status: 'open' or 'done', belongs to that memo, so give it only with "
+        "text, when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file "
         "and a revert does not touch them. Read get_guide('tags')."
     )
     def create_tag(
@@ -460,7 +462,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         if selection is None:
             return {
                 "selection": None,
-                "hint": "Nothing is selected. Ask the person to drag over the tracks and bars in the studio, or to name them (for example Piano@9-16).",
+                "hint": "Nothing is selected. Ask the person to Shift+drag over the tracks and bars in the studio (Shift+click for one bar), or to name them (for example Piano@9-16).",
             }
         return {"selection": selection}
 

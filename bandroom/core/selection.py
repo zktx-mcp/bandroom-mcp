@@ -1,6 +1,6 @@
 """The part of the song the person has selected in the studio.
 
-The person drags over tracks and bars in the studio, then talks to the AI about
+The person selects tracks and bars in the studio (Shift+drag, or Shift+click for one bar), then talks to the AI about
 "this part". The studio saves the selection here; the AI reads it with the
 `get_selection` tool. It is a pointer for the conversation, not a change to the
 song, so it lives in the project's cache folder and is never an event.

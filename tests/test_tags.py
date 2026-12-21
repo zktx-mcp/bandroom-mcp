@@ -185,6 +185,12 @@ def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:
     assert status == 400 and err["error"]["code"] == "UNKNOWN_ARGUMENT"
     shown = studio_song(studio)
     assert [t["tag"] for t in shown["tags"]] == ["intro"] and len(shown["tags"][0]["memos"]) == 2
+    # the studio's new tag on the selected bars: a name alone, or a name with its first memo, each one recorded change
+    piano, before = studio.store.state["tracks"]["Piano"]["id"], studio.store.latest_revision()
+    status, named = post(studio, "/api/tags/create", {"tracks": [piano], "from_bar": 3, "to_bar": 3, "tag": "turn"})
+    assert status == 200 and (named["tag"], named["memos"], named["revision"]) == ("turn", [], before + 1)
+    status, both = post(studio, "/api/tags/create", {"tracks": [piano], "from_bar": 4, "to_bar": 5, "tag": "lift", "text": "fuller here"})
+    assert status == 200 and both["revision"] == before + 2 and [(m["memo"], m["text"]) for m in both["memos"]] == [(1, "fuller here")]
 
 
 def test_a_tag_stays_on_its_music_when_sections_are_reordered(two_agents: EventStore) -> None:

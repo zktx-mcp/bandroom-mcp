@@ -9,8 +9,9 @@ Tags and memos are about the song, not in it. They are not in the MIDI file, and
 `create_tag(text, tracks, from_bar, to_bar, tag, status)`
 
 - `tracks` and `from_bar`/`to_bar` are as `get_selection` gives them: track names and bars counted over the whole song. Give only `from_bar` for one bar. Leave all three out for a tag on the whole song (a lasting direction, such as "keep the bass simple everywhere").
-- `tag` is the name: letters (any script, an accent after its letter), digits, `_` or `-`, no spaces, so a memo can name it as `#name`. It is found as track names are (see `get_guide('words')`). Left out, it is made from the first track and section (`Piano_B`, a space becoming `_`), or `song`, numbered when taken.
-- `text` is the first memo. It may have line breaks. `status` belongs to it.
+- `tag` is the name: letters (any script, an accent after its letter), digits, `_` or `-`, no spaces, so a memo can name it as `#name`. It is found as track names are (see `get_guide('words')`), and no two tags share one. Left out, it is made from the first track and section (`Piano_B`, a space becoming `_`), or `song`, numbered when taken. In the studio the person writes it as the title of a new memo.
+- `text` is the first memo, and is optional: a tag given only a name has no memos yet (as when the person saves only a title in the studio), and its memos come with `write_memo`. Given, it is not blank and may have line breaks.
+- `status` belongs to the first memo: give it only with `text`.
 
 When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.
 
