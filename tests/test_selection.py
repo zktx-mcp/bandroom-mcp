@@ -77,7 +77,16 @@ def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: Ev
     save_selection(ws, store.state, {"tracks": ids(store.state, "Organ"), "from_bar": 1, "to_bar": 1})
     delete_track(store, "ai.main", "Organ")
     assert load_selection(ws, store.state) is None  # nothing of it is left
-    selection_path(ws).write_text("not json", encoding="utf-8")  # a file damaged outside Bandroom
+    piano = ids(store.state, "Piano")[0]
+    for damaged in ("not json", "[]", '{"tracks": [1], "from_bar": "1", "to_bar": 1}',  # a file damaged outside Bandroom
+                    *(json.dumps({"tracks": tracks, "from_bar": 1, "to_bar": last, "revision": store.state["revision"]})
+                      for tracks, last in (([str(piano)], 1), ([{"id": piano}], 1), ([piano], 0)))):
+        selection_path(ws).write_text(damaged, encoding="utf-8")
+        with pytest.raises(BandroomError) as err:  # what the person selected is not known: not taken for none
+            load_selection(ws, store.state)
+        assert err.value.code == "BAD_SELECTION" and err.value.where == "selection"
+        assert selection_path(ws).read_text(encoding="utf-8") == damaged  # left as it is
+    save_selection(ws, store.state, None)  # the person clears it
     assert load_selection(ws, store.state) is None
 
 
@@ -95,6 +104,12 @@ def test_clearing_and_bad_selections(project, store: EventStore) -> None:
         with pytest.raises(BandroomError) as err:
             save_selection(ws, store.state, bad)
         assert err.value.code == code
+    selection_path(ws).mkdir()  # something not a file stands where the selection is kept: it is said, nothing removed
+    for given in (None, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 1}):
+        with pytest.raises(BandroomError) as err:
+            save_selection(ws, store.state, given)
+        assert err.value.code == "BAD_SELECTION" and err.value.where == "selection"
+        assert selection_path(ws).is_dir()
 
 
 def test_studio_saves_and_reads_the_selection(studio: StudioServer) -> None:

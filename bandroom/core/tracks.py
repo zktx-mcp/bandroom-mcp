@@ -61,7 +61,7 @@ def resolve_program(value: int | str) -> int:
 # What a soundfont offers: given None, the default soundfont's path and sounds; given a path inside soundfonts/,
 # that soundfont's. It raises NO_SOUNDFONT when there is no default, SOUNDFONT_MISSING for a path that is not one
 # (also one gone since the folder was seen), SOUNDFONT_CHANGED for a file that changed while it was read, and
-# BAD_SOUNDFONT for a file that is not a soundfont.
+# BAD_SOUNDFONT for a file that is not a soundfont or cannot be read on this computer.
 Soundfonts = Callable[[str | None], tuple[str, list[Sound]]]
 
 DRUM_KIT_ID = "gm.drum_kit"
@@ -207,17 +207,17 @@ def _other_sounds(sounds: Soundfonts | None, other: str) -> list[Sound]:
     return sounds(other)[1]
 
 
-# Why the default soundfont offers nothing beyond General MIDI: there is none, or its file is not a soundfont.
-_NO_DEFAULT_SOUNDS = frozenset({"NO_SOUNDFONT", "BAD_SOUNDFONT"})
+# Why the default soundfont offers nothing beyond General MIDI: there is none.
+_NO_DEFAULT_SOUNDS = frozenset({"NO_SOUNDFONT"})
 
 
 def _default_sounds(sounds: Soundfonts | None) -> tuple[str | None, list[Sound], BandroomError | None]:
     """The default soundfont's path and its sounds, from one read, and why they could not be read. With no default,
-    or one that is not a soundfont, the path is none and it offers nothing beyond General MIDI. Any other reason (it
-    was moved, deleted or changed after the folder was seen) is handed back, not taken for an empty list: a name only
-    the default could give is refused with it (``_by_name``); what needs nothing of the default (a General MIDI program
-    or the standard drum kit, an instrument by its numbers, one the song has, another soundfont's sound) is decided
-    without it."""
+    the path is none and it offers nothing beyond General MIDI. A default there whose sounds could not be read (not a
+    soundfont, not readable on this computer, moved, deleted or changed after the folder was seen) is handed back with
+    why, not taken for an empty list: a name only the default could give is refused with it (``_by_name``); what needs
+    nothing of the default (a General MIDI program or the standard drum kit, an instrument by its numbers, one the song
+    has, another soundfont's sound) is decided without it."""
     if sounds is None:
         return None, [], None
     try:

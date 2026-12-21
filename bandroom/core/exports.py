@@ -50,15 +50,19 @@ def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None 
     built = export_bytes(store.state_at(at_revision))
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
-    entry, left = install(ws, Path(out), built, deadline)
+    entry, left = install(ws, store, Path(out), built, deadline)
     return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes, "warnings": [*built.warnings, *left]}
 
 
-def install(ws: Workspace, asked: Path, built: ExportResult, deadline: float) -> tuple[Path, list[str]]:
+def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, deadline: float) -> tuple[Path, list[str]]:
     """Put the file ``built`` at ``asked``: the file of that name in the folder the path actually leads to, which is
     inside the project. A new file is put there only if no other appeared meanwhile; a file already there is replaced
     only when the person confirms it before ``deadline``, and only if it is still the file they were asked about.
+    The project folder must hold the log ``store`` reads (``EventStore.project_at``) before anything is done in it, again
+    before the file is staged (after the person's answer, which can take long) and again when it is put in place, so
+    a song is never written into another project's folder.
     Gives the file's path, and what was left over after it was written."""
+    store.project_at(ws.db_path, where="output")
     root = ws.root.resolve()
     folder, name = asked.parent.resolve(), asked.name
     if folder != root and root not in folder.parents:
@@ -85,6 +89,7 @@ def install(ws: Workspace, asked: Path, built: ExportResult, deadline: float) ->
                 where=str(entry),
                 hint="Export again when the person can answer, or ask them to move the file first.",
             )
+    store.project_at(ws.db_path, where="output")  # after the person's answer: nothing of this song in another project's folder
     try:
         staged = staged_bytes(folder, name, built.data)
     except OSError as exc:
@@ -92,6 +97,7 @@ def install(ws: Workspace, asked: Path, built: ExportResult, deadline: float) ->
     try:
         with folder_lock(folder) as held:
             _same_folder(folder, held, entry)
+            store.project_at(ws.db_path, where="output")  # still this project's folder after the dialog or the wait
             if before is None:
                 os.link(staged.name, name, src_dir_fd=held, dst_dir_fd=held)  # fails if a file appeared meanwhile
             else:

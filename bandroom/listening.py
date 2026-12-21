@@ -78,22 +78,15 @@ GIVEN = ("Bandroom put this audio in this answer to your app. Whether your app r
 
 def _project(ws: Workspace, store: EventStore) -> list[int]:
     """The project: the event log ``store`` has open, by device and inode, which must be the log this folder holds now
-    (``EventStore.log_at``). PROJECT_REPLACED when it is not: nothing is read or decided for another project's folder.
-    A log that cannot be looked up is not taken as either: LISTENING_FAILED."""
+    (``EventStore.project_at``, PROJECT_REPLACED when it is not): nothing is read or decided for another project's
+    folder. A log that cannot be looked up is not taken as either: LISTENING_FAILED."""
     try:
-        here = store.log_at(ws.db_path)
+        return store.project_at(ws.db_path, where="listening")
     except OSError as exc:
         raise BandroomError(
             "LISTENING_FAILED", "This folder's event log cannot be looked up", where="listening",
             hint="Nothing was read or released. Tell the person what the message says; ask again once the project folder can be read.",
         ) from exc
-    if here is None:
-        raise BandroomError(
-            "PROJECT_REPLACED", "This folder no longer holds the project that was opened here", where="listening",
-            hint="Projects were moved or swapped while Bandroom had this one open. Nothing was read or released for the folder's "
-                 "project now. Tell the person: restarting Bandroom (the AI app's server, or the studio) in that folder opens it.",
-        )
-    return list(here)
 
 
 def _path(ws: Workspace, store: EventStore, *parts: str) -> Path:
@@ -191,11 +184,7 @@ def set_allowed(ws: Workspace, store: EventStore, value: Any, shown: Any) -> dic
     if not isinstance(value, bool):
         raise BandroomError("BAD_ARGUMENT", "allowed must be true or false", where="allowed")
     project = _project(ws, store)
-    if shown != project:
-        raise BandroomError(
-            "PROJECT_REPLACED", "The studio page shows another project than the one this studio has open", where="project",
-            hint="AI listening was not changed. Reload the studio page, check the song it shows, and choose there.",
-        )
+    store.shown_here(shown, hint="AI listening was not changed. Reload the studio page, check the song it shows, and choose there.")
     with _storing("AI listening could not be changed", "AI listening was not changed. Tell the person what the message says; "
                   "they can choose again once the project folder can be written."):
         folder = _path(ws, store)

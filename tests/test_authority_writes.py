@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 
 from .authority_support import ask, events, install, request, start, studio, track_ref, track_row, write
-from .conftest import REFERENCE_FORM, error, opened, payload, reference_name, reference_song, tool
+from .conftest import REFERENCE_FORM, error, new_occurrences, opened, payload, reference_name, reference_song, tool
 from .midi_view import song_bytes
 
 
@@ -79,6 +79,42 @@ def test_an_unchanged_clip_is_not_explained_by_another_clips_kept_notes(song):
     assert "Piano@A" not in refusal["hint"] and "notes[" not in refusal["hint"]
 
 
+def test_a_clip_write_says_what_a_transposition_of_its_section_leaves_unplayed(song):
+    """A clip rewritten is reached where its section is played, transposed occurrences included: a note it keeps that
+    a transposition puts out of range is said again, as the clip's own kept notes are."""
+    ask(song, "set_structure", occurrence_settings=[{"occurrence": {"last": "A"}, "transpose": 12}])
+    high = {"position": "1:1:0", "pitch": 120, "duration": "4n"}
+    assert write(song, "Piano", notes=[high]).get("not_played")
+    low = {"position": "1:2:0", "pitch": 60, "duration": "4n"}
+    again = write(song, "Piano", notes=[high, low])
+    assert again.get("not_played"), again
+    # the same clip again changes nothing, and that note is not one the write keeps in place: no advice to unset it
+    refusal = error(tool(song, "write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [high, low]}]}))
+    assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
+
+
+def test_things_of_two_holders_whose_lines_read_alike_stay_apart(empty):
+    """Track Keys@Bridge in section A and track Keys in section Bridge@A: each kept note is said on its own line."""
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2}, {"name": "Bridge@A", "bars": 2}], occurrences=new_occurrences("A", "Bridge@A"))
+    for track, section in (("Keys@Bridge", "A"), ("Keys", "Bridge@A")):
+        ask(empty, "create_track", track=track, instrument="Flute")
+        write(empty, track, section=section, notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])
+    for bars, field in ((1, "not_played"), (2, "returned")):
+        told = ask(empty, "set_structure", sections=[{"name": "A", "bars": bars}, {"name": "Bridge@A", "bars": bars}])[field]
+        assert len(told) == 2 and len(set(told)) == 2, told
+
+
+def test_a_track_named_song_is_counted_apart_from_the_song(empty):
+    """Given by whose they are, the song's things and a track called song are never counted as one."""
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 85}], occurrences=new_occurrences("A"))
+    ask(empty, "set_song_info", markers=[{"bar": bar, "text": f"mark {bar}"} for bar in range(2, 86)])
+    ask(empty, "create_track", track="song", instrument="Flute")
+    write(empty, "song", notes=[{"position": "5:1:0", "pitch": 60, "duration": "4n"}])
+    for bars, field in ((1, "not_played"), (85, "returned")):
+        told = ask(empty, "set_structure", sections=[{"name": "A", "bars": bars}])[field]
+        assert isinstance(told, dict) and told["by_track"] == {"song": 1} and told["count"] == told["song"] + 1 == 85, told
+
+
 def test_cut_and_restore_summarize_the_change_on_the_reference_song(empty):
     reference_song(empty, in_multibyte=True)
     sections = {reference_name(name, True): bars for name, bars in dict(REFERENCE_FORM).items()}
@@ -92,7 +128,11 @@ def test_cut_and_restore_summarize_the_change_on_the_reference_song(empty):
         assert "changes_by_others" not in body  # isolated writer, so measure the actual text
         sizes[field] = len(reply.content[0].text.encode())
         if not isinstance(body[field], list):  # given by whose they are: it says where to read them
-            assert "get_" in str(body[field].get("read_more", "")), body
+            told = body[field]
+            assert "get_" in str(told.get("read_more", "")), body
+            # each one counted once: the song's apart from the tracks', whatever a track is called
+            assert set(told) <= {"count", "song", "by_track", "read_more"}, told
+            assert told["count"] == told.get("song", 0) + sum(told.get("by_track", {}).values()), told
     assert max(sizes.values()) <= 2048, sizes
 
 

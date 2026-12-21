@@ -20,6 +20,7 @@ from bandroom.core.replay import EventRow
 from bandroom.core.rules import prepare
 from bandroom.core.state import REVERTED, clone, state_hash
 from bandroom.db import connect
+from bandroom.errors import BandroomError
 
 # The log as ``outline`` gives it keeps only these events' payloads: a revert's says which revision it went to.
 OUTLINE_PAYLOADS = (REVERTED,)
@@ -67,6 +68,35 @@ class EventStore:
             return None
         here = (found.st_dev, found.st_ino)
         return list(here) if self.log_file is not None and here == self.log_file else None
+
+    def project_at(self, db_path: Path, *, where: str) -> list[int]:
+        """The project this store reads, as [device, inode], which must be the log ``db_path`` names now (``log_at``):
+        what is kept beside it (settings, the selection, soundfonts, exports, listening) is then this project's.
+        PROJECT_REPLACED when it is not, so nothing is read from or written to another project's folder for this one.
+        A lookup that fails otherwise is raised as it is: it shows neither."""
+        here = self.log_at(db_path)
+        if here is None:
+            raise BandroomError(
+                "PROJECT_REPLACED", "This folder no longer holds the project that was opened here", where=where,
+                hint="Projects were moved or swapped while Bandroom had this one open. Nothing was read or changed in the folder's "
+                     "project now. Tell the person: restarting Bandroom (the AI app's server, or the studio) in that folder opens it.",
+            )
+        return here
+
+    @property
+    def project(self) -> list[int] | None:
+        """The project this store reads, as a page or a permission names it: its log, [device, inode]; None when not
+        known."""
+        return list(self.log_file) if self.log_file is not None else None
+
+    def shown_here(self, shown: Any, *, hint: str) -> None:
+        """A request the studio page made on the song of project ``shown`` (the project that song came with) is of this
+        store's project only when ``shown`` is its log (``project``): a song of another project, served at this address
+        before, holds that project's own track ids, tags and bars. PROJECT_REPLACED otherwise (``hint``: what was not
+        done)."""
+        if shown != self.project:
+            raise BandroomError("PROJECT_REPLACED", "The studio page shows another project than the one this studio has open",
+                                where="project", hint=hint)
 
     def close(self) -> None:
         self.conn.close()

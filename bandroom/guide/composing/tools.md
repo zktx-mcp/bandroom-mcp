@@ -36,7 +36,7 @@ A successful write returns its `revision`. Any answer, an error too, may also ca
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library` and `not_played`. |
-| `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections. |
+| `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). |
 | `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. |
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
 | `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |

@@ -53,6 +53,7 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 - Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
 - The standard MIDI export and studio playback send the stored numbers. Studio playback looks for them in the soundfont the instrument names, or in the default one when it names none. The performed read reports the sound the studio synthesizer selected (see `performed`). The RMIDI download can move sounds to different numbers.
 - The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
+- `get_state` with `detail="track"` gives `instruments`: for each reference the track names (its instrument and each instrument change, kept ones included), the `instrument_name`, the `program`, `bank` and `bank_lsb` the file sends, `drums`, and the `soundfont` it names (`null` for the default one). Two choices with the same name have different references, such as `sound.b.strings_a@1` and `@2`; read their numbers there.
 
 ## In the MIDI file
 

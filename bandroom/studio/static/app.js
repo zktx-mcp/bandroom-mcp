@@ -195,12 +195,21 @@ export function showError(err, source) {
   );
 }
 
+// A request's query naming the project a song came with (``project``), which the server takes the request for: a
+// download or a read for the song shown is done only for that project.
+export const projectQuery = (project) => `project=${encodeURIComponent(JSON.stringify(project ?? null))}`;
+
 async function load() {
-  studio.song = await api("/api/song");
+  const song = await api("/api/song");
+  // a track id is its project's own: the track shown and the muted ones are kept by id within one project only, judged
+  // against the song this one replaces as it is now
+  const sameProject = studio.isShown(song.project);
+  studio.song = song;
   trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
   const shownBefore = selected;
-  if (trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
-  setMuted([...studio.muted].filter((id) => trackRow(id) >= 0)); // a track the song no longer has is not muted
+  if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
+  setMuted(sameProject ? [...studio.muted].filter((id) => trackRow(id) >= 0) : []); // a track the song no longer has is not muted
+  $("download").href = `/api/song.mid?${projectQuery(studio.song.project)}`; // the song shown, of its project
   if (studio.playhead != null) studio.playhead = inSong(studio.playhead); // where it was, within this song, before it is drawn
   render();
   if (selected !== shownBefore) centerRollVertically();
@@ -229,19 +238,29 @@ function serving(project) {
 // Whether `project` is both the project of the song shown and the one the server named last.
 studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(project ?? null) === served;
 
+// The history of the song shown, as an answer of the server for `project` gives it: a step is offered only while that
+// project is current, so an answer of another project, or given before the server named another, offers none.
+function showHistory(project, canUndo, canRedo) {
+  $("undo").disabled = !(canUndo && studio.isCurrent(project));
+  $("redo").disabled = !(canRedo && studio.isCurrent(project));
+}
+
 async function poll() {
   try {
-    const { project, revision, can_undo, can_redo, performance, listening } = await api("/api/status");
-    $("undo").disabled = !can_undo;
-    $("redo").disabled = !can_redo;
+    const { project, revision, can_undo, can_redo, performance, unavailable, listening } = await api("/api/status");
     serving(project);
+    showHistory(project, can_undo, can_redo); // none while another project's song is shown, even if it is not read
     // whether an AI may listen, and the newest common audio output given, in the project the server has open:
     // independent of the song's revision, and offered only for the song shown when that is this project's
     studio.onListening?.(listening, project);
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
-    // change to the song changes too
-    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (studio.song.playback.performance ?? null)) await load();
+    // change to the song changes too, and so does why there is none: a refusal that is no longer the one shown (a
+    // soundfont put in place, another one missing) is read again, the same refusal again is not
+    const playback = studio.song?.playback;
+    const refusedOther = performance == null && JSON.stringify(unavailable ?? null) !== JSON.stringify(playback?.unavailable ?? null);
+    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther) await load();
+    showHistory(project, can_undo, can_redo); // and once its song is read
     setLive(true);
     showError(null, "server");
   } catch (err) {
@@ -368,6 +387,7 @@ function render() {
 
 function renderHeads() {
   const heads = $("heads");
+  const project = studio.song.project; // the project these rows, and what is done from them, are of
   heads.replaceChildren(
     ...studio.song.tracks.map((t, i) => {
       const el = document.createElement("div");
@@ -391,10 +411,10 @@ function renderHeads() {
       lock.setAttribute("aria-pressed", String(locked));
       lock.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        setOwner(t.id, locked ? studio.song.main_agent : "human", lock); // the track by its id: the row the person saw
+        setOwner(t.id, locked ? studio.song.main_agent : "human", lock, project); // the track by its id: the row the person saw
       };
       el.querySelector(".name").textContent = t.track;
-      el.querySelector(".detail").replaceChildren(instrumentPicker(t));
+      el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
       el.title = headTitle(t);
       el.onclick = () => select(t.id);
       return el;
@@ -424,10 +444,11 @@ function channelNote(t) {
   return parts.length ? `\n${parts.join("\n")}` : "";
 }
 
-// Lock or unlock a track: recorded in the song as the person, and undone like any change.
-async function setOwner(track, owner, button) {
+// Lock or unlock a track: recorded in the song as the person, and undone like any change. ``project``: the project of
+// the row the person pressed, which the track id is of.
+async function setOwner(track, owner, button, project) {
   button.disabled = true;
-  await change("/api/track", { track, owner }, "track");
+  await change("/api/track", { track, owner, project }, "track");
   button.disabled = false;
 }
 
@@ -490,7 +511,7 @@ function headTitle(t) {
 
 // The track's sound: a button that opens the sound picker (sounds.js). It names the selection where the
 // playhead is; one from a soundfont other than the default one shows that soundfont's file.
-function instrumentPicker(t) {
+function instrumentPicker(t, project) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "instrument fits";
@@ -498,7 +519,7 @@ function instrumentPicker(t) {
   fillPicker(button, t);
   button.addEventListener("click", (e) => {
     e.stopPropagation(); // do not select the track
-    studio.openSoundPicker?.(t);
+    studio.openSoundPicker?.(t, project);
   });
   return button;
 }
@@ -1048,10 +1069,8 @@ async function step(which) {
   const button = $(which);
   if (button.disabled) return;
   button.disabled = true;
-  await change(`/api/${which}`, {}, "history", (data) => {
-    $("undo").disabled = !data.can_undo;
-    $("redo").disabled = !data.can_redo;
-  });
+  const { project } = studio.song;
+  await change(`/api/${which}`, { project }, "history", (data) => showHistory(project, data.can_undo, data.can_redo));
 }
 
 $("undo").addEventListener("click", () => step("undo"));
@@ -1112,20 +1131,22 @@ const tellSelection = (made = false) =>
   document.dispatchEvent(new CustomEvent("selection", { detail: { selection: shownSelection, made, state: selectionState() } }));
 
 // ``made``: the person just selected these bars (a Shift gesture), as opposed to clearing the selection. The box being
-// saved stays drawn until its answer; a failed change reads what the server holds instead.
-async function saveSelection(box, made = false) {
+// saved stays drawn until its answer; a failed change reads what the server holds instead. ``project``: the project of
+// the song the person did it on (a drag: the song at its press); the server refuses it when it has another open.
+async function saveSelection(box, made = false, project = studio.song?.project ?? null) {
   const ours = session;
   const body = box ? { tracks: box.tracks, from_bar: box.fromBar, to_bar: box.toBar } : null; // by id: the rows the person saw
   const number = (ours.newest = ++sent);
   ours.changing += 1;
   tellSelection();
   try {
-    const answer = (await api("/api/selection", { selection: body })).selection;
+    const answer = (await api("/api/selection", { selection: body, project })).selection;
     if (ours !== session) return;
     ours.changing -= 1;
     if (number === ours.newest) {
       ours.unknown = false;
       showError(null, "selection");
+      showError(null, "selection-read"); // what the server holds now is this answer
       showSelection(answer, made && !!box);
     } else tellSelection();
   } catch (err) {
@@ -1165,14 +1186,17 @@ async function loadSelection() {
   const ours = session;
   const number = ++sent;
   try {
-    const answer = (await api("/api/selection")).selection;
+    const answer = (await api(`/api/selection?${projectQuery(studio.song?.project)}`)).selection;
     if (ours !== session || number < ours.newest) return; // a change sent since has its own answer
     ours.unknown = false;
+    showError(null, "selection-read");
     showSelection(answer);
-  } catch {
+  } catch (err) {
     // the poll reports a lost server; until a later answer, what the server holds is not known
     if (ours !== session || number < ours.newest) return;
     ours.unknown = true;
+    // the server's refusal (a saved selection it cannot read), said apart from a failed change, which stays said
+    if (err?.code) showError(err, "selection-read");
     tellSelection();
   }
 }
@@ -1185,6 +1209,7 @@ function forgetSelection() {
   session = newSession();
   pending = null;
   showError(null, "selection");
+  showError(null, "selection-read");
   showSelection(null);
 }
 
@@ -1315,7 +1340,7 @@ for (const view of Object.values(views)) {
       if (ours) clearUnlessInside(null);
       seekTo(snapBeat(view.tick(e)));
     }
-    if (done.kind === "select" && ours && pending) saveSelection(pending, true); // drawn until the server answers
+    if (done.kind === "select" && ours && pending) saveSelection(pending, true, done.project); // drawn until the server answers
     if (done.kind === "lane" && !done.dragged) { // a drag has moved the playhead already, and keeps the selection
       if (ours) clearUnlessInside(done.from);
       select(done.ids[done.from.row]);

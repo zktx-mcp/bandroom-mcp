@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import json
 import logging
+import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from itertools import groupby
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 from mcp.types import AudioContent, CallToolResult, TextContent
 from pydantic import ValidationError
 
@@ -55,8 +58,11 @@ class Calls:
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
         """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
-        that is wrong in itself is told that first."""
+        that is wrong in itself is told that first. The agent is named by the settings kept in the project folder, so
+        that folder must still hold the log this server reads (``EventStore.project_at``): in a folder that holds
+        another project now, no call is made (PROJECT_REPLACED)."""
         try:
+            self.store.project_at(self.ws.db_path, where="project")
             return identify(self.token, self.ws), None
         except BandroomError as exc:
             return None, exc
@@ -607,6 +613,48 @@ def _answer(body: dict[str, Any], *, is_error: bool = False, audio: bytes | None
     return CallToolResult(content=content, is_error=is_error)
 
 
+class ToolArguments(FuncMetadata):
+    """How a tool's argument values are read, by the same reading for Bandroom's check and for the call (each reads the
+    original arguments with it, so both take one meaning; it is not one shared read): each value strictly as the
+    tool's declared type takes it, so text is text wherever the argument takes text, the text "null" included. Text
+    holding a JSON list or object is read as that list or object only for an argument that takes that shape and no
+    text (``pre_parse_json``), as some clients send them; a JSON null stays a null, and an argument left out keeps its
+    default."""
+
+    def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        out = dict(data)
+        for name, value in data.items():
+            field = self.arg_model.model_fields.get(name)
+            if field is None or not isinstance(value, str):
+                continue
+            shapes = _shapes(field.annotation)
+            if str in shapes or not shapes & {list, dict}:
+                continue
+            try:
+                parsed = json.loads(value)
+            except (ValueError, RecursionError):
+                continue
+            if type(parsed) in shapes & {list, dict}:
+                out[name] = parsed
+        return out
+
+    def validate_arguments(self, arguments_to_validate: dict[str, Any]) -> dict[str, Any]:
+        return self.arg_model.model_validate(self.pre_parse_json(arguments_to_validate), strict=True).model_dump_one_level()
+
+
+def _shapes(annotation: Any) -> set[Any]:
+    """The kinds of value a declared type takes: ``int | str | dict[str, Any]`` takes int, str and dict; a Literal its
+    values' kinds."""
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _shapes(get_args(annotation)[0])
+    if origin is Union or origin is types.UnionType:
+        return set().union(*(_shapes(option) for option in get_args(annotation)))
+    if origin is Literal:
+        return {type(value) for value in get_args(annotation)}
+    return {origin or annotation}
+
+
 class BandroomServer(MCPServer):
     """The MCP server. Every failure of a call comes back as {code, message, where, hint}: the tool's name and argument names are checked
     against what the tool takes, argument values against their types, a tool's own refusal is passed on as it is, and anything that breaks unexpectedly is
@@ -620,12 +668,12 @@ class BandroomServer(MCPServer):
         super().__init__(*args, **kwargs)
 
     def add_tool(self, fn: Callable[..., Any], name: str | None = None, **options: Any) -> None:
-        """Register a tool, and keep how its argument values are read: found here, at start-up, so an MCP SDK that
-        reads them some other way fails at once rather than on every call."""
+        """Register a tool, with how its argument values are read (``ToolArguments``): the one reading Bandroom checks
+        them by before the call and the SDK calls the tool with (``Tool.run`` reads them through its metadata)."""
         super().add_tool(fn, name, **options)
-        arguments = self._tool_manager.get_tool(name or fn.__name__).fn_metadata
-        model, unpack = arguments.arg_model, arguments.pre_parse_json
-        self._values[name or fn.__name__] = lambda given: model.model_validate(unpack(given), strict=True)
+        registered = self._tool_manager.get_tool(name or fn.__name__)
+        registered.fn_metadata = ToolArguments(**{field: getattr(registered.fn_metadata, field) for field in FuncMetadata.model_fields})
+        self._values[name or fn.__name__] = registered.fn_metadata.validate_arguments
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self._accepted is None:
@@ -636,7 +684,8 @@ class BandroomServer(MCPServer):
                 raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
             check_argument_names(name, (arguments or {}).keys(), set(self._accepted[name]))
             try:
-                # Values are taken as they are, as the studio and the write rules take them: no true for 1, 73.0 for 73 or "12" for 12.
+                # Values are taken as they are, as the studio and the write rules take them: no true for 1, 73.0 for 73,
+                # "12" for 12 or the text "null" for null (``ToolArguments``).
                 self._values[name](arguments or {})
             except ValidationError as exc:
                 raise _argument_error(exc, self._accepted[name]) from exc

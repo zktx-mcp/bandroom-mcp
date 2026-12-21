@@ -6,7 +6,7 @@ rules decided it from what was given): what it changed, what it leaves kept but 
 played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
 lists and clips it wrote), and what it brought back. The answer
 has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
-are, with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
+are (the song's, each track's), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
 """
 
@@ -66,13 +66,18 @@ _READ = {
 
 
 def _by_owner(items: list[NotPlayed], read: str) -> dict[str, Any]:
-    """Things kept or brought back, given by whose they are: how many, and where they are read."""
-    counts: dict[str | None, int] = {}
+    """Things kept or brought back, given by whose they are: how many in all, how many are the song's own (``song``),
+    how many each track's, by its name (``by_track``), and where they are read. The song's are never counted under a
+    name, so a track may be called anything, song included."""
+    tracks: dict[str, int] = {}
     for item in items:
-        counts[item.owner] = counts.get(item.owner, 0) + 1
+        if item.owner is not None:
+            tracks[item.owner] = tracks.get(item.owner, 0) + 1
+    song = sum(1 for item in items if item.owner is None)
     return {
         "count": len(items),
-        "by_owner": {owner or "song": n for owner, n in counts.items()},
+        **({"song": song} if song else {}),
+        **({"by_track": tracks} if tracks else {}),
         "read_more": read,
     }
 

@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from mcp import Client
@@ -253,12 +254,36 @@ def request(server: StudioServer, method: str, path: str, body: bytes | None = N
         conn.close()
 
 
+# What the page sends for the song it shows: the project that song came with, which the server takes the request for.
+# A request naming its own project is sent as it is.
+SHOWN_READS = ("/api/song.mid", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
+GESTURES = ("/api/selection", "/api/track", "/api/undo", "/api/redo", "/api/tags/", "/api/memos/")
+
+
+def shown_project(server: StudioServer) -> list[int] | None:
+    """The project of the song the page shows, as the server's answers name it."""
+    return server.store.project
+
+
+def as_the_page(project: list[int] | None, method: str, path: str, body: Any = None) -> tuple[str, Any]:
+    """A request (path and body) as the page sends it for the song it shows, of ``project``: a read of that song names
+    it in the query, a gesture in the body. One naming its own project is sent as it is."""
+    if method == "GET" and path.split("?")[0] in SHOWN_READS and "project=" not in path:
+        path += ("&" if "?" in path else "?") + urlencode({"project": json.dumps(project)})
+    if method == "POST" and path.startswith(GESTURES) and (body is None or (isinstance(body, dict) and "project" not in body)):
+        body = {**(body or {}), "project": project}
+    return path, body
+
+
 def get(server: StudioServer, path: str, headers: dict[str, str] | None = None, method: str = "GET") -> tuple[int, bytes, dict[str, str]]:
+    """A GET as the page sends it (``as_the_page``)."""
+    path, _ = as_the_page(shown_project(server), method, path)
     return request(server, method, path, headers=headers)
 
 
 def post(server: StudioServer, path: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
-    """A POST as the studio page sends it: JSON, or an empty body."""
+    """A POST as the studio page sends it (``as_the_page``): JSON, or an empty body."""
+    path, body = as_the_page(shown_project(server), "POST", path, body)
     data = b"" if body is None else json.dumps(body).encode()
     status, raw, _ = request(server, "POST", path, data, {"Content-Type": "application/json", "Content-Length": str(len(data)), **(headers or {})})
     return status, json.loads(raw)

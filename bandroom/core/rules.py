@@ -19,7 +19,7 @@ from bandroom.core.keys import KEYS
 from bandroom.core.matching import OneForOne
 from bandroom.core.layout import FIRST_POSITION, OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, OCCURRENCE_SHAPES, WRITTEN, beat_and_tick, clip_label, entry_identity, form_fields, Layout, layout_of, new_occurrence_id, Occurrence, occurrence_position_key, occurrence_section_id, order_index, packed_address, among, POSITION_FIELDS, section_grid, section_names_by_id, selector_identity, selector_key, selector_section, set_form, settings_by_selector, settings_occurrence, settings_rows, song_layout, song_position_key, stored_address, written_of
 from bandroom.core.tool_input import check_argument_names, refuse_unknown, unknown_names
-from bandroom.core.views import not_played
+from bandroom.core.views import kept_in_place, not_played
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS, live_tags
 from bandroom.core.state import (
     ANNOTATION_KEYS,
@@ -128,9 +128,12 @@ def _unchanged_hint(state: dict[str, Any], within: Callable[[tuple[Any, ...]], b
     """The hint of a write that changes nothing. A whole list or clip written leaves what is kept but not played in
     place (``_taken_back``), so a write that leaves those entries out can change nothing while they still shape what
     plays: the hint names the kept things the write reached (``within``: the lists and clips the call gives, of whose
-    they are), and how to take them away."""
+    they are) that such a write keeps in place (``views.kept_in_place``), and how to take them away."""
     hint = "The song already is this way; get_state shows it. Nothing was recorded."
-    kept = not_played(state, song_layout(state), reached=within) if within else []
+    if within is None:
+        return hint
+    reached = within
+    kept = not_played(state, song_layout(state), reached=lambda key: reached(key) and kept_in_place(key))
     if not kept:
         return hint
     shown = "; ".join(kept[:3]) + ("; and more in get_state" if len(kept) > 3 else "")
@@ -1564,7 +1567,8 @@ CLIP_UNSETTABLE = CURVE_FIELDS
 
 
 def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any], Reach]:
-    """Write whole clips of a track. It reaches every part of the clips it gives."""
+    """Write whole clips of a track. It reaches every part of the clips it gives, as written in their sections and as
+    each occurrence of those sections plays them (transposed)."""
     track_name, track = _owned_track(state, author, p, person_may=False)
     require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
     clips = p.get("clips")
@@ -1588,7 +1592,12 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
         out.append(_compiled_clip(layout, clip, where=clip_label(track_name, section)))
     target = clip_label(track_name, ",".join(c["clip"]["section"] for c in out))
     sections = {state["structure"]["sections"][section]["id"] for section in seen}
-    return target, {"track": track_name, "clips": out}, lambda key: key[:2] == ("clip", track["id"]) and key[2] in sections
+    occurrences = {occurrence.id for section in seen for occurrence in layout.of(section)}
+
+    def reached(key: tuple[Any, ...]) -> bool:
+        return (key[:2] == ("clip", track["id"]) and key[2] in sections) or (key[:2] == ("transpose", track["id"]) and key[2] in occurrences)
+
+    return target, {"track": track_name, "clips": out}, reached
 
 
 def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:

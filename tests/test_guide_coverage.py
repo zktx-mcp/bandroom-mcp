@@ -30,7 +30,7 @@ from .conftest import new_occurrences, payload, registered_tools, tool, use_soun
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
 # itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
 NOT_MET_BY_TOOLS = {
-    "BAD_JSON", "BAD_REQUEST", "BAD_SELECTION", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
+    "BAD_JSON", "BAD_REQUEST", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
     "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
     "BAD_MCP_JSON", "NON_ASCII_PATH", "NOT_A_PROJECT", "NO_PYTHON", "OUTSIDE_PROJECT", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "BAD_MIDI",

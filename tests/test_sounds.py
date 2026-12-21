@@ -8,7 +8,7 @@ import pytest
 
 from bandroom.core.sounds import PRESET_RECORD, parse_presets, sound_list
 from bandroom.errors import BandroomError
-from bandroom.soundfont import read_presets
+from bandroom.soundfont import read_presets, soundfont_list
 
 from .conftest import new_occurrences, OTHER, PRESETS, error, payload, soundfont_file, tool, use_soundfonts
 from .midi_view import exported, track
@@ -124,7 +124,15 @@ def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
         (3840, "bank", 8), (3840, "bank_lsb", 0), (3840, "program", 0),
         (5760 + 960, "bank", 0), (5760 + 960, "bank_lsb", 0), (5760 + 960, "program", 48),
     ]
-    assert payload(tool(on_test_font, "get_state", {"detail": "track", "track": "Keys"}))["instrument_changes"][0]["bar"] == 3
+    keys = payload(tool(on_test_font, "get_state", {"detail": "track", "track": "Keys"}))
+    assert keys["instrument_changes"][0]["bar"] == 3
+    # each instrument the track names, by the reference that pins its version, as the file writes it (the numbers above)
+    written = {ref: (i["instrument_name"], i["program"], i["bank"], i["bank_lsb"], i["drums"], i["soundfont"]) for ref, i in keys["instruments"].items()}
+    assert written == {
+        keys["instrument"]: ("Electric Piano 1", 4, 0, 0, False, None),
+        "sound.mellow_grand_piano@1": ("Mellow Grand Piano", 0, 8, 0, False, None),
+        "gm.string_ensemble_1@1": ("String Ensemble 1", 48, 0, 0, False, None),
+    }
     # after the clip, one undo takes back the change with the instruments it added to the library
     payload(tool(on_test_font, "revert"))
     undone = payload(tool(on_test_font, "revert"))["undone"]
@@ -155,6 +163,16 @@ def test_each_use_of_a_sound_is_pinned_to_the_version_with_its_body(on_test_font
     assert [c["instrument"] for c in changed["instrument_changes"]] == ["sound.twin@1", "sound.twin@2", "sound.twin@1"]
     versions = on_test_font["store"].state["library"]["sound.twin"]["versions"]
     assert {v: body["body"]["bank"] for v, body in versions.items()} == {"1": 1, "2": 2}
+    # the track's detail names each by its version, kept ones the song no longer plays too: the two versions placed by
+    # their references at bars 2 and 3
+    payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
+    later = [{"bar": 2, "instrument": "sound.twin@1"}, {"bar": 3, "instrument": "sound.twin@2"}]
+    assert [c["instrument"] for c in payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": later}))["instrument_changes"]] == ["sound.twin@1", "sound.twin@2"]
+    for bars in (3, 1):
+        if bars == 1:
+            payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+        written = payload(tool(on_test_font, "get_state", {"detail": "track", "track": "Keys"}))["instruments"]
+        assert {ref: (written[ref]["program"], written[ref]["bank"]) for ref in ("sound.twin@1", "sound.twin@2")} == {"sound.twin@1": (1, 1), "sound.twin@2": (1, 2)}, bars
 
 
 def test_a_sound_from_an_accented_path_with_a_punctuation_name_gets_an_id_the_library_takes(on_test_font) -> None:
@@ -241,8 +259,59 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None
     assert refused["code"] == "BAD_SOUNDFONT" and refused["where"] == "soundfont" and "piano/Concert.sf2" in refused["hint"]
     changed = error(tool(fonts, "create_track", {"track": "Keys", "instrument": 0, "soundfont": "A_cut.sf2"}))
     assert changed["code"] == "BAD_SOUNDFONT" and "piano/Concert.sf2" in changed["hint"]
+    # a name only the default could give is refused for why the default cannot be read, not as a wrong name; what needs
+    # nothing of it is decided as before
+    assert error(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))["code"] == "BAD_SOUNDFONT"
+    assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
     main(["doctor", str(fonts["ws"].root)])
     assert "[warn] soundfont" in capsys.readouterr().out
+
+
+def test_a_soundfont_bandroom_may_not_read_stops_only_what_needs_it(fonts) -> None:
+    """A soundfont this computer does not let Bandroom look at (in a folder it may not search) or read is listed as one
+    that cannot be read (BAD_SOUNDFONT), without the computer's own words; the song is played without it while nothing
+    in it names it, and once a track names it, playing is refused while what the song writes is still read and
+    exported."""
+    from bandroom.engine import performance
+
+    ws, store = fonts["ws"], fonts["store"]
+    concert = ws.soundfonts_dir / "piano" / "Concert.sf2"
+    payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))
+    payload(tool(fonts, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "1n"}]}]}))
+    for named, locked, mode, kept in ((False, concert.parent, 0o400, 0o755), (True, concert, 0, 0o644)):
+        if named:
+            payload(tool(fonts, "set_track", {"track": "Keys", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
+        locked.chmod(mode)  # the folder: its names are read, its entries cannot be looked at; the file: not opened
+        try:
+            rows = {row["soundfont"]: row for row in payload(tool(fonts, "get_sounds"))["soundfonts"]}
+            assert "cannot be read" in rows["piano/Concert.sf2"]["error"] and "denied" not in rows["piano/Concert.sf2"]["error"].lower()
+            assert "error" not in rows["Test.sf2"]
+            if not named:
+                assert [bank.soundfont for bank in performance(ws, store.state).banks] == ["Test.sf2"]
+                continue
+            with pytest.raises(BandroomError) as err:
+                performance(ws, store.state)
+            assert err.value.code == "BAD_SOUNDFONT" and "piano/Concert.sf2" in err.value.message
+            keys = payload(tool(fonts, "get_state", {"detail": "track", "track": "Keys"}))
+            assert {i["soundfont"] for i in keys["instruments"].values()} == {None, "piano/Concert.sf2"}
+            assert payload(tool(fonts, "export_midi"))["revision"] == store.latest_revision()
+        finally:
+            locked.chmod(kept)
+    # a folder it may not even list is a row that says so, the others listed as ever; soundfonts/ itself not listed
+    # refuses the list (never an empty one)
+    for locked in (concert.parent, ws.soundfonts_dir):
+        locked.chmod(0)
+        try:
+            if locked == ws.soundfonts_dir:
+                with pytest.raises(BandroomError) as err:
+                    soundfont_list(ws)
+                assert err.value.code == "BAD_SOUNDFONT"
+                continue
+            rows = {row["soundfont"]: row for row in soundfont_list(ws)}
+            assert "cannot be read" in rows["piano"]["error"] and "error" not in rows["Test.sf2"]
+            assert error(tool(fonts, "get_sounds", {"soundfont": "piano/Concert.sf2"}))["code"] == "BAD_SOUNDFONT"
+        finally:
+            locked.chmod(0o755)
 
 
 def test_a_default_soundfont_gone_during_a_write_refuses_what_needs_its_sounds(fonts, monkeypatch) -> None:
@@ -302,6 +371,19 @@ def test_what_is_listed_can_be_chosen_and_a_track_whose_soundfont_is_gone_can_be
     (folder / ".cache" / "Hidden.sf2").write_bytes(soundfont_file(OTHER))
     listed = [f["soundfont"] for f in payload(tool(fonts, "get_sounds"))["soundfonts"]]
     assert "a\\b.sf2" in listed and ".cache/Hidden.sf2" not in listed
+    # a hidden folder is not looked into, at the top or further in, even one Bandroom may not list: nothing of it is
+    # listed, not even as a failure
+    (folder / "pack" / ".metadata").mkdir(parents=True)
+    hidden_folders = (folder / ".cache", folder / "pack" / ".metadata")
+    for hidden_folder in hidden_folders:
+        hidden_folder.chmod(0)
+    try:
+        rows = payload(tool(fonts, "get_sounds"))["soundfonts"]
+        assert [row["soundfont"] for row in rows if "error" in row or any(part.startswith(".") for part in row["soundfont"].split("/"))] == []
+        assert "a\\b.sf2" in [row["soundfont"] for row in rows]
+    finally:
+        for hidden_folder in hidden_folders:
+            hidden_folder.chmod(0o755)
     assert payload(tool(fonts, "create_track", {"track": "Odd", "instrument": "Bright Grand", "soundfont": "a\\b.sf2"}))["soundfont"] == "a\\b.sf2"
     # a hidden path is not a soundfont's: it is not listed, and a written instrument may not name it
     hidden = {"item_id": "sound.hidden", "kind": "instrument", "body": {"program": 0, "soundfont": ".cache/Hidden.sf2"}}

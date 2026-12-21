@@ -3,6 +3,7 @@ says so; and every answer to an agent tells what others changed since its last o
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 
 import pytest
@@ -128,6 +129,26 @@ def test_a_file_changed_while_the_person_was_asked_is_left_as_it_is_now(song, mo
     answered_after(monkeypatch, dialogs, lambda: common.write_bytes(b"edited while the dialog was up"))
     assert "changed while the person was asked" in refused(song)["message"]
     assert common.read_bytes() == b"edited while the dialog was up" and not leftovers(common.parent)
+
+
+def test_a_folder_that_holds_another_project_once_the_person_answers_gets_no_file(song, monkeypatch, dialogs, tmp_path):
+    """Projects swapped while the person was asked: nothing of the song read is put into the folder's project now, not
+    even a temporary file, whatever the answer."""
+    ws = song["ws"]
+    export_project(song["store"], ws)
+    copy = tmp_path / "copy"
+    shutil.copytree(ws.root, copy)
+    (copy / "common.mid").write_bytes(b"the other project's export")
+
+    def swapped():
+        ws.root.rename(tmp_path / "aside")
+        copy.rename(ws.root)
+
+    answered_after(monkeypatch, dialogs, swapped)
+    monkeypatch.setattr(exports, "staged_bytes", lambda *args, **kwargs: pytest.fail("this song's bytes staged in another project's folder"))
+    out = refused(song)
+    assert out["code"] == "PROJECT_REPLACED" and out["where"] == "output" and len(dialogs) == 1
+    assert ws.common_mid.read_bytes() == b"the other project's export" and not leftovers(ws.root)
 
 
 def test_of_two_exports_asked_about_one_file_the_one_answered_second_does_not_replace_the_first(song, monkeypatch, dialogs):

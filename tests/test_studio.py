@@ -80,6 +80,12 @@ def test_missing_soundfont_says_where_to_put_one(studio: StudioServer) -> None:
     assert status == 404
     error = json.loads(body)["error"]
     assert error["code"] == "NO_SOUNDFONT" and "soundfonts" in error["hint"] and "bandroom connect" in error["hint"]
+    # the status says why there is no performance, so the page reads the song again when the reason changes
+    status = json.loads(get(studio, "/api/status")[1])
+    assert status["performance"] is None and status["unavailable"]["code"] == "NO_SOUNDFONT"
+    (studio.ws.soundfonts_dir / "Broken.sf2").write_bytes(b"RIFF")
+    status = json.loads(get(studio, "/api/status")[1])
+    assert status["performance"] is None and status["unavailable"]["code"] == "BAD_SOUNDFONT"
 
 
 def test_serves_the_songs_own_soundfont(studio: StudioServer) -> None:

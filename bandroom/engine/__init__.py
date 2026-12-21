@@ -47,7 +47,7 @@ from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
 from bandroom.errors import BandroomError
 from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_bytes
 from bandroom.jsonutil import base64_text, canonical_json, json_text
-from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_name, soundfont_path
+from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_name, soundfont_path, soundfont_row
 from bandroom.workspace import Workspace
 
 HELPER = Path(__file__).with_name("held.mjs")
@@ -111,15 +111,16 @@ class Performance:
 
 def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     """The song as the studio performs it now. Refused when there is none: the build refused, or a soundfont it needs
-    (the default one, or one an instrument use names) is not there, cannot be read or changed while it was read."""
+    (the default one, or one an instrument use in the schedule names) is not there, cannot be read or changed while it
+    was read. Only those soundfonts are read: another file in the folder, readable or not, plays no part in it."""
     folder = soundfont_folder(ws)  # one look at soundfonts/: the default, the order and the banks are of the same files
     built = _file_bytes(ws, state)
     default = soundfont_name(ws, chosen_soundfont(ws, None, folder))
-    rows = {str(row["soundfont"]): row for row in soundfont_list(ws, folder)}
     named = {m.use.soundfont for m in built.schedule if m.use and m.use.soundfont}
     for name in sorted(named):
         soundfont_path(ws, name, folder)  # SOUNDFONT_MISSING when the folder has none by that path
-    needed = [default, *(name for name in rows if name in named and name != default)]  # the folder's order
+    needed = [default, *(name for name in folder.paths if name in named and name != default)]  # the folder's order
+    rows = {name: soundfont_row(ws, folder, name) for name in needed}
     for name in needed:
         if "error" in rows[name]:
             raise BandroomError(

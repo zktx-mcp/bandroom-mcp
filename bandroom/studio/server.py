@@ -28,6 +28,11 @@ The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
 (see ``core/selection.py``), track changes and undo/redo, which go through the
 same core functions and rules as the MCP tools, recorded as the author ``human``.
+
+A project is the event log the server has open. Each request the page makes for the person (an edit, the selection,
+a download) names the project its song came with when the person acted, and is done only for that project
+(``_made_in``); what is kept beside the log (soundfonts, the selection) is read or written only while the folder still
+holds that log (``_folder``).
 """
 
 from __future__ import annotations
@@ -53,7 +58,7 @@ from bandroom.core.tracks import set_track_in_studio
 from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
-from bandroom.engine import held, performance
+from bandroom.engine import Performance, held, performance
 from bandroom.core.held import bank_id, sound_mark
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_text
@@ -151,26 +156,36 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif path == "/api/song":
             self._json(self._song())
         elif path == "/api/song.mid":
+            self._made_in(_query_project(query))  # the download of the song the page shows
             self._midi(export_bytes(self.server.store.state))
         elif path == "/api/rmidi":
+            self._made_in(_query_project(query))
+            self._folder()
             result = rmidi(self.server.ws, self.server.store.state)
             self._json(result, 400 if "error" in result else 200)
         elif path == "/api/soundfonts":
+            self._made_in(_query_project(query))  # what the sound picker offers for a track of the song the page shows
+            self._folder()
             folder = soundfont_folder(self.server.ws)  # one look at soundfonts/ for the list and the files
             listed = soundfont_list(self.server.ws, folder)
             # each with its content (sha256), so the page loads a soundfont replaced under the same path again: the
-            # content the row was read from (``soundfont_digest``)
+            # content the row was read from (``soundfont_digest``); a row that says why it cannot be read has none
             self._json({"soundfonts": [
-                _bank_row(str(row["soundfont"]), soundfont_digest(self.server.ws, folder, str(row["soundfont"])), row)
+                row if "error" in row else _bank_row(str(row["soundfont"]), soundfont_digest(self.server.ws, folder, str(row["soundfont"])), row)
                 for row in listed
             ]})
         elif path == "/api/sounds":
+            self._made_in(_query_project(query))
+            self._folder()
             # the sounds with the content they were read from, from one read: the picker keeps them by it
             name, sounds, digest = soundfont_offer(self.server.ws, query.get("soundfont"), soundfont_folder(self.server.ws))
             self._json({**_bank_row(name, digest), "sounds": [_sound_row(s, name, digest) for s in sounds]})
         elif path == "/api/soundfont":
+            self._folder()
             self._soundfont(query.get("soundfont"))
         elif path == "/api/selection":
+            self._made_in(_query_project(query))  # read for the song the page shows
+            self._folder()
             self._json({"selection": load_selection(self.server.ws, self.server.store.state)})
         elif path == "/api/listening":
             self._json({"project": self._project(), **listening.listening(self.server.ws, self.server.store)})
@@ -187,23 +202,41 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._json(act())
 
     def _edit(self, path: str) -> Callable[[], dict[str, Any]] | None:
-        """What a request to ``path`` asks, to be made as the person; None for a path that edits nothing."""
+        """What a request to ``path`` asks, to be made as the person; None for a path that edits nothing. Each of the
+        person's edits is of the project the page made it in (``_gesture``)."""
         store, ws = self.server.store, self.server.ws
         if path == "/api/selection":
 
             def select() -> dict[str, Any]:
-                body = self._body()
-                check_argument_names("/api/selection", body, ("selection",))
+                body = self._gesture()
+                check_argument_names(path, body, ("selection",))
+                self._folder()  # the selection is kept in this project's folder
                 return {"selection": save_selection(ws, store.state, body.get("selection"))}
 
             return select
         if path == "/api/track":
-            change = functools.partial(set_track_in_studio, sounds=request_sounds(ws))  # one look at soundfonts/ for this edit
-            return lambda: call_as_person(store, path, change, self._body(), takes=("track", "instrument", "soundfont", "owner"))
+
+            def track() -> dict[str, Any]:
+                body = self._gesture()
+                sounds = request_sounds(ws)  # one look at soundfonts/ for this edit, taken when it needs one
+
+                def found(soundfont: str | None = None) -> Any:
+                    self._folder()  # a sound is found in this project's soundfonts only
+                    return sounds(soundfont)
+
+                change = functools.partial(set_track_in_studio, sounds=found)
+                return call_as_person(store, path, change, body, takes=("track", "instrument", "soundfont", "owner"))
+
+            return track
         if path in TAG_ACTIONS:
-            return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._body())
+            return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._gesture())
         if path in ("/api/undo", "/api/redo"):
-            return lambda: write_answer((history.undo if path == "/api/undo" else history.redo)(store, "human"))
+
+            def step() -> dict[str, Any]:
+                check_argument_names(path, self._gesture(), ())  # a step takes nothing but where it was asked
+                return write_answer((history.undo if path == "/api/undo" else history.redo)(store, "human"))
+
+            return step
         if path == "/api/listening":
 
             def allow() -> dict[str, Any]:
@@ -229,7 +262,33 @@ class StudioHandler(BaseHTTPRequestHandler):
             raise BandroomError("BAD_JSON", "The request body must be a JSON object")
         return body
 
+    def _gesture(self) -> dict[str, Any]:
+        """The body of a request the page makes for one of the person's gestures, checked to be of this server's
+        project (``_made_in``) and without that project: the rest is what the gesture asks."""
+        body = self._body()
+        self._made_in(body)
+        del body["project"]
+        return body
+
     # --- guards ---
+
+    def _made_in(self, given: dict[str, Any]) -> None:
+        """The project a page request was made in (``project``: the one the song it shows came with, as it was when the
+        person acted) must be the project this server has open (``EventStore.shown_here``): nothing is done for a
+        request made on another project's song."""
+        if "project" not in given:
+            raise BandroomError("BAD_ARGUMENT", "'project' is required: the project of the song the page shows", where="project")
+        self.server.store.shown_here(given["project"], hint="Nothing was done. Reload the studio page, check the song it shows, and do it there again.")
+
+    def _folder(self) -> None:
+        """The project folder must still hold the log this server reads (``EventStore.project_at``) before what is kept
+        beside it (the soundfonts, the selection) is read or written for its song: PROJECT_REPLACED otherwise."""
+        self.server.store.project_at(self.server.ws.db_path, where="project")
+
+    def _performance(self, state: dict[str, Any]) -> Performance:
+        """The performance of ``state`` (``engine.performance``), with this project's soundfonts only (``_folder``)."""
+        self._folder()
+        return performance(self.server.ws, state)
 
     def _local_request(self) -> bool:
         host = self.headers.get("Host", "")
@@ -264,21 +323,23 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._bytes(data, "application/octet-stream", headers={"X-Soundfont-Name": quote(font), "X-Soundfont-Sha256": digest})
 
     def _status(self) -> dict[str, Any]:
-        """Where the song is in its history, and the performance the studio plays now (null when there is none): what
-        the page polls to know whether its picture and its sound are still current, and of which project (``_project``)."""
+        """Where the song is in its history, and the performance the studio plays now, or, when there is none, why
+        (``unavailable``, as the song's playback says it): what the page polls to know whether its picture and its
+        sound are still current, and of which project (``_project``). A refusal changed with no change to the song (a
+        soundfont put in place, or another one missing) is noticed as one performance replaced by another is; the same
+        refusal again is the same."""
         log, state = self.server.store.read()
         try:
-            played = performance(self.server.ws, state).id
-        except BandroomError:
-            played = None
-        return {"project": self._project(), **history.position(log, state).status(), "performance": played,
+            played: dict[str, Any] = {"performance": self._performance(state).id}
+        except BandroomError as exc:
+            played = {"performance": None, "unavailable": exc.to_dict()}
+        return {"project": self._project(), **history.position(log, state).status(), **played,
                 "listening": listening.status(self.server.ws, self.server.store)}
 
     def _project(self) -> list[int] | None:
-        """The project this server reads: its open event log (``EventStore.log_file``). Every answer that belongs to one
-        project names it, so the page knows what it shows; another project may be served at this address later."""
-        found = self.server.store.log_file
-        return list(found) if found else None
+        """The project this server reads (``EventStore.project``). Every answer that belongs to one project names it, so
+        the page knows what it shows; another project may be served at this address later."""
+        return self.server.store.project
 
     def _output(self, output_id: str | None) -> None:
         """A common audio output as it was released for an AI, by its output number: the stored WAV bytes, checked
@@ -299,7 +360,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it."""
         ws, state, project = self.server.ws, self.server.store.state, self._project()
         try:
-            played = performance(ws, state)  # decided once for the picture and the playback alike
+            played = self._performance(state)  # decided once for the picture and the playback alike
         except BandroomError as exc:
             return {"project": project, **timeline(state, held(ws, state, exc)), "playback": {"unavailable": exc.to_dict()}}
         read = held(ws, state, played)
@@ -362,6 +423,17 @@ def listen(ws: Workspace, store: EventStore, port: int | None) -> StudioServer:
         f"Cannot listen on {HOST}:{candidates[0]}" + ("" if port is not None else f"-{candidates[-1]}") + f" ({last.strerror if last else ''})",
         hint="Another studio may already be running; open it, or pass --port with a free port.",
     )
+
+
+def _query_project(query: dict[str, str]) -> dict[str, Any]:
+    """The project a page request names in its query (``project``, the JSON of the project its song came with), as a
+    request body names it (``StudioHandler._made_in``)."""
+    if "project" not in query:
+        return {}
+    try:
+        return {"project": json.loads(query["project"])}
+    except ValueError as exc:
+        raise BandroomError("BAD_ARGUMENT", "project must be the project the page shows, as JSON", where="project") from exc
 
 
 def _bank_row(soundfont: str, sha256: str, row: dict[str, Any] | None = None) -> dict[str, Any]:

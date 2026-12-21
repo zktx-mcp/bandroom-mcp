@@ -3,19 +3,23 @@
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
 
-import { api, change, soundsHere, studio, trackWithId } from "./app.js";
+import { api, change, projectQuery, soundsHere, studio, trackWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
-// The picker while it is open: the track (its id: what it is in the song as it is now), the soundfonts listed, the
-// one whose sounds are shown and the list shown (the sounds with the content they were read from: {soundfont, sha256,
-// bank_id, sounds}), the sound picked there (not applied yet) and whether the choice is being sent. Reset in one
-// place, when the picker opens.
+// The picker while it is open: the track (its id: what it is in the song as it is now) and the project it is of (the
+// song's when the picker opened), the soundfonts listed, the one whose sounds are shown and the list shown (the sounds
+// with the content they were read from: {soundfont, sha256, bank_id, sounds}), the sound picked there (not applied yet)
+// and whether the choice is being sent. Reset in one place, when the picker opens.
+// The whole choice is of that project: the lists it reads (soundfonts, sounds) name it (the server answers only for
+// it), the track is found only while it is the project served and shown (``studio.isCurrent``), and the picker closes
+// once another one is known ("project" event). A soundfont's bytes for a preview are asked for by path and used only
+// when their content is the one the list named (``bankBytes``).
 let picker = null;
 // a soundfont as the synthesizer loads it, by its bank's id (its path and content: "<path>@<sha256>") -> the list
 // read from it, read once: a soundfont replaced under the same path is read again.
 const soundsOf = new Map();
-const pickedTrack = () => picker && trackWithId(picker.track);
+const pickedTrack = () => picker && studio.isCurrent(picker.project) ? trackWithId(picker.track) : null;
 const dialog = $("sounds-dialog");
 const active = (owner) => picker === owner && dialog.open;
 const tell = (message) => { $("sounds-status").textContent = message; };
@@ -40,10 +44,11 @@ function closePicker() {
 
 dialog.addEventListener("cancel", release);
 dialog.addEventListener("close", () => { if (!dialog.open) release(); });
+document.addEventListener("project", () => { if (picker && !studio.isCurrent(picker.project)) closePicker(); });
 
-studio.openSoundPicker = async (t) => {
+studio.openSoundPicker = async (t, project) => {
   release();
-  const owner = picker = { track: t.id, soundfonts: [], shown: null, list: null, picked: null, sending: false,
+  const owner = picker = { track: t.id, project, soundfonts: [], shown: null, list: null, picked: null, sending: false,
     edit: Symbol("instrument"), read: new AbortController() };
   tell("");
   $("sounds-title").textContent = $("sounds-title").title = `Sound for ${t.track}`;
@@ -53,7 +58,7 @@ studio.openSoundPicker = async (t) => {
   renderUse();
   $("sounds-dialog").showModal();
   try {
-    const result = await api("/api/soundfonts", undefined, owner.read.signal);
+    const result = await api(`/api/soundfonts?${projectQuery(owner.project)}`, undefined, owner.read.signal);
     if (!active(owner)) return;
     owner.soundfonts = result.soundfonts;
     // the soundfont of a sound the track plays where the playhead is (the written one when none can be read)
@@ -62,6 +67,7 @@ studio.openSoundPicker = async (t) => {
     const current = picker.soundfonts.find((f) => font && f.soundfont === font) ?? picker.soundfonts.find((f) => f.default) ?? picker.soundfonts[0];
     renderSoundfonts();
     if (current) await showSoundfont(current.soundfont);
+    else $("sounds-list").textContent = "No soundfont in soundfonts/."; // listed whole: a folder not listed is a row
     if (active(owner)) $("sounds-search").focus();
   } catch (err) {
     if (!active(owner)) return;
@@ -128,7 +134,7 @@ async function showSoundfont(soundfont) {
   if (!read) {
     $("sounds-list").textContent = "reading…";
     try {
-      read = await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}`, undefined, readRequest.signal);
+      read = await api(`/api/sounds?soundfont=${encodeURIComponent(soundfont)}&${projectQuery(owner.project)}`, undefined, readRequest.signal);
       if (!current()) return;
     } catch (err) {
       if (current()) $("sounds-list").textContent = err.message ?? String(err);
@@ -161,8 +167,12 @@ const markedNow = () => {
   return JSON.stringify(track ? soundsHere(track) : null);
 };
 
+// With the playhead and with each song read: the track may be gone or no longer the project's, which leaves the mark
+// as it was, so whether the choice can be used is decided again each time.
 studio.onSounding = () => {
-  if (picker?.list && $("sounds-dialog").open && markedNow() !== picker.marked) renderSounds();
+  if (!picker || !$("sounds-dialog").open) return;
+  if (picker.list && markedNow() !== picker.marked) renderSounds();
+  else renderUse();
 };
 
 function renderSounds() {
@@ -254,7 +264,7 @@ async function apply() {
   const label = `Starting instrument for ${pickedTrack().track} (track ${track})`;
   tell(`Saving ${picked.name}…`);
   // Once submitted this is a song edit, independent of the dialog's lifetime.
-  const error = await change("/api/track", { track, instrument: picked.instrument, soundfont: shown.soundfont },
+  const error = await change("/api/track", { track, instrument: picked.instrument, soundfont: shown.soundfont, project: owner.project },
     owner.edit, () => { if (active(owner)) closePicker(); }, label);
   if (!active(owner)) return;
   if (error) tell(`${error.message} ${error.hint ?? ""}`);

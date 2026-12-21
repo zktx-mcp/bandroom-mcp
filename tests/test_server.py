@@ -163,15 +163,21 @@ def test_export_midi_says_when_the_file_cannot_be_written(song):
     assert song["ws"].common_mid.is_dir()
 
 
-def test_an_sdk_that_reads_arguments_some_other_way_stops_the_server_at_start(empty, monkeypatch):
-    """The strict check of argument values leans on how the MCP SDK reads them; if that changes, the server must not
-    start and then answer every call with a raw error."""
-    from bandroom.server import create_server
-
-    how = type(create_server(empty["store"], empty["ws"], empty["token"])._tool_manager.get_tool("join").fn_metadata)
-    monkeypatch.delattr(how, "pre_parse_json")
-    with pytest.raises(AttributeError, match="pre_parse_json"):
-        create_server(empty["store"], empty["ws"], empty["token"])
+def test_an_argument_means_what_its_declared_type_takes(song):
+    """A value is read by one reading, as the tool's declared type takes it, for the check and the call alike (the same
+    reader for both, not one shared read): text is text where
+    an argument takes text, the text "null" is not a null, and text holding a list is a list only where the argument
+    takes a list and no text."""
+    revision = song["store"].latest_revision()
+    refused = error(tool(song, "revert", {"to_revision": "null"}))  # not an undo of the last change
+    assert (refused["code"], refused["where"]) == ("BAD_ARGUMENT", "to_revision") and song["store"].latest_revision() == revision
+    payload(tool(song, "set_song_info", {"title": "[1]"}))
+    assert payload(tool(song, "get_state"))["title"] == "[1]"
+    payload(tool(song, "create_tag", {"tag": "word", "text": "null", "tracks": '["Piano"]', "from_bar": 1}))
+    made, = payload(tool(song, "get_tags"))["tags"]
+    assert made["memos"][0]["text"] == "null" and made["location"]["tracks"] == ["Piano"]
+    undone = payload(tool(song, "revert", {"to_revision": None}))  # a JSON null keeps its meaning: undo the last change
+    assert undone["revision"] == song["store"].latest_revision() and undone["undone"]
 
 
 def own_bytes(answer) -> int:

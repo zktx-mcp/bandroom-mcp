@@ -7,14 +7,16 @@ import { change, isLive, showError, studio, trackColorOf } from "./app.js";
 const $ = (id) => document.getElementById(id);
 const expanded = new Set(); // tags whose memos are shown whole, by revision (as studio.focusTag and studio.hoverTag)
 
-const act = (path, body, done, label) => change(path, body, "tags", done, label);
+// Each write names the project of the song shown, which everything here is of; the server refuses it when it has
+// another project open.
+const act = (path, body, done, label) => change(path, { ...body, project: studio.song.project }, "tags", done, label);
 
 // The project of the song shown is the one the server serves (app.js ``studio.isCurrent``). Everything here is of that
 // song's project, kept and sent by a tag's revision, which means nothing in another one: from when the server names
 // another project until its song is read, the memo pad shows none of the old song's tags and takes nothing from it
 // (``render``, Expand all; app.js picks no tag on the lanes and makes or clears no selection from the old song, and
-// lets the old project's selection go), and what it kept is let go once (``forgetProject``). The server takes no project with a write, so a server replaced between its last answer and a
-// write is beyond what the page can tell.
+// lets the old project's selection go), and what it kept is let go once (``forgetProject``). A server replaced between
+// its last answer and a write refuses the write: it names the project of the song shown (``act``).
 const current = () => studio.isCurrent(studio.song?.project);
 
 // --- drafts --------------------------------------------------------------------

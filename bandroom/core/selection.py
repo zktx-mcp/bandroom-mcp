@@ -16,8 +16,9 @@ from bandroom.core.state import ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.inputs import song_bars, track_named
 from bandroom.core.events import utc_now
-from bandroom.errors import require
+from bandroom.errors import BandroomError, require
 from bandroom.export.smf import Sending, sending
+from bandroom.jsonutil import is_whole
 from bandroom.workspace import Workspace, read_json, write_json
 
 FILE = "selection.json"
@@ -30,7 +31,10 @@ def selection_path(ws: Workspace) -> Path:
 def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """Validate and store a selection, or clear it when ``payload`` is empty. Returns what ``load_selection`` returns."""
     if not payload:
-        selection_path(ws).unlink(missing_ok=True)
+        try:
+            selection_path(ws).unlink(missing_ok=True)
+        except OSError as exc:
+            raise _not_kept(exc) from exc
         return None
     check_argument_names("selection", payload, ("tracks", "from_bar", "to_bar"))
     given = payload.get("tracks")
@@ -46,19 +50,52 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         "revision": state["revision"],
         "time": utc_now(),
     }
-    write_json(selection_path(ws), selection)
+    try:
+        write_json(selection_path(ws), selection)  # whole or not at all: a failed save leaves the one before
+    except OSError as exc:
+        raise _not_kept(exc) from exc
     return describe(selection, state)
 
 
 def load_selection(ws: Workspace, state: dict[str, Any]) -> dict[str, Any] | None:
+    """The selection saved, as ``describe`` says it: None when none is saved. One saved that cannot be read, or is not
+    what ``save_selection`` writes (damaged outside Bandroom), is refused (BAD_SELECTION), not taken for none: the
+    person selected something, and what it was is not known. The file is left as it is."""
     path = selection_path(ws)
-    if not path.exists():
-        return None
     try:
         selection = read_json(path)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as exc:
+        raise _unreadable() from exc
+    if not _as_saved(selection):
+        raise _unreadable()
     return describe(selection, state)
+
+
+def _as_saved(selection: Any) -> bool:
+    """Whether a selection read back has the shape ``save_selection`` writes: track ids (at least one), bars from 1
+    with the first not after the last, and the revision, all whole numbers (``is_whole``). The song's last bar does not
+    bound it: a song shortened since is ``describe``'s to reconcile."""
+    if not isinstance(selection, dict):
+        return False
+    tracks, first, last = selection.get("tracks"), selection.get("from_bar"), selection.get("to_bar")
+    return (isinstance(tracks, list) and bool(tracks) and all(is_whole(track) for track in tracks)
+            and is_whole(first, 1) and is_whole(last, first) and is_whole(selection.get("revision")))
+
+
+def _unreadable() -> BandroomError:
+    return BandroomError(
+        "BAD_SELECTION", "The selection saved in the studio cannot be read", where="selection",
+        hint="Nothing was changed. Ask the person to select the bars again in the studio (Shift+click or Shift+drag).",
+    )
+
+
+def _not_kept(exc: OSError) -> BandroomError:
+    return BandroomError(
+        "BAD_SELECTION", "The selection could not be saved or cleared on this computer", where="selection",
+        hint=f"The selection saved before is as it was ({exc.strerror or type(exc).__name__}). Check the project's cache folder (its permissions, its disk), then select again.",
+    )
 
 
 def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | None:

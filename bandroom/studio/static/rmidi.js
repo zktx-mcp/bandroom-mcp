@@ -1,6 +1,6 @@
 // The file and the assessment belong to one request. The browser passes on
 // exactly the buffer the receiver checked. Only the person knows where it was saved.
-import { api, fromBase64, showError } from "./app.js";
+import { api, fromBase64, projectQuery, showError, studio } from "./app.js";
 
 const button = document.getElementById("download-rmidi");
 const result = document.getElementById("rmidi-result");
@@ -25,7 +25,7 @@ button.addEventListener("click", async () => {
   button.disabled = true;
   button.textContent = "Checking RMIDI…";
   try {
-    const { data, title, moves, revision } = await api("/api/rmidi");
+    const { data, title, moves, revision } = await api(`/api/rmidi?${projectQuery(studio.song?.project)}`); // the song shown
     const url = URL.createObjectURL(new Blob([fromBase64(data)], { type: "audio/rmid" }));
     const a = document.createElement("a");
     a.href = url;

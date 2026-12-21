@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
+from urllib.parse import quote
 
-from .authority_support import ask, install, request, start, studio, studio_midi, tag_request, track_ref, track_row, write
+from bandroom.core.selection import selection_path
+from bandroom.workspace import Workspace
+
+from .authority_support import DEFAULT, ask, install, request, start, studio, studio_midi, tag_request, track_ref, track_row, write
+from .conftest import error, opened, tool
 
 
 def select(session, row, bar=1):
@@ -45,6 +51,48 @@ def test_identical_playback_bytes_do_not_transfer_selection_or_a_pending_lock(em
     assert current is None or not current.get("tracks"), current
     assert status == 400 and json.loads(data)["error"]["code"] == "TRACK_MISSING"
     assert track_row(studio(empty))["owner"] == "ai.main"
+
+
+def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path):
+    """Track ids, tags and bars are a project's own: a gesture or a read made on the song of one project is refused by a
+    studio serving another at that address, and one whose folder now holds another project keeps nothing there."""
+    install(song)
+    ws = song["ws"]
+    row = track_row(studio(song), "Piano")
+    studio(song, "tags/create", {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1, "tag": "hook"})
+    tag, = studio(song)["tags"]
+    shown = list(song["store"].log_file)  # the project of the song the page shows
+    copy = tmp_path / "copy"
+    shutil.copytree(ws.root, copy)
+    made = {
+        "track": {"track": track_ref(row), "owner": "human"},
+        "selection": {"selection": {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1}},
+        "tags/delete": {"tag": tag["created_at_revision"]},
+        "undo": {},
+    }
+    with opened(Workspace(copy)) as other:  # another project served at the same address
+        before = other["store"].latest_revision()
+        for path, body in made.items():
+            status, data, _ = request(other, path, {**body, "project": shown})
+            assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
+        query = "project=" + quote(json.dumps(shown))
+        for path in ("song.mid", "rmidi", "selection", "soundfonts", "sounds"):  # what the picker of the old page reads too
+            status, data, _ = request(other, f"{path}?{query}")
+            assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
+        assert other["store"].latest_revision() == before and not selection_path(other["ws"]).exists()
+    # The folder now holds the other project while this studio's song stays open: nothing is read or kept there for it.
+    ws.root.rename(tmp_path / "aside")
+    copy.rename(ws.root)
+    for path, body in (("selection", made["selection"]), ("track", {"track": track_ref(row), "instrument": {"program": 0, "bank": 0, "drums": False}, "soundfont": DEFAULT})):
+        status, data, _ = request(song, path, body)
+        assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
+    for path in ("selection", "soundfonts", "sounds", "soundfont"):
+        status, data, _ = request(song, path)
+        assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
+    assert error(tool(song, "get_selection"))["code"] == "PROJECT_REPLACED"
+    assert not selection_path(ws).exists()
+    # its own log is still edited from the page: a tag change keeps nothing in the folder
+    assert studio(song, "tags/delete", {"tag": tag["created_at_revision"]})
 
 
 def test_a_pending_memo_edit_stays_on_the_original_tag(song):

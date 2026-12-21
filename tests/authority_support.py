@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 import mido
 
 from bandroom.studio.server import StudioHandler, StudioServer
-from .conftest import Session, new_occurrences, payload, tool
+from .conftest import Session, as_the_page, new_occurrences, payload, tool
 
 Q = 480
 BAR = 4 * Q
@@ -72,8 +72,10 @@ def _handle(session, target, body=None):
 
 
 def request(session, path, body=None):
-    """A request to the studio's API (``/api/<path>``)."""
-    return _handle(session, f"/api/{path}", body)
+    """A request to the studio's API (``/api/<path>``) as the page makes it (``conftest.as_the_page``): a GET without
+    a body, a POST with one."""
+    target, body = as_the_page(session["store"].project, "GET" if body is None else "POST", f"/api/{path}", body)
+    return _handle(session, target, body)
 
 
 def import_map(session):

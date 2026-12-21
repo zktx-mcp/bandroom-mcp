@@ -14,7 +14,7 @@ from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.studio.server import StudioServer
 
-from .conftest import new_occurrences, build_song, error, get, payload, post, tool
+from .conftest import new_occurrences, build_song, error, get, payload, post, request, tool
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
@@ -119,6 +119,15 @@ def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
     last = studio.store.events()[-1]
     assert (last.author, last.type, last.payload["step"]) == ("human", "reverted", "redo")
     assert post(studio, "/api/redo")[1]["error"]["code"] == "NOTHING_TO_REDO"
+    # A step takes nothing but the project of the song the page shows: another argument, another project's song or
+    # none named is refused, and nothing is stepped.
+    before = studio.store.latest_revision()
+    for body, code in (({"steps": 2}, "UNKNOWN_ARGUMENT"), ({"project": [0, 0]}, "PROJECT_REPLACED")):
+        status, answer = post(studio, "/api/undo", body)
+        assert status == 400 and answer["error"]["code"] == code
+    status, raw, _ = request(studio, "POST", "/api/undo", b"{}", {"Content-Type": "application/json", "Content-Length": "2"})
+    assert status == 400 and json.loads(raw)["error"]["where"] == "project"
+    assert studio.store.latest_revision() == before
 
 
 def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:

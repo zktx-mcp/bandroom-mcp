@@ -47,13 +47,19 @@ def has_soundfont_suffix(name: str) -> bool:
     return name.lower().endswith(SOUNDFONT_SUFFIXES)
 
 
+def is_visible_path(name: str) -> bool:
+    """Whether ``name``, a path inside ``soundfonts/`` with '/' between folders and nothing else (a backslash is a
+    character of a name, as macOS and Linux allow), has no part empty or hidden (a part that starts with '.', which
+    also leaves out '.' and '..', so a path never leaves the folder). A folder that is not is not looked into."""
+    return all(part and not part.startswith(".") for part in name.split("/"))
+
+
 def is_soundfont_name(name: str) -> bool:
-    """Whether ``name`` is a soundfont's path inside ``soundfonts/``: '/' between folders and nothing else (a backslash
-    is a character of a name, as macOS and Linux allow); no part empty or hidden (a part that starts with '.', which
-    also leaves out '.' and '..', so a path never leaves the folder); and a soundfont's suffix. The one rule: what is
-    stored is judged by it, and so is what is listed (``soundfont._is_soundfont``), so a path the tools offer can be
+    """Whether ``name`` is a soundfont's path inside ``soundfonts/``: a visible path (``is_visible_path``) with a
+    soundfont's suffix. The one rule: what is stored is judged by it, and so is what is listed
+    (``soundfont.soundfont_folder``, which also looks into visible folders only), so a path the tools offer can be
     chosen and a path they take can be found. Whether the file is there and can be read is told apart."""
-    return all(part and not part.startswith(".") for part in name.split("/")) and has_soundfont_suffix(name)
+    return is_visible_path(name) and has_soundfont_suffix(name)
 
 
 def soundfont_text(raw: bytes) -> str:
