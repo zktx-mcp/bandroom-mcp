@@ -11,22 +11,28 @@ import errno
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
+import struct
 import sys
 import wave
 from pathlib import Path
+from time import monotonic
 from urllib.parse import quote
 
 import pytest
 from mcp import Client
 
 from bandroom import listening, workspace
+from bandroom.core import singing, views
+from bandroom.engine import keep_mutes, keep_render
 from bandroom.workspace import Workspace, write_json
 
 from .authority_support import DEFAULT, ask, install, request, start, write
 from .conftest import error, opened, tool
 from .test_server import mcp_json_params
+from .test_singing import observed
 from .test_song_processor import scene
 
 RATE = 48_000
@@ -84,10 +90,10 @@ def pcm(data):
 def silence(monkeypatch, frames, then=None):
     """The engine's part left out: ``frames`` frames of silence, made after ``then`` if any."""
 
-    def made(ws, played, start, end, deadline):
+    def made(ws, played, start, end, deadline, *, sung=(), mute=None):
         if then:
             then()
-        return frames, bytes(8 * frames)
+        return frames, bytes(8 * frames), []
 
     monkeypatch.setattr(listening, "common_audio", made)
 
@@ -337,15 +343,63 @@ def test_an_engine_failure_tells_no_details_of_this_computer(empty):
         assert not [place for place in places if place in text]
 
 
+SUNG_BY = {"voice": "test/voice", "vocoder": "test/vocoder"}  # references only, as a write keeps them: nothing is read there
+LINE_HZ = 110  # the sung line's samples: a sine of this frequency at half scale, at the line's rate
+
+
+def write_line(session, mix):
+    """The lyrics "lead", one syllable with its phoneme hint, fitted to the first note of Guide and sung by ``SUNG_BY``
+    (so they need nothing more), with ``mix``; written whole."""
+    melody = views.melody_view(session["store"].state, "Guide")["melody"]
+    ask(session, "write_lyrics", lyrics="lead", text="la\n", language="en", marks=[{"from": 0, "to": 2, "hint": "en/aa"}],
+        fit={"track": "Guide", "melody": melody, "syllables": [[3, [1]]]}, mix=mix, **SUNG_BY)
+
+
+def sung_line(session, mix):
+    """``write_line``, and a line kept for it as the studio keeps one: the request made from the song as it is and the
+    files read (``core.singing.request``, here the voicebank files of test_singing, read as the Node reader tells them),
+    its samples ``LINE_HZ`` at the line's rate, kept by ``core.singing.kept`` and ``engine.keep_render``. The request,
+    and the samples as float32 values."""
+    store = session["store"]
+    write_line(session, mix)
+    asked = singing.request(singing.line(store.state, "lead"), observed())
+    count = asked["frames"] * asked["hop"]
+    data = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * LINE_HZ * i / asked["rate"]) for i in range(count)))
+    row = {**singing.kept(asked, asked["identity"], data), "made": "2026-12-01T00:00:00.000Z"}
+    assert keep_render(session["ws"], store, monotonic() + 60, store.state["revision"], row, data) == 1
+    return asked, list(struct.unpack(f"<{count}f", data))
+
+
 def test_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_plays(empty, tmp_path):
     """Asked over the stdio process the project's .mcp.json starts, with no studio running; then replayed in the studio
     by output number. The samples are the song processor's own, as the page drives it from the song's start, cut to each
-    output's bars."""
+    output's bars: the instrument Lead, the sung line the song plays where its fit places it, with its mix, read back
+    from the work, and its guide track switched off, as the song read says them. What the line adds is also checked
+    against the line itself, apart from the processor: where it is, and its gain."""
     install(empty)
     start(empty, 2, bpm=120)
     ask(empty, "create_track", track="Lead", instrument=73)
-    write(empty)  # the test tone, in bar 1
-    song, _, played = scene(empty, tmp_path, "common", lambda page: [page.prepare(1, 0), {"supply": True}, {"until": "ended", "limit": 2000}])
+    write(empty, notes=[{"position": "2:4:0", "pitch": 60, "duration": "4n"}])  # the test tone, on the song's last beat
+    ask(empty, "create_track", track="Guide", instrument=73)
+    write(empty, "Guide", notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])  # the note the line is sung on
+    store = empty["store"]
+    asked, values = sung_line(empty, {"volume": 64, "pan": 20})
+    # placed as its fit gives it: on frames of 512 samples at 44100 Hz, the note's start (2.0 s) and end (2.5 s) each on
+    # its nearest frame (172.27 and 215.33), so it starts just before the bar line
+    assert (asked["rate"], asked["hop"], asked["start"], asked["frames"]) == (44100, 512, 172, 43)
+    guide = store.state["tracks"]["Guide"]["id"]
+    assert keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], [{"kind": "track", "key": str(guide), "muted": True}]) == 1
+
+    def page_plays(page):
+        # what playback.js sends for the song read: its mutes, and its lines with their mix and content
+        lines = [{"id": v["current"]["id"], "lyrics": v["lyrics"], "seconds": v["current"]["seconds"], "rate": v["current"]["rate"],
+                  "samples": v["current"]["samples"], "sha256": v["current"]["sha256"], "volume": v["mix"]["volume"], "pan": v["mix"]["pan"]}
+                 for v in page.song["vocals"] if v.get("current")]
+        assert [line["lyrics"] for line in lines] == ["lead"] and page.song["muted"] == {"tracks": [guide], "lyrics": []}
+        return [{"send": {"type": "mute", "origins": page.song["muted"]["tracks"], "lyrics": page.song["muted"]["lyrics"]}},
+                page.prepare(1, 0, lines), {"supply": True}, {"until": "ended", "limit": 2000}]
+
+    song, _, played = scene(empty, tmp_path, "common", page_plays, vocals={"1": values})
     allow(empty)
 
     async def run():
@@ -354,16 +408,33 @@ def test_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_plays(e
 
     outputs = [given(answer) for answer in asyncio.run(run())]
     frames = 2 * RATE  # a bar of 4/4 at 120 bpm; the song ends with bar 2
-    assert len(played) >= 2 * 2 * frames and max(abs(x) for x in played[:2 * frames]) > 0
+    onset = math.floor(asked["seconds"] * RATE)  # the frame the line starts in: Guide is off, so nothing sounds before it
+    after = math.ceil((asked["seconds"] + len(values) / asked["rate"]) * RATE) + 1  # past the line's last frame
+    tone = 7 * RATE // 2  # 3.5 s, the last beat: Lead
+    assert len(played) >= 2 * 2 * frames and not any(played[:2 * onset]) and any(played[2 * onset:2 * frames])
+    assert not any(played[2 * after:2 * tone]) and any(played[2 * tone:2 * 2 * frames])
     assert outputs[0][1] != outputs[1][1]
     for n, (said, audio) in enumerate(outputs):
         assert said["output_id"] == n + 1
+        assert (said["muted"], said["vocals"], said["sung"]) == ({"tracks": ["Guide"], "lyrics": []}, [{"lyrics": "lead", "line": "current", "render": 1}], ["lead"])
         fields = {key: said[key] for key in ("bars", "seconds", "frames", "rate", "channels")}
         assert fields == {"bars": str(n + 1), "seconds": [2 * n, 2 * n + 2], "frames": frames, "rate": RATE, "channels": 2}
         heard = pcm(audio)
         assert len(heard) == 2 * frames
         cut = played[2 * n * frames:2 * (n + 1) * frames]  # from the bar's first frame on the song's time map
         assert all(abs(h - round(max(-1.0, min(1.0, x)) * 32767)) <= 1 for h, x in zip(heard, cut))
+
+    # bar 2 as the AI is given it, against the line itself: where nothing else sounds, each channel is the line's signal
+    # at that time in the song (the sine from the line's start, whatever the processor's rates and steps), times one gain
+    # each, together the volume's: (64 / 127) squared, split by an equal-power pan, here left of center
+    heard = pcm(outputs[1][1])
+    span = range(frames + 8, after - 8)
+    line = [0.5 * math.sin(2 * math.pi * LINE_HZ * (n / RATE - asked["seconds"])) for n in span]
+    left, right = ([heard[2 * (n - frames) + side] / 32767 for n in span] for side in (0, 1))
+    power = sum(x * x for x in line)
+    gains = [sum(x * y for x, y in zip(line, channel)) / power for channel in (left, right)]
+    assert math.hypot(*gains) == pytest.approx((64 / 127) ** 2, rel=2e-3) and gains[0] > gains[1] > 0
+    assert all(abs(y - gain * x) < 2e-3 for channel, gain in zip((left, right), gains) for x, y in zip(line, channel))
 
     listed = json.loads(request(empty, "listening")[1])
     assert [entry["output_id"] for entry in listed["outputs"]] == [2, 1]
@@ -374,3 +445,11 @@ def test_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_plays(e
         status, data, headers = request(empty, f"listening/output?output_id={said['output_id']}")
         assert status == 200 and data == audio and headers["X-Output-Sha256"] == said["sha256"]
     assert replayed(empty, 3) == (404, "NO_SUCH_OUTPUT")
+
+    # the same line at volume 0 (written whole again, sung by the same): still the current line, but it gives these
+    # bars nothing, and the output does not say it does; Lead still sounds
+    write_line(empty, {"volume": 0})
+    said, audio = given(tool(empty, "listen", {"bars": "2"}))
+    heard = pcm(audio)
+    assert (said["vocals"], said["sung"]) == ([{"lyrics": "lead", "line": "current", "render": 1}], [])
+    assert not any(heard[:2 * (tone - frames)]) and any(heard[2 * (tone - frames):])

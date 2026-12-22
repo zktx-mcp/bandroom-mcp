@@ -31,7 +31,8 @@
 // A step is one of:
 // - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute);
 // - {"supply": true}: the page's answer to the last "need": supply with its generation, the bytes of each bank it
-//   names, and the performance's schedule when it asks for it;
+//   names, the samples of each sung line it names (job "vocals": {id: [sample]}), and the performance's schedule when
+//   it asks for it;
 // - {"quanta": n}: n render quanta;
 // - {"until": answer type, "limit": n}: render quanta until the processor posts an answer of that type, at most n.
 // Output: the result path gets JSON {"label": "song-only", "rate", "frames", "answers": [{"quantum", ...answer}],
@@ -208,7 +209,9 @@ for (const step of job.steps) {
     const need = answers.findLast((a) => a.type === "need");
     if (!need) throw new Error("No need to supply");
     const add = Object.fromEntries(need.banks.map((id) => [id, bytes(job.files[id])]));
-    send({ type: "supply", generation: need.generation, add, ...(need.schedule ? { schedule: job.playback.schedule } : {}) });
+    // the sung lines it names, by id, as the page copies them (job.vocals: {id: [sample]})
+    const vocals = Object.fromEntries((need.vocals ?? []).map((id) => [id, Float32Array.from(job.vocals[id])]));
+    send({ type: "supply", generation: need.generation, add, vocals, ...(need.schedule ? { schedule: job.playback.schedule } : {}) });
   } else if (step.quanta) for (let i = 0; i < step.quanta; i++) render();
   else if (step.until) {
     const seen = answers.length;

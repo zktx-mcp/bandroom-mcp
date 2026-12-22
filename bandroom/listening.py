@@ -2,7 +2,8 @@
 releases for an AI.
 
 The common audio output is the song as the studio's own song processor plays it from the song's beginning
-(``engine.common_audio``), cut to the song bars an AI asks for. An AI asks with the MCP tool ``listen``; each output is
+(``engine.common_audio``), with the sung lines the song plays and without what the person switched off, as at Play,
+cut to the song bars an AI asks for. An AI asks with the MCP tool ``listen``; each output is
 released by putting its record in the project, and the call's answer carries its audio. Its output number (``output_id``)
 names it within the project for good, and its record names its bytes by SHA-256, so the person can play the very same
 bytes in the studio. Bandroom knows only what it released and put in an answer: whether the AI's app received it, passed
@@ -56,8 +57,11 @@ from typing import Any
 
 from bandroom.core.events import EventStore, utc_now
 from bandroom.core.layout import bars_text
+from bandroom.core.state import track_names_by_id
 from bandroom.core.views import heard_bars
-from bandroom.engine import RATE, common_audio, performance
+from bandroom.core.vocals import muted, vocals
+from bandroom.engine import RATE, common_audio, performance, render_samples, work_read
+from bandroom.export.smf import sending
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import decimal_whole, is_whole, json_text
 from bandroom.workspace import Workspace, drop, folder_lock, put_new, read_json, staged_bytes, write_json
@@ -382,13 +386,30 @@ def common_output(ws: Workspace, store: EventStore, bars: str, agent: str, deadl
     """The common audio output over the song bars ``bars`` ("9" or "9-12") of the song in the log ``store`` has open,
     for ``agent``: from the first bar's start to the last bar's end on the song's time map, as the studio's song
     processor plays the song from its beginning, made before ``deadline`` (the call's: ``exports.call_deadline``).
-    Refused before anything is made without the person's permission for that project."""
+    Refused before anything is made without the person's permission for that project.
+
+    It is the song as the person hears it at Play: with the sung line each lyrics part plays now (``core.vocals``),
+    mixed in the song processor with that part's mix, and without the tracks and lyrics parts the person switched off.
+    Both are of one read of the work (``engine.work_read``) and of the state at the revision it was read at; a work that
+    cannot be read refuses the output, so a mute not known is never taken as none. What it says of them is what was
+    applied: the mutes by kind, every part's line as the song has it, and apart from those, the parts whose line added
+    something to these frames (``sung``, as the processor's own mix recorded it: not switched off, a gain above zero,
+    samples there that are not silent). That says what the output was given, not what anyone hears of it."""
     _require_allowed(ws, store)
-    state = store.state
+    work = work_read(ws, store, deadline)
+    state = store.state_of(work.revision)
     heard = heard_bars(state, bars)
     played = performance(ws, state)
-    frames, samples = common_audio(ws, played, heard["start"], heard["end"], deadline)
+    parts = vocals(state, sending(state), work)
+    tracks, lyrics = muted(state, work)
+    playing = [part for part in parts if part.current is not None]
+    data = render_samples(ws, store, deadline, [part.current["id"] for part in playing])  # type: ignore[index]
+    sung = [({"id": part.current["id"], "sha256": part.current["sha256"], "lyrics": part.name, "seconds": part.seconds,  # type: ignore[index]
+              "rate": part.current["rate"], "samples": part.samples, "volume": part.mix["volume"], "pan": part.mix["pan"]},
+             data[part.current["id"]]) for part in playing]  # type: ignore[index]
+    frames, samples, mixed = common_audio(ws, played, heard["start"], heard["end"], deadline, sung=sung, mute={"origins": tracks, "lyrics": lyrics})
     wav = wav_bytes(samples, RATE)
+    names = track_names_by_id(state)
     said = {
         "revision": played.revision,
         "bars": bars_text(heard["from_bar"], heard["to_bar"]),
@@ -400,6 +421,10 @@ def common_output(ws: Workspace, store: EventStore, bars: str, agent: str, deadl
         "sha256": hashlib.sha256(wav).hexdigest(),
         "bytes": len(wav),
         "performance": played.id,
+        "muted": {"tracks": [names[track] for track in tracks], "lyrics": lyrics},
+        "vocals": [{"lyrics": part.name, "line": part.line, **({"render": part.current["id"]} if part.current else {}),
+                    **({"needs": list(part.needs)} if part.needs else {})} for part in parts],
+        "sung": [part.name for part in playing if part.name in mixed],  # in the song's order, as the mix recorded them
         "agent": agent,
     }
     return Output(ws, store, said, wav)

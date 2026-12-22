@@ -147,19 +147,27 @@ class Resources:
         (``settings_differ``), and those one of them does not write (``settings_unknown``); ``agrees`` when every setting
         matched and both models are there."""
         ours, theirs = self.voices[voice], self.vocoders[vocoder]
-        matched: list[str] = []
-        differ: dict[str, list[Any]] = {}
-        unknown: list[str] = []
-        for name in SETTINGS:
-            a, b = _setting(ours["content"], name), _setting(theirs["content"], name)
-            if a is None or b is None:
-                unknown.append(name)
-            elif a == b:
-                matched.append(name)
-            else:
-                differ[name] = [a, b]
-        agrees = not differ and not unknown and ours["files"]["acoustic"] == FILE and theirs["files"].get("model") == FILE
-        return {"agrees": agrees, "settings_matched": matched, "settings_differ": differ, "settings_unknown": unknown}
+        settings = settings_compared(ours["content"], theirs["content"])
+        agrees = not settings["settings_differ"] and not settings["settings_unknown"] and ours["files"]["acoustic"] == FILE and theirs["files"].get("model") == FILE
+        return {"agrees": agrees, **settings}
+
+
+def settings_compared(voice: dict[str, Any], vocoder: dict[str, Any]) -> dict[str, Any]:
+    """How a voicebank's config content and a vocoder's write the ``SETTINGS``: alike (``settings_matched``),
+    differently, each as [the voicebank's, the vocoder's] (``settings_differ``), or not in one of them
+    (``settings_unknown``)."""
+    matched: list[str] = []
+    differ: dict[str, list[Any]] = {}
+    unknown: list[str] = []
+    for name in SETTINGS:
+        a, b = _setting(voice, name), _setting(vocoder, name)
+        if a is None or b is None:
+            unknown.append(name)
+        elif a == b:
+            matched.append(name)
+        else:
+            differ[name] = [a, b]
+    return {"settings_matched": matched, "settings_differ": differ, "settings_unknown": unknown}
 
 
 def _listed(found: dict[str, Any]) -> list[str]:

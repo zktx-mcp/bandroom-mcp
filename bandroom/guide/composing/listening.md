@@ -12,9 +12,12 @@ The answer is JSON text followed by one WAV audio item: 48 kHz, stereo, 16-bit. 
 - `revision`: the song revision it was made from.
 - `bars` and `seconds`: the bars, and where they start and end on the song's time map.
 - `frames`, `rate`, `channels`, `format`, `sha256` and `bytes`: what the audio is.
+- `muted`: the `tracks` and `lyrics` the person switched off, left out of the audio.
+- `vocals`: each lyrics' sung `line` in the song (`current`, with its `render` id; `stale`; `none`), and what it `needs` before it can be sung.
+- `sung`: the lyrics whose sung line added something to this audio (current, not switched off, a volume above 0, not silent there). It says what the audio was given, not what you hear of it.
 - `given`: the reminder of what Bandroom does and does not know.
 
-The audio is the song as the studio plays it from its beginning, cut to those bars. Notes and pedals held from earlier bars carry into the first bar as they would in playback. Tracks the person switched off in the studio are not switched off in it. The audio stops at the song's end.
+The audio is the song as the studio's Play plays it from its beginning, cut to those bars: with each lyrics' current sung line at its mix, and without the tracks and lyrics the person switched off. Notes and pedals held from earlier bars carry into the first bar as they would in playback. The audio stops at the song's end. A stale or missing line is not sung: only the person can sing it again, in the studio.
 
 Asking for many bars, or bars late in the song, takes longer: the whole song is played up to the last bar you ask for, within the call's time limit. A long answer may be more than your app accepts.
 

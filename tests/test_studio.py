@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import base64
+import errno
+import http.client
 import json
 import os
+import socketserver
 
 import pytest
 
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult
 from bandroom.errors import BandroomError
-from bandroom.studio.server import StudioServer
+from bandroom.studio.server import WRITE_BYTES, StudioServer
 
 from .authority_support import unpack_rmidi
 from .conftest import new_occurrences, OTHER, PRESETS, get, post, request, soundfont_file, studio_midi, use_soundfonts
@@ -47,6 +50,51 @@ def test_serves_the_studio_and_midi(studio: StudioServer) -> None:
     assert status == 200 and b"/api/song" in body
     status, body, _ = get(studio, "/api/song.mid")
     assert status == 200 and body.startswith(b"MThd")
+
+
+def test_serves_the_singing_runtime_as_a_module_and_webassembly(studio: StudioServer) -> None:
+    # a browser takes a module script and streams WebAssembly only with these types
+    runtime = "/static/vendor/onnxruntime-web/"
+    assert get(studio, runtime + "ort.wasm.bundle.min.mjs")[2]["Content-Type"] == "text/javascript; charset=utf-8"
+    assert get(studio, runtime + "ort-wasm-simd-threaded.wasm")[2]["Content-Type"] == "application/wasm"
+
+
+LARGE = "/static/vendor/onnxruntime-web/ort-wasm-simd-threaded.wasm"  # a body far larger than one write
+
+
+def test_a_large_body_goes_out_whole_in_bounded_writes(studio: StudioServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes: list[int] = []
+    write = socketserver._SocketWriter.write
+
+    def recorded(self, data) -> int:
+        sizes.append(memoryview(data).nbytes)
+        return write(self, data)
+
+    monkeypatch.setattr(socketserver._SocketWriter, "write", recorded)
+    status, body, headers = get(studio, LARGE)
+    assert status == 200 and len(body) == int(headers["Content-Length"]) > WRITE_BYTES
+    assert max(sizes) <= WRITE_BYTES
+
+
+def test_an_answer_that_fails_after_it_began_is_ended_not_followed_by_another(studio: StudioServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    write = socketserver._SocketWriter.write
+
+    def failing(self, data) -> int:
+        if memoryview(data).nbytes == WRITE_BYTES:  # the body's first piece, after the headers went out
+            raise OSError(errno.ENOBUFS, "No buffer space available")
+        return write(self, data)
+
+    monkeypatch.setattr(socketserver._SocketWriter, "write", failing)
+    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=5)
+    try:
+        conn.request("GET", LARGE)
+        res = conn.getresponse()
+        assert res.status == 200
+        with pytest.raises(http.client.IncompleteRead) as cut:
+            res.read()
+    finally:
+        conn.close()
+    assert cut.value.partial == b""  # no error answer was sent as if it were the rest of this one
 
 
 @pytest.mark.parametrize(

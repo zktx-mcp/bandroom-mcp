@@ -10,7 +10,9 @@ The song keeps lyrics by name (``state["lyrics"]``), each a whole record written
   as written (in a subfolder or not);
 - ``vocoder``: optional, the vocoder they are sung with, by its folder's path inside ``Resources/``, as written. Left
   out, none is chosen: no vocoder is taken for one, the voicebank's own included;
-- ``fit``: optional, which notes of one track sing which part of the text.
+- ``fit``: optional, which notes of one track sing which part of the text;
+- ``mix``: optional, how loud the sung line is heard and where: ``volume`` and ``pan``, each 0-127, only those set
+  (``VOCAL_MIX`` for the rest). It is the line's place in the mix, not what is sung: it is no part of the sung input.
 
 A voice and a vocoder are references whose form is checked (``is_visible_path``), not whether anything is there: a
 write never reads ``Resources/``. What is known of the ones a record names is read apart (``core.resources``).
@@ -50,7 +52,10 @@ if TYPE_CHECKING:
     from bandroom.export.tempo import TimeMap
 
 # What write_lyrics takes, and what a fit and a mark hold.
-LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "fit")
+LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "fit", "mix")
+# A sung line's mix when its record sets none: full volume as a track's default is (100 of 127), and centered. Zero
+# volume is silence; the gain is (volume / 127) squared, and the pan an equal-power one centered at 64.
+VOCAL_MIX = {"volume": 100, "pan": 64}
 # What sings lyrics, as a record names it: each by its folder inside Resources/ (``_resource``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
 # What a record holds besides its fit: the words, their languages and what sings them.
@@ -240,7 +245,12 @@ def sung_input(lyrics: Fitted, times: TimeMap) -> dict[str, Any]:
 def sung_input_hash(lyrics: Fitted, times: TimeMap) -> str:
     """The identity of what a singing synthesizer is given (``sung_input``): it changes with the words, their
     language, marks, voice or vocoder, the notes or the tempo."""
-    return sha256_hex(sung_input(lyrics, times))
+    return input_identity(sung_input(lyrics, times))
+
+
+def input_identity(sung: dict[str, Any]) -> str:
+    """The identity of a sung input already made (``sung_input``), the one way it is hashed (``sung_input_hash``)."""
+    return sha256_hex(sung)
 
 
 # --- writing ---------------------------------------------------------------
@@ -279,7 +289,14 @@ def written(state: dict[str, Any], decided: Sending, p: dict[str, Any]) -> tuple
             record[key] = _resource(p[key], key, what)
     if p.get("fit") is not None:
         record["fit"] = _fit(state, decided, text, p["fit"])
+    if p.get("mix") is not None and (mix := {key: p["mix"][key] for key in VOCAL_MIX if p["mix"].get(key) is not None}):
+        record["mix"] = mix  # checked by the rule that writes it (``rules._mix``); a null level is the default, not kept
     return name, record
+
+
+def vocal_mix(record: dict[str, Any]) -> dict[str, int]:
+    """The mix a sung line is heard with: what its record sets, ``VOCAL_MIX`` for the rest."""
+    return {**VOCAL_MIX, **record.get("mix", {})}
 
 
 def _resource(value: Any, key: str, what: str) -> str:

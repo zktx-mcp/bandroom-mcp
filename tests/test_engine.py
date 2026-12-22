@@ -97,7 +97,7 @@ def test_a_performed_read_gives_the_engine_the_time_left_in_its_call_and_the_stu
         given.append(timeout)
         raise subprocess.TimeoutExpired(command, timeout)
 
-    monkeypatch.setattr(bandroom.engine, "_node", lambda: "node")
+    monkeypatch.setattr(bandroom.engine, "_node", lambda why=None: "node")
     monkeypatch.setattr(bandroom.engine.subprocess, "run", out_of_time)
     for _ in range(2):  # a run that failed is not kept: the next read runs it again, in its own call's time
         read = performed(empty, 1)

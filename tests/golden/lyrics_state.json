@@ -155,6 +155,10 @@
      "to": 4
     }
    ],
+   "mix": {
+    "pan": 40,
+    "volume": 90
+   },
    "text": "Moon is high\n",
    "voice": "choir/alto"
   }

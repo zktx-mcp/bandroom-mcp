@@ -114,12 +114,17 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 // The song processor plays one performance (the server's: its schedule and its banks) on an instance of the engine of
 // its own. It owns what it holds: the banks it has parsed and the schedule it was given. The page (playback.js) sends
 // requests, each with its generation, and this answers each with it:
-// - prepare {generation, performance, banks: [{id, role, sha256}], target: {tick, seconds}}: the instance playing stops
-//   being serviced at once (its voices end with no output; it stays, parked, until another instance takes its place),
-//   and from then on its position is no longer the transport's. When this holds the performance's schedule and every
-//   bank it names, a fresh instance with those banks at their own ids and roles is prepared through the target;
-//   otherwise "need" {generation, banks: [id], schedule: whether it is needed} says what it lacks (one id for each
-//   content it does not hold), and the page answers with supply {generation, add: {id: bytes}, schedule?}. A
+// - prepare {generation, performance, banks: [{id, role, sha256}], vocals: [{id, sha256, lyrics, seconds, rate,
+//   samples, volume, pan}], target: {tick, seconds}}: the instance playing stops being serviced at once (its voices end
+//   with no output; it stays, parked, until another instance takes its place), and from then on its position is no
+//   longer the transport's. When this holds the performance's schedule, every bank it names and the samples of every
+//   sung line it names (each by its content, the SHA-256 the song names; the id only says which line of the request it
+//   is), a fresh instance with those banks at their own ids and roles and those lines is prepared through the target;
+//   otherwise "need" {generation, banks: [id], schedule: whether it is needed, vocals: [id]} says what it lacks (one id
+//   for each content it does not hold), and the page answers with
+//   supply {generation, add: {id: bytes}, schedule?, vocals?: {id: Float32Array}}. The sung lines are the ones the
+//   request names and no other: an instance plays the lines it was prepared with, mixed into its own frames
+//   (`mixVocals`), and a change of lines or of their mix is another preparation. A
 //   preparation moves the fresh instance with the same dispatcher and actual elapsed samples, rendered into buffers no
 //   one hears, in slices of PREPARE_FRAMES; once it reaches the target the instance takes the place of the one
 //   there was, and plays from there with the one cut at an audio start ("playing"). A bank's content (its SHA-256) is
@@ -131,7 +136,8 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   playing, paused or ended, and no preparation has parked it since); otherwise "paused" with none: the page keeps
 //   the position it asked for, and nothing waits there.
 // - resume {generation}: the paused instance plays on from its position, with the one cut at an audio start.
-// - mute {origins}: the origins (track ids) whose voices sound with no output, on every instance.
+// - mute {origins, lyrics}: the origins (track ids) whose voices sound with no output, and the lyrics parts (by name)
+//   whose sung lines are not mixed, on every instance, from the next render quantum.
 // Answers: {type, generation, performance?, frame?, tick?, finished?, error?}: "need" as above, "position" with each
 // render quantum played, "ended" once the song's last group is delivered (the instance stops), "failed" with what
 // failed. A request older than the newest one taken changes nothing and is not answered; so is a supply for any other
@@ -147,9 +153,56 @@ export { SONG_PROCESSOR_NAME };
 const PREPARE_FRAMES = 2048;
 
 const songBanks = new Map(); // a bank's content (its SHA-256) -> the bank as parsed, shared by every instance here
+// A sung line's samples, by their content (the SHA-256 the song names for them, which the page checked them against),
+// shared like the banks: a line's id is its work's alone, so another project's line 1 is never taken for this one's.
+const songVocals = new Map();
 // The buffers a preparation renders into: what it renders is not heard, and they are cleared before each slice.
 let scratch = [new Float32Array(0), new Float32Array(0)];
 const scratchOf = (frames) => (scratch[0].length >= frames ? scratch : (scratch = [new Float32Array(frames), new Float32Array(frames)]));
+
+/**
+ * A sung line's gains: (volume / 127) squared, so 0 is silence and 127 full, then an equal-power pan, 0 left, 64
+ * centered (each side cos 45°), 127 right (bandroom/core/lyrics.py VOCAL_MIX).
+ */
+export function vocalGains(volume, pan) {
+    const gain = (volume / 127) ** 2;
+    const x = pan < 64 ? (pan - 64) / 64 : (pan - 64) / 63;
+    const angle = ((x + 1) * Math.PI) / 4;
+    return [gain * Math.cos(angle), gain * Math.sin(angle)];
+}
+
+/**
+ * Mixes sung lines into frames an instance has played: `count` frames from its frame `from` (counted from the song's
+ * start), written from index 0 of `left` and `right`. Each line starts at the instance's frame for its seconds (the
+ * cursor's one conversion, `frameOf`) and is read at its own rate, each output frame at the source position its frame
+ * gives (linear between two samples), only while that position is inside the line. A muted line (`muted`, by lyrics
+ * name) adds nothing. Shared by the page and the common audio output (engine/audio.mjs), which run this processor.
+ * `heard` ({since, until, lyrics: Set}, or null): the lyrics parts whose line adds something other than zero to a frame
+ * from `since` to before `until` are put in `lyrics` (the frames the common audio output keeps).
+ */
+export function mixVocals(vocals, muted, cursor, rate, from, count, left, right, heard = null) {
+    for (const v of vocals) {
+        if (muted.has(v.lyrics)) continue;
+        const samples = v.data;
+        const start = cursor.frameOf(v.seconds);
+        const step = v.rate / rate;
+        const end = start + Math.ceil(samples.length / step);
+        const first = Math.max(from, start);
+        const last = Math.min(from + count, end);
+        for (let frame = first; frame < last; frame++) {
+            const at = (frame - start) * step;
+            const i = Math.floor(at);
+            if (i >= samples.length) break;
+            const a = samples[i];
+            const x = a + ((i + 1 < samples.length ? samples[i + 1] : 0) - a) * (at - i);
+            const l = x * v.gains[0];
+            const r = x * v.gains[1];
+            left[frame - from] += l;
+            right[frame - from] += r;
+            if (heard && (l !== 0 || r !== 0) && frame >= heard.since && frame < heard.until) heard.lyrics.add(v.lyrics);
+        }
+    }
+}
 
 class SongProcessor extends AudioWorkletProcessor {
     generation = 0; // the newest request taken
@@ -158,8 +211,10 @@ class SongProcessor extends AudioWorkletProcessor {
     // { generation, performance, banks, synth, engine, cursor, playing, current }: current while its position is the
     // transport's, until a preparation parks it
     live = null;
-    candidate = null; // { generation, performance, banks, synth, engine, cursor, target }
+    candidate = null; // { generation, performance, banks, vocals, synth, engine, cursor, target }
     muted = [];
+    mutedLyrics = new Set();
+    heard = null; // set by the common audio output's host only: what its mix records (``mixVocals``)
 
     constructor() {
         super();
@@ -172,6 +227,7 @@ class SongProcessor extends AudioWorkletProcessor {
     take(m) {
         if (m.type === "mute") {
             this.muted = m.origins;
+            this.mutedLyrics = new Set(m.lyrics ?? []);
             for (const instance of [this.live, this.candidate]) instance?.synth.setMutedOrigins(m.origins);
             return;
         }
@@ -197,13 +253,17 @@ class SongProcessor extends AudioWorkletProcessor {
             this.live.playing = false;
             this.live.current = false;
         }
-        const request = { generation: m.generation, performance: m.performance, banks: m.banks, target: m.target };
+        const vocals = m.vocals ?? [];
+        const request = { generation: m.generation, performance: m.performance, banks: m.banks, vocals, target: m.target };
         const lacking = new Map(); // each content this does not hold, by the first id that names it
         for (const { id, sha256 } of m.banks) if (!songBanks.has(sha256) && !lacking.has(sha256)) lacking.set(sha256, id);
+        const lackingSung = new Map(); // each content this does not hold, by the first line that names it
+        for (const { id, sha256 } of vocals) if (!songVocals.has(sha256) && !lackingSung.has(sha256)) lackingSung.set(sha256, String(id));
+        const lackingVocals = [...lackingSung.values()];
         const schedule = this.schedule?.performance !== m.performance;
-        if (lacking.size || schedule) {
+        if (lacking.size || schedule || lackingVocals.length) {
             this.pending = request;
-            this.port.postMessage({ type: "need", generation: m.generation, banks: [...lacking.values()], schedule });
+            this.port.postMessage({ type: "need", generation: m.generation, banks: [...lacking.values()], schedule, vocals: lackingVocals });
         } else this.build(request);
     }
 
@@ -216,6 +276,13 @@ class SongProcessor extends AudioWorkletProcessor {
             if (!named) throw new Error(`The preparation names no bank ${id}`);
             songBanks.set(named.sha256, SoundBankLoader.fromArrayBuffer(bytes));
         }
+        for (const [id, samples] of Object.entries(m.vocals ?? {})) {
+            const named = request.vocals.find((v) => String(v.id) === id);
+            if (!named) throw new Error(`The preparation names no sung line ${id}`);
+            if (!(samples instanceof Float32Array) || samples.length !== named.samples)
+                throw new Error(`The sung line ${id} has ${samples?.length} samples, not ${named.samples}`);
+            songVocals.set(named.sha256, samples);
+        }
         if (m.schedule) this.schedule = { performance: request.performance, messages: m.schedule };
         this.build(request);
     }
@@ -223,6 +290,11 @@ class SongProcessor extends AudioWorkletProcessor {
     /** A fresh instance of a request's performance, to be prepared through its target. */
     build(request) {
         if (this.schedule?.performance !== request.performance) throw new Error(`The song processor holds no schedule of ${request.performance}`);
+        const sung = request.vocals.map((v) => {
+            const data = songVocals.get(v.sha256);
+            if (!data) throw new Error(`The song processor holds no sung line ${v.id}`);
+            return { lyrics: v.lyrics, seconds: v.seconds, rate: v.rate, data, gains: vocalGains(v.volume, v.pan) };
+        });
         const synth = new SpessaSynthProcessor(sampleRate);
         try {
             for (const { id, role, sha256 } of request.banks) {
@@ -233,7 +305,7 @@ class SongProcessor extends AudioWorkletProcessor {
             synth.setMutedOrigins(this.muted);
             const engine = managedEngine(synth);
             const cursor = new ScheduleCursor(this.schedule, sampleRate, engine);
-            this.candidate = { ...request, synth, engine, cursor };
+            this.candidate = { ...request, sung, synth, engine, cursor };
         } catch (error) {
             synth.destroy();
             throw error;
@@ -280,8 +352,8 @@ class SongProcessor extends AudioWorkletProcessor {
             return false;
         this.candidate = null;
         this.letGo("live");
-        const { generation, performance, banks, synth, engine, cursor } = candidate;
-        this.live = { generation, performance, banks, synth, engine, cursor, playing: false, current: true };
+        const { generation, performance, banks, vocals, sung, synth, engine, cursor } = candidate;
+        this.live = { generation, performance, banks, vocals, sung, synth, engine, cursor, playing: false, current: true };
         this.start(this.live);
         return true;
     }
@@ -300,7 +372,9 @@ class SongProcessor extends AudioWorkletProcessor {
         const live = this.live;
         if (live?.playing) {
             try {
-                live.cursor.service(left.length, (offset, frames) => live.engine.render(left, right, offset, frames));
+                const from = live.cursor.frame; // the frames this quantum plays, as the cursor counts them
+                const done = live.cursor.service(left.length, (offset, frames) => live.engine.render(left, right, offset, frames));
+                mixVocals(live.sung, this.mutedLyrics, live.cursor, sampleRate, from, done, left, right, this.heard);
                 if (live.cursor.finished) {
                     live.playing = false;
                     this.answer("ended", live);
@@ -326,8 +400,13 @@ class SongProcessor extends AudioWorkletProcessor {
      */
     keepHeld() {
         const held = new Set();
-        for (const holder of [this.live, this.candidate, this.pending]) for (const { sha256 } of holder?.banks ?? []) held.add(sha256);
+        const sung = new Set();
+        for (const holder of [this.live, this.candidate, this.pending]) {
+            for (const { sha256 } of holder?.banks ?? []) held.add(sha256);
+            for (const { sha256 } of holder?.vocals ?? []) sung.add(sha256);
+        }
         for (const content of [...songBanks.keys()]) if (!held.has(content)) songBanks.delete(content);
+        for (const id of [...songVocals.keys()]) if (!sung.has(id)) songVocals.delete(id);
     }
 
     /** A request that failed: what it was preparing is let go, and what there was before it stays. */

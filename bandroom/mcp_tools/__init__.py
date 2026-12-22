@@ -31,12 +31,14 @@ from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names, supplied
 from bandroom.core.resources import voices_view
-from bandroom.engine import held as engine_held, observe_resources
+from bandroom.core.vocals import Work
+from bandroom.engine import held as engine_held, observe_resources, work_read
 from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
+from bandroom.core.lyrics import VOCAL_MIX
 from bandroom.core.state import CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS, agents
 from bandroom.core.rules import MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
@@ -178,7 +180,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
         "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed')). "
         "detail='lyrics': lyrics whole (needs lyrics, their name): text, language, marks, voice, vocoder, how their fit stands (state: current, stale or none) "
-        "and, when current, each syllable with its notes and where it is sung; with a voice or vocoder, what is known of them in Resources/ (resources). "
+        "and, when current, each syllable with its notes and where it is sung; with a voice or vocoder, what is known of them in Resources/ (resources); "
+        "their mix; and their sung line, which the person makes in the studio: line current, stale (made before a change to the words, voice, vocoder, "
+        "notes or tempo), none, or unreadable, apart from what they need before they can be sung at all (needs: fit, voice, vocoder). "
         "detail='melody': the notes a track plays, numbered in the order it plays them over the whole song, with the melody identity a fit is "
         "written with and what its lyrics sing on them (needs track; get_guide('lyrics'))."
     )
@@ -208,8 +212,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         named = [given[name] for name in takes]
         if reads == _HELD:
             return view(state, engine_held(ws, state, deadline=calls.deadline()), *named)
-        if reads == _RESOURCES:  # read only if the view needs it: lyrics that name a voice or vocoder
-            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()))
+        if reads == _RESOURCES:  # Resources/ read only if the view needs it: lyrics that name a voice or vocoder
+            work: Work | BandroomError
+            try:  # the work's rows are told with the state of the revision they were read at
+                work = work_read(ws, store, calls.deadline())
+                state = store.state_of(work.revision)
+            except BandroomError as exc:  # a replaced folder too: the opened log's lyrics, nothing of the folder's
+                work = exc  # told as such, never as no line
+            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work)
         return view(state, *named)
 
     @tool(
@@ -348,6 +358,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "the first its onset and the rest holding it ([] for text not sung). Notes not listed are not sung. Every place in the text counts its "
         "characters (code points) from 0. "
         "A change to the melody leaves the lyrics as they are and their fit stale (write answers list lyrics_stale): read the melody again and write the fit again. "
+        f"mix: how loud their sung line is heard and where, {{'volume', 'pan'}}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (default volume {VOCAL_MIX['volume']}, "
+        f"pan {VOCAL_MIX['pan']} center; 0 volume is silent); it is no part of what is sung, so changing it needs no new line. "
         "Whoever owns a track writes what it sings; lyrics no track sings are the main agent's. Read get_guide('lyrics')."
     )
     def write_lyrics(
@@ -358,8 +370,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         voice: str | None = None,
         vocoder: str | None = None,
         fit: dict[str, Any] | None = None,
+        mix: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        given = {"lyrics": lyrics, "text": text, "language": language, "marks": marks, "voice": voice, "vocoder": vocoder, "fit": fit}
+        given = {"lyrics": lyrics, "text": text, "language": language, "marks": marks, "voice": voice, "vocoder": vocoder, "fit": fit, "mix": mix}
         return write_answer(store.append(caller(), LYRICS_WRITTEN, supplied(given)))
 
     @tool(
@@ -567,7 +580,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
     @tool(
         "Listen to song bars ('9' or '9-12') when the person lets an AI listen in this project (they turn it on in the studio; "
         "otherwise the answer is LISTENING_NOT_ALLOWED). The answer gives the common audio output: the song as the studio plays it "
-        "from its beginning, cut to those bars, as WAV audio after the JSON, which names its output_id, revision, bars and seconds. "
+        "from its beginning, with the sung lines the person made and without the tracks and lyrics they switched off, cut to those bars, "
+        "as WAV audio after the JSON, which names its output_id, revision, bars and seconds, what was switched off (muted), how each lyrics' "
+        "sung line stands (vocals) and which lines added something to this audio's mix (sung: not whether they can be heard in it). "
         "The person can play that same audio in the studio by its output_id. Bandroom cannot tell whether your app passed the audio "
         "on or whether you heard it: report only what you actually heard (get_guide('listening'))."
     )

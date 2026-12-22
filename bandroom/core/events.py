@@ -151,6 +151,18 @@ class EventStore:
                 return clone(self._state)
             return replay.replay(self.conn, upto=revision)
 
+    def state_of(self, revision: int) -> dict[str, Any]:
+        """A copy of the state after event ``revision``, which another read (the work's, ``engine.work_read``) was made
+        at: the cached latest state when it is that one, else replayed to it. A revision past what this log holds is
+        not guessed at: the log is caught up first, and one it still does not hold is BAD_EVENT_LOG."""
+        with self._lock:
+            self._catch_up()
+            if revision == self._state["revision"]:
+                return clone(self._state)
+            if not 0 <= revision < self._state["revision"]:
+                raise BandroomError("BAD_EVENT_LOG", f"The log holds no revision {revision}", where="revision", hint="Read again.")
+            return replay.replay(self.conn, upto=revision)
+
     def latest_revision(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(revision), 0) FROM events").fetchone()[0]
 

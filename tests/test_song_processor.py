@@ -42,12 +42,13 @@ class Page:
         assert self.song["revision"] == state["revision"]
         self.times = time_map(state, song_layout(state))
 
-    def prepare(self, generation, tick):
-        """The page's prepare message for the song's performance through a tick (playback.js ``prepareAt``)."""
+    def prepare(self, generation, tick, vocals=()):
+        """The page's prepare message for the song's performance through a tick (playback.js ``prepareAt``), with the
+        sung lines it plays."""
         playback = self.song["playback"]
         return {"send": {"type": "prepare", "generation": generation, "performance": playback["performance"],
                          "banks": [{key: row[key] for key in ("id", "role", "sha256")} for row in playback["banks"]],
-                         "target": {"tick": tick, "seconds": self.times.seconds(tick)}}}
+                         "vocals": list(vocals), "target": {"tick": tick, "seconds": self.times.seconds(tick)}}}
 
 
 def song_only(path, rate):
@@ -68,11 +69,12 @@ def song_only(path, rate):
     return samples
 
 
-def scene(session, tmp_path, name, steps, *, rate=48_000, fail_once=None):
+def scene(session, tmp_path, name, steps, *, rate=48_000, fail_once=None, vocals=None):
     """Run a scene through the host: the song as the studio reads it now, its banks as the studio serves them, the
     page's import map as the studio serves the page. The host's record (song_processor.mjs) and the scene's one
     song-only stereo output (interleaved floats). ``fail_once``: a studio file whose first fetch fails, the worklet
-    module then asked for twice in one page (the host's "fail_once")."""
+    module then asked for twice in one page (the host's "fail_once"). ``vocals``: the samples of the sung lines a
+    prepare may name, by id, which the host supplies when asked."""
     page = Page(session)
     playback = page.song["playback"]
     files = {}
@@ -82,7 +84,7 @@ def scene(session, tmp_path, name, steps, *, rate=48_000, fail_once=None):
         files[row["id"]] = base64.b64encode(data).decode()
     wav, result = tmp_path / f"{name}.song-only.wav", tmp_path / f"{name}.json"
     job = {"rate": rate, "importmap": import_map(session), "playback": playback, "files": files, "steps": steps(page),
-           "wav": str(wav), "result": str(result), **({"fail_once": fail_once} if fail_once else {})}
+           "wav": str(wav), "result": str(result), **({"fail_once": fail_once} if fail_once else {}), "vocals": vocals or {}}
     run = subprocess.run(["node", str(HOST)], input=json.dumps(job), capture_output=True, encoding="utf-8", timeout=300)
     assert run.returncode == 0, run.stderr
     out = json.loads(result.read_text(encoding="utf-8"))
@@ -210,6 +212,64 @@ def test_the_song_only_output_of_one_interval_follows_the_mute(empty, tmp_path):
         assert out["frames"] == 100 * QUANTUM
         heard.append(peak(samples, 0, out["frames"]))
     assert heard[0] > 0 and heard[1] == 0
+
+
+# Two sung lines sharing nothing but the song: "a" from 0.01 s at the instance's rate, all left; "b" from 1.99 s at half
+# that rate, all right, its end past the song's, which ends inside a render quantum (2 s at 44.1 kHz: 88200 frames).
+RATE_44K = 44_100
+LINES = [
+    {"id": 1, "sha256": "a" * 64, "lyrics": "a", "seconds": 0.01, "rate": RATE_44K, "samples": 1000, "volume": 127, "pan": 0},
+    {"id": 2, "sha256": "b" * 64, "lyrics": "b", "seconds": 1.99, "rate": RATE_44K // 2, "samples": 441, "volume": 127, "pan": 127},
+]
+# another project's line 1: the same id, other content
+OTHER = [{**LINES[0], "sha256": "c" * 64}]
+SAMPLES = {"1": [0.5] * 1000, "2": [0.25] * 441}
+
+
+def channel(samples, side, first, last):
+    return samples[2 * first + side:2 * last:2]
+
+
+def test_sung_lines_are_mixed_by_frame_with_their_gains_and_their_mutes(empty, tmp_path):
+    install(empty)
+    start(empty, 1, bpm=120)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    origin = track_row(studio(empty))["id"]  # the track switched off: what sounds is the lines alone
+    _, out, samples = scene(empty, tmp_path, "vocals", lambda page: [
+        {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, page.prepare(1, 0, LINES), {"supply": True},
+        {"until": "ended", "limit": 800},
+    ], rate=RATE_44K, vocals=SAMPLES)
+    need = reply(out, 1, "need")
+    assert sorted(need["vocals"]) == ["1", "2"]
+    ended = reply(out, 1, "ended")["frame"]
+    assert ended == 2 * RATE_44K and ended % QUANTUM  # the song's end, inside a quantum
+    start_a, start_b = round(0.01 * RATE_44K), round(1.99 * RATE_44K)
+    # "a": its first sample at its frame, full volume and all left; nothing before it, nothing after its last
+    assert set(channel(samples, 0, 0, start_a)) == {0.0} and set(channel(samples, 0, start_a + 1, start_a + 999)) == {0.5}
+    assert max(abs(x) for x in channel(samples, 1, start_a, start_a + 1000)) < 1e-6
+    assert channel(samples, 0, start_a + 999, start_a + 1000)[0] == pytest.approx(0.5)
+    assert set(channel(samples, 0, start_a + 1000, start_b)) == {0.0}
+    # "b": half the rate, so each sample two frames; all right; cut where the song ends, the partial quantum included
+    assert set(channel(samples, 1, start_b, ended)) == {0.25} and set(channel(samples, 1, ended, out["frames"])) == {0.0}
+    assert max(abs(x) for x in channel(samples, 0, start_b, ended)) < 1e-6
+
+    # a lyrics part switched off and on while it plays; a pause and resume; a seek with the same lines needs nothing
+    _, out, samples = scene(empty, tmp_path, "vocals-mute", lambda page: [
+        {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, page.prepare(1, 0, LINES), {"supply": True}, {"quanta": 5},
+        {"send": {"type": "mute", "origins": [origin], "lyrics": ["a"]}}, {"quanta": 2},
+        {"send": {"type": "pause", "generation": 2}}, {"send": {"type": "resume", "generation": 3}},
+        {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, {"quanta": 2},
+        page.prepare(4, 960, LINES), {"until": "playing", "limit": 400}, {"quanta": 2},
+        {"send": {"type": "pause", "generation": 5}}, page.prepare(6, 0, OTHER),
+    ], rate=RATE_44K, vocals=SAMPLES)
+    assert peak(samples, start_a, 5 * QUANTUM) == pytest.approx(0.5)
+    assert peak(samples, 5 * QUANTUM, 7 * QUANTUM) == 0  # switched off from the next quantum on
+    assert peak(samples, 7 * QUANTUM, 9 * QUANTUM) == pytest.approx(0.5)  # on again where it was, after the resume
+    assert [a for a in out["answers"] if a["type"] == "need" and a["generation"] == 4] == []
+    # a line of the same id with other content, the instance with the first one paused and kept: asked for, not reused
+    assert reply(out, 6, "need")["vocals"] == ["1"]
+    assert not any(a["type"] == "failed" for a in out["answers"])
 
 
 @pytest.mark.parametrize("command", [False, True])

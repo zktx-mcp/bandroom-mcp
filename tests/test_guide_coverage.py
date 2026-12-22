@@ -37,6 +37,9 @@ NOT_MET_BY_TOOLS = {
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI", "BAD_EVENT_LOG",
     "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_HISTORY", "NO_PROJECT", "UNKNOWN_EVENT",
     "NO_SUCH_OUTPUT",
+    # keeping and fetching what the person sang, and their mutes, in the studio (a kept line is never removed, so
+    # listen never misses one it names)
+    "BAD_SAMPLES", "NO_SUCH_RENDER", "WORK_CONFLICT", "WORK_UNCONFIRMED", "SONG_PARTS_CHANGED",
 }  # fmt: skip
 
 CODE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{4,}")

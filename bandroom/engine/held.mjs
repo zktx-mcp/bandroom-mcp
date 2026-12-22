@@ -171,7 +171,20 @@ function readJob() {
     at += bank.size;
     return { ...bank, bytes: part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength) };
   });
-  return { job, banks };
+  return { job, banks, input, at };
+}
+
+// The common audio output's sung lines, after the banks, in the job's order: each `size` bytes of little-endian
+// float32 samples, `samples` of them, and nothing after the last. A payload of another length fails the run.
+function readVocals(job, input, at) {
+  const vocals = (job.vocals ?? []).map((vocal) => {
+    if (vocal.size !== vocal.samples * 4 || at + vocal.size > input.length) throw new Error(`The sung line ${vocal.id} is not ${vocal.samples} samples`);
+    const view = new DataView(input.buffer, input.byteOffset + at, vocal.size);
+    at += vocal.size;
+    return { ...vocal, data: Float32Array.from({ length: vocal.samples }, (_, i) => view.getFloat32(i * 4, true)) };
+  });
+  if (at !== input.length) throw new Error("The job holds more bytes than its banks and sung lines");
+  return vocals;
 }
 
 if (process.argv[2] === "rmidi") {
@@ -180,8 +193,8 @@ if (process.argv[2] === "rmidi") {
 } else if (process.argv[2] === "audio") {
   // The common audio output: the studio's song processor itself, on the engine file loaded above (audio.mjs)
   const { commonAudio } = await import("./audio.mjs");
-  const { job, banks } = readJob();
-  await commonAudio(job, banks);
+  const { job, banks, input, at } = readJob();
+  await commonAudio(job, banks, readVocals(job, input, at));
 } else {
   const { job, banks } = readJob();
   await readHeld(job, banks.map(({ bytes, ...bank }) => ({ ...bank, source: SoundBankLoader.fromArrayBuffer(bytes) })));

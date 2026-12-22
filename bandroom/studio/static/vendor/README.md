@@ -1,6 +1,6 @@
 # Third-party files
 
-Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. `yaml/` is the server's alone: the server's reader of `Resources/` (`bandroom/engine/resources.mjs`) loads it as CommonJS by its path, and it is not in the map. Nothing is built when Bandroom runs.
+Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. `yaml/` is the server's alone: the server's readers of `Resources/` (`bandroom/engine/resources.mjs`, and `singing.mjs` through it) load it as CommonJS by its path, and it is not in the map. `onnxruntime-web/` is not in the map either: the studio's Sing (`../singing.js`) imports it by its relative URL when it is first pressed, with one thread and the WebAssembly file beside it named explicitly, and runs the voicebank's models in the page, outside the audio worklet. Nothing is built when Bandroom runs.
 
 | Folder | Package | Version | License | Files taken |
 |---|---|---|---|---|
@@ -9,6 +9,9 @@ Release files, pinned, and one file Bandroom changed (below). The screen loads t
 | `fflate/` | [fflate](https://github.com/101arrowz/fflate) | 0.8.4 | MIT | `esm/browser.js` |
 | `stb-vorbis/` | [stb-vorbis](https://www.npmjs.com/package/stb-vorbis) | 0.0.8 | Apache-2.0 | `dist/index.js` |
 | `yaml/` | [yaml](https://www.npmjs.com/package/yaml) | 2.9.1 | ISC | the JavaScript files of `dist/` (CommonJS), unchanged; package archive SHA-256 `4ef6c54cf559b8a207b7b518378230805a1c84af239b14960e8c67c7d59de5d3` |
+| `onnxruntime-web/` | [onnxruntime-web](https://www.npmjs.com/package/onnxruntime-web) | 1.31.1 | MIT | `dist/ort.wasm.bundle.min.mjs` and `dist/ort-wasm-simd-threaded.wasm`, unchanged, with the package's `ThirdPartyNotices.txt` |
+
+No voicebank or vocoder is shipped: Sing uses only those in the project's `Resources/` folder.
 
 Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses. Check playback in the studio after any update.
 

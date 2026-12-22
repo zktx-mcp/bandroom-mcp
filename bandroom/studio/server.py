@@ -24,6 +24,18 @@ chooses. The server writes no MIDI file into the project.
 The person lets an AI listen, or stops it, here only (``/api/listening``), and plays each common audio output released
 for an AI, by its output number, as the very bytes that were released (``/api/listening/output``; ``bandroom.listening``).
 
+The page sings a line of lyrics in the browser when the person asks (``static/singing.js``): the server hands it what
+the line is sung with (``/api/sing``: ``core.singing.request`` over the files the Node reader reads,
+``engine.singing_inputs``) and the bytes of each model, as that request named them (``/api/sing/model``:
+``engine.singing_model``). It sings nothing itself and reads only the files the lyrics' own voice and vocoder
+configurations name, never a path a request gives. The page sends the line it sang back (``/api/sing/render``): the
+server makes the request again from the song and the files as they are, and keeps the samples with the work only when
+the page sang that very request (``core.singing.kept``, ``engine.keep_render``). A kept line is fetched by its id
+(``GET /api/sing/render``), and the song (``/api/song``) says which line each lyrics part plays and what is switched
+off, from one read of the work paired with the state of the revision it was read at (``core.vocals``). The person
+switches tracks and lyrics parts off and on with ``/api/mute``; the mutes are kept with the work, apart from the
+song's history and from the listening permission.
+
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
 (see ``core/selection.py``), track changes and undo/redo, which go through the
@@ -38,6 +50,7 @@ holds that log (``_folder``).
 from __future__ import annotations
 
 import functools
+import hashlib
 import inspect
 import json
 import sys
@@ -45,6 +58,7 @@ import traceback
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -58,13 +72,18 @@ from bandroom.core.tracks import set_track_in_studio
 from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
-from bandroom.engine import Performance, held, performance
+from bandroom.engine import TIMEOUT_S, Performance, held, keep_mutes, keep_render, performance, render_samples, singing_inputs, singing_model, work_look, work_read
+from bandroom.core import singing
+from bandroom.core.events import utc_now
+from bandroom.core.lyrics import input_identity, lyrics_named
+from bandroom.core.vocals import Work, mute_rows, vocals
+from bandroom.jsonutil import decimal_whole
 from bandroom.core.held import bank_id, sound_mark
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_text
 from bandroom.core.sounds import Sound
 from bandroom.core.state import patch_numbers, written_patch
-from bandroom.export.smf import ExportResult, export_bytes
+from bandroom.export.smf import ExportResult, export_bytes, sending
 from bandroom.soundfont import request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace
 from bandroom import listening
@@ -76,9 +95,25 @@ TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
     ".json": "application/json",
 }
+SHA256_HEX = frozenset("0123456789abcdef")
+WRITE_BYTES = 1 << 16  # the most of an answer's body handed to the socket in one write (``StudioHandler._bytes``)
+# How many times a write to the work is decided again when the song moved on while it was kept (``_kept_work``).
+WORK_TRIES = 3
+
+
+def _kept_work(keep: Callable[[], int | None]) -> int:
+    """A write to the work (``keep``: decide it from the song as it is now and keep it at that revision, None when the
+    song moved on meanwhile), decided again a few times; WORK_CONFLICT when it never holds, with nothing kept."""
+    for _ in range(WORK_TRIES):
+        kept = keep()
+        if kept is not None:
+            return kept
+    raise BandroomError("WORK_CONFLICT", "The song kept changing while this was being kept", hint="Nothing was kept. Do it again.")
 
 
 
@@ -132,18 +167,26 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._answer(self._post)
 
     def _answer(self, handle: Callable[[str, dict[str, str]], None]) -> None:
-        """Every request gets an answer: an error the person can act on is 400 with {code, message, where, hint},
-        one Bandroom did not expect is 500 (its details go to the studio's error output)."""
+        """Every request gets one answer: an error the person can act on before the answer has begun is 400 with
+        {code, message, where, hint}, one Bandroom did not expect is 500 (its details go to the studio's error output).
+        Once the answer has begun (``_bytes``), a failure ends it with its connection: no other answer follows on it,
+        which the page would read as part of this one, and nothing of it is sent again."""
+        self._begun = False
         if not self._local_request():
             return
         url = urlsplit(self.path)
         try:
             handle(url.path, {k: v[-1] for k, v in parse_qs(url.query).items()})
-        except BandroomError as exc:
-            self._error(400, exc)
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
-            self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom doctor` checks the project."))
+        except Exception as exc:
+            if self._begun:
+                traceback.print_exc(file=sys.stderr)
+                self.log_message("%s %s: the answer was cut short", self.command, self.path)
+                self.close_connection = True
+            elif isinstance(exc, BandroomError):
+                self._error(400, exc)
+            else:
+                traceback.print_exc(file=sys.stderr)
+                self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom doctor` checks the project."))
 
     def _get(self, path: str, query: dict[str, str]) -> None:
         if path in ("/", "/index.html"):
@@ -191,10 +234,26 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._json({"project": self._project(), **listening.listening(self.server.ws, self.server.store)})
         elif path == "/api/listening/output":
             self._output(query.get("output_id"))
+        elif path == "/api/sing":
+            self._made_in(_query_project(query))  # the lyrics of the song the page shows
+            self._folder()
+            self._json(self._sing(query.get("lyrics"), query.get("input")))
+        elif path == "/api/sing/model":
+            self._made_in(_query_project(query))
+            self._folder()
+            self._model(query)
+        elif path == "/api/sing/render":
+            self._made_in(_query_project(query))  # a line the song the page shows names
+            self._render(query.get("render"))
         else:
             self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
     def _post(self, path: str, query: dict[str, str]) -> None:
+        if path == "/api/sing/render":  # the samples are the body; what they are of is in the query
+            self._made_in(_query_project(query))
+            self._folder()
+            self._json(self._keep(query))
+            return
         act = self._edit(path)
         if act is None:
             self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
@@ -245,17 +304,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return listening.set_allowed(ws, store, body.get("allowed"), body.get("project"))
 
             return allow
+        if path == "/api/mute":
+
+            def mute() -> dict[str, Any]:
+                body = self._gesture()
+                check_argument_names(path, body, ("tracks", "lyrics", "muted", "all"))
+                self._folder()
+                deadline = monotonic() + TIMEOUT_S
+
+                def keep() -> int | None:  # checked against the song as it is, and kept only while it still is
+                    state = store.state
+                    rows = mute_rows(state, body.get("tracks", []), body.get("lyrics", []), body.get("muted"), every=body.get("all", False))
+                    return keep_mutes(ws, store, deadline, state["revision"], rows)
+
+                return {"project": self._project(), "mutes": _kept_work(keep)}
+
+            return mute
         return None
 
-    def _body(self) -> dict[str, Any]:
+    def _raw(self) -> bytes:
+        """The request's body, as many bytes as its Content-Length says."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError as exc:
             raise BandroomError("BAD_REQUEST", "Content-Length must be a whole number") from exc
         if length < 0:
             raise BandroomError("BAD_REQUEST", "Content-Length must not be negative")
+        return self.rfile.read(length)
+
+    def _body(self) -> dict[str, Any]:
         try:
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = json.loads(self._raw() or b"{}")
         except ValueError as exc:
             raise BandroomError("BAD_JSON", "The request body is not JSON") from exc
         if not isinstance(body, dict):
@@ -327,14 +406,21 @@ class StudioHandler(BaseHTTPRequestHandler):
         (``unavailable``, as the song's playback says it): what the page polls to know whether its picture and its
         sound are still current, and of which project (``_project``). A refusal changed with no change to the song (a
         soundfont put in place, or another one missing) is noticed as one performance replaced by another is; the same
-        refusal again is the same."""
+        refusal again is the same. The work kept beside the song is named by its newest rows (``work``: what a sung line
+        kept or a mute set changes), or why it could not be looked at: the page reads the song again when either changes,
+        and never takes a failed look for no mutes."""
         log, state = self.server.store.read()
         try:
             played: dict[str, Any] = {"performance": self._performance(state).id}
         except BandroomError as exc:
             played = {"performance": None, "unavailable": exc.to_dict()}
+        try:
+            looked = work_look(self.server.ws, self.server.store, monotonic() + TIMEOUT_S)
+            work: dict[str, Any] = dict(looked["changes"])
+        except BandroomError as exc:  # a replaced folder included: nothing of it is read, and the rest is told as it is
+            work = {"unavailable": exc.to_dict()}
         return {"project": self._project(), **history.position(log, state).status(), **played,
-                "listening": listening.status(self.server.ws, self.server.store)}
+                "listening": listening.status(self.server.ws, self.server.store), "work": work}
 
     def _project(self) -> list[int] | None:
         """The project this server reads (``EventStore.project``). Every answer that belongs to one project names it, so
@@ -357,14 +443,90 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _song(self) -> dict[str, Any]:
         """The song from one read: the picture with what the synthesizer holds over it, and the performance the
         studio plays (``playback``), or why there is none. A soundfont the held read finds missing, unreadable or
-        changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it."""
-        ws, state, project = self.server.ws, self.server.store.state, self._project()
+        changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it. The
+        work is read first, and the song is the state of the revision it was read at (``EventStore.state_of``), so its
+        lines and mutes are of that state; a work that cannot be read is said so (``work.unavailable``, mutes null), and
+        the song is the latest."""
+        ws, store, project = self.server.ws, self.server.store, self._project()
+        work: Work | BandroomError
+        try:
+            work = work_read(ws, store, monotonic() + TIMEOUT_S)
+            state = store.state_of(work.revision)
+        except BandroomError as exc:  # a replaced folder too: the opened log's song, nothing of the folder's (``_performance``)
+            work, state = exc, store.state
         try:
             played = self._performance(state)  # decided once for the picture and the playback alike
         except BandroomError as exc:
-            return {"project": project, **timeline(state, held(ws, state, exc)), "playback": {"unavailable": exc.to_dict()}}
+            return {"project": project, **timeline(state, held(ws, state, exc), work), "playback": {"unavailable": exc.to_dict()}}
         read = held(ws, state, played)
-        return {"project": project, **timeline(state, read), "playback": {"unavailable": read.refused} if read.refused else played.to_dict()}
+        return {"project": project, **timeline(state, read, work), "playback": {"unavailable": read.refused} if read.refused else played.to_dict()}
+
+    def _render(self, given: str | None) -> None:
+        """The samples of a sung line the work keeps, by its id (a kept line never changes), with its id and their
+        SHA-256, checked against the one its row names."""
+        number = decimal_whole(given) if isinstance(given, str) else None
+        if number is None or number < 1:
+            raise BandroomError("NO_SUCH_RENDER", f"No sung line {given!r} is kept with this song", where="render")
+        self._folder()
+        data = render_samples(self.server.ws, self.server.store, monotonic() + TIMEOUT_S, [number])[number]
+        self._bytes(data, "application/octet-stream", headers={"X-Render-Id": str(number), "X-Render-Sha256": hashlib.sha256(data).hexdigest()})
+
+    def _keep(self, query: dict[str, str]) -> dict[str, Any]:
+        """Keep the line the page sang of the lyrics ``lyrics`` (the body: its samples), only when the request made again
+        now, from the song as it is and the files their voice and vocoder name as read now, is the one the page sang
+        (``identity``) and the samples are what that line gives (``core.singing.kept``). The files are read once; while
+        the song moves on as it is kept, the line is decided again on the song as it is then."""
+        ws, store = self.server.ws, self.server.store
+        samples = self._raw()
+        deadline = monotonic() + TIMEOUT_S
+        line = singing.line(store.state, query.get("lyrics"))
+        observed = singing_inputs(ws, store, deadline, singing.configs(line.record))
+        kept: dict[str, Any] = {}
+
+        def keep() -> int | None:
+            state = store.state
+            row = singing.kept(singing.request(singing.line(state, query.get("lyrics")), observed), query.get("identity"), samples)
+            kept.update(row)
+            return keep_render(ws, store, deadline, state["revision"], {**row, "made": utc_now()}, samples)
+
+        render = _kept_work(keep)
+        return {"project": self._project(), "render": render, "lyrics": kept["lyrics"], "sha256": kept["sha256"]}
+
+    def _sing(self, lyrics: str | None, shown: str | None) -> dict[str, Any]:
+        """What the page sings the lyrics named ``lyrics`` with (``core.singing.request``), from the song as it is and the
+        files of their voice and vocoder as the Node reader reads them now (``engine.singing_inputs``), only while their
+        sung input is the one the page shows (``shown``, the part's ``input`` in the song read): words, marks, a voice,
+        notes or a tempo changed since are not sung in their place (SUNG_LINE_CHANGED); other changes to the song are no
+        matter. When the part's own lines show its voice or its vocoder sung with other files than these
+        (``changed_from``, ``core.singing.changed_from``: each choice judged on the part's line of that same choice), the
+        answer names each such line and its files. Nothing is sung here: the page runs the models."""
+        ws, store = self.server.ws, self.server.store
+        deadline = monotonic() + TIMEOUT_S
+        work = work_read(ws, store, deadline)  # the line kept now, of the state of the revision it was read at
+        state = store.state_of(work.revision)
+        line = singing.line(state, lyrics)
+        if shown != input_identity(line.sung):
+            raise BandroomError("SUNG_LINE_CHANGED", f"The lyrics {line.name} are not the ones the page shows: they changed since it read the song",
+                                where="lyrics", hint="Nothing was sung. Look at them again, then Sing.")
+        observed = singing_inputs(ws, store, deadline, singing.configs(line.record))
+        made = singing.request(line, observed)
+        part = next(part for part in vocals(state, sending(state), work) if part.name == line.name)
+        changed = singing.changed_from(made, part.current, part.lines)
+        return {"project": self._project(), **made, **({"changed_from": changed} if changed else {})}
+
+    def _model(self, query: dict[str, str]) -> None:
+        """The bytes of one model the lyrics named ``lyrics`` are sung with (``model``, by its name in
+        ``core.singing.MODELS``), read from the configuration their voice or vocoder gives now, and given only when their
+        SHA-256 is ``sha256``, the content their singing request named (VOICE_CHANGED otherwise)."""
+        name, record = lyrics_named(self.server.store.state, query.get("lyrics"))
+        model, sha256 = query.get("model"), query.get("sha256", "")
+        where = singing.model_named(model)
+        if len(sha256) != 64 or not set(sha256) <= SHA256_HEX:
+            raise BandroomError("BAD_ARGUMENT", "sha256 must be the model's SHA-256 its singing request named, in lowercase hex", where="sha256")
+        if "voice" not in record or "vocoder" not in record:
+            raise singing.cannot(f"The lyrics {name} name no voice or no vocoder", where="lyrics")
+        data = singing_model(self.server.ws, self.server.store, monotonic() + TIMEOUT_S, singing.configs(record), str(model), where, sha256)
+        self._bytes(data, "application/octet-stream", headers={"X-Model-Sha256": sha256})
 
     def _midi(self, built: ExportResult) -> None:
         """MIDI bytes with the revision they were built from (``X-Revision``), so the page knows which song it plays."""
@@ -377,6 +539,10 @@ class StudioHandler(BaseHTTPRequestHandler):
         self._json({"error": exc.to_dict()}, status)
 
     def _bytes(self, data: bytes, content_type: str, status: int = 200, *, headers: dict[str, str] | None = None) -> None:
+        """The one way every answer is sent: its status, headers and whole body, the body handed to the socket in
+        pieces of at most ``WRITE_BYTES`` (views of it, not copies), so no single write holds a large body. From here the
+        answer has begun (``_answer``)."""
+        self._begun = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -384,7 +550,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        body = memoryview(data)
+        for start in range(0, len(body), WRITE_BYTES):
+            self.wfile.write(body[start : start + WRITE_BYTES])
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
         # Polling would flood the log; only report failures.

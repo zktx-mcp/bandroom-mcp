@@ -173,19 +173,36 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
     db = banks["ws"].db_path
     kept = db.with_name("opened.db")
     launch = subprocess.run
+    swapped_at = []
 
-    def another_project_first(*args, **kwargs):
-        os.replace(db, kept)  # the opened project moves away, another takes its place, after the call was identified
-        shutil.copyfile(kept, db)
-        return launch(*args, **kwargs)
+    def another_project_first(reader: str):
+        def run(command, *args, **kwargs):
+            if command[1].endswith(reader) and not swapped_at:
+                swapped_at.append(reader)
+                os.replace(db, kept)  # the opened project moves away, another takes its place, after the call was identified
+                shutil.copyfile(kept, db)
+            return launch(command, *args, **kwargs)
 
-    monkeypatch.setattr("bandroom.engine.subprocess.run", another_project_first)
+        return run
+
+    # replaced as Resources/ is read: the lyrics of the opened log are told, nothing the reader found
+    monkeypatch.setattr("bandroom.engine.subprocess.run", another_project_first("resources.mjs"))
     try:
         read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
     finally:
         os.replace(kept, db)
+    assert swapped_at == ["resources.mjs"] and read["line"] == "none"
     assert (read["text"], read["voice"], read["resources_unavailable"]["code"]) == ("abc def\n", "choir/soprano", "PROJECT_REPLACED")
     assert "resources" not in read
+    # replaced as the work is read, before: neither the folder's work nor its Resources/ is told, the lyrics still are
+    swapped_at.clear()
+    monkeypatch.setattr("bandroom.engine.subprocess.run", another_project_first("work.mjs"))
+    try:
+        read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
+    finally:
+        os.replace(kept, db)
+    assert swapped_at == ["work.mjs"] and (read["text"], read["line"], read["work_unavailable"]["code"]) == ("abc def\n", "unreadable", "PROJECT_REPLACED")
+    assert read["resources_unavailable"]["code"] == "PROJECT_REPLACED" and "resources" not in read
 
 
 def test_a_log_that_cannot_be_looked_at_after_the_call_began_is_no_replacement(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:

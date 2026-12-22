@@ -41,16 +41,21 @@
 
   <div id="lyrics" class="lyrics" hidden>
     <select id="lyrics-source" class="lyrics-source" title="What the caption shows: lyrics a track sings, a track's note lyrics, or lyrics no track sings now"></select>
+    <span class="lyrics-sing">
+      <button id="lyrics-sing" type="button" hidden title="Sing these lyrics with their voicebank and vocoder, here in this page, and keep the line with the song: Play and an AI's listening then have it, on its own lane below the tracks. The MIDI file does not.">Sing</button>
+    </span>
     <div id="lyrics-now" class="lyrics-now fits"></div>
     <div id="lyrics-next" class="lyrics-next fits"></div>
+    <div id="lyrics-sung" class="lyrics-sung hint" role="status" hidden></div>
   </div>
 
   <section class="arrange">
     <div class="track-heads">
-      <div class="ruler-head">Tracks<span class="ruler-hint fits" title="Shift+click a track lane to select that bar, or Shift+drag over the lanes to select tracks and bars. Then ask your assistant about this part, or write a memo about it.">Shift+click/drag selects</span></div>
+      <div class="ruler-head"><button id="mute-all" class="mute" type="button" disabled aria-pressed="false" title="Switch every track and lyrics part off or on">M</button>Tracks<span class="ruler-hint fits" title="Shift+click a track lane to select that bar, or Shift+drag over the lanes to select tracks and bars. Then ask your assistant about this part, or write a memo about it.">Shift+click/drag selects</span></div>
       <div id="heads"></div>
+      <div id="vocal-heads" class="vocal-heads" title="The lyrics parts and their sung lines, below the tracks"></div>
     </div>
-    <div class="arrange-body"><canvas id="arrange"></canvas></div>
+    <div class="arrange-body"><canvas id="arrange"></canvas><canvas id="vocal-lanes" class="vocal-lanes" hidden></canvas></div>
   </section>
 
   <section id="memos" class="memos">
@@ -101,8 +106,9 @@
     <div class="sounds-bar"><strong>AI listening</strong></div>
     <p class="listening-about">
       If you let an AI listen, it can ask Bandroom for the common audio output of any bars whenever it needs it, with the
-      studio open or closed: the song as the studio plays it from its beginning, cut to those bars (tracks switched off
-      here are not switched off in it). Bandroom puts that audio in its answer to the connected AI app, which may pass it
+      studio open or closed: the song as the studio plays it from its beginning, with its sung lines, cut to those bars.
+      The tracks and lyrics parts you switch off (M) are left out of it as they are out of Play, and its answer says which.
+      Bandroom puts that audio in its answer to the connected AI app, which may pass it
       on to an external model. Bandroom cannot tell whether the app received it or the AI heard it. Every output released
       stays in this project (<code>.bandroom/listening</code>), also after you stop; stopping refuses the AI's next
       requests.
@@ -131,6 +137,8 @@
   <script type="module" src="/static/app.js"></script>
   <script type="module" src="/static/playback.js"></script>
   <script type="module" src="/static/lyrics.js"></script>
+  <script type="module" src="/static/singing.js"></script>
+  <script type="module" src="/static/vocals.js"></script>
   <script type="module" src="/static/tags.js"></script>
   <script type="module" src="/static/sounds.js"></script>
   <script type="module" src="/static/rmidi.js"></script>

@@ -63,7 +63,7 @@ from bandroom.core.state import (
     track_names_by_id,
     written_entry,
 )
-from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, fitted, written as lyrics_written
+from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, VOCAL_MIX, fitted, written as lyrics_written
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.export.smf import sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
@@ -1363,10 +1363,11 @@ def _changed_settings(given: dict[str, Any], current: dict[str, Any]) -> dict[st
 MIX_KEYS = tuple(MIX_LEVELS)
 
 
-def _mix(value: Any) -> dict[str, int | None]:
-    """A track's own mix settings, 0-127 each. None for a level means: back to the instrument's default."""
-    require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(MIX_KEYS)}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.")
-    refuse_unknown(value, MIX_KEYS, "BAD_MIX", "mix settings", where="mix", hint=f"A track's mix takes: {', '.join(MIX_KEYS)}.")
+def _mix(value: Any, keys: tuple[str, ...] = MIX_KEYS, whose: str = "A track's") -> dict[str, int | None]:
+    """A track's own mix settings (or a sung line's, with its ``keys``), 0-127 each. None for a level means: back to
+    the default."""
+    require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(keys)}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.")
+    refuse_unknown(value, keys, "BAD_MIX", "mix settings", where="mix", hint=f"{whose} mix takes: {', '.join(keys)}.")
     for key, level in value.items():
         if level is not None:
             require_whole(level, DATA_BYTE_MIN, DATA_BYTE_MAX, "BAD_MIX", f"mix.{key}", where=f"mix.{key}", hint=f"null returns it to the default. For pan, 0 is left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right.")
@@ -1635,6 +1636,8 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
     lyrics a track sings now, or fits them to a track, must own that track; lyrics no track sings, before the write or
     after it, are the main agent's."""
     check_argument_names("Lyrics", p, LYRICS_FIELDS)
+    if p.get("mix") is not None:
+        p = {**p, "mix": _mix(p["mix"], tuple(VOCAL_MIX), "A sung line's")}
     decided = sending(state)  # the melodies a fit is checked against, as the song sends them
     name, record = lyrics_written(state, decided, p)
     singing = [lyrics.track for lyrics in fitted(state, decided) if lyrics.name == name and lyrics.state == CURRENT]

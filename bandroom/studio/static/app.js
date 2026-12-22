@@ -25,8 +25,11 @@ let tagMarks = []; // where each tag is drawn (by its revision), for picking it 
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
 let selected = null; // the id of the track shown in the piano roll
-// muted: ids of tracks switched off for listening, changed only by ``setMuted``. Only the studio's playback
-// changes; the song and its MIDI export are untouched.
+// muted: ids of tracks switched off, and mutedLyrics: names of lyrics parts switched off, as the song read last says
+// (``song.muted``, the mutes kept with the work); mutesKnown: whether it could say, and no write to the work has been
+// made since that no read has followed (``readAfterWrite``). Only a song read, or such a write, changes them
+// (``adoptMutes``); the person's mute is kept by the server first (``saveMute``) and read back. Play and the common audio
+// output an AI hears leave them out; the song and its MIDI export are untouched.
 // The row of each of the current song's tracks by its id, made when the song is read (`load`).
 let trackRows = new Map();
 // The row of the current song's track with this id; -1 when the song has none.
@@ -35,7 +38,7 @@ export const trackRow = (id) => trackRows.get(id) ?? -1;
 export const trackWithId = (id) => studio.song?.tracks[trackRow(id)];
 
 export const studio = {
-  song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), onMute: null,
+  song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), mutedLyrics: new Set(), mutesKnown: false, onMute: null,
   // The tag picked in the memo pad or on the lanes, and the one under the pointer. A tag is known by its revision
   // (the change that made it), which a rename keeps.
   focusTag: null, hoverTag: null,
@@ -204,14 +207,16 @@ export const projectQuery = (project) => `project=${encodeURIComponent(JSON.stri
 
 async function load() {
   const song = await api("/api/song");
-  // a track id is its project's own: the track shown and the muted ones are kept by id within one project only, judged
-  // against the song this one replaces as it is now
+  // a track id is its project's own: the track shown is kept by id within one project only, judged against the song
+  // this one replaces as it is now
   const sameProject = studio.isShown(song.project);
   studio.song = song;
   trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
   const shownBefore = selected;
   if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
-  setMuted(sameProject ? [...studio.muted].filter((id) => trackRow(id) >= 0) : []); // a track the song no longer has is not muted
+  // a read that says the work of the project a write left unread gives it back; one that cannot, or of another project, does not
+  if (song.muted != null && unreadWork === JSON.stringify(song.project ?? null)) unreadWork = null;
+  adoptMutes(song); // what is switched off is the song's answer, whichever project it is of
   // the lanes switched off are named by track id or "song", which another project's song has too: what was switched off,
   // also on the picture before while this song was being read, goes before this one is drawn
   if (!sameProject) hiddenCurves.clear();
@@ -260,7 +265,7 @@ studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(projec
 // song is not read (also when that read failed), or while the server does not answer: a request then would go to a
 // server that may no longer have the song shown, or none. What only looks at the song shown does not ask this, and
 // stays while the server does not answer: what is done on the picture shown (scrolling, moving the playhead, choosing
-// the track shown, muting, Stop, typing in a draft) asks nothing of the project, and ``load`` puts it back when another
+// the track shown, Stop, typing in a draft) asks nothing of the project, and ``load`` puts it back when another
 // project's song is drawn; what points at that project's own things (picking a tag, the memos' filters) asks that the
 // song shown is the project served (``studio.isCurrent``). A song of the same project read again,
 // or a read of it that failed, changes nothing here: the server still has that project, and says so in each answer.
@@ -337,7 +342,7 @@ async function poll() {
   const asked = ++statusAsked;
   let answered = false;
   try {
-    const { project, revision, can_undo, can_redo, performance, unavailable, listening } = await api("/api/status");
+    const { project, revision, can_undo, can_redo, performance, unavailable, listening, work } = await api("/api/status");
     answered = true;
     if (asked > decided) {
       decided = asked;
@@ -354,7 +359,12 @@ async function poll() {
     // soundfont put in place, another one missing) is read again, the same refusal again is not
     const playback = studio.song?.playback;
     const refusedOther = performance == null && JSON.stringify(unavailable ?? null) !== JSON.stringify(playback?.unavailable ?? null);
-    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther) await load();
+    // the work kept beside the song (sung lines kept, mutes set) follows its newest rows, and whether it could be read;
+    // while a write may have changed this project's work since it was read, it is read again whatever the status says
+    // (``readAfterWrite``)
+    const workOther = unreadWork === JSON.stringify(project ?? null) || JSON.stringify(work ?? null) !== JSON.stringify(studio.song?.work ?? null);
+    if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther || workOther)
+      await load();
     showHistory(project, can_undo, can_redo); // and once its song is read
     setLive(true);
     showError(null, "server");
@@ -500,11 +510,12 @@ function renderHeads() {
       el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
       const button = el.querySelector(".mute");
       button.textContent = "M";
-      button.title = muted ? `Unmute ${t.track}` : `Mute ${t.track} while listening (the song is not changed)`;
+      button.dataset.title = muted ? `Unmute ${t.track}` : `Mute ${t.track}: Play and what an AI hears leave it out (the song is not changed)`;
+      button.title = button.dataset.title;
       button.setAttribute("aria-pressed", String(muted));
       button.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        toggleMute(t.id);
+        saveMute([t.id], [], !muted, project);
       };
       const locked = t.owner === "human";
       const lock = el.querySelector(".lock");
@@ -564,6 +575,109 @@ function offerHeads() {
   if (!studio.song) return;
   for (const lock of document.querySelectorAll("#heads .lock")) offer(lock, lockWhy(studio.song.project, lock.dataset.track)); // the key reads the id as text either way
   for (const pick of document.querySelectorAll("#heads .instrument")) offer(pick, studio.readiness());
+  const why = muteWhy();
+  for (const mute of document.querySelectorAll("#heads .mute, #vocal-heads .mute")) offer(mute, why);
+  drawMuteAll(why);
+}
+
+// --- mutes ---------------------------------------------------------------------
+// What is switched off is kept with the work, for Play and for what an AI hears alike, and only the song read says it
+// (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known and no mute is being
+// saved; it names the tracks by id and the lyrics parts by name, as the song shown has them.
+let muting = false;
+const muteWhy = () =>
+  studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved." : null);
+
+// The one change of the mutes: the song's answer. Every change goes to playback too (``studio.onMute``), so what plays
+// and what the heads show are the same, and is told (a "mutes" event) to what else asks whether they are known. A song
+// whose work could not be read (``muted`` null), or one of a project whose work a write may have changed since it was
+// read (``unreadWork``), switches nothing on: its mutes are not known, shown as such on every M, what plays stops and
+// Play waits until a read says them (playback.js), and Sing waits too (singing.js).
+function adoptMutes(song) {
+  const known = song.muted != null && unreadWork !== JSON.stringify(song.project ?? null);
+  const tracks = new Set(known ? song.muted.tracks : []);
+  const lyrics = new Set(known ? song.muted.lyrics : []);
+  const same = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+  document.body.classList.toggle("mutes-unknown", !known);
+  if (known === studio.mutesKnown && same(tracks, studio.muted) && same(lyrics, studio.mutedLyrics)) return;
+  studio.muted = tracks;
+  studio.mutedLyrics = lyrics;
+  studio.mutesKnown = known;
+  studio.onMute?.();
+  document.dispatchEvent(new CustomEvent("mutes"));
+}
+
+// A write to the work (a mute, a sung line) ends in one of three ways the page knows: refused (nothing was kept: what
+// was read before still stands), saved (kept: the read that follows says the work as it is now; what plays goes on
+// meanwhile), or unconfirmed (the reply was lost, or the server could not confirm it: it may have been kept). From the
+// moment an outcome is unconfirmed, and from a saved one's read failing, what was read before is no evidence of the
+// project's work (``unreadWork``): nothing is switched, sung or played on it, what plays stops (``adoptMutes``), and
+// only a read of that same project that says its work gives it back (``load``; each status check reads again while it
+// holds). A read whose work could not be read says nothing of it either (``muted`` null). ``outcome``: "refused",
+// "saved" or "unconfirmed"; ``project``: the project written to. What the read failed with, or null.
+let unreadWork = null; // the project (as JSON) whose work the page has not read since a write changed or may have changed it
+function workUnread(project) {
+  unreadWork = JSON.stringify(project ?? null);
+  if (!studio.song) return;
+  adoptMutes(studio.song);
+  offerHeads();
+}
+export async function readAfterWrite(outcome, project) {
+  if (outcome === "unconfirmed") workUnread(project); // before the read, however long it takes
+  try {
+    await load();
+    return null;
+  } catch (err) {
+    if (outcome === "saved") workUnread(project);
+    return err;
+  }
+}
+
+// Switch tracks (by id) and lyrics parts (by name) of the song of `project` off (`muted`) or on, all of them or none:
+// kept by the server, then read back with the song. `all`: the gesture is every track and lyrics part, which the server
+// refuses when the song has others now. A reply lost, or a save the server cannot confirm (WORK_UNCONFIRMED), is not
+// taken as kept or as not kept: the song read after it says what is switched off (``readAfterWrite``).
+export async function saveMute(tracks, lyrics, muted, project = studio.song?.project, all = false) {
+  if (muteWhy()) return;
+  muting = true;
+  offerHeads();
+  let failed = null;
+  let outcome = "saved";
+  try {
+    await api("/api/mute", { project, tracks, lyrics, muted, ...(all ? { all } : {}) });
+  } catch (err) {
+    outcome = err.refused && err.code !== "WORK_UNCONFIRMED" ? "refused" : "unconfirmed";
+    failed = outcome === "refused" ? { ...err, message: `Mute refused. ${err.message}` } : {
+      code: "UNCONFIRMED", message: `The mute may have been saved. ${err.message ?? err}`,
+      hint: "Nothing is switched or played until what is switched off is read again; then the heads show it.",
+    };
+  } finally {
+    muting = false;
+  }
+  showError(failed, "mute");
+  const unread = await readAfterWrite(outcome, project);
+  if (unread)
+    showError({ code: "REFRESH_FAILED", message: `${outcome === "saved" ? "The mute was saved. " : ""}Could not read the song again. ${unread.message ?? unread}`,
+      hint: outcome === "refused" ? "What is switched off is as it was. The studio reads the song again on its next check."
+        : "What is switched off is not known until it is read: nothing is switched or played until then. The studio reads it again on its next check." }, Symbol("refresh"));
+  offerHeads();
+}
+studio.saveMute = saveMute;
+studio.offerMutes = offerHeads; // the lyrics parts' heads are drawn by vocals.js
+
+// Every track and lyrics part of the song shown at once: pressed when all are switched off, mixed when some are.
+function drawMuteAll(why = muteWhy()) {
+  const button = $("mute-all");
+  if (!button || !studio.song) return;
+  const tracks = studio.song.tracks.map((t) => t.id);
+  const lyrics = (studio.song.vocals ?? []).map((v) => v.lyrics);
+  const off = tracks.filter((id) => studio.muted.has(id)).length + lyrics.filter((n) => studio.mutedLyrics.has(n)).length;
+  const all = tracks.length + lyrics.length;
+  const pressed = all > 0 && off === all;
+  button.setAttribute("aria-pressed", off === 0 || !studio.mutesKnown ? "false" : pressed ? "true" : "mixed");
+  button.dataset.title = pressed ? "Switch every track and lyrics part on" : "Switch every track and lyrics part off";
+  offer(button, why ?? (all ? null : "The song has no tracks or lyrics."));
+  button.onclick = () => saveMute(tracks, lyrics, !pressed, studio.song.project, true);
 }
 
 async function setOwner(track, owner, project) {
@@ -681,25 +795,10 @@ function updateSounding() {
   studio.onSounding?.();
 }
 
-// The one change of the muted set: every change, the person's and the one a song read makes, goes to playback too
-// (``studio.onMute``), so what plays and what the heads show are the same set.
-function setMuted(ids) {
-  const next = new Set(ids);
-  if (next.size === studio.muted.size && [...next].every((id) => studio.muted.has(id))) return;
-  studio.muted = next;
-  studio.onMute?.();
-}
-
-function toggleMute(id) {
-  setMuted(studio.muted.has(id) ? [...studio.muted].filter((other) => other !== id) : [...studio.muted, id]);
-  renderHeads();
-  drawArrange();
-}
-
 function drawArrange() {
   const canvas = $("arrange");
   const w = canvas.parentElement.clientWidth;
-  const rows = Math.max(studio.song.tracks.length, 1);
+  const rows = studio.song.tracks.length; // one lane per track head, none without tracks: the sung lanes follow the heads
   const ctx = canvas2d(canvas, w, RULER_H + rows * ROW_H);
   const total = totalTicks();
   const x = (t) => (t / total) * w;
@@ -710,6 +809,7 @@ function drawArrange() {
   if (!studio.song.occurrences.length) {
     ctx.fillStyle = "#8a909c";
     ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
+    studio.drawVocals?.(w, total); // drawn from this song too, so nothing of the one before stays
     return;
   }
 
@@ -805,6 +905,7 @@ function drawArrange() {
   }
 
   if (studio.playhead != null) drawHead(ctx, x(studio.playhead), RULER_H + rows * ROW_H);
+  studio.drawVocals?.(w, total); // the sung lines, on their own lanes below the tracks' (vocals.js)
 }
 
 // The playhead line with a handle on top: the line can be dragged left and right.

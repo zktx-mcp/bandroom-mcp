@@ -447,7 +447,8 @@ def test_lyrics_are_written_and_read_before_there_is_any_track(empty: Session) -
     assert payload(tool(empty, "get_state", {}))["lyrics_count"] == 1
     assert payload(tool(empty, "get_state", {"detail": "song"}))["lyrics"] == [{"lyrics": "verse1", "state": "none"}]
     read = payload(tool(empty, "get_state", {"detail": "lyrics", "lyrics": " verse1"}))
-    assert read == {"lyrics": "verse1", "text": words, "language": "ko", "marks": [{"from": 5, "to": 13, "language": "en"}], "state": "none"}
+    assert read == {"lyrics": "verse1", "text": words, "language": "ko", "marks": [{"from": 5, "to": 13, "language": "en"}], "state": "none",
+                    "mix": {"volume": 100, "pan": 64}, "own_mix": [], "line": "none", "needs": ["fit", "voice", "vocoder"]}
     studio = views.timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
     assert studio["tracks"] == [] and studio["lyrics"] == [{"lyrics": "verse1", "state": "none", "text": words}]
     assert error(tool(empty, "get_state", {"detail": "lyrics"}))["code"] == "BAD_ARGUMENT"

@@ -26,9 +26,11 @@ from bandroom.export.mix import track_mix
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
 from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, event_order, lyric_events, sending
 from bandroom.core.lyrics import (
-    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_input_hash, sung_on, with_line_ends,
+    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_input_hash, sung_on, vocal_mix,
+    with_line_ends,
 )
 from bandroom.core.resources import chosen
+from bandroom.core.vocals import UNREADABLE, Work, muted, vocals
 from bandroom.core.held import BEND_RANGE, LIMIT, Held, HeldSeries, Point, Stretch, owned, series
 from bandroom.spans import from_start, starts_in, value_at
 from bandroom.errors import BandroomError
@@ -389,18 +391,27 @@ def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return [lyrics.name for lyrics in fitted(after, sending(after)) if lyrics.name in sung_before and lyrics.state == STALE]
 
 
-def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[str]], dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Lyrics whole: their words, language, marks, voice and vocoder as written, how their fit stands and its
-    syllables. Only a current fit gives where each syllable is sung, and what a singing synthesizer is given
-    (``sung_input_hash``); a stale one gives its pieces of the text, to fit again. With a voice or vocoder named and
-    ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
-    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the
-    lyrics and their fit are told either way."""
+def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,
+                work: Work | BandroomError | None = None) -> dict[str, Any]:
+    """Lyrics whole: their words, language, marks, voice and vocoder as written, their mix (``mix``, what is heard;
+    ``own_mix``, what the record sets), how their fit stands and its syllables. Only a current fit gives where each
+    syllable is sung, and what a singing synthesizer is given (``sung_input_hash``); a stale one gives its pieces of the
+    text, to fit again. With a voice or vocoder named and ``resources`` (what reads ``Resources/``, asked about those
+    folders, called only then), what is known of them (``core.resources.chosen``), or why ``Resources/`` could not be
+    read at all (``resources_unavailable``): the lyrics and their fit are told either way. With ``work`` (one read of
+    the work at this very state's revision, or why it could not be read), how their sung line stands (``line``:
+    ``core.vocals``), the line played when current, and what they need before they can be sung (``needs``)."""
     name, _ = lyrics_named(state, lyrics)
     decided = sending(state)
     found = next(item for item in fitted(state, decided) if item.name == name)
     record = found.record
-    out: dict[str, Any] = {"lyrics": name, **{key: record[key] for key in WRITTEN if key in record}, "state": found.state, **_fit_track(found)}
+    out: dict[str, Any] = {"lyrics": name, **{key: record[key] for key in WRITTEN if key in record}, "mix": vocal_mix(record),
+                           "own_mix": sorted(record.get("mix", {})), "state": found.state, **_fit_track(found)}
+    if isinstance(work, BandroomError):
+        out.update({"line": UNREADABLE, "work_unavailable": work.to_dict()})
+    elif work is not None:
+        part = next(part for part in vocals(state, decided, work) if part.name == name).summary()
+        out.update({key: part[key] for key in ("line", "needs", "current") if key in part})
     if found.state == CURRENT:
         out.update({**lyrics_syllables(decided, found), "sung_input_hash": sung_input_hash(found, time_map(state, decided.layout))})
     elif "fit" in record:
@@ -553,12 +564,13 @@ def _chord_charts(structure: dict[str, Any]) -> dict[str, str]:
     return {name: section["chords"] for name, section in structure.get("sections", {}).items() if "chords" in section}
 
 
-def timeline(state: dict[str, Any], held: Held) -> dict[str, Any]:
+def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | None = None) -> dict[str, Any]:
     """The whole song laid out in absolute ticks, for the studio.
 
     The studio only draws this; every musical decision (layout, compiling clips) happens here, and what the
     synthesizer holds (each track's values and the sound it plays, the system it plays in) is the engine's, from
-    ``held`` for the song as the studio performs it.
+    ``held`` for the song as the studio performs it. What the work keeps (``work``: one read of it at this very state's
+    revision, or why it could not be read) gives each lyrics part's sung line and the mutes (``core.vocals``).
     """
     decided = sending(state)  # what the song sends: the rows read it and decide none of it again
     layout = decided.layout
@@ -652,6 +664,14 @@ def timeline(state: dict[str, Any], held: Held) -> dict[str, Any]:
         # is no fit, or its track is gone)
         "lyrics": [{**_lyrics_row(lyrics), "text": with_line_ends(lyrics.record["text"]),
                     **({"track_id": lyrics.record["fit"]["track"]} if lyrics.track is not None else {})} for lyrics in every_lyrics],
+        # every lyrics part as the song plays it (``Vocal.summary``): its mix, what it needs before it can be sung, how
+        # its sung line stands ("unreadable" when the work could not be read) and the line played when current
+        "vocals": [part.summary() for part in vocals(state, decided, work if isinstance(work, Work) else None)],
+        # the track ids and lyrics names switched off; null when the work could not be read: then no one is known to be on
+        "muted": dict(zip(("tracks", "lyrics"), muted(state, work))) if isinstance(work, Work) else None,
+        # what a poll compares (the newest row ids of the work), or why the work could not be read
+        "work": (dict(work.changes) if isinstance(work, Work)
+                 else {"unavailable": work.to_dict() if isinstance(work, BandroomError) else None}),
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it

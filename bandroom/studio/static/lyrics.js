@@ -5,7 +5,8 @@
 // words, so lyrics written before any track are seen too. A syllable ending in a space ends a word, one ending in a
 // newline ends a line (the server gives every line ending as one newline). Selecting a track shows what it sings: its
 // first lyrics, else its note lyrics. Choosing a source only changes what this page shows, so it is open whenever a
-// song is shown, also while the studio is not ready to change the song (``studio.readiness``).
+// song is shown, also while the studio is not ready to change the song (``studio.readiness``). The lyrics it shows, when
+// they are sung by a track and name a voice and a vocoder, are the ones Sing sings (``studio.lyricsShown``, singing.js).
 
 import { studio, trackWithId } from "./app.js";
 
@@ -38,7 +39,9 @@ function listSources(song) {
   const out = [];
   for (const t of song.tracks) {
     for (const l of t.lyrics) {
-      out.push({ key: `lyrics:${l.lyrics}`, track: t.id, label: `${l.lyrics} · ${t.track}${sungBy(l)}`, syllables: l.syllables });
+      // fitted to the melody as it is, and naming a voice and a vocoder: what Sing takes (singing.js)
+      out.push({ key: `lyrics:${l.lyrics}`, track: t.id, label: `${l.lyrics} · ${t.track}${sungBy(l)}`, syllables: l.syllables,
+                 sings: l.voice && l.vocoder ? l.lyrics : null });
     }
     if (t.note_lyrics.length) out.push({ key: `notes:${t.id}`, track: t.id, label: `${t.track} · note lyrics`, syllables: t.note_lyrics });
   }
@@ -66,6 +69,11 @@ function build({ fromTrack = false } = {}) {
   const kept = chosenKey();
   const source = (!fromTrack && sources.find((s) => s.key === kept)) || defaultFor(selected?.id, kept);
   chosen = source ? { project: song.project, key: source.key } : null;
+  // the lyrics shown that Sing can sing, of this song's project, with the sung input shown (what Sing asks for and no
+  // other: /api/sing), or none (singing.js)
+  const input = source?.sings && (song.vocals ?? []).find((v) => v.lyrics === source.sings)?.input;
+  studio.lyricsShown = source?.sings ? { project: song.project, lyrics: source.sings, input: input ?? "" } : null;
+  document.dispatchEvent(new CustomEvent("lyrics-shown"));
   sourceEl.replaceChildren(...sources.map((s) => new Option(s.label, s.key, false, s.key === source.key)));
   lines = [];
   let line = null;

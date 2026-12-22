@@ -155,6 +155,10 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 .lyrics-source { position: absolute; left: 14px; top: 10px; max-width: 18%; font-size: 12px; }
 .lyrics-now, .lyrics-next { margin: 0 calc(18% + 10px); } /* clear of the selector on both sides, so the line stays centered */
 .lyrics.not-sung .lyrics-now { font-size: 14px; font-weight: 400; color: var(--dim); }
+/* Sing, at the right (singing.js), and what was sung and kept, under the caption. */
+.lyrics-sing { position: absolute; right: 14px; top: 10px; max-width: 18%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.lyrics-sing button { padding: 2px 10px; font-size: 12px; }
+.lyrics-sung { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
 .lyrics-now .syl {
   --sung: 0%;
   background: linear-gradient(90deg, #ffd166 var(--sung), #6b7280 var(--sung));
@@ -166,7 +170,7 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 /* Clock in the transport. */
 .clock { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* Track mute for listening, and the lock that keeps the AI off a track. */
+/* Track mute (kept with the work: Play and what an AI hears), and the lock that keeps the AI off a track. */
 .head .mute {
   position: absolute;
   top: 8px;
@@ -180,6 +184,22 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 }
 .head.muted .mute { background: #2a2f38; border-color: #3a404b; color: var(--dim); }
 .head.muted .name, .head.muted .detail { opacity: .45; }
+/* Every track and lyrics part at once (app.js drawMuteAll): pressed when all are off, mixed when some are. */
+#mute-all { margin-right: 8px; padding: 1px 7px; font-size: 11px; border-radius: 4px; background: #23402e; border-color: #2f6b45; color: #7ee2a0; }
+#mute-all[aria-pressed="true"] { background: #2a2f38; border-color: #3a404b; color: var(--dim); }
+#mute-all[aria-pressed="mixed"] { background: linear-gradient(90deg, #23402e 50%, #2a2f38 50%); }
+
+/* The lyrics parts' sung lines, on lanes of their own below the tracks' (vocals.js), at its row height. */
+/* what is switched off cannot be read now: every M says it is not known */
+body.mutes-unknown .mute::after,
+body.mutes-unknown #mute-all::after {
+  content: "?";
+}
+
+.vocal-heads:empty { display: none; }
+.vocal-head { height: 36px; padding: 3px 44px 3px 12px; border-left-color: #7bd88f; cursor: default; }
+.vocal-head .name, .vocal-head .detail { line-height: 15px; }
+.arrange-body canvas.vocal-lanes { cursor: default; }
 
 /* The part the person selected to talk about. */
 /* It keeps room for its label, some of its place and its buttons: where the transport has less, it wraps to a line
