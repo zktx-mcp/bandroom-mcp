@@ -10,7 +10,7 @@ const nowEl = document.getElementById("lyrics-now");
 const nextEl = document.getElementById("lyrics-next");
 
 let lines = [];
-let shown = { now: -1, next: -1 };
+let shown = { now: -1, next: -1 }; // the indexes in `lines` the two slots show; -1 for an empty slot
 
 function build() {
   const song = studio.song;
@@ -26,7 +26,10 @@ function build() {
     line.end = start + dur;
     if (text.endsWith("\n")) line = null;
   }
-  shown = { now: -1, next: -1 };
+  // the lines shown were of the lines before: both slots are emptied, so the ones these lines show are written anew and
+  // a slot these lines leave empty shows nothing
+  fill(nowEl, (shown.now = -1));
+  fill(nextEl, (shown.next = -1));
   box.hidden = lines.length === 0;
   update(studio.playhead ?? 0);
 }

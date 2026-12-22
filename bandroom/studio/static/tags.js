@@ -2,7 +2,7 @@
 // under each tag, and see which strip on the lanes a memo belongs to. Every edit
 // goes to the server as the person; the rules live in Python.
 
-import { change, isLive, showError, studio, trackColorOf } from "./app.js";
+import { change, isLive, offer, showError, studio, trackColorOf } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const expanded = new Set(); // tags whose memos are shown whole, by revision (as studio.focusTag and studio.hoverTag)
@@ -28,6 +28,10 @@ const current = () => studio.isCurrent(studio.song?.project);
 // focus) and sending (while it is sent).
 // A draft follows its tag by the tag's revision (the change that made the tag), not by its name, so a rename by the
 // person or the AI keeps it; it is sent by that revision too, and the server finds the tag inside the write.
+// A memo (a change or a reply) and a name are each written in one draft at a time. One that holds what the person wrote
+// (its text is no longer the one it opened with, all of it deleted included) or that was sent is not replaced by
+// opening another of its kind: it is brought back to the person as it is, with its text and cursor, and stays listed
+// whatever the filters, until it is saved or cancelled.
 let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
 let renaming = null; // a tag's name: {created}
 let creating = null; // a new tag on the selected bars (``tagDraft``)
@@ -38,12 +42,24 @@ const partsOf = (draft) => draft.parts ?? [draft]; // the {text, field} a draft 
 // A tag name as typed: white space at either end does not count (as the server finds names).
 const typedName = (text) => text.trim();
 
+// Whether a draft holds what the person wrote, or was sent: another opened in its place would lose it.
+const holds = (draft) => !!draft && (!!draft.sending || draft.text !== draft.start);
+
 function openDraft(draft) {
+  const open = draft.kind === "name" ? renaming : editing;
+  if (holds(open)) {
+    open.fresh = "kept"; // focused again, where its cursor was
+    return render();
+  }
   draft.fresh = true;
+  draft.start = draft.text;
   if (draft.kind === "name") renaming = draft;
   else editing = draft;
   render();
 }
+
+// A tag or memo listed: as the filters show it, or because a draft is open on it.
+const drafting = (tag) => draftOn(editing, tag) || draftOn(renaming, tag);
 
 function closeDraft(draft) {
   if (draft.kind === "tag" && draft.sending) return; // a new tag already sent cannot be called back: its answer decides
@@ -57,6 +73,7 @@ async function submit(draft) {
   if (draft.sending || draft.held?.()) return;
   const request = draft.request(draft);
   if (!request) return closeDraft(draft);
+  if (studio.readiness()) return; // kept as typed; its Save says why it cannot be sent now (Cmd/Ctrl+Enter as Save)
   draft.sending = true;
   render();
   const refused = await act(request.path, request.body, (made) => {
@@ -155,6 +172,14 @@ function button(label, title, onClick) {
   return b;
 }
 
+// A button that sends a change at once (Delete, Restore): offered only while the song shown can be worked on (app.js
+// ``studio.readiness``), else off with why. Opening a draft (Edit, Rename, Reply) stays: typing waits for nobody, and
+// its Save says why it cannot be sent (``draftActions``). The pad is drawn again when the readiness changes.
+const sends = (b) => {
+  offer(b, studio.readiness());
+  return b;
+};
+
 // A memo's text field (``part``: where the draft keeps that text).
 function memoArea(draft, placeholder, part = draft) {
   const area = draftField(draft, () => {
@@ -172,7 +197,8 @@ function draftActions(draft) {
   row.className = "draft-actions";
   const save = button(draft.sending ? "Saving…" : "Save", draft.saveTitle ?? "Save (Cmd/Ctrl+Enter)", () => submit(draft));
   save.className = "primary";
-  save.disabled = !!draft.sending || !!draft.held?.();
+  offer(save, studio.readiness()); // the draft stays as typed until it can be sent
+  if (draft.sending || draft.held?.()) save.disabled = true; // "Saving…", or the note under it says why
   const cancel = button("Cancel", draft.cancelTitle ?? "Cancel (Esc)", () => closeDraft(draft));
   cancel.disabled = draft.kind === "tag" && !!draft.sending;
   row.append(save, cancel);
@@ -203,11 +229,11 @@ function memoView(tag, memo) {
   head.textContent = `${memo.author === "human" ? "you" : memo.author}${memo.status ? " · " + memo.status : ""}`;
   if (!tag.deleted) {
     if (memo.deleted) {
-      head.append(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.created_at_revision, memo: memo.memo })));
+      head.append(sends(button("Restore", "Bring this memo back", () => act("/api/memos/restore", { tag: tag.created_at_revision, memo: memo.memo }))));
     } else {
       head.append(
         button("Edit", "Change this memo", () => openDraft(memoDraft(tag.created_at_revision, memo))),
-        button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.created_at_revision, memo: memo.memo })),
+        sends(button("Delete", "Delete this memo (it can be restored)", () => act("/api/memos/delete", { tag: tag.created_at_revision, memo: memo.memo }))),
       );
     }
   }
@@ -233,12 +259,14 @@ function renameDraft(created, name) {
 
 function tagName(tag) {
   if (draftOn(renaming, tag)) {
-    return draftField(renaming, () => {
+    const field = draftField(renaming, () => {
       const made = document.createElement("input");
       made.className = "tag-rename";
-      made.title = "Enter to rename, Esc to keep the name";
       return made;
     });
+    // Enter sends it: while it cannot be sent, the field says why, and keeps what is typed
+    field.title = studio.readiness() ?? "Enter to rename, Esc to keep the name";
+    return field;
   }
   const name = document.createElement("span");
   name.className = "tag-name";
@@ -259,15 +287,15 @@ function tagCard(tag) {
   locationLabel.textContent = locationLabel.title = `${where} · ${tag.author === "human" ? "you" : tag.author}`;
   head.append(tagName(tag), locationLabel);
   if (tag.deleted) {
-    head.append(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.created_at_revision })));
+    head.append(sends(button("Restore", "Bring this tag back with its memos", () => act("/api/tags/restore", { tag: tag.created_at_revision }))));
   } else {
     head.append(
       button("Rename", "Rename this tag", () => openDraft(renameDraft(tag.created_at_revision, tag.tag))),
-      button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.created_at_revision })),
+      sends(button("Delete", "Delete this tag and its memos (it can be restored)", () => act("/api/tags/delete", { tag: tag.created_at_revision }))),
     );
   }
   card.append(head);
-  const shown = shownMemos(tag);
+  const shown = tag.memos.filter((memo) => shownNow(memo) || isEditing(tag, memo));
   const writing = draftOn(editing, tag);
   const open = expanded.has(tag.created_at_revision) || writing; // a card with an editor in it stays open
   for (const memo of open ? shown : shown.slice(0, 1)) card.append(memoView(tag, memo));
@@ -462,12 +490,12 @@ function draftCard(draft) {
 const showDeleted = () => $("memos-deleted").checked;
 // A tag or memo shown, as the server shows it with or without the deleted ones (as get_tags does).
 const shownNow = (item) => (showDeleted() ? item.shown_with_deleted : isLive(item));
-const shownMemos = (tag) => tag.memos.filter(shownNow);
 
 // Memos are grouped under the track the tag is on (its first track), in track order; tags on every track or on the
-// whole song come last. A new tag being written comes first, whatever the list shows. A draft being typed keeps its
-// cursor across the redraw.
+// whole song come last. A new tag being written comes first, whatever the list shows, and a tag or memo with a draft
+// open on it is listed whatever the filters (``drafting``). A draft being typed keeps its cursor across the redraw.
 function render() {
+  offerBar();
   const song = studio.song;
   const list = $("memo-list");
   if (!song) return;
@@ -486,7 +514,7 @@ function render() {
   const pickAuthor = $("memos-author");
   const chosen = authors.includes(pickAuthor.value) ? pickAuthor.value : "";
   pickAuthor.replaceChildren(new Option("everyone", ""), ...authors.map((a) => new Option(a === "human" ? "you" : a, a, false, a === chosen)));
-  const tags = shownTags.filter((t) => !chosen || whose(t).includes(chosen));
+  const tags = (song.tags || []).filter((t) => drafting(t) || (shownNow(t) && (!chosen || whose(t).includes(chosen))));
   const live = (song.tags || []).filter(isLive).length;
   let count = live ? `${live} tag${live === 1 ? "" : "s"}` : "Shift+click or Shift+drag on the tracks to select bars and write a memo";
   // the tag a draft saved: said to be outside what the list shows while the filters leave it out (they stay as chosen)
@@ -509,13 +537,13 @@ function render() {
   }
   if (rest.length) blocks.push(group("Every track and the whole song", trackColorOf(null), rest));
   list.replaceChildren(...blocks);
-  // A draft just opened gets the focus; otherwise the field being typed in keeps it (taking it out of the page took it
-  // away).
+  // A draft just opened, or brought back, gets the focus; otherwise the field being typed in keeps it (taking it out of
+  // the page took it away). A name just opened is selected whole; one brought back keeps its cursor.
   const fresh = drafts().find((draft) => draft.fresh && (draft.focusPart ?? draft).field?.isConnected);
   if (fresh) {
     const field = (fresh.focusPart ?? fresh).field;
     field.focus();
-    if (fresh.kind === "name") field.select();
+    if (fresh.kind === "name" && fresh.fresh === true) field.select();
     if (fresh.kind === "tag") field.closest(".tag-card").scrollIntoView({ block: "nearest" });
     fresh.fresh = false;
   } else if (typingIn?.isConnected) typingIn.focus();
@@ -573,6 +601,16 @@ const filtered = () => {
 };
 $("memos-author").addEventListener("change", filtered);
 $("memos-deleted").addEventListener("change", filtered);
+
+// The memo bar, off in the page until this script runs it (index.html): Hide only hides the pad, and stays; the filters
+// and Expand all look at the memos of the song shown, so they are offered while that song is the project served (also
+// while the server does not answer), else off with why (none read yet, or another project's being read).
+function offerBar() {
+  const why = current() ? null : studio.readiness() ?? "The studio is reading the song of the project it has open now.";
+  for (const id of ["memos-author", "memos-deleted", "memos-collapse"]) offer($(id), why);
+  $("memos-hide").disabled = false;
+}
+document.addEventListener("readiness", render); // what can be sent from the pad, and why not
 document.addEventListener("tag-picked", (e) => pick(e.detail));
 document.addEventListener("selection", (e) => {
   described = e.detail.selection;
@@ -590,4 +628,4 @@ document.addEventListener("song", () => {
   follow();
   render();
 });
-if (studio.song) render(); // the first song loaded before this script
+render(); // the first song read before this script, or none (the bar says why)

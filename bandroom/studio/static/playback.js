@@ -22,13 +22,14 @@
 //   playing takes the position the old one reached, through the old time map, within the new song, and plays on from
 //   there.
 // - When the studio has no performance to play (song.playback.unavailable), nothing plays and the reason is shown.
+// - Another project served stops everything of the one before, and nothing of it starts again (the "project" event).
 //
 // The sound picker's preview plays on another synthesizer (spessasynth_lib's), which holds the previewed soundfont
 // alone, as it is, and plays nothing else.
 
 import { MIDIControllers } from "spessasynth_core";
 import { WorkletSynthesizer } from "spessasynth_lib";
-import { bankBytes, inSong, redrawPlayhead, secondsIn, showError, studio, tickIn } from "./app.js";
+import { bankBytes, inSong, offer, redrawPlayhead, secondsIn, showError, studio, tickIn } from "./app.js";
 import { SONG_PROCESSOR, workletModule } from "./engine/engine.js";
 
 const $ = (id) => document.getElementById(id);
@@ -67,8 +68,18 @@ function status(text) {
   $("sound").textContent = text;
 }
 
+// Why Play cannot start the song shown now, or null when it can: the song shown cannot be worked on (app.js
+// ``studio.readiness``: none read, another project served and its song not read, or the server not answering, which
+// the soundfonts are read from), or it has no track. The one rule for the button and for Play by button or key
+// (``toggle``).
+const notPlayable = () => studio.readiness() ?? (studio.song.tracks.length ? null : "The song has no tracks to play.");
+
+// The Play/Stop button: Stop while the song is asked to play (it stops whatever the song has); otherwise Play, shown
+// off with why while the song shown cannot be played. Drawn with the transport (``shown``), with each song read, when
+// the readiness changes, and at the start.
 function setButton(playing) {
   $("play").textContent = playing ? "■ Stop" : "▶ Play";
+  offer($("play"), playing ? null : notPlayable());
 }
 
 // The transport as the page shows it: the button, the sound line and the playhead.
@@ -191,17 +202,21 @@ function pause() {
 // Play that was waiting for sound to start when the hold began.
 let held = false;
 
+// Play is of the song shown while it can be played (``notPlayable``, which the button shows): while another project's
+// song is being read, or the server does not answer, nothing starts. A Play waiting for sound to start does nothing
+// once another project is served (app.js ``studio.projectsServed``), also when sound failed to start (the next Play tries again and says so).
 async function toggle() {
   if (held) return;
   if (transport.playing) return pause(); // what plays or is being prepared stops, whatever the song has now
-  if (!studio.song?.tracks.length) return;
+  if (notPlayable()) return; // Space: the button says why
+  const asked = studio.projectsServed();
   try {
     await ensureEngine();
   } catch (err) {
-    showError(err, "sound");
+    if (asked === studio.projectsServed()) showError(err, "sound");
     return;
   }
-  if (held) return;
+  if (held || asked !== studio.projectsServed()) return;
   play();
 }
 
@@ -214,12 +229,29 @@ studio.onSeek = (tick) => {
   redrawPlayhead();
 };
 
-// app.js loads the first song before this module runs; later songs arrive as events, with the playhead already held
+// app.js reads the first song before this module runs (or fails to: Play then waits off, ``notPlayable``); later songs
+// arrive as events, with the playhead already held
 // within the new song (app.js ``load``): where the old one reached. While the song is asked to play, only another
 // performance than the one asked for is a request: the same one (a tag, a memo, or a change undone before the one it
 // undid was ready) changes nothing here.
 document.addEventListener("song", () => {
   if (engine && transport.playing && (studio.song.playback.performance ?? null) !== transport.wanted) prepareAt(studio.playhead ?? 0);
+  setButton(transport.playing); // whether this song can be played: its tracks
+});
+document.addEventListener("readiness", () => setButton(transport.playing));
+
+// Another project is served (app.js serving, from a status check or a song read, which tells this before its "song"
+// event): a performance, track id or revision of the one before can be the same in it, so nothing of the one before
+// plays on or carries over. The processor stops what it plays or prepares; every answer, bank read and position for an
+// earlier request is let go (a new generation); nothing waits at the playhead; and a Play waiting for sound to start
+// does nothing (``toggle``).
+document.addEventListener("project", () => {
+  const generation = ++transport.generation;
+  engine?.node.port.postMessage({ type: "pause", generation });
+  idle();
+  showError(null, "sound"); // a failure said of the one before (its revision, its soundfont) is not this one's
+  status("");
+  shown();
 });
 
 // Track on/off for listening: the voices of the muted tracks' notes sound with no output, whatever part plays them.
@@ -235,6 +267,7 @@ studio.holdPlay = (on) => {
   if (held && transport.playing) pause();
 };
 $("play").addEventListener("click", toggle);
+setButton(transport.playing); // after the first status check and song read, or with why they did not give a song
 
 // --- the engine -------------------------------------------------------------------------------------------------------
 

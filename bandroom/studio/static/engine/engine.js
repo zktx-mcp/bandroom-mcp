@@ -7,7 +7,10 @@
 // the module's own address. Nothing else in a file changes; a file without imports is loaded from its own address.
 
 const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
-const loaded = new Map(); // a module's address -> the address the worklet loads it from
+// A module's address -> the address the worklet loads it from, as it is being found or once it is found: shared by every
+// module and start that needs it. One that could not be found is not kept: its failure goes to each that asked, and the
+// next start asked for (Play, a preview) loads it again; a module it needs that was found stays found.
+const loaded = new Map();
 
 async function text(address) {
   const res = await fetch(address);
@@ -17,7 +20,7 @@ async function text(address) {
 
 function forWorklet(address) {
   if (!loaded.has(address)) {
-    loaded.set(address, (async () => {
+    const loading = (async () => {
       const lines = (await text(address)).split("\n");
       let pointed = false;
       for (let i = 0; i < lines.length; i++) {
@@ -34,7 +37,11 @@ function forWorklet(address) {
         pointed = true;
       }
       return pointed ? URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/javascript" })) : address;
-    })());
+    })();
+    loaded.set(address, loading);
+    loading.catch(() => {
+      if (loaded.get(address) === loading) loaded.delete(address);
+    });
   }
   return loaded.get(address);
 }
@@ -42,5 +49,6 @@ function forWorklet(address) {
 // The address to give audioWorklet.addModule.
 export const workletModule = () => forWorklet(new URL("/static/engine/worklet.js", location.href).href);
 
-// The song processor's name, as worklet.js registers it.
-export const SONG_PROCESSOR = "bandroom-song";
+// The song processor's name, as worklet.js registers it: the one declaration (dispatcher.js), under the name the page
+// and the test host import it by.
+export { SONG_PROCESSOR_NAME as SONG_PROCESSOR } from "./dispatcher.js";

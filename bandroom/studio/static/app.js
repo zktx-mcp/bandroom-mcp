@@ -147,6 +147,9 @@ export const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCod
 
 // A response to the edit and a refresh of the picture are separate operations.
 // A lost reply gives no permission to repeat a write. A saved edit clears what its source reported before.
+// A change is of the song shown and names its project (``body.project``). What starts one is offered only while the song
+// shown can be worked on (``studio.readiness``): undo and redo (``drawHistory``), Lock (``offerHeads``), the memo pad
+// (tags.js), the sound picker's Apply (sounds.js). The server refuses one whose project it no longer has open.
 export async function change(path, body, source, done, label = "Change") {
   let data;
   try {
@@ -209,8 +212,14 @@ async function load() {
   const shownBefore = selected;
   if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
   setMuted(sameProject ? [...studio.muted].filter((id) => trackRow(id) >= 0) : []); // a track the song no longer has is not muted
-  $("download").href = `/api/song.mid?${projectQuery(studio.song.project)}`; // the song shown, of its project
-  if (studio.playhead != null) studio.playhead = inSong(studio.playhead); // where it was, within this song, before it is drawn
+  // the lanes switched off are named by track id or "song", which another project's song has too: what was switched off,
+  // also on the picture before while this song was being read, goes before this one is drawn
+  if (!sameProject) hiddenCurves.clear();
+  // a gesture pressed on the picture before is of that picture: it ends here when this song is another project's, or
+  // has no bars to point at
+  if (!sameProject || !takesGestures()) endGesture();
+  // where it was, within this song, before it is drawn; another project's song starts where a page opened on it does
+  if (studio.playhead != null) studio.playhead = sameProject ? inSong(studio.playhead) : null;
   render();
   if (selected !== shownBefore) centerRollVertically();
   serving(studio.song.project);
@@ -224,35 +233,121 @@ studio.redraw = () => studio.song && drawArrange();
 
 // The project the server named last, in its status or with the song: it can name another project before the song of
 // that one is read. When that changes, the selection goes with the project before (``forgetSelection``) and a
-// "project" event tells the memo pad.
+// "project" event tells the memo pad, playback, the listening dialog and the RMIDI check. ``studio.projectsServed``
+// counts these changes: what was asked before the count changed was asked of another project, also when the same
+// project is served again later.
 let served;
+let projectsServed = 0;
+studio.projectsServed = () => projectsServed;
 function serving(project) {
   const named = JSON.stringify(project ?? null);
   if (named !== served) {
     served = named;
+    projectsServed++;
     document.dispatchEvent(new CustomEvent("project"));
     forgetSelection();
   }
-  pointHere(); // whether a press may select follows the project served and the song shown (``load`` calls this too)
+  announce(); // what can be done follows the project served and the song shown (``load`` calls this too)
 }
 // Whether `project` is both the project of the song shown and the one the server named last.
 studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(project ?? null) === served;
 
-// The history of the song shown, as an answer of the server for `project` gives it: a step is offered only while that
-// project is current, so an answer of another project, or given before the server named another, offers none.
-function showHistory(project, canUndo, canRedo) {
-  $("undo").disabled = !(canUndo && studio.isCurrent(project));
-  $("redo").disabled = !(canRedo && studio.isCurrent(project));
+// --- readiness -----------------------------------------------------------------
+// The one decision of whether what is done to the song shown can be done now (``studio.readiness``): null when it can,
+// else why not, which a control that is off for it shows as its title. It can when the last status check was answered
+// (``answering``), a song is shown, and its project is the one the server names (``studio.isCurrent``). So nothing is
+// done to a song before one is read, after the first read failed, while the server names another project and its
+// song is not read (also when that read failed), or while the server does not answer: a request then would go to a
+// server that may no longer have the song shown, or none. What only looks at the song shown does not ask this, and
+// stays while the server does not answer: what is done on the picture shown (scrolling, moving the playhead, choosing
+// the track shown, muting, Stop, typing in a draft) asks nothing of the project, and ``load`` puts it back when another
+// project's song is drawn; what points at that project's own things (picking a tag, the memos' filters) asks that the
+// song shown is the project served (``studio.isCurrent``). A song of the same project read again,
+// or a read of it that failed, changes nothing here: the server still has that project, and says so in each answer.
+// Each control that does such a thing is also off for its own reasons (a save of it waiting, nothing to undo, no
+// tracks), in its own code, which draws it from this and those together.
+let answering = false;
+studio.readiness = () =>
+  !answering ? "The studio server is not answering. This comes back once it does."
+  : !studio.song ? "The studio has not read the song yet."
+  : !studio.isCurrent(studio.song.project) ? "The studio is reading the song of the project it has open now."
+  : null;
+
+// A control off with why, or on with its own title again (``why`` null).
+export function offer(control, why) {
+  control.dataset.title ??= control.title;
+  control.disabled = !!why;
+  control.title = why ?? control.dataset.title;
 }
 
+// After anything the readiness follows (an answer or not of a status check, the project served, the song shown): the
+// controls of this script drawn from it, and a "readiness" event when it changed, for the others.
+let announced;
+function announce() {
+  const why = studio.readiness();
+  offerDownload(why);
+  drawHistory();
+  offerHeads();
+  offer($("selection-clear"), why);
+  retireSelecting(); // a box being drawn that can no longer be sent goes
+  pointHere(); // whether a press may select
+  $("live").title = why ?? "The studio checks for changes every second";
+  if (why === announced) return;
+  announced = why;
+  document.dispatchEvent(new CustomEvent("readiness"));
+}
+
+// The song's MIDI file, of its project: a link only while it can be downloaded (an address and a file name), none else.
+function offerDownload(why) {
+  const link = $("download");
+  link.title = why ?? "";
+  if (why) {
+    link.removeAttribute("href");
+    link.removeAttribute("download");
+  } else {
+    link.href = `/api/song.mid?${projectQuery(studio.song.project)}`;
+    link.download = "common.mid";
+  }
+}
+
+// The history of the song shown, as an answer of the server for `project` gives it: a step is offered only while that
+// project is current, so an answer of another project, or given before the server named another, offers none; and not
+// while a step sent is waiting for its answer (``stepping``).
+let history = { project: undefined, canUndo: false, canRedo: false };
+let stepping = false;
+function showHistory(project, canUndo, canRedo) {
+  history = { project, canUndo, canRedo };
+  drawHistory();
+}
+function drawHistory() {
+  const why = studio.readiness() ?? (stepping ? "The last step is being saved." : null);
+  const own = (can, which) => (can && studio.isCurrent(history.project) ? null : `Nothing to ${which}.`);
+  offer($("undo"), why ?? own(history.canUndo, "undo"));
+  offer($("redo"), why ?? own(history.canRedo, "redo"));
+}
+
+// The status checks asked so far: what one says is known to be read after everything answered before it was asked.
+let statusAsked = 0;
+studio.statusAsked = () => statusAsked;
+
+// The newest status check whose answer, or the lack of one, set ``answering``: an earlier one coming later says nothing.
+let decided = 0;
+
 async function poll() {
+  const asked = ++statusAsked;
+  let answered = false;
   try {
     const { project, revision, can_undo, can_redo, performance, unavailable, listening } = await api("/api/status");
-    serving(project);
+    answered = true;
+    if (asked > decided) {
+      decided = asked;
+      answering = true; // the server answers, whatever its song's read does below (``studio.readiness``)
+    }
+    serving(project); // announces
     showHistory(project, can_undo, can_redo); // none while another project's song is shown, even if it is not read
     // whether an AI may listen, and the newest common audio output given, in the project the server has open:
     // independent of the song's revision, and offered only for the song shown when that is this project's
-    studio.onListening?.(listening, project);
+    studio.onListening?.(listening, project, asked);
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
     // change to the song changes too, and so does why there is none: a refusal that is no longer the one shown (a
@@ -265,6 +360,13 @@ async function poll() {
     showError(null, "server");
   } catch (err) {
     setLive(false);
+    // the status check itself not answered: the server does not answer now (a failed read of the song after an answer
+    // is said, and changes nothing here)
+    if (!answered && asked > decided) {
+      decided = asked;
+      answering = false;
+      announce();
+    }
     showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom studio` still running?" }, "server");
   }
 }
@@ -409,9 +511,10 @@ function renderHeads() {
       lock.textContent = locked ? "Locked" : "Lock";
       lock.title = locked ? `Unlock ${t.track}: the AI may change it again` : `Lock ${t.track}: the AI may no longer change it`;
       lock.setAttribute("aria-pressed", String(locked));
+      lock.dataset.track = t.id;
       lock.onclick = (e) => {
         e.stopPropagation(); // do not select the track
-        setOwner(t.id, locked ? studio.song.main_agent : "human", lock, project); // the track by its id: the row the person saw
+        setOwner(t.id, locked ? studio.song.main_agent : "human", project); // the track by its id: the row the person saw
       };
       el.querySelector(".name").textContent = t.track;
       el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
@@ -421,6 +524,7 @@ function renderHeads() {
     }),
   );
   if (!studio.song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
+  offerHeads();
 }
 
 // What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range,
@@ -446,10 +550,32 @@ function channelNote(t) {
 
 // Lock or unlock a track: recorded in the song as the person, and undone like any change. ``project``: the project of
 // the row the person pressed, which the track id is of.
-async function setOwner(track, owner, button, project) {
-  button.disabled = true;
-  await change("/api/track", { track, owner, project }, "track");
-  button.disabled = false;
+// A head's Lock can be pressed only while the song shown can be worked on (``studio.readiness``), and not while a lock or
+// unlock of that track sent from there is waiting for its answer (``lockSaves``, by project and track id, which a
+// redraw of the heads keeps; the other tracks' stay as they are). Its sound button opens the picker only while the song
+// can be worked on. Both drawn here (``offerHeads``), whenever the heads are drawn, the readiness is told
+// (``announce``), or a save is sent or answered. Mute only changes what this page plays, and stays.
+const lockSaves = new Set();
+const lockKey = (project, track) => `${JSON.stringify(project ?? null)} ${track}`;
+const lockWhy = (project, track) =>
+  studio.readiness() ?? (lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
+
+function offerHeads() {
+  if (!studio.song) return;
+  for (const lock of document.querySelectorAll("#heads .lock")) offer(lock, lockWhy(studio.song.project, lock.dataset.track)); // the key reads the id as text either way
+  for (const pick of document.querySelectorAll("#heads .instrument")) offer(pick, studio.readiness());
+}
+
+async function setOwner(track, owner, project) {
+  const key = lockKey(project, track);
+  lockSaves.add(key);
+  offerHeads();
+  try {
+    await change("/api/track", { track, owner, project }, "track");
+  } finally {
+    lockSaves.delete(key);
+    offerHeads();
+  }
 }
 
 // What a track's parts have selected where the playhead is, as the synthesizer holds it, for every display of it (the
@@ -537,7 +663,8 @@ function fillPicker(button, t) {
     font.textContent = file.split("/").pop();
     button.append(font);
   }
-  button.title = title;
+  button.dataset.title = title; // its own title, which it shows while it can be pressed (``offer``)
+  if (!button.disabled) button.title = title;
 }
 
 // Every display of the selection where the playhead is, brought up to date: each head's button and hover
@@ -788,7 +915,8 @@ function drawRoll() {
 // never changes, or that is not a number, such as the system) sits in the
 // middle, marked where it changes.
 
-const hiddenCurves = new Set(); // "<owner>:<curve name>" of automation switched off in a list
+// laneKey of automation switched off in a list, for the song shown: emptied when another project's song is read (load)
+const hiddenCurves = new Set();
 
 // The two panels: a track's channel, and the whole song.
 const PANELS = {
@@ -1066,11 +1194,16 @@ function syncTransport() {
 // the AI). The step is recorded like any other change, so nothing is lost.
 
 async function step(which) {
-  const button = $(which);
-  if (button.disabled) return;
-  button.disabled = true;
+  if ($(which).disabled) return; // Cmd/Ctrl+Z as the button: off with why (``drawHistory``)
+  stepping = true;
+  drawHistory();
   const { project } = studio.song;
-  await change(`/api/${which}`, { project }, "history", (data) => showHistory(project, data.can_undo, data.can_redo));
+  try {
+    await change(`/api/${which}`, { project }, "history", (data) => showHistory(project, data.can_undo, data.can_redo));
+  } finally {
+    stepping = false;
+    drawHistory();
+  }
 }
 
 $("undo").addEventListener("click", () => step("undo"));
@@ -1083,7 +1216,9 @@ $("redo").addEventListener("click", () => step("redo"));
 // offers a draft tag for it (tags.js).
 
 let selection = null; // {tracks: [track ids], from_bar, to_bar} as the server has it
-let pending = null; // the box being dragged
+// The box sent, drawn until its answer. A box not sent yet is the selecting gesture's own (``gesture.box``): it is drawn
+// while that gesture lasts and goes with it, however it ends.
+let pending = null;
 
 const laneAt = (e) => {
   const rect = $("arrange").getBoundingClientRect();
@@ -1092,10 +1227,11 @@ const laneAt = (e) => {
   return { row: Math.max(0, Math.min(studio.song.tracks.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
 };
 
-// The box drawn for the box being dragged, else for the saved selection: over the rows its tracks (held by their ids)
-// are on in the song now.
+// The box drawn for the box being dragged, else the one sent, else for the saved selection: over the rows its tracks
+// (held by their ids) are on in the song now.
 function selectionBox() {
-  if (pending) return boxOver(pending.tracks, pending.fromBar, pending.toBar);
+  const drawn = (gesture?.kind === "select" && gesture.box) || pending;
+  if (drawn) return boxOver(drawn.tracks, drawn.fromBar, drawn.toBar);
   if (!selection || !studio.song) return null;
   return boxOver(selection.tracks, selection.from_bar, selection.to_bar);
 }
@@ -1201,8 +1337,8 @@ async function loadSelection() {
   }
 }
 
-// The server named another project: the selection shown, the box being drawn or saved and the answers still to come
-// are the old one's, so they go; the new project's selection is read with its song (``load``). Until that song is
+// The server named another project: the selection shown, the box being saved and the answers still to come are the old
+// one's, so they go (a box being drawn goes with its gesture, ``retireSelecting``); the new project's selection is read with its song (``load``). Until that song is
 // shown, nothing selects or clears: there is no selection to clear, and a gesture on the old song changes no selection
 // (``ofShown``).
 function forgetSelection() {
@@ -1223,18 +1359,21 @@ $("selection-copy").addEventListener("click", async (e) => {
 
 // A press anywhere else clears the selection. These keep it: the selection
 // itself, the selection bar, the draft tag written for it, controls (play,
-// undo/redo, on/off buttons), and moving the playhead (its line, the ruler or a
-// drag over the lanes), so the selected part can be played back.
+// undo/redo, on/off buttons, and a control's label, whose click is its own as
+// well as its control's), and moving the playhead (its line, the ruler or a
+// drag over the lanes), so the selected part can be played back. Clearing is a
+// request, made only while the song can be worked on (``studio.readiness``; the
+// Clear button says why when it cannot).
 function clearUnlessInside(spot) {
-  if (!selection) return;
+  if (!selection || studio.readiness()) return;
   const box = selectionBox();
   const inside = spot && box && spot.row >= box.fromRow && spot.row <= box.toRow && spot.bar >= box.fromBar && spot.bar <= box.toBar;
   if (!inside) saveSelection(null);
 }
 
 document.addEventListener("click", (e) => {
-  if (!selection) return;
-  if (e.target.closest("button, input, select, textarea, a, #selection, .tag-draft, #arrange, #roll, .automation")) return;
+  if (!selection || studio.readiness()) return;
+  if (e.target.closest("button, input, select, textarea, label, a, #selection, .tag-draft, #arrange, #roll, .automation")) return;
   saveSelection(null);
 });
 
@@ -1274,7 +1413,38 @@ function tagAt(view, e) {
 // picks a tag only while that project is the one served (``ofShown``). So on a song another project has replaced, or
 // when that replacement comes during the gesture, a Shift press or a press on a tag strip is still that gesture and
 // does nothing (it does not move the playhead instead), and a navigating press moves the playhead and clears nothing.
+// A gesture lasts only as long as the picture it was pressed on: its coordinates, bars and track ids are that song's.
+// When a song of another project is drawn in its place, or a song with no bars to point at, the gesture going on ends
+// there (``load`` → ``endGesture``): what it would still do, moving the playhead, choosing a track or a beat, is not
+// done to the new song. Only the gesture ends: the canvas keeps the pointer it captured at the press until the button
+// is let go or the pointer is cancelled, when the browser lets it go, so that release and its click stay the canvas's
+// (a timeline, which clears no selection) and do nothing more. Within one project a song read again keeps the
+// gesture, which goes on over it.
 const ofShown = (gesture) => studio.isCurrent(gesture.project);
+// Selecting is a request too: only while the song can be worked on (``studio.readiness``; also not while the server does
+// not answer). Picking a tag and moving the playhead only look at the song shown, and stay.
+const selects = (gesture) => ofShown(gesture) && !studio.readiness();
+// Whether the song shown can take a gesture: it has bars to point at.
+const takesGestures = () => !!studio.song?.occurrences.length && barCount() > 0;
+
+// The gesture ends, with the box it was drawing (``gesture.box``, never sent); the caller draws the picture again.
+function endGesture() {
+  if (!gesture) return;
+  const { view } = gesture;
+  gesture = null;
+  view.canvas.style.cursor = cursorOf(null);
+}
+
+// A selecting gesture that can no longer select (the server stopped answering, or named another project) ends at once,
+// and its box with it: what is drawn is again the selection the server holds, which the AI reads. Nothing it drew is
+// sent later, also when the server answers again before the release; the press stays the canvas's until the browser
+// lets it go (``endGesture``), so its release and click do nothing more. A new press selects once it can.
+function retireSelecting() {
+  if (gesture?.kind !== "select" || selects(gesture)) return;
+  const drew = !!gesture.box;
+  endGesture();
+  if (drew) drawArrange();
+}
 
 function gestureAt(view, e) {
   const project = studio.song.project;
@@ -1290,28 +1460,30 @@ function gestureAt(view, e) {
 }
 
 // The pointer over a timeline, by the gesture a press there would start (or the one going on): a selection that cannot
-// be made now shows as not allowed.
+// be made now shows as not allowed. A press selects only if it could when it was made: its box (``gesture.box``) is
+// begun there and only that box is moved and sent; a Shift press made while it could not has none, and moving it later
+// begins none, also when the server answers again before the release (it stays a press that moves no playhead).
 const cursorOf = (gesture) =>
-  gesture?.kind === "select" ? (ofShown(gesture) ? "crosshair" : "not-allowed") : ({ head: "ew-resize", ruler: "ew-resize" })[gesture?.kind] ?? "pointer";
+  gesture?.kind === "select" ? ((gesture.view ? gesture.box : selects(gesture)) ? "crosshair" : "not-allowed")
+  : ({ head: "ew-resize", ruler: "ew-resize" })[gesture?.kind] ?? "pointer";
 
-let gesture = null; // {kind, view, ...} from press to release
+let gesture = null; // {kind, view, ...} from press to release, or until its picture is replaced (``endGesture``)
 let hovering = null; // where the pointer is over the track lanes, so pressing or letting go of Shift shows what a press would do
 
 for (const view of Object.values(views)) {
   const canvas = view.canvas;
   canvas.addEventListener("pointerdown", (e) => {
-    if (!studio.song?.occurrences.length || !barCount() || e.button !== 0) return;
+    if (!takesGestures() || e.button !== 0) return;
     const started = gestureAt(view, e);
     if (!started) return;
     gesture = { ...started, view };
     canvas.setPointerCapture(e.pointerId);
-    canvas.style.cursor = cursorOf(gesture);
     e.preventDefault();
+    // a selection is admitted at its press, or never (``cursorOf``): a click selects the bar it lands on
+    if (gesture.kind === "select" && selects(gesture)) gesture.box = boxFrom(gesture.from, gesture.from, gesture.ids);
+    canvas.style.cursor = cursorOf(gesture);
     if (gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
-    if (gesture.kind === "select" && ofShown(gesture)) {
-      pending = boxFrom(gesture.from, gesture.from, gesture.ids); // a click selects the bar it lands on
-      drawArrange();
-    }
+    if (gesture.box) drawArrange();
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!studio.song?.occurrences.length) return;
@@ -1322,8 +1494,8 @@ for (const view of Object.values(views)) {
     }
     if (gesture.kind === "head" || gesture.kind === "ruler") seekTo(snapLine(view.tick(e)));
     if (gesture.kind === "lane" && (gesture.dragged ||= Math.abs(e.clientX - gesture.x) >= DRAG_PX)) seekTo(snapLine(view.tick(e)));
-    if (gesture.kind === "select") {
-      pending = ofShown(gesture) ? boxFrom(gesture.from, laneAt(e), gesture.ids) : null;
+    if (gesture.kind === "select" && gesture.box) { // only the box admitted at the press (one that can no longer be sent was ended: ``retireSelecting``)
+      gesture.box = boxFrom(gesture.from, laneAt(e), gesture.ids);
       drawArrange();
     }
   });
@@ -1340,7 +1512,10 @@ for (const view of Object.values(views)) {
       if (ours) clearUnlessInside(null);
       seekTo(snapBeat(view.tick(e)));
     }
-    if (done.kind === "select" && ours && pending) saveSelection(pending, true, done.project); // drawn until the server answers
+    if (done.kind === "select" && done.box) {
+      if (selects(done)) saveSelection((pending = done.box), true, done.project); // drawn until the server answers
+      else drawArrange(); // not sent: the box goes with its gesture
+    }
     if (done.kind === "lane" && !done.dragged) { // a drag has moved the playhead already, and keeps the selection
       if (ours) clearUnlessInside(done.from);
       select(done.ids[done.from.row]);
@@ -1352,19 +1527,16 @@ for (const view of Object.values(views)) {
   });
   canvas.addEventListener("pointercancel", () => {
     if (gesture?.view !== view) return;
-    const was = gesture.kind;
+    const drew = !!gesture.box;
     gesture = null;
     canvas.style.cursor = cursorOf(null);
-    if (was === "select" && pending) {
-      pending = null;
-      drawArrange();
-    }
+    if (drew) drawArrange(); // the box it was drawing, never sent
   });
 }
 
 // The cursor over the track lanes, for a pointer that has not moved: what the gesture going on does now, else what a
 // press there would do. Pressing or letting go of Shift changes it, and so does the project served or the song shown
-// (``serving``), which decide whether a selection can be made.
+// (``announce``), which decide whether a selection can be made.
 function pointHere() {
   if (gesture) gesture.view.canvas.style.cursor = cursorOf(gesture);
   else if (hovering && studio.song?.occurrences.length) views.arrange.canvas.style.cursor = cursorOf(gestureAt(views.arrange, hovering));
@@ -1401,7 +1573,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (!e.repeat) studio.togglePlay?.();
   } else if (e.key === "Escape") {
-    if (selection) saveSelection(null);
+    if (selection && !studio.readiness()) saveSelection(null); // as the Clear button, off with why while it cannot
   } else if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.altKey) {
     e.preventDefault();
     step(e.shiftKey ? "redo" : "undo");

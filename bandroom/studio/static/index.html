@@ -12,12 +12,13 @@
     <span id="title" class="title fits">…</span>
     <span id="meta" class="meta"></span>
     <span class="spacer"></span>
-    <span id="live" class="live" title="The studio checks for changes every second">● synced</span>
+    <span id="live" class="live stale" title="The studio checks for changes every second">● not synced</span>
     <span id="revision" class="revision"></span>
   </header>
 
   <div class="bar transport">
-    <button id="play" title="Play / Stop (Space)">▶ Play</button>
+    <!-- Controls start off until the song is read and the script that runs them takes them over. -->
+    <button id="play" disabled title="Play / Stop (Space)">▶ Play</button>
     <span id="position" class="position" title="Bar : beat">1 : 1</span>
     <span id="clock" class="clock">0:00 / 0:00</span>
     <span id="sound" class="sound"></span>
@@ -30,9 +31,9 @@
       <button id="selection-copy" type="button" title="Copy the selection labels (such as Piano@9-16, Bass@9-16) to paste into the chat">Copy</button>
       <button id="selection-clear" type="button" title="Clear the selection (Esc)">✕</button>
     </span>
-    <a id="download" class="button" href="/api/song.mid" download="common.mid">Download MIDI</a>
-    <button id="download-rmidi" type="button" title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
-    <button id="listening-open" type="button" title="Whether an AI may listen in this project, and the audio released for it">AI listening: not known</button>
+    <a id="download" class="button">Download MIDI</a>
+    <button id="download-rmidi" type="button" disabled title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
+    <button id="listening-open" type="button" disabled title="Whether an AI may listen in this project, and the audio released for it">AI listening: not known</button>
   </div>
 
   <div id="error" class="error" hidden></div>
@@ -56,10 +57,10 @@
       <span class="memos-title">Memos</span>
       <span id="memos-count" class="hint"></span>
       <span class="spacer"></span>
-      <select id="memos-author" title="Show only tags with something by this author"><option value="">everyone</option></select>
-      <label class="hint"><input id="memos-deleted" type="checkbox"> deleted</label>
-      <button id="memos-collapse" type="button" title="Show every memo whole, or only the first line of each">Expand all</button>
-      <button id="memos-hide" type="button" title="Hide or show the memos">Hide</button>
+      <select id="memos-author" disabled title="Show only tags with something by this author"><option value="">everyone</option></select>
+      <label class="hint"><input id="memos-deleted" type="checkbox" disabled> deleted</label>
+      <button id="memos-collapse" type="button" disabled title="Show every memo whole, or only the first line of each">Expand all</button>
+      <button id="memos-hide" type="button" disabled title="Hide or show the memos">Hide</button>
     </div>
     <div id="memo-list" class="memo-list"></div>
   </section>
@@ -109,6 +110,7 @@
       <legend>Let an AI listen in this project (<span id="listening-song"></span>)</legend>
       <label><input type="radio" name="listening-allowed" value="on"> On</label>
       <label><input type="radio" name="listening-allowed" value="off"> Off</label>
+      <div id="listening-why" class="hint" role="status"></div>
     </fieldset>
     <div id="listening-list" class="listening-list" title="The common audio outputs released for an AI, newest first"></div>
     <div class="listening-play">

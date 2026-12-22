@@ -68,10 +68,11 @@ def song_only(path, rate):
     return samples
 
 
-def scene(session, tmp_path, name, steps, *, rate=48_000):
+def scene(session, tmp_path, name, steps, *, rate=48_000, fail_once=None):
     """Run a scene through the host: the song as the studio reads it now, its banks as the studio serves them, the
     page's import map as the studio serves the page. The host's record (song_processor.mjs) and the scene's one
-    song-only stereo output (interleaved floats)."""
+    song-only stereo output (interleaved floats). ``fail_once``: a studio file whose first fetch fails, the worklet
+    module then asked for twice in one page (the host's "fail_once")."""
     page = Page(session)
     playback = page.song["playback"]
     files = {}
@@ -81,7 +82,7 @@ def scene(session, tmp_path, name, steps, *, rate=48_000):
         files[row["id"]] = base64.b64encode(data).decode()
     wav, result = tmp_path / f"{name}.song-only.wav", tmp_path / f"{name}.json"
     job = {"rate": rate, "importmap": import_map(session), "playback": playback, "files": files, "steps": steps(page),
-           "wav": str(wav), "result": str(result)}
+           "wav": str(wav), "result": str(result), **({"fail_once": fail_once} if fail_once else {})}
     run = subprocess.run(["node", str(HOST)], input=json.dumps(job), capture_output=True, encoding="utf-8", timeout=300)
     assert run.returncode == 0, run.stderr
     out = json.loads(result.read_text(encoding="utf-8"))
@@ -123,6 +124,9 @@ def realized(out, note):
 def test_stopped_while_a_fresh_instance_is_prepared_the_asked_position_stays(empty, tmp_path):
     # A song plays to its end; Play from bar 1 beat 3 starts a fresh preparation; Stop comes before it plays. The
     # finished instance's position is no answer to that Stop: the page keeps the tick it asked for, and nothing waits.
+    # Its page's first Play found no sound: a module the worklet imports could not be fetched. The next Play, in the
+    # same page, loads it again (the host fails when it cannot), sharing what was loaded (the host refuses a module
+    # made twice).
     install(empty)
     start(empty, 1, bpm=120)
     ask(empty, "create_track", track="Lead", instrument=73)
@@ -130,7 +134,8 @@ def test_stopped_while_a_fresh_instance_is_prepared_the_asked_position_stays(emp
     song, out, _ = scene(empty, tmp_path, "stop-while-preparing", lambda page: [
         page.prepare(1, 0), {"supply": True}, {"until": "ended", "limit": 1000},
         page.prepare(2, 960), {"send": {"type": "pause", "generation": 3}},
-    ])
+    ], fail_once="/static/engine/dispatcher.js")
+    assert out["failed_first"] == "ENGINE_MISSING"
     ended = reply(out, 1, "ended")
     assert (ended["finished"], ended["tick"]) == (True, song["total_ticks"])  # the end is its last group's tick
     paused = reply(out, 3, "paused")

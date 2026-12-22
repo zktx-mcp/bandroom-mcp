@@ -25,14 +25,18 @@
 // volume envelope's attenuation in cB, and whether a pedal holds its note.
 //
 // Input on stdin: JSON {"rate", "importmap": the page's import map text, "playback": /api/song's playback, "files":
-// {bank id: base64 bytes}, "steps": [step], "wav": path, "result": path}. A step is one of:
+// {bank id: base64 bytes}, "steps": [step], "wav": path, "result": path}, and optionally "fail_once": the address of a
+// studio file (/static/...) whose first fetch fails, as a file the server could not give: the worklet module is then
+// asked for once, as a Play whose sound cannot start, and again in the same page, as the next Play.
+// A step is one of:
 // - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute);
 // - {"supply": true}: the page's answer to the last "need": supply with its generation, the bytes of each bank it
 //   names, and the performance's schedule when it asks for it;
 // - {"quanta": n}: n render quanta;
 // - {"until": answer type, "limit": n}: render quanta until the processor posts an answer of that type, at most n.
 // Output: the result path gets JSON {"label": "song-only", "rate", "frames", "answers": [{"quantum", ...answer}],
-// "banks", "deliveries", "transitions", "spans", "voices": [[voice] after each quantum]}.
+// "banks", "deliveries", "transitions", "spans", "voices": [[voice] after each quantum], "failed_first": the code the
+// first ask failed with under "fail_once" (null without it, "loaded" if it did not fail)}.
 import { register } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -50,8 +54,14 @@ globalThis.document = {
     return { textContent: job.importmap };
   },
 };
+const failOnce = job.fail_once ? new URL(job.fail_once, PAGE).href : null;
+let failing = !!failOnce;
 globalThis.fetch = async (address) => {
   const url = new URL(address);
+  if (failing && url.href === failOnce) {
+    failing = false;
+    return { ok: false, status: 503 };
+  }
   if (url.origin !== new URL(PAGE).origin || !url.pathname.startsWith("/static/")) return { ok: false, status: 404 };
   const text = readFileSync(new URL(url.pathname.slice(1), studio), "utf8");
   fetched.set(url.href, text);
@@ -63,6 +73,7 @@ URL.createObjectURL = (blob) => {
   return address;
 };
 const { workletModule, SONG_PROCESSOR } = await import(new URL("static/engine/engine.js", studio).href);
+const failedFirst = failOnce ? await workletModule().then(() => "loaded", (error) => error.code ?? String(error)) : null;
 const entry = await workletModule();
 const modules = Object.fromEntries(fetched);
 for (const [address, blob] of made) modules[address] = await blob.text();
@@ -216,4 +227,4 @@ output.forEach(([l, r], q) => {
   right.set(r, q * QUANTUM);
 });
 writeFileSync(job.wav, Buffer.from(core.AudioFiles.writeWAV([left, right], job.rate, { format: "f32le", normalizeAudio: false })));
-writeFileSync(job.result, JSON.stringify({ label: "song-only", rate: job.rate, frames, answers, banks, deliveries, transitions, spans, voices }));
+writeFileSync(job.result, JSON.stringify({ label: "song-only", rate: job.rate, frames, answers, banks, deliveries, transitions, spans, voices, failed_first: failedFirst }));

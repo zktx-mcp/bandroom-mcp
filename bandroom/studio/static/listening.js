@@ -1,10 +1,15 @@
 // AI listening: the person's permission for this project, and the common audio outputs released for an AI (the
 // server's bandroom.listening). Only here does the person let an AI listen or stop it; the dialog says what that means
-// before a choice can be made. What the page shows of the permission is only what the server last said of it: the
-// status check, or the answer to the person's change. Until one is read it shows none, and a change whose answer did not
-// come is shown as not known until the next status check says. On and Off are two separate choices, so from a
-// permission not known the person can choose either. The list of outputs is read on its own and cannot change what the
-// permission shows; a list that cannot be read is shown as such, never as no outputs.
+// before a choice can be made. What the page shows of the permission (the choices, the button, its reason and what the
+// last change said) is decided in one place (``showPermission``), each time from the same two facts: a change of the
+// shown project still waiting for its answer (``pending``), shown as that choice waiting to be confirmed, with no
+// earlier decision, reason or answer; otherwise the server's latest observation (``seen``): a status check, or the
+// answer to the person's change, whichever was asked last. A status check asked before a change was answered says
+// nothing of it, and none is taken while a change is unanswered. Until one is read it shows none, and a change whose
+// answer did not come is shown as not known until a status check asked after it says. A song read says nothing of the
+// permission. On and Off are two separate choices, so from a permission not known the person can choose either. The
+// list of outputs is read on its own and cannot change what the permission shows; a list that cannot be read is shown
+// as such, never as no outputs.
 // Everything here is of one project: the one whose song the page shows (studio.song.project, the server's open event
 // log). Another project may be served at this address later. Its permission, list and outputs are shown, and a choice
 // is offered and sent, only while the server's project (each answer names it) is the song's shown; the choice names that
@@ -13,7 +18,8 @@
 // them against the SHA-256 the release recorded. An output number names an output only within its project, so the
 // selection is the number and that SHA-256 as the list read them: it stays only while the list the server gives now
 // names the same bytes by that number, and the bytes are taken only when the server sends them as those. When the
-// server's project changes, the selection and the list go at once. The player holds the selected output's bytes or
+// server's project changes (app.js's "project" event, from a status check or a song read), the selection and the list
+// go at once, and a list or bytes still being read are not shown. The player holds the selected output's bytes or
 // nothing: choosing another unloads the one before at once, so nothing else plays while the next is read or when it
 // cannot be.
 // An output plays alone: opening the dialog holds the song (playback.js holdPlay), and nothing starts it while open.
@@ -25,13 +31,17 @@ const dialog = $("listening-dialog");
 const player = $("listening-audio");
 const choices = [...document.querySelectorAll('input[name="listening-allowed"]')]; // On and Off
 
-let permission; // true or false as the server last said it, for the song shown; undefined while not known
-let noted = null; // the permission the status line last spoke of, after the person's change; null for none
+// The server's latest observation of the permission: {project (JSON), allowed (true, false, or undefined: not known),
+// why (the server's reason it could not read it), said (what the person's change it answers says, kept while status
+// checks read the same; null for none), asked (the status checks asked before it was observed: app.js
+// studio.statusAsked)}; null before the first.
+let seen = null;
+let pending = null; // {project (JSON), allowed}: the change sent, while its answer has not come; null for none
+let told = null; // the permission's own words the status line shows (``tell``); null for none
 let outputs = null; // the released outputs as last listed, newest first; null while not known (not read, or cannot be)
 let listing = 0; // the latest list asked for: an earlier answer arriving after it is not shown
 let latest; // the newest output's number as the status last named it
 let project; // the project the server has open, as the last status named it (JSON)
-let heard = null; // the last status's listening part
 // {id, sha256, url, failed}: the selected output by its number and its bytes' SHA-256 as listed, its object URL once
 // its bytes are held, and whether reading or playing them failed (choosing it again reads it again)
 let selected = null;
@@ -40,30 +50,52 @@ function status(text) {
   $("listening-status").textContent = text;
 }
 
-// Whether the server's project is the one whose song is shown: only then is anything here offered.
-const offered = () => project !== undefined && studio.isShown(JSON.parse(project));
+// Whether the server's project is the one whose song is shown, and the studio can work on that song now
+// (app.js ``studio.readiness``): only then is anything here offered, and the permission known.
+const offered = () => project !== undefined && studio.isShown(JSON.parse(project)) && !studio.readiness();
+// Why nothing is offered here (``offered``).
+const notOffered = () => studio.readiness() ?? "The studio is reading the song of the project it has open now.";
 
-// The permission as it is known: the choices, and the button outside.
-function showPermission() {
-  for (const choice of choices) {
-    choice.checked = permission !== undefined && (choice.value === "on") === permission;
-    choice.disabled = !offered();
-  }
-  $("listening-song").textContent = studio.song?.info.title ?? "";
-  $("listening-open").textContent = `AI listening: ${permission === undefined ? "not known" : permission ? "on" : "off"}`;
-  $("listening-open").title = !offered()
-    ? "The studio is reading the song of the project it has open now"
-    : heard?.why ?? "Whether an AI may listen in this project, and the audio released for it";
+// What the answer to the last change said, in the status line: written when it changes, and taken away only when the
+// line still shows it (the line also says what happened to the outputs). Why the choices are as they are, a change
+// waiting included, is never here: it has its own line (``showPermission``).
+function tell(words) {
+  if (words === told) return;
+  if (words !== null) status(words);
+  else if ($("listening-status").textContent === told) status("");
+  told = words;
 }
 
-// The permission of the song shown, from the last status: not known while the server has another project open.
-function applyStatus() {
-  permission = offered() ? heard?.allowed ?? undefined : undefined; // null: the server could not read it (``why``)
-  if (noted !== null && noted !== permission) {
-    noted = null; // what the last change said is no longer what the server reads
-    status("");
+const onOff = (allowed) => (allowed ? "on" : "off");
+
+// The permission as it is known, for the song shown while the server's project is that song's and the studio can work
+// on it (else not known, and nothing offered: also while the server does not answer, when what was seen may be stale):
+// a change of it waiting for its answer, as that choice waiting to be confirmed; otherwise `seen` when it is of that
+// project. The choices, the button (off with why while nothing is offered: the dialog lists and plays from the
+// server) and its reason, and what the last change said, all from that. The reason (why the choices are off, a change
+// is waiting, or the permission is not known) is the button's title and, at the choices, the dialog's own line
+// (``listening-why``): the button is inert behind the open dialog, and the status line is shared with the outputs,
+// whose news may replace or clear it, so the reason is never left to either. This is the only place any of them is
+// drawn: on a change sent or answered, a status check, a song read, a change of readiness and opening the dialog alike.
+function showPermission() {
+  const here = offered();
+  const waiting = here && pending?.project === project ? pending : null;
+  const known = here && !waiting && seen?.project === project ? seen : null;
+  const allowed = waiting ? waiting.allowed : known?.allowed; // undefined: not known
+  for (const choice of choices) {
+    choice.checked = allowed !== undefined && (choice.value === "on") === allowed;
+    choice.disabled = !here || !!waiting;
   }
-  showPermission();
+  $("listening-song").textContent = studio.song?.info.title ?? "";
+  $("listening-open").textContent =
+    `AI listening: ${waiting ? `changing to ${onOff(allowed)}…` : allowed === undefined ? "not known" : onOff(allowed)}`;
+  $("listening-open").disabled = !here;
+  const why = !here ? notOffered()
+    : waiting ? `Turning AI listening ${onOff(allowed)}: waiting for the studio to say whether it is kept.`
+    : known?.why || null;
+  $("listening-open").title = why ?? "Whether an AI may listen in this project, and the audio released for it";
+  $("listening-why").textContent = why ?? "";
+  tell(known?.said ?? null); // what the last change's answer said (none while one is waiting)
 }
 
 const label = (o) =>
@@ -123,14 +155,17 @@ function render() {
     list.replaceChildren(none);
     return;
   }
+  // an output's bytes are read from the server: a row is chosen only while the studio can work on the song shown (the
+  // output the player holds plays on)
+  const why = offered() ? null : notOffered();
   list.replaceChildren(
     ...outputs.map((o) => {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "listening-row fits";
       row.textContent = o.error ?? label(o);
-      row.title = row.textContent;
-      row.disabled = !!o.error;
+      row.title = o.error ? row.textContent : why ?? row.textContent;
+      row.disabled = !!o.error || !!why;
       row.setAttribute("aria-pressed", String(isSelected(o)));
       if (!o.error) row.addEventListener("click", () => select(o));
       return row;
@@ -146,7 +181,7 @@ async function refresh() {
   let listed;
   try {
     listed = await api("/api/listening");
-    if (!studio.isShown(listed.project)) throw { message: "The studio is reading the song of the project it has open now." };
+    if (!studio.isCurrent(listed.project)) throw { message: "The studio is reading the song of the project it has open now." };
   } catch (err) {
     if (asked !== listing) return;
     outputs = null;
@@ -171,6 +206,7 @@ $("listening-open").addEventListener("click", async () => {
   if (dialog.open) return;
   studio.holdPlay(true);
   status("");
+  told = null; // the line starts empty: what the permission says is told again
   showPermission();
   dialog.showModal();
   await refresh();
@@ -191,50 +227,75 @@ player.addEventListener("error", () => {
 $("listening-close").addEventListener("click", () => dialog.close());
 
 // The person's choice, On or Off, for the project whose song is shown: the server changes nothing if it has another.
+// Its answer, or that none came, is an observation of that project, and is taken only while that project is still the
+// current one (served and shown); one that comes after another project was served says nothing here.
 $("listening-allowed").addEventListener("change", async (e) => {
   const asked = e.target.value === "on";
-  for (const choice of choices) choice.disabled = true;
+  const sent = studio.song?.project ?? null;
+  const ours = (pending = { project: JSON.stringify(sent), allowed: asked });
+  showPermission();
+  let answer;
   try {
-    ({ allowed: permission } = await api("/api/listening", { allowed: asked, project: studio.song?.project ?? null }));
-    noted = permission;
-    status(permission
-      ? "An AI may now ask to listen in this project."
-      : "The AI's next requests to listen are refused. The outputs already released stay in this project.");
+    ({ allowed: answer } = await api("/api/listening", { allowed: asked, project: sent }));
   } catch (err) {
-    // The change may or may not have been kept: nothing is shown as decided until the next status check says.
-    permission = undefined;
-    noted = null;
-    status(`Not confirmed: AI listening may or may not have changed. ${err.message ?? err}`);
-  } finally {
-    showPermission();
+    answer = err; // the change may or may not have been kept: not known until a status check asked after now says
   }
+  if (pending === ours) pending = null;
+  if (studio.isCurrent(sent)) {
+    const kept = typeof answer === "boolean";
+    const said = !kept ? `Not confirmed: AI listening may or may not have changed. ${answer?.message ?? answer}`
+      : answer ? "An AI may now ask to listen in this project."
+      : "The AI's next requests to listen are refused. The outputs already released stay in this project.";
+    seen = { project: ours.project, allowed: kept ? answer : undefined, why: undefined, said, asked: studio.statusAsked() };
+  }
+  showPermission();
 });
 
-// Each status check (app.js poll): the permission as the server has it, in the project it names. Another project
-// served at this address names other outputs by the same numbers: what was listed and selected goes at once. An open
-// dialog lists the outputs again when the project changed or a newer one was released.
-studio.onListening = (now, where) => {
+// Each status check (app.js poll; `asked`: the status checks asked up to and including it): the permission as the
+// server has it, in the project it names, taken as `seen` unless a later observation was taken or a change of that
+// project is unanswered; what the last change said stays while the server reads what it answered. The project and
+// the newest output it names are taken whatever is done with the permission. An open dialog lists the outputs again
+// when the project changed or a newer one was released.
+studio.onListening = (now, where, asked) => {
   if (!now) return;
-  heard = now;
   const named = JSON.stringify(where ?? null);
-  const moved = project !== undefined && named !== project;
+  const moved = named !== project;
   project = named;
-  if (moved) {
-    listing++; // a list asked of the project before is not shown
-    outputs = null;
-    forget();
-    render();
-    status("");
+  if (pending?.project !== named && asked > (seen?.asked ?? 0)) {
+    const allowed = now.allowed ?? undefined; // null: the server could not read it (``why``)
+    const said = seen?.project === named && seen.allowed === allowed ? seen.said : null;
+    seen = { project: named, allowed, why: now.why, said, asked };
   }
-  applyStatus();
+  showPermission();
   const newer = moved || now.latest !== latest;
   latest = now.latest;
   if (newer && dialog.open && offered()) refresh();
 };
 
-// The song shown changed (app.js load): what is offered follows it, and an open dialog lists that project's outputs.
-document.addEventListener("song", () => {
-  const listed = outputs !== null;
-  applyStatus();
-  if (dialog.open && offered() && !listed) refresh();
+// Another project is served at this address (app.js serving, from a status check or a song read): it names other
+// outputs by the same numbers, so what was listed and selected goes at once, and a list or bytes still being read for
+// the one before are not shown.
+document.addEventListener("project", () => {
+  listing++;
+  outputs = null;
+  forget();
+  render();
+  status("");
+  told = null;
 });
+
+// The song shown changed (app.js load), or whether the studio can work on it (app.js announce): what is offered
+// follows it, and an open dialog lists that project's outputs when it has none listed.
+function follow() {
+  showPermission();
+  render();
+  if (dialog.open && offered() && outputs === null) refresh();
+}
+document.addEventListener("song", follow);
+document.addEventListener("readiness", follow);
+
+// The button as the page is when this script starts (index.html has it off), also after a first read that failed. The
+// first status check came before this script: when it left the song shown workable, the server named that song's
+// project; the permission is not known until the next one.
+if (!studio.readiness()) project = JSON.stringify(studio.song.project ?? null);
+showPermission();

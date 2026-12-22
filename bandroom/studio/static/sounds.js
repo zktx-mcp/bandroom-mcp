@@ -3,18 +3,20 @@
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
 
-import { api, change, projectQuery, soundsHere, studio, trackWithId } from "./app.js";
+import { api, change, offer, projectQuery, soundsHere, studio, trackWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
 // The picker while it is open: the track (its id: what it is in the song as it is now) and the project it is of (the
 // song's when the picker opened), the soundfonts listed, the one whose sounds are shown and the list shown (the sounds
 // with the content they were read from: {soundfont, sha256, bank_id, sounds}), the sound picked there (not applied yet)
-// and whether the choice is being sent. Reset in one place, when the picker opens.
+// and what became of the choice sent (``sent``), and the track's name its heading gives (``renderTitle``). Reset in one place,
+// when the picker opens.
 // The whole choice is of that project: the lists it reads (soundfonts, sounds) name it (the server answers only for
 // it), the track is found only while it is the project served and shown (``studio.isCurrent``), and the picker closes
-// once another one is known ("project" event). A soundfont's bytes for a preview are asked for by path and used only
-// when their content is the one the list named (``bankBytes``).
+// once another one is known ("project" event). It opens only while the song shown can be worked on (app.js
+// ``offerHeads``), and its rows and Use are offered only while they can be used (``rowsWhy``). A soundfont's bytes for
+// a preview are asked for by path and used only when their content is the one the list named (``bankBytes``).
 let picker = null;
 // a soundfont as the synthesizer loads it, by its bank's id (its path and content: "<path>@<sha256>") -> the list
 // read from it, read once: a soundfont replaced under the same path is read again.
@@ -48,10 +50,10 @@ document.addEventListener("project", () => { if (picker && !studio.isCurrent(pic
 
 studio.openSoundPicker = async (t, project) => {
   release();
-  const owner = picker = { track: t.id, project, soundfonts: [], shown: null, list: null, picked: null, sending: false,
+  const owner = picker = { track: t.id, project, soundfonts: [], shown: null, list: null, picked: null, sent: null,
     edit: Symbol("instrument"), read: new AbortController() };
   tell("");
-  $("sounds-title").textContent = $("sounds-title").title = `Sound for ${t.track}`;
+  renderTitle(t.track);
   $("sounds-search").value = "";
   $("sounds-fonts").replaceChildren();
   $("sounds-list").textContent = "reading…";
@@ -78,14 +80,39 @@ studio.openSoundPicker = async (t, project) => {
 const searchText = () => $("sounds-search").value.trim().toLowerCase();
 const matches = (sound, track, query) => sound.drums === track.drums && (!query || sound.name.toLowerCase().includes(query));
 
+// What became of the choice sent from this picker (``sent``): its answer still to come, or none came (app.js ``change``:
+// UNCONFIRMED), so it may or may not be saved and is not sent again from here. A refused one is not kept: the person may
+// choose again. A saved one closes the picker.
+const SENT = {
+  waiting: "The sound is being saved.",
+  unconfirmed: "The sound may have been saved: no answer came. Reload and check the song before choosing again.",
+};
+// Why the soundfonts and sounds listed cannot be chosen, heard or used now, or null when they can: what became of the
+// choice sent, or the song shown cannot be worked on (app.js ``studio.readiness``: the lists, the bytes and the change
+// are the server's). Searching the list shown stays.
+const rowsWhy = () => SENT[picker?.sent] ?? studio.readiness();
+
 function eligible(sound) {
   const track = pickedTrack();
-  return sound && track && !picker.sending && picker.list?.sounds.includes(sound) && matches(sound, track, searchText());
+  return sound && track && !rowsWhy() && picker.list?.sounds.includes(sound) && matches(sound, track, searchText());
 }
 
 function renderUse() {
   $("sounds-use").disabled = !eligible(picker?.picked);
+  $("sounds-use").title = rowsWhy() ?? "";
 }
+
+// The rows offered as the lists are drawn, the choice is sent or answered and the readiness changes: off with why (a
+// soundfont that cannot be read keeps its own).
+function offerRows() {
+  const why = rowsWhy();
+  for (const item of $("sounds-fonts").querySelectorAll(".sounds-font")) if (!item.dataset.error) offer(item, why);
+  for (const row of $("sounds-list").querySelectorAll(".sounds-row")) offer(row, why);
+  renderUse();
+}
+document.addEventListener("readiness", () => {
+  if (picker && dialog.open) offerRows();
+});
 
 function renderSoundfonts() {
   const list = $("sounds-fonts");
@@ -111,14 +138,16 @@ function renderSoundfonts() {
     item.lastChild.textContent = `${file} · ${counts}`;
     item.title = [f.soundfont, f.copyright ? `© ${f.copyright}` : "", f.error ?? ""].filter(Boolean).join("\n");
     item.disabled = !!f.error;
+    if (f.error) item.dataset.error = "1";
     item.onclick = () => showSoundfont(f.soundfont);
     list.append(item);
   }
+  offerRows();
 }
 
 // Show a soundfont's sounds. A sound picked in another soundfont is let go: the pick is always one of the sounds shown.
 async function showSoundfont(soundfont) {
-  if (!picker || picker.sending) return;
+  if (!picker || picker.sent) return;
   stopPick();
   picker.read.abort();
   const owner = picker;
@@ -161,16 +190,27 @@ function isCurrent(s) {
   return (soundsHere(pickedTrack()) ?? []).some(({ sound }) => !!sound?.mark && sound.mark === s.mark);
 }
 
-// The sounds the current mark is drawn for, as a key: the mark is redrawn when the playhead or the song changes them.
+// The sounds the current mark is drawn for, and whether the track is in the song, as a key: the list is redrawn when the
+// playhead or the song changes them, also when the track goes or comes back with no sounds read.
 const markedNow = () => {
   const track = pickedTrack();
-  return JSON.stringify(track ? soundsHere(track) : null);
+  return JSON.stringify(track ? [track.id, soundsHere(track)] : null);
 };
 
-// With the playhead and with each song read: the track may be gone or no longer the project's, which leaves the mark
-// as it was, so whether the choice can be used is decided again each time.
+// The heading names the track the choice is applied to, found as Apply finds it (``pickedTrack``): by its name now, and
+// by the name it last had while it is not in the song (``named``: the one it was opened by, until it is found).
+function renderTitle(named) {
+  const track = pickedTrack();
+  picker.named = track?.track ?? picker.named ?? named;
+  const text = `Sound for ${picker.named}`;
+  if ($("sounds-title").textContent !== text) $("sounds-title").textContent = $("sounds-title").title = text;
+}
+
+// With the playhead and with each song read: the track may be renamed, gone or no longer the project's, which leaves
+// the mark as it was, so its name and whether the choice can be used are decided again each time.
 studio.onSounding = () => {
   if (!picker || !$("sounds-dialog").open) return;
+  renderTitle();
   if (picker.list && markedNow() !== picker.marked) renderSounds();
   else renderUse();
 };
@@ -227,6 +267,7 @@ function renderSounds() {
     row.ondblclick = () => { if (picker?.picked === s) apply(); };
     list.append(row);
   }
+  offerRows();
   if (current && !picked && !query) current.scrollIntoView({ block: "center" });
 }
 
@@ -258,9 +299,9 @@ async function apply() {
   if (!dialog.open || !eligible(picker?.picked)) return;
   const owner = picker;
   const { track, list: shown, picked } = owner;
-  owner.sending = true;
+  owner.sent = "waiting";
   stopPick();
-  renderUse();
+  offerRows(); // nothing else is chosen or heard while it is saved
   const label = `Starting instrument for ${pickedTrack().track} (track ${track})`;
   tell(`Saving ${picked.name}…`);
   // Once submitted this is a song edit, independent of the dialog's lifetime.
@@ -268,8 +309,8 @@ async function apply() {
     owner.edit, () => { if (active(owner)) closePicker(); }, label);
   if (!active(owner)) return;
   if (error) tell(`${error.message} ${error.hint ?? ""}`);
-  owner.sending = !error?.refused;
-  renderUse();
+  owner.sent = error?.code === "UNCONFIRMED" ? "unconfirmed" : null; // the answer came: refused, or saved (closed above)
+  offerRows();
 }
 
 $("sounds-search").addEventListener("input", renderSounds);

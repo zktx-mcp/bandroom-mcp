@@ -9,7 +9,7 @@
 //   JavaScript: the synthesizer the sound picker's preview plays on, and the library's offline path.
 import { BasicMIDI, BasicSoundBank, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
 import { BasicSynthesizerCore, DEFAULT_SEQUENCER_OPTIONS } from "spessasynth_lib";
-import { ScheduleCursor, managedEngine } from "./dispatcher.js";
+import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine } from "./dispatcher.js";
 
 // src/utils/other.ts
 const ConsoleColors = SpessaSynthCoreUtils.ConsoleColors;
@@ -139,9 +139,8 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 // place, changes nothing but the banks parsed for it. A position is the cursor's (ScheduleCursor.position): the
 // instance's own frame, counted from the song's start; the tick of the group it is at, null between groups; and
 // whether its song has ended, so it cannot play on. The performance is the one that instance plays.
-// The name the page creates its node with (playback.js), and the server's common audio output finds it by
-// (engine/audio.mjs).
-export const SONG_PROCESSOR_NAME = "bandroom-song";
+// The name the processor is registered by (dispatcher.js declares it), given on to engine/audio.mjs.
+export { SONG_PROCESSOR_NAME };
 // The frames a preparation renders per render quantum: a bound on the work done in one quantum, chosen and not
 // measured; how long a preparation takes is measured on actual use. Where a slice ends decides nothing the engine
 // decides at a time (managedEngine in dispatcher.js).

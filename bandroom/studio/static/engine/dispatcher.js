@@ -24,6 +24,11 @@
 
 const META = 0xff;
 
+// The song processor's name: worklet.js registers its processor by it, and the page (engine.js, playback.js) and the
+// server's common audio output (engine/audio.mjs, through worklet.js) find it by it. Declared here, the one module both
+// the page and the worklet load with no operation of either's scope.
+export const SONG_PROCESSOR_NAME = "bandroom-song";
+
 export class ScheduleCursor {
     /**
      * @param schedule The schedule, see above.

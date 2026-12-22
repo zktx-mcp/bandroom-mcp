@@ -53,7 +53,8 @@ button, .button {
   text-decoration: none;
 }
 button:hover, .button:hover { background: #333944; }
-button:disabled { opacity: .45; cursor: default; }
+/* a link styled as a button is off while it has no address: the MIDI download before the first song is read (app.js load) */
+button:disabled, a.button:not([href]) { opacity: .45; cursor: default; }
 
 /* AI listening: the permission, the outputs given and the one that plays (listening.js) */
 dialog.listening { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
@@ -238,6 +239,7 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 fieldset.listening-allow { border: 0; margin: 0; min-width: 0; }
 fieldset.listening-allow legend { padding: 0; }
 fieldset.listening-allow label { margin-right: 12px; }
+#listening-why:not(:empty) { margin-top: 4px; overflow-wrap: anywhere; } /* why the choices are as they are, at them */
 .head .lock {
   position: absolute;
   top: 8px;
