@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from .conftest import new_occurrences, error, payload, tool
-from .midi_view import exported, tempos
+from .midi_view import exported, tempos, track
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 BAR = 1920
@@ -56,6 +56,61 @@ def test_one_repeat_gets_its_own_name_with_everything_copied(empty) -> None:
     assert payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Cello"}))["notes"][0][3] == 70
 
 
+def attacks(session) -> list[tuple[int, int]]:
+    return [(tick, m.note) for tick, m in track(exported(session), 1) if m.type == "note_on"]
+
+
+ONE_NOTE = [{"position": "1:1:0", "pitch": 60, "duration": 60}]
+
+
+def test_the_last_occurrence_made_independent_keeps_what_its_last_row_gave_it(empty) -> None:
+    """The guide's way to give one occurrence its own section (`directions`, "Only this occurrence"), for the last
+    visit: the copy takes its place with a new id, what the source's `last` row gave it moves to the copy's `last` row,
+    and leaves the source's so it does not reach the visit before; both visits sound as they did."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A", "A"),
+                                          "occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 2, "appended_bars": {"bars": 1}}]}))
+    payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))
+    payload(tool(empty, "write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": ONE_NOTE}]}))
+    first, second = payload(tool(empty, "get_state"))["occurrences"]
+    before = attacks(empty)
+    assert before == [(0, 60), (BAR, 62)]  # the last visit is two semitones up and has an appended bar
+    made = payload(tool(empty, "set_structure", {
+        "sections": [{"name": "A2", "copy_of": "A"}],
+        "occurrences": [first, {"section": "A2", "id": None}],
+        "occurrence_settings": [{"occurrence": {"last": "A"}, "unset": ["transpose", "appended_bars"]},
+                                {"occurrence": {"last": "A2"}, "transpose": 2, "appended_bars": {"bars": 1}}],
+    }))
+    (kept, copy) = made["occurrences"]
+    assert (kept["id"], kept["section"], kept["start_bar"], kept["bars"]) == (first["id"], "A", 1, 1)
+    assert (copy["section"], copy["start_bar"], copy["bars"]) == ("A2", 2, 2) and copy["id"] not in (first["id"], second["id"])
+    assert attacks(empty) == before
+    # Now the second visit's writing changes alone.
+    payload(tool(empty, "write_clips", {"track": "Piano", "clips": [{"section": "A2", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 64, "duration": 60}]}]}))
+    assert attacks(empty) == [(0, 60), (BAR, 66)]
+
+
+def test_an_earlier_occurrence_made_independent_leaves_the_last_row_to_the_visit_after(empty) -> None:
+    """The same way for an earlier visit: it played its own `id` row, which the copy gets on its `last` row; the
+    source's `last` row still belongs to the visit after and is left as it is."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A", "A")}))
+    first, second = payload(tool(empty, "get_state"))["occurrences"]
+    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"id": first["id"]}, "transpose": 2},
+                                                                  {"occurrence": {"last": "A"}, "transpose": 7}]}))
+    payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))
+    payload(tool(empty, "write_clips", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": ONE_NOTE}]}))
+    before = attacks(empty)
+    assert before == [(0, 62), (2 * BAR, 67)]
+    made = payload(tool(empty, "set_structure", {
+        "sections": [{"name": "A2", "copy_of": "A"}],
+        "occurrences": [{"section": "A2", "id": None}, second],
+        "occurrence_settings": [{"occurrence": {"last": "A2"}, "transpose": 2}],
+    }))
+    (copy, kept) = made["occurrences"]
+    assert (copy["section"], copy["start_bar"]) == ("A2", 1) and copy["id"] not in (first["id"], second["id"])
+    assert (kept["id"], kept["section"], kept["start_bar"]) == (second["id"], "A", 3)
+    assert attacks(empty) == before
+
+
 def test_copy_of_rules(empty) -> None:
     build(empty)
     payload(tool(empty, "write_clips", {"track": "Cello", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, {**NOTE, "position": "2:1:0"}]}]}))
@@ -105,7 +160,7 @@ def test_instrument_names(empty) -> None:
     missing = error(tool(empty, "create_track", {"track": "Cello3", "instrument": "gm.cello@7"}))  # a version the song does not have is not another one
     assert (missing["code"], missing["where"]) == ("LIBRARY_MISSING", "instrument") and "gm.cello" in missing["hint"]
     for wrong in (["Flute"], True):  # inside a change the arguments' types do not reach, the instrument is checked the same way
-        refused = error(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": wrong}]}))
+        refused = error(tool(empty, "set_track", {"track": "Cello", "instrument_changes": [{"bar": 2, "instrument": wrong}]}))
         assert (refused["code"], refused["where"]) == ("BAD_INSTRUMENT", "instrument_changes[0].instrument")
     assert error(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))["hint"]  # TRACK_EXISTS tells what to do
 

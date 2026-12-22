@@ -193,5 +193,38 @@
   },
   "ts": "2026-01-04T00:00:25.000Z",
   "type": "structure_set"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "occurrence_settings": [
+    {
+     "occurrence": {
+      "last": "A"
+     },
+     "transpose": 1
+    },
+    {
+     "occurrence": {
+      "last": "B"
+     },
+     "repeat_bars": {
+      "count": 2,
+      "from_bar": 1,
+      "to_bar": 1,
+      "written_count": 3
+     }
+    }
+   ],
+   "sections": [
+    {
+     "bars": 1,
+     "name": "B",
+     "written_bars": 2
+    }
+   ]
+  },
+  "ts": "2026-01-04T00:00:30.000Z",
+  "type": "structure_set"
  }
 ]

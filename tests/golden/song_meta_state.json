@@ -17,7 +17,7 @@
     },
     "compiled_hash": "4d9da840ab603b4e354e76f1af28a856f61927cae614354db37f6872807c3a14",
     "compiler": "notes/1",
-    "revision": 6
+    "revision": 17
    }
   }
  },
@@ -54,7 +54,7 @@
    }
   }
  },
- "revision": 11,
+ "revision": 17,
  "song": {
   "bpm": 96,
   "copyright": "(c) 2026 Bandroom tests",
@@ -68,7 +68,7 @@
   "markers": [
    {
     "bar": 2,
-    "beat": 3,
+    "beat": 2,
     "text": "lift"
    },
    {
@@ -78,7 +78,8 @@
   ],
   "sequencer_specific": [
    {
-    "bar": 2,
+    "bar": 1,
+    "beat": 5,
     "data": [
      125,
      1,
@@ -136,16 +137,33 @@
     "section": "A"
    },
    {
-    "id": "3.1/3:2",
+    "id": "3.1/16:1",
     "section": "B"
    }
   ],
   "sections": {
    "A": {
     "bars": 2,
-    "chords": "G | D",
+    "chords": "G:4 D:1 | D",
     "id": "3.0",
-    "time_sig": "4/4"
+    "pedal_lifts": {
+     "end_tick": 3840,
+     "lift_ticks": [
+      0,
+      1920
+     ]
+    },
+    "time_sig": "5/4",
+    "time_sig_changes": [
+     {
+      "bar": 2,
+      "time_sig": "2/4"
+     },
+     {
+      "bar": 3,
+      "time_sig": "5/4"
+     }
+    ]
    },
    "B": {
     "bars": 3,
@@ -176,6 +194,41 @@
    }
   }
  },
+ "tags": {
+  "turn": {
+   "author": "ai.main",
+   "deleted": false,
+   "location": {
+    "sections": [
+     {
+      "from_bar": 2,
+      "id": "3.0",
+      "name": "A",
+      "occurrence": 1,
+      "to_bar": 2
+     }
+    ],
+    "tracks": [
+     {
+      "id": 5,
+      "name": "Lead"
+     }
+    ]
+   },
+   "memos": [
+    {
+     "author": "ai.main",
+     "deleted": false,
+     "memo": 1,
+     "revision": 13,
+     "started_by": "ai.main",
+     "status": null,
+     "text": "the second bar"
+    }
+   ],
+   "revision": 13
+  }
+ },
  "tracks": {
   "Lead": {
    "id": 5,
@@ -195,7 +248,8 @@
    "style": "airy",
    "system_exclusive": [
     {
-     "bar": 2,
+     "bar": 1,
+     "beat": 5,
      "data": [
       125,
       16

@@ -10,7 +10,7 @@ The person can select tracks and bars in the studio (Shift+drag, or Shift+click 
 - `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
 - `written_into` when notes written to start before the selection last into it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
 - `song_changed_since` compares the current revision with `selected_at_revision`. Even a tag or memo can advance the revision. Check that the selection still points at what the person means.
-- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): its clip is shared, so a change applies to every one. Ask whether they mean every one or only this one; for only this occurrence, use `copy_of` (see `structure`); for only one pass, write the repeat out as bars of its own.
+- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): its clip is shared, so a change applies to every one. Ask whether they mean every one or only this one (see "Only this occurrence" below).
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
@@ -21,8 +21,20 @@ The tables below give the usual musical terms and a few plain ways of saying the
 ## Before changing anything
 
 1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
-2. If the selected bars play more than once (another occurrence, or another pass of a repeat), their clip is shared. Ask whether the change is for every occurrence or only this one. For only this one, first give that occurrence its own name with `copy_of` in `set_structure` (see `structure`): the new section starts with every track's clip and the chords, so nothing goes silent.
+2. If the selected bars play more than once (another occurrence, or another pass of a repeat), their clip is shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
+
+## Only this occurrence
+
+One pass of a repeat is not an occurrence: for one pass, write the repeat out as bars of its own. For one occurrence of a section that stays in the song, give it its own section with `copy_of` in one `set_structure` call (see `structure`):
+
+1. Read the summary's `occurrences` and the source's `occurrence_settings` (`detail="section"`). For each field (`transpose`, `repeat_bars`, `appended_bars`, `tempo_map`, `key_changes`) the visit used its own `id` row if that row has the field, otherwise the source's `last` row if the visit was the source's last.
+2. Check those values before any edit. The copy takes no occurrence setting, and its new row accepts only what a new write accepts: a repeat inside the copy's written bars, tempo and key marks where it plays. A value kept outside them (a repeat past the written bars, a mark in `not_played`) is refused (`BAD_SECTION`, `BAD_TEMPO`, `BAD_KEY`), yet can still shape what plays, as a ramp toward a kept mark does. If one is there, tell the person what the copy would lose before changing anything.
+3. In `occurrences`, put the copy where that visit is, with `"id": null`, and keep every other row's `id`. Give the values on the copy's `last` row. The copy starts with the clips and chords; the old `id` row stays stored under that id and no longer plays.
+4. Replacing an earlier visit, leave the source's `last` row as it is: it still belongs to the visit after.
+5. Replacing the last visit, the source's `last` fields now reach its new last visit, except a field that visit's own `id` row has. `unset` them on the source's `last` row unless the person wants them there. `unset` takes a whole field, kept entries included, so ask the person first about a field that keeps one.
+
+Then read `get_selection` again: the selected bars may hold other music now. Compare both visits' tempo, key and held values in `detail="performed"` with what you read before. It lists no notes, so ask the person to listen before you change the copy's clip.
 
 ## Loudness
 

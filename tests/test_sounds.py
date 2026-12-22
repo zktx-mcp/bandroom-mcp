@@ -108,7 +108,11 @@ def test_a_variation_and_a_drum_kit_reach_the_midi(on_test_font) -> None:
 
 
 def test_a_general_midi_name_comes_before_a_soundfont_name(on_test_font) -> None:
+    # The default soundfont has a sound of exactly that name at other numbers: the name still means General MIDI's.
+    use_soundfonts(on_test_font["ws"], {"Test.sf2": [*PRESETS, ("Electric Piano 1", 73, 8)]})
     assert payload(tool(on_test_font, "create_track", {"track": "EP", "instrument": "Electric Piano 1"}))["instrument"] == "gm.electric_piano_1@1"
+    chosen = payload(tool(on_test_font, "get_state", {"detail": "track", "track": "EP"}))["instruments"]["gm.electric_piano_1@1"]
+    assert (chosen["program"], chosen["bank"], chosen["soundfont"]) == (4, 0, None)
     assert error(tool(on_test_font, "create_track", {"track": "X", "instrument": "Nothing Like This"}))["code"] == "BAD_INSTRUMENT"
 
 

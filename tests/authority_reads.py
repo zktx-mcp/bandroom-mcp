@@ -108,7 +108,9 @@ def check_unavailable(view):
         assert view["synthesizer"] == {"lanes": []}
         for row in view["tracks"]:
             assert row["lanes"] == [] and row["sounds"] == [], row
-    else:  # the performed bars asked for: each there, with no held value
-        assert view.get("bars"), ("No performed bar", view.keys())
-        for row in view["bars"]:
-            assert isinstance(row, dict) and "synthesizer" not in row and "tracks" not in row, row
+    else:  # the performed bars asked for: each there by its number, still telling where and when it plays, with no held value
+        rows = bar_rows(view)
+        assert rows, ("No performed bar", view.keys())
+        for number, row in rows.items():
+            assert row.get("occurrence") and row.get("section") and row.get("time_sig") and "seconds" in row, (number, row)
+            assert "synthesizer" not in row and "tracks" not in row, (number, row)

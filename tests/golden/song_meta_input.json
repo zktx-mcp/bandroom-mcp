@@ -9,5 +9,11 @@
   {"author": "ai.main", "payload": {"markers": [{"bar": 2, "beat": 3, "text": "lift"}, {"bar": 4, "beat": 4, "text": "late"}]}, "ts": "2026-01-07T00:00:40.000Z", "type": "song_info_set"},
   {"author": "ai.main", "payload": {"sections": [{"name": "B", "time_sig_changes": [{"bar": 2, "time_sig": "3/4"}]}], "time_sig_resolution": [{"choice": "rebar", "section": "B"}]}, "ts": "2026-01-07T00:00:45.000Z", "type": "structure_set"},
   {"author": "ai.main", "payload": {"unset": ["sequence_number"]}, "ts": "2026-01-07T00:00:50.000Z", "type": "song_info_set"},
-  {"author": "ai.main", "payload": {"track": "Lead", "unset": ["device_name"]}, "ts": "2026-01-07T00:00:55.000Z", "type": "track_updated"}
+  {"author": "ai.main", "payload": {"track": "Lead", "unset": ["device_name"]}, "ts": "2026-01-07T00:00:55.000Z", "type": "track_updated"},
+  {"author": "ai.main", "payload": {"clips": [{"kind": "notes", "notes": [{"duration": "2n", "pitch": "D5", "position": "1:1:0", "velocity": 80}, {"duration": "8n", "pitch": "B4", "position": "2:4:0", "velocity": 72}], "section": "A"}], "track": "Lead"}, "ts": "2026-01-07T00:01:00.000Z", "type": "clips_written"},
+  {"author": "ai.main", "payload": {"location": {"from_bar": 2, "to_bar": 2, "tracks": ["Lead"]}, "tag": "turn", "text": "the second bar"}, "ts": "2026-01-07T00:01:05.000Z", "type": "tag_created"},
+  {"author": "ai.main", "payload": {"occurrences": [{"id": "3.0/3:1", "section": "A"}]}, "ts": "2026-01-07T00:01:10.000Z", "type": "structure_set"},
+  {"author": "ai.main", "payload": {"sections": [{"name": "A", "time_sig": "5/4"}], "time_sig_resolution": [{"choice": "rebar", "section": "A"}]}, "ts": "2026-01-07T00:01:15.000Z", "type": "structure_set"},
+  {"author": "ai.main", "payload": {"occurrences": [{"id": "3.0/3:1", "section": "A"}, {"id": null, "section": "B"}]}, "ts": "2026-01-07T00:01:20.000Z", "type": "structure_set"},
+  {"author": "ai.main", "payload": {"sections": [{"name": "A", "time_sig_changes": [{"bar": 2, "time_sig": "2/4"}]}], "time_sig_resolution": [{"choice": "delete", "section": "A"}]}, "ts": "2026-01-07T00:01:25.000Z", "type": "structure_set"}
 ]

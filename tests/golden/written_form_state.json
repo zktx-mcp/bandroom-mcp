@@ -83,7 +83,7 @@
    }
   }
  },
- "revision": 6,
+ "revision": 7,
  "song": {
   "bpm": 120,
   "key": "C",
@@ -125,7 +125,19 @@
       "appended_bar": 1,
       "bpm": 104
      }
-    ]
+    ],
+    "transpose": 1
+   },
+   {
+    "occurrence": {
+     "last": "B"
+    },
+    "repeat_bars": {
+     "count": 2,
+     "from_bar": 1,
+     "to_bar": 1,
+     "written_count": 3
+    }
    }
   ],
   "occurrences": [
@@ -148,7 +160,8 @@
    "B": {
     "bars": 1,
     "id": "3.1",
-    "time_sig": "4/4"
+    "time_sig": "4/4",
+    "written_bars": 2
    }
   }
  },

@@ -2,7 +2,7 @@
 
 What changes while notes sound: loudness inside a phrase, vibrato, pitch slides, pedals, tone. Written in the same clip as the notes (see `tools` for notes).
 
-A note's velocity is fixed when it starts. Everything that changes while notes sound is written as a curve in the same clip: give a few points and the export fills in between them.
+A note's velocity is fixed when it starts. Give a curve a few points and the export fills in between them.
 
 ```json write_clips clip
 {"section": "A", "kind": "notes",
@@ -24,7 +24,7 @@ A note's velocity is fixed when it starts. Everything that changes while notes s
 | `points` | `[position, value]` pairs in any input order, positions as for notes. Points play in time order. At a tied tick the first value defines the approach and the last defines the value and outgoing shape. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. |
 | `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). The curve's `shape` applies to every point that does not give its own. |
 
-A curve that rises smoothly, holds, then drops at once: `{"controller": "expression", "points": [["1:1:0", 40, "smooth"], ["1:3:0", 100, "step"], ["2:1:0", 100], ["2:1:240", 60]]}`.
+A curve that rises smoothly, holds, then drops at once: `{"controller": "expression", "points": [["1:1:0", 40, "smooth"], ["1:3:0", 100, "step"], ["2:1:0", 60]]}`: the `step` on the last high point holds 100 until the drop.
 
 Controller names:
 
@@ -34,7 +34,7 @@ Controller names:
 | `modulation` (1) | Vibrato depth. Keep it at 0 as a long note starts and raise it later for a natural, delayed vibrato. |
 | `sustain` (64) | Sustain pedal: 127 down, 0 up. Use `step`. Writing it turns off the automatic piano pedal for that clip, a point kept but not played included. |
 | `soft` (67), `sostenuto` (66) | The other piano pedals. |
-| `brightness` (74), `resonance` (71) | Tone: darker below 64, brighter above. |
+| `brightness` (74), `resonance` (71) | Filter cutoff (darker below 64, brighter above) and resonance. |
 | `attack` (73), `release` (72), `decay` (75) | Envelope: below 64 faster, above 64 slower. A slower attack softens entries. |
 | `vibrato_rate` (76), `vibrato_depth` (77), `vibrato_delay` (78) | Vibrato character; 64 is the instrument's own. |
 | `portamento` (65), `portamento_time` (5) | Glide between notes: switch on (127) and set the time. |
@@ -60,7 +60,7 @@ How curves behave:
 - Read `detail="performed"` to check the values the synthesizer reports. A reset or an instrument change can affect them even if the written curve repeats the same value.
 - One curve per controller, per pitch and per NRPN in a clip. Points you write must be inside the bars the section plays, before its end.
 - The field names are exactly `controllers`, `key_pressure` and `parameters` (lists), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists the clip's curves that send something where the section plays.
-- How well a controller works depends on the instrument's sound; expression, modulation, sustain and pitch bend work on all of them.
+- Controllers act as the sound, track settings and receiver allow: a kit may ignore some.
 
 ## NRPN parameters
 

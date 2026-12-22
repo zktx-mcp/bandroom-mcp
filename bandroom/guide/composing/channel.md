@@ -12,7 +12,7 @@ Each track that plays needs a MIDI channel. See `tools` for channel limits. Besi
 |---|---|---|
 | `fine_tuning` | −100 to 100 cents, decimals allowed | Tunes the track a little sharp or flat. A copy of a part tuned 5–10 cents away from the original sounds wider and thicker. |
 | `coarse_tuning` | −64 to 63 semitones, whole | Plays every note that many semitones higher or lower: −12 is an octave down. The notes you write stay as they are. |
-| `modulation_depth_range` | 0 to 127.9921875 semitones, decimals allowed | The vibrato depth asked for when `modulation` is at 127: 0.5 asks for a quarter tone up and down. How far the pitch moves depends on the synthesizer and sound. |
+| `modulation_depth_range` | 0 to 127.9921875 semitones, decimals allowed | The vibrato depth asked for when `modulation` is at 127: 0.5 asks for a quarter tone up and down. How far the pitch moves depends on the synthesizer and sound. The performed read shows it in cents, as `modulationDepth` (see `performed`). |
 
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.
@@ -57,12 +57,12 @@ Channel mode messages change how the channel plays from a position in the song o
 
 | `message` | Controller | What happens |
 |---|---|---|
-| `mono_on` | 126 | One note at a time: a new note takes over from the one sounding, like a solo synth or a wind instrument. `channels` (0–16, default 1) is the number of channels, as MIDI asks; 0 means as many as the synthesizer has voices. |
+| `mono_on` | 126 | One note at a time: a new note takes over from the one sounding, like a solo synth or a wind instrument. `channels` (0–16, default 1) is the number of channels, as MIDI asks; 0 means as many as the synthesizer has voices. Every count is sent, but a receiver may act on only some: under General MIDI 2 a melodic part takes it only with `channels` 1, and the studio's synthesizer ignores the other counts there. |
 | `poly_on` | 127 | Back to several notes at once (the usual). |
 | `all_notes_off` | 123 | Ends every note still on, as if its key were let go; the sound may ring out (release, pedal). |
 | `all_sound_off` | 120 | Silences the channel at once, ringing sound included. |
 | `reset_all_controllers` | 121 | Returns bend, both kinds of pressure, modulation, expression and the pedals (sustain, portamento, sostenuto, soft) to rest, as MIDI's recommended practice RP-015 asks. Volume, pan, effect sends, the sound controllers 70–79, the instrument, tuning, bend range and NRPN values stay. |
-| `omni_off`, `omni_on` | 124, 125 | Whether a receiving device listens to this channel only or to all channels. For files meant for hardware devices. |
+| `omni_off`, `omni_on` | 124, 125 | Whether a receiving device listens to this channel only or to all channels, on hardware that switches. Either one also ends every note still on, like `all_notes_off`; the studio's synthesizer does only that and keeps receiving this channel alone. |
 
 - `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
 - Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (see `song_info`).

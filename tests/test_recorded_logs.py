@@ -5,8 +5,10 @@ logs use every event type. Recording a log gives `<name>_events.json` (the rows 
 them), `<name>_state.json` (the song after the last row), `<name>_steps.json` (a hash of the song after each row)
 and `<name>.mid`. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo, effects
 and reverts; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
-signature and a moved section that change written notes; `song_meta` sets the song's other information;
-`note_tails` holds notes that ring past their section, same-pitch notes that overlap, and a tempo change between
+signature and a moved section that change written notes; `song_meta` sets the song's other information,
+then sets a section aside, rebars another, brings the first back and deletes what a shorter bar has no beat for;
+`written_form` keeps lengths and passes written longer than they play, derived and given, and transposes an
+occurrence; `note_tails` holds notes that ring past their section, same-pitch notes that overlap, and a tempo change between
 beats; `track_changes` renames, locks, unlocks and deletes tracks; `tags` writes and moves tags and memos around
 a renamed section, a renamed track and an undo; `sounds` chooses a variation by bank, drum kits, a second drum
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages, gives an instrument by
@@ -176,3 +178,80 @@ def test_the_track_changes_log_holds_what_it_is_for() -> None:
     assert {"new_name"} <= set().union(*updates) and {"owner"} <= set().union(*updates)
     assert [row["author"] for row in rows if row["type"] == "track_updated" and "owner" in row["payload"]] == ["human"] * 3
     assert [row["payload"] for row in rows if row["type"] == "track_deleted"] == [{"track": "Pad"}]
+
+
+def given_rows(name: str) -> list[dict[str, Any]]:
+    """The changes a log sends to be recorded (`<name>_input.json`)."""
+    return json.loads((GOLDEN / f"{name}_input.json").read_text(encoding="utf-8"))
+
+
+def expected_state(name: str) -> dict[str, Any]:
+    return json.loads((GOLDEN / f"{name}_state.json").read_text(encoding="utf-8"))
+
+
+def test_the_written_form_log_holds_what_it_is_for() -> None:
+    """A's written lengths are derived (only what plays was lowered), B's are given with both numbers, and A's
+    occurrence is transposed."""
+    given = [entry["payload"] for entry in given_rows("written_form") if entry["type"] == "structure_set"]
+    sections = [row for payload in given for row in payload.get("sections", [])]
+    repeats = [(row["occurrence"]["last"], row["repeat_bars"]) for payload in given for row in payload.get("occurrence_settings", []) if "repeat_bars" in row]
+    assert not any("written_bars" in row for row in sections if row["name"] == "A") and not any("written_count" in r for name, r in repeats if name == "A")
+    b = next(row for row in sections if row["name"] == "B" and "written_bars" in row)
+    b_repeat = next(r for name, r in repeats if name == "B" and "written_count" in r)
+    transposed = [row for payload in given for row in payload.get("occurrence_settings", []) if "transpose" in row]
+    assert b["bars"] < b["written_bars"] and b_repeat["count"] < b_repeat["written_count"] and [row["occurrence"] for row in transposed] == [{"last": "A"}]
+
+    structure = expected_state("written_form")["structure"]
+    settings = {row["occurrence"]["last"]: row for row in structure["occurrence_settings"]}
+    a_repeat = settings["A"]["repeat_bars"]
+    assert structure["sections"]["A"]["written_bars"] > structure["sections"]["A"]["bars"] and a_repeat["written_count"] > a_repeat["count"]  # derived, kept
+    assert (structure["sections"]["B"]["bars"], structure["sections"]["B"]["written_bars"]) == (b["bars"], b["written_bars"])  # given
+    assert (settings["B"]["repeat_bars"]["count"], settings["B"]["repeat_bars"]["written_count"]) == (b_repeat["count"], b_repeat["written_count"])
+    assert settings["A"]["transpose"] == transposed[0]["transpose"]
+    # Only the notes A plays sound, transposed: C4 and E4 a semitone up; the G4 written past A's played bars stays silent.
+    keys = [event.values for event in read_midi((GOLDEN / "written_form.mid").read_bytes()).track(1) if event.kind == "note_on"]
+    assert [dict(values)["note"] for values in keys] == [60 + 1, 64 + 1]
+
+
+def test_the_song_meta_log_holds_what_it_is_for() -> None:
+    """With B set aside, a rebar of A records the entries it moves and those it keeps silent at their written address
+    (`not_played`), its clip rewrite without an author, and a warning for a tag; bringing B back returns the silent
+    entries; a delete records what it took away and its clip rewrite with the author."""
+    given, rows = given_rows("song_meta"), expected_rows("song_meta")
+    assert len(given) == len(rows)
+
+    def chosen(entry: dict[str, Any]) -> set[str]:
+        return {row["choice"] for row in entry["payload"].get("time_sig_resolution", [])}
+
+    def listed(payload: dict[str, Any]) -> list[tuple[str | None, str, dict[str, Any]]]:
+        """Every entry a structure row writes back, with whose list it is in: (track, or None for the song's; field; entry)."""
+        song = [(None, field, item) for field, items in payload.get("song_positions", {}).items() for item in items]
+        return song + [(track, field, item) for track, fields in payload.get("track_positions", {}).items() for field, items in fields.items() for item in items]
+
+    def written(item: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in item.items() if key != "not_played"}
+
+    rebar_at = max(i for i, entry in enumerate(given) if chosen(entry) == {"rebar"})
+    rebar, returned = rows[rebar_at], rows[rebar_at + 1]["payload"]
+    delete = next(row for entry, row in zip(given, rows) if chosen(entry) == {"delete"})
+
+    moved = rebar["payload"]
+    silent = [(owner, field, written(item)) for owner, field, item in listed(moved) if item.get("not_played")]
+    assert {owner for owner, *_ in silent} == {None, "Lead"}  # kept silent on the song's bars and on the track's
+    assert any(owner == "Lead" and not item.get("not_played") for owner, _, item in listed(moved))  # and moved
+    assert moved["clips"]["Lead"]["A"]["revision"] == rebar["revision"] and "clip" in moved["clips"]["Lead"]["A"] and "author" not in moved["clips"]["Lead"]["A"]
+    assert moved["warnings"] == ["Review tag turn after rebar."] and "deleted" not in moved
+    # Each silent entry comes back whole, in its own list, at the address it was written at.
+    back = listed(returned)
+    assert all(entry in back for entry in silent) and not any(item.get("not_played") for *_, item in back)
+
+    assert delete["payload"]["deleted"] and "warnings" not in delete["payload"]
+    assert {key: delete["payload"]["clips"]["Lead"]["A"][key] for key in ("revision", "author")} == {"revision": delete["revision"], "author": delete["author"]}
+
+    state = expected_state("song_meta")
+    clip = state["clips"]["Lead"]["A"]
+    assert (clip["revision"], clip["author"]) == (delete["revision"], delete["author"]) and [note["pitch"] for note in clip["clip"]["notes"]] == ["D5"]
+    for owner, field, item in silent:  # and stays in the song as it came back
+        assert item in (state["song"] if owner is None else state["tracks"][owner])[field], (owner, field, item)
+    kept = [item for owner in (state["song"], state["tracks"]["Lead"]) for value in owner.values() if isinstance(value, list) for item in value if isinstance(item, dict)]
+    assert not any(item.get("not_played") for item in kept)

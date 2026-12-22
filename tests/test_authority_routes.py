@@ -18,7 +18,7 @@ from bandroom.export.system_exclusive import gs_data
 from bandroom.soundfont import soundfont_folder
 from bandroom.studio import server as studio_server
 
-from .authority_reads import at, bar, check_sound, check_unavailable, lane, performed, sound
+from .authority_reads import at, bar, bar_rows, check_sound, check_unavailable, lane, performed, sound
 from .authority_support import BAR, DEFAULT, SOUNDS, Q, ask, bank, chunks, download, events, install, play, request, start, studio, studio_midi, track_row, unpack_rmidi, write
 from .conftest import chunk, error, new_occurrences, opened, tool
 
@@ -293,7 +293,10 @@ def test_a_refused_build_leaves_writing_readable_without_reusing_the_old_perform
     # a song that cannot be sent sends nothing: no track is shown sending its exclusive or mode messages
     assert [(row["exclusive_played"], row["mode_messages_played"]) for row in view["tracks"]] == [([], [])] * 16
     check_unavailable(view)
-    check_unavailable(performed(empty, 1))
+    read = performed(empty, 1)
+    check_unavailable(read)
+    # the bar asked for, and the refusal that stopped the build as the reason
+    assert list(bar_rows(read)) == [1] and read["held_unavailable"]["code"] == view["sending_error"]["code"] == "TOO_MANY_TRACKS"
 
 
 def test_assigned_sound_and_source_bank_at_tick_zero_are_not_the_requested_numbers(empty):
