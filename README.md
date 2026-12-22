@@ -29,7 +29,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 - Python 3.11 or later
 - An AI app that can run local MCP servers over standard input and output (stdio), with an embedded browser for the studio
 - Node.js 22 or later for the server to read synthesizer values, check RMIDI downloads and make the audio an AI listens to
-- An internet connection when creating a project, to download its soundfont (about 40 MB). `bandroom connect` retries if the project has no default soundfont. Bandroom does not connect to the internet otherwise.
+- An internet connection when creating a project, to download its soundfont (about 40 MB) and that soundfont's license. `bandroom connect` downloads that soundfont again only when `soundfonts/` has no default soundfont, and its license whenever that soundfont is there without it. Bandroom does not connect to the internet otherwise.
 
 ## Install
 
@@ -68,18 +68,18 @@ Then:
 | `.bandroom/project.db` | Every change to the song, in order. This is the song itself; the other files are made from it. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
 | `.bandroom/listening/` | Whether you let an AI listen in this project, and every piece of audio released for an AI (about 11.5 MB per minute of audio) |
-| `soundfonts/` | Bandroom tries to download MuseScore_General (MIT) and its license at setup. It checks each download against a fixed size and hash. The first eligible `.sf2` or `.sf3` file by name directly in this folder is the default. Tracks can also use files in subfolders. |
+| `soundfonts/` | Bandroom tries to download MuseScore_General (MIT) and its license at setup. It checks each download against a fixed size and hash, and never puts one over a file already there. The first eligible `.sf2` or `.sf3` file by name directly in this folder is the default. Tracks can also use files in subfolders. A link to a file outside the project folder is not read. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
 | `exports/` | Where exports of earlier revisions go |
 | `AGENTS.md` | Project instructions for the assistant. Ask it to read this file if your app does not load it automatically. |
-| `.mcp.json` | Local MCP server settings include the Python that runs Bandroom, this folder and the token. Keep it out of version control. If you move the folder or reinstall Bandroom, run `bandroom connect` in the folder |
+| `.mcp.json` | Local MCP server settings include the Python that runs Bandroom, this folder and the token. Keep it out of version control. If you move the folder or reinstall Bandroom, run `bandroom connect` in the folder. It changes only the `bandroom` entry and leaves a file it cannot read as it is |
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `bandroom init [PATH]` | Create a project in a folder |
-| `bandroom connect [PATH]` | Rewrite `.mcp.json` for this project and Python. Retry the soundfont download if no default file is present directly in `soundfonts/`. |
+| `bandroom connect [PATH]` | Rewrite the `bandroom` entry of `.mcp.json` for this project and Python. Download Bandroom's default soundfont if `soundfonts/` has no default file, and its license if that soundfont is there without it. |
 | `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
 | `bandroom doctor [PATH]` | Check Python, the project and its files |
 | `bandroom studio [PATH] [--port N]` | Start the studio's server on `127.0.0.1` (first free port from 8765) and print its address, for your AI app's embedded browser. It opens no browser itself. |

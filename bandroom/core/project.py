@@ -11,7 +11,7 @@ from pathlib import Path
 from bandroom.core.events import EventStore
 from bandroom.core.state import LIBRARY_ADDED, NEW_SONG, PROJECT_CREATED
 from bandroom.errors import BandroomError
-from bandroom.soundfont import install_default
+from bandroom.soundfont import Installed, install_default
 from bandroom.workspace import (
     MAIN_AGENT_ID,
     Workspace,
@@ -29,7 +29,12 @@ GUIDE_END = "<!-- bandroom:end -->"
 class InitResult:
     workspace: Workspace
     main_agent: str
-    soundfont_error: BandroomError | None = None  # the song was made, but the default soundfont could not be downloaded
+    soundfonts: Installed = Installed()  # what the download of the default soundfont did, once the song was made
+
+    @property
+    def soundfont_error(self) -> BandroomError | None:
+        """Why the default soundfont and its license were not all downloaded, when they were not: the song is made."""
+        return self.soundfonts.failed
 
 
 def create_project(
@@ -68,16 +73,12 @@ def create_project(
         os.rename(draft, ws.db_path)  # closed, so SQLite has folded its write-ahead log into the file
     finally:
         _remove(drafts)
-    try:
-        install_default(ws)
-    except BandroomError as exc:
-        return InitResult(ws, MAIN_AGENT_ID, soundfont_error=exc)
-    return InitResult(ws, MAIN_AGENT_ID)
+    return InitResult(ws, MAIN_AGENT_ID, install_default(ws))
 
 
 def _first_events(db_path: Path, *, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> None:
-    """Record the song and its main agent."""
-    with EventStore.open(db_path) as store:
+    """Record the song and its main agent, in the new log (``EventStore.create``)."""
+    with EventStore.create(db_path) as store:
         store.append(
             "human",
             PROJECT_CREATED,

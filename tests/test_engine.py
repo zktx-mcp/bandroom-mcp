@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import bandroom.engine
-from bandroom.core import views
+from bandroom.core import exports, views
 from bandroom.core.held import Held, Selection, series
 from bandroom.engine import held
 
 from .authority_reads import bar, bar_rows, performed, sound
-from .authority_support import BAR, DEFAULT, SOUNDS, Q, ask, install, play, start, studio, track_row, write
+from .authority_support import BAR, DEFAULT, SOUNDS, Q, ask, install, play, request, start, studio, track_row, write
+from .conftest import error, tool
 
 
 def test_the_run_reads_what_an_independent_player_reads_at_each_dispatched_tick(empty, monkeypatch):
@@ -80,6 +82,34 @@ def test_a_kit_at_an_xg_drum_bank_is_a_drum_kit_to_the_reads_and_found_by_its_ba
     # content, program 0 at bank 120, not among the drum kits (the mark's locator, read whole and not as text)
     assert (shown["drums"], shown["drum_bank"]) == (True, False) and shown["mark"] == native["mark"]
     assert json.loads(native["mark"]) == [DEFAULT, offered["sha256"], "Native Kit", 0, False, 120]
+
+
+def test_a_performed_read_gives_the_engine_the_time_left_in_its_call_and_the_studio_its_own(empty, monkeypatch):
+    # The run's process boundary is stood in for: it notes the time it is given and runs out of it at once.
+    monkeypatch.setattr("bandroom.engine._RUNS", {})
+    install(empty)
+    start(empty)
+    ask(empty, "create_track", track="Lead", instrument=73)
+    write(empty)
+    given = []
+
+    def out_of_time(command, *, timeout, **options):
+        given.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(bandroom.engine, "_node", lambda: "node")
+    monkeypatch.setattr(bandroom.engine.subprocess, "run", out_of_time)
+    for _ in range(2):  # a run that failed is not kept: the next read runs it again, in its own call's time
+        read = performed(empty, 1)
+        assert read["held_unavailable"]["code"] == "ENGINE_FAILED" and list(bar_rows(read)) == [1]  # the bar still told
+    assert len(given) == 2 and all(0 < seconds <= exports.CALL_SECONDS - exports.ASK_MARGIN for seconds in given)
+    held(empty["ws"], empty["store"].state)  # the studio's run, which no tool call bounds
+    assert given[2] == bandroom.engine.TIMEOUT_S
+    monkeypatch.setattr(exports, "CALL_SECONDS", exports.ASK_MARGIN)  # no time left in the call for the engine
+    read = performed(empty, 1)
+    assert read["held_unavailable"]["code"] == "ENGINE_FAILED" and list(bar_rows(read)) == [1] and len(given) == 3  # none started
+    assert request(empty, "listening", {"allowed": True, "project": list(empty["store"].log_file)})[0] == 200
+    assert error(tool(empty, "listen", {"bars": "1"}))["code"] == "ENGINE_FAILED" and len(given) == 3  # nor for listen
 
 
 def test_no_recorded_selection_and_a_recorded_selection_that_found_no_preset_are_told_apart():

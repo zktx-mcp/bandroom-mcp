@@ -10,7 +10,7 @@ from .midi_view import tempos, track
 
 
 def golden_state(tmp_path):
-    store = EventStore.open(tmp_path / "golden.db")
+    store = EventStore.create(tmp_path / "golden.db")
     try:
         record(store, "basic")
         return store.state

@@ -15,7 +15,7 @@ from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
 from bandroom.core.tracks import set_track
 from bandroom.errors import BandroomError
 from bandroom.mcp_tools import _answer
-from bandroom.server import resolve_workspace
+from bandroom.server import create_server, resolve_workspace
 from bandroom.workspace import MAIN_AGENT_ID, read_json
 
 from .conftest import new_occurrences, REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, multibyte, payload, reference_name, reference_song, registered_tools, tool
@@ -154,6 +154,50 @@ def test_an_unexpected_failure_is_an_error_like_any_other(song, monkeypatch):
     monkeypatch.setitem(mcp_tools._GET_STATE, "summary", (broken, (), False))
     refused = error(tool(song, "get_state"))
     assert refused["code"] == "INTERNAL_ERROR" and "doctor" in refused["hint"] and "boom" not in refused["message"]
+
+
+def test_calls_faster_than_the_server_takes_them_are_refused_before_anything_is_done(song, monkeypatch):
+    """One server, its clock in the test's hands. A burst of composing (a write and its readback, over and over) is
+    taken whole; past it, a call is refused as it comes, with how long to wait: nothing is written, made or told for
+    it, and what others changed meanwhile is told by the next call taken. A call to no tool is told as before."""
+    from bandroom import listening, mcp_tools
+
+    now = [0.0]
+    server = create_server(song["store"], song["ws"], song["token"])
+    server.admission = mcp_tools.Admission(clock=lambda: now[0])
+    monkeypatch.setattr(listening, "common_audio", lambda *args: pytest.fail("made for a refused call"))
+    store, seen = song["store"], song["ws"].cache_dir / "seen.json"
+
+    async def run():
+        async with Client(server) as client:
+            taken = [await client.call_tool("join", {})]
+            for volume in range(1, (mcp_tools.ADMITTED - 1) // 2 + 1):
+                taken.append(await client.call_tool("set_track", {"track": "Piano", "mix": {"volume": volume}}))
+                taken.append(await client.call_tool("get_state", {"detail": "track", "track": "Piano"}))
+            taken.append(await client.call_tool("get_history", {"limit": 1}))
+            assert len(taken) == mcp_tools.ADMITTED and not [answer for answer in taken if answer.is_error]
+            store.append("human", "track_updated", {"track": "Drums", "mix": {"volume": 30}})  # the person, meanwhile
+            revision, told = store.latest_revision(), seen.read_bytes()
+            refused = [await client.call_tool("set_track", {"track": "Piano", "mix": {"volume": 100}}),
+                       await client.call_tool("listen", {"bars": "1"})]
+            assert store.latest_revision() == revision and seen.read_bytes() == told
+            now[0] += 1 / mcp_tools.REFILL  # the time one call takes back
+            news = await client.call_tool("get_state", {})
+            unknown = await client.call_tool("no_such_tool", {})
+            return refused, news, unknown, await client.call_tool("join", {})
+
+    refused, news, unknown, again = asyncio.run(run())
+    for answer in refused:
+        assert [c.type for c in answer.content] == ["text"]  # no audio, and the usual error and nothing else
+        body = error(answer)
+        assert set(body) == {"code", "message", "where", "hint"} and body["code"] == "TOO_MANY_CALLS"
+        assert "Nothing was done" in body["hint"] and "Wait 1 second," in body["hint"]
+    assert [change["target"] for change in payload(news)["changes_by_others"]["changes"]] == ["Drums"]
+    assert error(unknown)["code"] == "UNKNOWN_TOOL"  # neither counted nor refused
+    assert error(again)["code"] == "TOO_MANY_CALLS"  # the one call that time gave back was taken
+    now[0] += 3600  # a long pause gives back no more than the burst
+    assert [server.admission.wait() for _ in range(mcp_tools.ADMITTED)] == [0.0] * mcp_tools.ADMITTED
+    assert server.admission.wait() == 1 / mcp_tools.REFILL
 
 
 def test_export_midi_says_when_the_file_cannot_be_written(song):

@@ -52,17 +52,15 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from time import monotonic
 from typing import Any
 
 from bandroom.core.events import EventStore, utc_now
-from bandroom.core.exports import ASK_MARGIN, CALL_SECONDS
 from bandroom.core.layout import bars_text
 from bandroom.core.views import heard_bars
 from bandroom.engine import RATE, common_audio, performance
 from bandroom.errors import BandroomError
-from bandroom.jsonutil import json_text
-from bandroom.workspace import Workspace, drop, folder_lock, read_json, staged_bytes, write_json
+from bandroom.jsonutil import decimal_whole, is_whole, json_text
+from bandroom.workspace import Workspace, drop, folder_lock, put_new, read_json, staged_bytes, write_json
 
 CHANNELS = 2
 SAMPLE_BYTES = 2  # PCM, 16 bits
@@ -195,15 +193,24 @@ def set_allowed(ws: Workspace, store: EventStore, value: Any, shown: Any) -> dic
 
 
 def _ids(ws: Workspace, store: EventStore) -> list[int]:
-    """The numbers of the output records the outputs folder lists: none only when there is no such folder."""
+    """The numbers of the output records the outputs folder lists (``_id_of``): none only when there is no such
+    folder. A name no release gives is no output's, and is left as it is."""
     names = _observed(ws, store, "The folder of released outputs (.bandroom/listening/outputs)", os.listdir, OUTPUTS)
     if names is NONE:
         return []
-    return sorted(int(name[:-5]) for name in names if name.endswith(".json") and name[:-5].isdigit())
+    return sorted(number for name in names if (number := _id_of(name)) is not None)
 
 
 def _entry_name(output_id: int) -> str:
+    """The name a release gives an output's record (``Output.release``)."""
     return f"{output_id:06d}.json"
+
+
+def _id_of(name: str) -> int | None:
+    """The output number whose record a release names ``name`` (``_entry_name``), or None: only that very name, never
+    another way of writing the number (``1.json``, other digits, more zeros). Output numbers start at 1."""
+    number = decimal_whole(name.removesuffix(".json")) if name.endswith(".json") else None
+    return number if number is not None and number >= 1 and _entry_name(number) == name else None
 
 
 def _changed(what: str) -> BandroomError:
@@ -224,7 +231,7 @@ def _record(ws: Workspace, store: EventStore, output_id: int) -> dict[str, Any]:
         raise _changed(f"The record of output {output_id} is not the one Bandroom kept: it is not JSON") from exc
     if entry is NONE:
         raise BandroomError("NO_SUCH_OUTPUT", f"No record of output {output_id} is in this project", where="output_id")
-    if not isinstance(entry, dict) or entry.get("output_id") != output_id:
+    if not isinstance(entry, dict) or not is_whole(entry.get("output_id")) or entry["output_id"] != output_id:
         raise _changed(f"The record of output {output_id} is not the one Bandroom kept")
     return entry
 
@@ -293,10 +300,10 @@ def _kept_audio(ws: Workspace, store: EventStore, sha256: Any) -> bytes | None:
 
 
 def output_audio(ws: Workspace, store: EventStore, output_id: Any) -> tuple[dict[str, Any], bytes]:
-    """A released output as it was released: its record (``_record``) and its WAV bytes, the ones its SHA-256 names
-    (``_kept_audio``)."""
-    number = int(output_id) if isinstance(output_id, str) and output_id.isdigit() else None
-    if number is None:
+    """A released output as it was released, by its number as the studio's page asks for it (text: ``decimal_whole``):
+    its record (``_record``) and its WAV bytes, the ones its SHA-256 names (``_kept_audio``)."""
+    number = decimal_whole(output_id) if isinstance(output_id, str) else None
+    if number is None or number < 1:
         raise BandroomError("NO_SUCH_OUTPUT", f"No record of output {output_id!r} is in this project", where="output_id")
     entry = _record(ws, store, number)
     data = _kept_audio(ws, store, entry.get("sha256"))
@@ -365,23 +372,17 @@ class Output:
 
 
 def _put(folder: Path, name: str, data: bytes) -> Path:
-    """``data`` as a new file ``name`` in ``folder``, put in place whole, never over another. The link decides: once it
-    is made the file is there, and a temporary name that cannot be removed after it changes nothing (``drop``); a link
-    not made raises its own error."""
-    staged = staged_bytes(folder, name, data)
-    try:
-        os.link(staged, folder / name)
-    finally:
-        drop(staged)
+    """``data`` as a new file ``name`` in ``folder``, put in place whole, never over another (``put_new``): a link not
+    made raises its own error."""
+    put_new(staged_bytes(folder, name, data), folder / name)
     return folder / name
 
 
-def common_output(ws: Workspace, store: EventStore, bars: str, agent: str) -> Output:
+def common_output(ws: Workspace, store: EventStore, bars: str, agent: str, deadline: float) -> Output:
     """The common audio output over the song bars ``bars`` ("9" or "9-12") of the song in the log ``store`` has open,
     for ``agent``: from the first bar's start to the last bar's end on the song's time map, as the studio's song
-    processor plays the song from its beginning. Refused before anything is made without the person's permission for
-    that project."""
-    deadline = monotonic() + CALL_SECONDS - ASK_MARGIN
+    processor plays the song from its beginning, made before ``deadline`` (the call's: ``exports.call_deadline``).
+    Refused before anything is made without the person's permission for that project."""
     _require_allowed(ws, store)
     state = store.state
     heard = heard_bars(state, bars)

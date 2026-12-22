@@ -149,11 +149,13 @@ def _file_bytes(ws: Workspace, state: dict[str, Any]) -> ExportResult:
 _RUNS: dict[str, Held] = {}
 
 
-def held(ws: Workspace, state: dict[str, Any], decided: Performance | BandroomError | None = None) -> Held:
+def held(ws: Workspace, state: dict[str, Any], decided: Performance | BandroomError | None = None, *, deadline: float | None = None) -> Held:
     """What the engine holds over the song as the studio performs it now: over ``decided``, the caller's decision
     from this state (a performance, or why there is none), or else over the performance decided here, once. It runs
     that performance and no other: a soundfont whose content is no longer the one the performance names makes no
-    other performance; it is said to be unavailable, and the next decision is made afresh for every reader at once."""
+    other performance; it is said to be unavailable, and the next decision is made afresh for every reader at once.
+    A run not kept is made within ``deadline`` (a tool call's: ``exports.call_deadline``), or ``TIMEOUT_S`` without
+    one (the studio's)."""
     if decided is None:
         try:
             decided = performance(ws, state)
@@ -170,7 +172,7 @@ def held(ws: Workspace, state: dict[str, Any], decided: Performance | BandroomEr
         loaded = _load(ws, played)
     except BandroomError as exc:
         return _failed(played, exc, refuses=True)
-    result = _run(played, loaded)
+    result = _run(played, loaded, deadline)
     if result.unavailable is not None:
         # A failure describes this attempt. It supplies no observations to reuse on a later read.
         return result
@@ -218,19 +220,32 @@ def _header(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> dict[str, Any
     return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
 
 
-def _run(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> Held:
+def _time_left(deadline: float) -> float:
+    """The seconds an engine child launched now has before a tool call's ``deadline`` (``exports.call_deadline``), the
+    one decision both children of a call are launched by: ENGINE_FAILED when none are left, so none is launched."""
+    seconds = deadline - monotonic()
+    if seconds <= 0:
+        raise BandroomError("ENGINE_FAILED", "No time was left in this call to run the synthesizer engine")
+    return seconds
+
+
+def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: float | None) -> Held:
+    """The engine run over ``ran``, given the time left before ``deadline`` as it is launched (``_time_left``;
+    ``TIMEOUT_S`` without one)."""
+
     def without(why: BandroomError) -> Held:
         return _failed(ran, why)
 
     try:
         node = _node()
+        stdin = b"".join([json_text(_header(ran, loaded)).encode("utf-8"), b"\n", *(data for _, data in loaded)])
+        seconds = TIMEOUT_S if deadline is None else _time_left(deadline)
     except BandroomError as exc:
         return without(exc)
-    stdin = b"".join([json_text(_header(ran, loaded)).encode("utf-8"), b"\n", *(data for _, data in loaded)])
     try:
-        done = subprocess.run([node, str(HELPER)], input=stdin, capture_output=True, timeout=TIMEOUT_S, check=False)
+        done = subprocess.run([node, str(HELPER)], input=stdin, capture_output=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
-        return without(BandroomError("ENGINE_FAILED", f"The synthesizer engine did not finish the song in {TIMEOUT_S} seconds"))
+        return without(BandroomError("ENGINE_FAILED", f"The synthesizer engine did not finish the song in the {seconds:.0f} seconds it had"))
     if done.returncode != 0:
         return without(_engine_failed("The synthesizer engine failed on this song", done))
     run = json.loads(done.stdout)
@@ -259,13 +274,15 @@ def common_audio(ws: Workspace, played: Performance, start: float, end: float, d
     Play, at ``RATE``, rendered in whole render quanta and cut to those seconds, which its dispatcher turns into frames;
     it ends where the song's last group is delivered, whatever is asked after it. Its frame count and its samples,
     interleaved 32-bit floats. Refused when a bank is no longer the one the performance names (SOUNDFONT_CHANGED),
-    without Node (NO_ENGINE), or when the engine fails or does not finish before ``deadline`` (ENGINE_FAILED)."""
+    without Node (NO_ENGINE), or when the engine fails or does not finish before ``deadline``, or no time is left to
+    launch it (``_time_left``) (ENGINE_FAILED)."""
     loaded = _load(ws, played)
     node = _node()
     header = {**_header(played, loaded), "performance": played.id, "start": start, "end": end}
     stdin = b"".join([json_text(header).encode("utf-8"), b"\n", *(data for _, data in loaded)])
+    seconds = _time_left(deadline)
     try:
-        done = subprocess.run([node, str(HELPER), "audio"], input=stdin, capture_output=True, timeout=max(0.0, deadline - monotonic()), check=False)
+        done = subprocess.run([node, str(HELPER), "audio"], input=stdin, capture_output=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired as exc:
         raise BandroomError("ENGINE_FAILED", "The synthesizer engine did not finish the requested bars in time",
                             hint="Ask for fewer bars, or bars nearer the song's start.") from exc

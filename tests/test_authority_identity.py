@@ -6,7 +6,13 @@ import json
 import shutil
 from urllib.parse import quote
 
+import pytest
+
+from bandroom.core import replay
+from bandroom.core.events import EventStore
+from bandroom.core.project import create_project
 from bandroom.core.selection import selection_path
+from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace
 
 from .authority_support import DEFAULT, ask, install, request, start, studio, studio_midi, tag_request, track_ref, track_row, write
@@ -93,6 +99,30 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
     assert not selection_path(ws).exists()
     # its own log is still edited from the page: a tag change keeps nothing in the folder
     assert studio(song, "tags/delete", {"tag": tag["created_at_revision"]})
+
+
+def test_a_log_whose_folder_is_swapped_while_it_is_opened_is_not_taken_for_the_one_there(tmp_path, monkeypatch):
+    """The identity a log is opened with is the file's own: two project folders swapped just after the log was read
+    leave nothing opened under the other one's identity, and each path then reads the log it holds."""
+    one = create_project(tmp_path / "one", title="One").workspace.root
+    two = create_project(tmp_path / "two", title="Two").workspace.root
+    read = replay.replay
+
+    def then_swapped(conn):
+        state = read(conn)
+        one.rename(tmp_path / "aside")
+        two.rename(one)
+        (tmp_path / "aside").rename(two)
+        return state
+
+    monkeypatch.setattr(replay, "replay", then_swapped)
+    with pytest.raises(BandroomError) as exc:
+        EventStore.open(Workspace(one).db_path)
+    assert exc.value.code == "PROJECT_REPLACED"
+    monkeypatch.setattr(replay, "replay", read)
+    for folder, title in ((one, "Two"), (two, "One")):
+        with EventStore.open(Workspace(folder).db_path) as store:
+            assert store.state["song"]["title"] == title
 
 
 def test_a_pending_memo_edit_stays_on_the_original_tag(song):

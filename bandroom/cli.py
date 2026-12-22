@@ -5,12 +5,17 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from bandroom import __version__
 from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import json_number
 from bandroom.studio import DEFAULT_PORT, HOST
+
+if TYPE_CHECKING:
+    from bandroom.soundfont import Installed
+    from bandroom.workspace import Workspace
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,7 +46,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--time-sig", default=NEW_SONG["time_sig"], help=f"time signature (default: {NEW_SONG['time_sig']})")
     p.set_defaults(handler=_init)
 
-    p = sub.add_parser("connect", help="rewrite .mcp.json for this folder and this Python, and download the default soundfont again if the folder has none")
+    p = sub.add_parser(
+        "connect",
+        help="rewrite the bandroom entry of .mcp.json for this folder and this Python; download Bandroom's default soundfont again "
+             "if soundfonts/ has no default, and its license if that soundfont is there without it",
+    )
     p.add_argument("path", nargs="?", default=".", type=Path)
     p.set_defaults(handler=_connect)
 
@@ -74,9 +83,7 @@ def _init(args: argparse.Namespace) -> int:
 
     result = create_project(args.path, title=args.title, key=args.key, bpm=json_number(args.bpm), time_sig=args.time_sig)
     print(f"Created Bandroom project in {result.workspace.root}")
-    if result.soundfont_error:
-        print(f"warning: {result.soundfont_error.code}: {result.soundfont_error.message}", file=sys.stderr)
-        print(f"hint: {result.soundfont_error.hint}", file=sys.stderr)
+    _report_soundfonts(result.workspace, result.soundfonts, "warning")
     print("Next: open the project in your AI app, configure 'bandroom' from .mcp.json and ask the assistant to read AGENTS.md and join.")
     return 0
 
@@ -88,10 +95,23 @@ def _connect(args: argparse.Namespace) -> int:
     ws = find_workspace(args.path)
     entry = connect(ws)
     print(f"Updated {ws.mcp_json}: the MCP client can start Bandroom with {entry['command']}")
-    for path in download_if_missing(ws):
-        print(f"Downloaded {path.relative_to(ws.root)}")
+    installed = download_if_missing(ws)
+    _report_soundfonts(ws, installed, "error")
     print("Reload the project settings in your MCP client.")
-    return 0
+    return 1 if installed.failed else 0
+
+
+def _report_soundfonts(ws: Workspace, installed: Installed, failure: str) -> None:
+    """What a download of the default soundfont did (``soundfont.Installed``), as it happened: each file put in place,
+    each name left as it is because a file was put there meanwhile, and why it stopped (as ``failure``)."""
+    for path in installed.written:
+        print(f"Downloaded {path.relative_to(ws.root)}")
+    for path in installed.left:
+        print(f"Left {path.relative_to(ws.root)} as it is: a file was put there while it was downloaded, so the download was not kept")
+    if installed.failed:
+        print(f"{failure}: {installed.failed.code}: {installed.failed.message}", file=sys.stderr)
+        if installed.failed.hint:
+            print(f"hint: {installed.failed.hint}", file=sys.stderr)
 
 
 def _mcp(args: argparse.Namespace) -> int:

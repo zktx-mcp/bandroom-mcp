@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,10 +17,11 @@ from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
     Workspace,
+    agent_for_token,
     find_workspace,
     load_config,
-    read_json,
-    agent_for_token,
+    mcp_args,
+    read_mcp_json,
 )
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -70,33 +74,56 @@ def _project(path: Path) -> list[Check]:
 
 
 def _mcp_json(ws: Workspace, config: dict) -> Check:
-    """Check this project's local MCP server entry."""
+    """Check this project's local MCP server entry: each part a client starts the server with, as the entry
+    ``bandroom connect`` writes holds it (``mcp_entry``), checked to be of that shape before it is used: what can be told
+    here, without starting it (a program file this computer may run, those arguments, this project's token). What
+    connect writes again is told to be fixed by it; a file it leaves alone (``read_mcp_json``) is told as such. The
+    token is never shown."""
     fix = "run `bandroom connect` in the project folder"
     try:
-        entry = read_json(ws.mcp_json).get("mcpServers", {}).get(MCP_SERVER_NAME)
-    except (FileNotFoundError, ValueError, AttributeError):
-        entry = None
+        servers = read_mcp_json(ws).get("mcpServers", {})
+    except BandroomError as exc:
+        return Check(".mcp.json", FAIL, f"{exc.message}. {exc.hint}")
+    entry = servers.get(MCP_SERVER_NAME)
     if not isinstance(entry, dict):
         return Check(".mcp.json", FAIL, f"no '{MCP_SERVER_NAME}' server entry; {fix}")
-    if entry.get("type") != "stdio" or not entry.get("command"):
+    command, args, env = entry.get("command"), entry.get("args"), entry.get("env")
+    if entry.get("type") != "stdio" or not isinstance(command, str) or not command:
         return Check(".mcp.json", FAIL, f"the '{MCP_SERVER_NAME}' entry is not a stdio server; {fix}")
-    command = Path(entry["command"])
-    if not command.is_file():
-        return Check(".mcp.json", FAIL, f"{command} does not exist (Python moved or reinstalled?); {fix}")
-    token = (entry.get("env") or {}).get(TOKEN_ENV)
-    if not token or agent_for_token(config, token) is None:
+    # One look at the command decides: nothing there, a look this computer refused (a folder on its path this account may
+    # not search: neither there nor not), or what is there.
+    try:
+        found = os.stat(command)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return Check(".mcp.json", FAIL, f"{command} does not exist (Python moved or reinstalled?); {fix}")
+        return Check(".mcp.json", FAIL, f"this computer did not let Bandroom look at {command} ({exc.strerror or exc}); "
+                                        f"check that this account may open the folders on its path, or {fix}")
+    if not stat.S_ISREG(found.st_mode) or not os.access(command, os.X_OK):
+        return Check(".mcp.json", FAIL, f"{command} is not a program this computer may run; {fix}")
+    expected = mcp_args(ws)
+    # Only the project folder differs, and it is a folder's path as connect writes one: a moved or copied folder, which a
+    # client started in it still finds (the working directory wins: ``server.resolve_workspace``). Anything else in its
+    # place starts something other than this project's server, or nothing a client can start.
+    moved = isinstance(args, list) and len(args) == len(expected) and args[:-1] == expected[:-1] and isinstance(args[-1], str) and Path(args[-1]).is_absolute()
+    if args != expected and not moved:
+        return Check(".mcp.json", FAIL, f"it does not start Bandroom's MCP server (its args are not the ones connect writes); {fix}")
+    token = env.get(TOKEN_ENV) if isinstance(env, dict) else None
+    if agent_for_token(config, token) is None:
         return Check(".mcp.json", FAIL, f"its token does not belong to this project; {fix}")
-    if str(ws.root) not in (entry.get("args") or []):
+    if args != expected:
         return Check(".mcp.json", WARN, f"names another project folder (moved or copied?); {fix}")
-    return Check(".mcp.json", OK, f"starts {command}")
+    return Check(".mcp.json", OK, f"runs {command} with this project's server arguments and token (not started here)")
 
 
 def _soundfonts(ws: Workspace) -> Check:
-    """The default soundfont, which tracks play from unless they name another, must be there and readable."""
+    """The default soundfont, which tracks play from unless they name another, must be there and its preset list
+    readable. Only that list is read: whether the soundfont plays is not checked here."""
     folder = soundfont_folder(ws)  # one look at soundfonts/ for the default and the count
     try:
-        default, _ = soundfont_sounds(ws, None, folder)
+        default, sounds = soundfont_sounds(ws, None, folder)
     except BandroomError as exc:
         return Check("soundfont", WARN, f"{exc.message}; the studio needs one to play the song. {exc.hint}")
     count = len(folder.paths)
-    return Check("soundfont", OK, f"plays with {default}" + (f" ({count} in soundfonts/)" if count > 1 else ""))
+    return Check("soundfont", OK, f"default {default}: its preset list reads ({len(sounds)} presets; not played here)"
+                 + (f"; {count} in soundfonts/" if count > 1 else ""))

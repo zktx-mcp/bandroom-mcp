@@ -147,8 +147,8 @@ def test_init_downloads_the_default_soundfont_into_the_project_folder(project, i
 def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
     from bandroom import soundfont
 
-    item = soundfont.DEFAULT[0]
-    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download(item.name, item.url, item.size, "0" * 64),))
+    item, notice = soundfont.DEFAULT
+    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download(item.name, item.url, item.size, "0" * 64), notice))
     result = create_project(tmp_path / "song")  # the song is made all the same
     assert result.soundfont_error.code == "SOUNDFONT_MISMATCH" and "bandroom connect" in result.soundfont_error.hint
     assert list(result.workspace.soundfonts_dir.iterdir()) == []  # no partial or wrong file left behind
@@ -157,11 +157,102 @@ def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
 def test_no_connection_still_makes_the_song(tmp_path, monkeypatch):
     from bandroom import soundfont
 
-    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download("Gone.sf3", "https://example.test/missing/Gone.sf3", 10, "0" * 64),))
+    monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download("Gone.sf3", "https://example.test/missing/Gone.sf3", 10, "0" * 64), soundfont.DEFAULT[1]))
     result = create_project(tmp_path / "song")
     assert result.workspace.db_path.is_file()
     assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD" and "internet" in result.soundfont_error.hint
-    assert list(result.workspace.soundfonts_dir.iterdir()) == []
+    assert list(result.workspace.soundfonts_dir.iterdir()) == []  # nor the license, which goes only with that soundfont
+
+
+def test_a_file_put_where_the_default_downloads_meanwhile_is_left_as_it_is(tmp_path, monkeypatch):
+    from bandroom import soundfont
+
+    ws = Workspace(tmp_path)
+    bank, _ = soundfont.DEFAULT
+    theirs = b"a soundfont the person put there"
+
+    def meanwhile(url):
+        if url == bank.url:
+            (ws.soundfonts_dir / bank.name).write_bytes(theirs)  # put there while the download runs
+        return fake_fetch(url)
+
+    monkeypatch.setattr(soundfont, "fetch", meanwhile)
+    assert soundfont.install_default(ws) == soundfont.Installed(left=(ws.soundfonts_dir / bank.name,))
+    assert (ws.soundfonts_dir / bank.name).read_bytes() == theirs
+    assert [p.name for p in ws.soundfonts_dir.iterdir()] == [bank.name]  # no temporary file, and no license for their file
+
+
+def test_connect_downloads_what_init_could_not_of_the_default_and_nothing_for_the_person_s_own(tmp_path, monkeypatch):
+    from bandroom import soundfont
+
+    bank, notice = soundfont.DEFAULT
+    asked = []
+
+    def without_the_license(url):
+        asked.append(url)
+        if url == notice.url:
+            raise OSError("the connection dropped")
+        return fake_fetch(url)
+
+    monkeypatch.setattr(soundfont, "fetch", without_the_license)
+    result = create_project(tmp_path / "song")
+    fonts = result.workspace.soundfonts_dir
+    assert result.soundfonts.written == (fonts / bank.name,) and result.soundfont_error.code == "SOUNDFONT_DOWNLOAD"
+    monkeypatch.setattr(soundfont, "fetch", lambda url: asked.append(url) or fake_fetch(url))
+    hashed = []
+    sha256 = soundfont._sha256
+    monkeypatch.setattr(soundfont, "_sha256", lambda f: hashed.append(f.name) or sha256(f))
+    (fonts / "A_Grand.sf2").write_bytes(b"the person's own, first by name")  # the default now, before Bandroom's
+    assert soundfont.download_if_missing(result.workspace) == soundfont.Installed(written=(fonts / notice.name,))
+    assert len(hashed) == 1  # Bandroom's soundfont is still there without its license: told once by its content
+    assert soundfont.download_if_missing(result.workspace) == soundfont.Installed()  # both there: nothing more
+    assert len(hashed) == 1  # nor read
+    # Bandroom's soundfont there without its license, but this computer does not let Bandroom read it: not told apart
+    # from another, so nothing is downloaded, and that is said
+    (fonts / notice.name).unlink()
+    asked.clear()
+    (fonts / bank.name).chmod(0)
+    try:
+        installed = soundfont.download_if_missing(result.workspace)
+    finally:
+        (fonts / bank.name).chmod(0o600)
+    assert installed.failed.code == "BAD_SOUNDFONT" and installed.written == () and asked == [] and len(hashed) == 1
+    # a soundfont of the person's own by that name is not the one the license goes with
+    (fonts / bank.name).write_bytes(b"a soundfont of the person's own")
+    assert soundfont.download_if_missing(result.workspace) == soundfont.Installed() and asked == []
+    assert len(hashed) == 1  # its size already tells it apart
+    assert sorted(p.name for p in fonts.iterdir()) == sorted(["A_Grand.sf2", bank.name])
+
+
+def test_a_file_named_soundfonts_is_left_as_it_is_and_the_song_is_made(tmp_path):
+    root = tmp_path / "song"
+    root.mkdir()
+    (root / "soundfonts").write_text("the person's notes", encoding="utf-8")
+    result = create_project(root)
+    assert result.workspace.db_path.is_file()
+    assert result.soundfont_error.code == "SOUNDFONT_NOT_SAVED" and result.soundfonts.written == ()
+    assert "bandroom connect" in result.soundfont_error.hint
+    assert (root / "soundfonts").read_text(encoding="utf-8") == "the person's notes"
+
+    from bandroom import soundfont
+
+    other = tmp_path / "other"  # soundfonts/ that can be listed but not searched: what is in it is not taken as nothing
+    (other / "soundfonts").mkdir(parents=True)
+    (other / "soundfonts").chmod(0o400)
+    try:
+        made = create_project(other)
+    finally:
+        (other / "soundfonts").chmod(0o700)
+    assert made.workspace.db_path.is_file() and made.soundfonts.written == ()
+    assert made.soundfont_error.code == "SOUNDFONT_NOT_SAVED" and "look at" in made.soundfont_error.message
+    assert list((other / "soundfonts").iterdir()) == []
+
+    (root / "soundfonts").unlink()  # a folder of the person's own where the default soundfont goes: told, and left as it is
+    theirs = root / "soundfonts" / soundfont.DEFAULT[0].name
+    (theirs / "takes").mkdir(parents=True)
+    installed = soundfont.download_if_missing(result.workspace)
+    assert installed.failed.code == "SOUNDFONT_NOT_SAVED" and installed.written == ()
+    assert [p.name for p in theirs.iterdir()] == ["takes"] and [p.name for p in theirs.parent.iterdir()] == [theirs.name]
 
 
 def test_the_default_is_the_mit_licensed_soundfont_from_musescore():
@@ -178,8 +269,8 @@ def test_the_default_downloads_and_matches(tmp_path, monkeypatch):
     monkeypatch.setattr(soundfont, "DEFAULT", REAL_DOWNLOADS[0])
     monkeypatch.setattr(soundfont, "fetch", REAL_DOWNLOADS[1])
     ws = Workspace(tmp_path)
-    written = soundfont.install_default(ws)
-    assert [p.name for p in written] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
+    installed = soundfont.install_default(ws)
+    assert installed.failed is None and [p.name for p in installed.written] == ["MuseScore_General.sf3", "MuseScore_General_License.md"]
     assert "MIT license" in (ws.soundfonts_dir / "MuseScore_General_License.md").read_text(encoding="utf-8")
 
 

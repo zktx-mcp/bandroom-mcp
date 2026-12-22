@@ -77,7 +77,7 @@ def test_project_is_created_once(store):
 def test_project_fields_are_validated(tmp_path, field, value, code):
     from bandroom.core.events import EventStore
 
-    s = EventStore.open(tmp_path / "p.db")
+    s = EventStore.create(tmp_path / "p.db")
     payload = {"title": "x", "key": "C", "bpm": 100, "time_sig": "4/4", "template": None, field: value}
     with pytest.raises(BandroomError) as exc:
         s.append("human", "project_created", payload)
@@ -131,7 +131,7 @@ def test_every_declared_clip_kind_is_known_and_only_notes_is_written(store):
 def test_a_project_keeps_its_template_name(tmp_path):
     from bandroom.core.events import EventStore
 
-    s = EventStore.open(tmp_path / "p.db")
+    s = EventStore.create(tmp_path / "p.db")
     s.append("human", "project_created", {"title": "x", "key": "C", "bpm": 100, "time_sig": "4/4", "template": "ballad"})
     assert s.state["song"]["template"] == "ballad"
     s.close()

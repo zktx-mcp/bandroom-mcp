@@ -3,8 +3,10 @@
 ``bandroom init`` downloads the default soundfont, MuseScore_General (MIT),
 and its license file from MuseScore's distribution server straight into the
 new project folder. Each file must match a fixed size and SHA-256 hash, or it is
-not kept. ``bandroom connect`` downloads it again when the folder has no
-soundfont. These are the only times Bandroom connects to the internet.
+not kept, and none is put over a file already there. ``bandroom connect``
+downloads them again when the folder has no default soundfont, and the license
+alone when that very soundfont is there without it. These are the only times
+Bandroom connects to the internet.
 
 The person may replace the soundfont or add others there, also in folders
 of their own (``soundfonts/piano/Salamander.sf2``). A track may play a sound
@@ -12,16 +14,20 @@ from any of them; a track that names none plays from the default soundfont:
 the first ``.sf2`` or ``.sf3`` file, in alphabetical order, directly in
 ``soundfonts/``. Soundfonts are named by their path inside ``soundfonts/``.
 Hidden files and folders (names starting with a dot, such as the ``._`` files
-macOS leaves on some drives) are skipped.
+macOS leaves on some drives) are skipped. A soundfont is read only inside the
+project folder: ``soundfonts/`` itself, or a soundfont there, that leads
+elsewhere by a link is not read (``Workspace.contains``).
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import io
 import logging
 import os
+import stat
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -32,7 +38,7 @@ from typing import IO, TypeVar
 
 from bandroom.core.sounds import Sound, is_soundfont_name, is_visible_path, parse_presets, soundfont_text
 from bandroom.errors import BandroomError
-from bandroom.workspace import Workspace
+from bandroom.workspace import Workspace, drop, put_new, staged_bytes
 
 T = TypeVar("T")
 
@@ -115,10 +121,14 @@ def soundfont_folder(ws: Workspace) -> Folder:
     not let Bandroom look at (in a folder it may not search) is listed with that failure as its lists
     (``_read_failure``), and a folder it may not list is kept as unlisted: neither is taken as absent, and neither
     keeps the others from being found. A hidden folder (``is_visible_path``) is not looked into at all, so nothing of it
-    is found or failed."""
+    is found or failed. What leads out of the project folder by a link (``_outside``) is not read: ``soundfonts/``
+    itself is then a folder not listed, and a soundfont there one found with that failure as its lists, in its place
+    (the default too, so the next one is not taken in its stead)."""
     root = ws.soundfonts_dir
     if not root.is_dir():
         return Folder({}, None)
+    if not ws.contains(root):
+        return Folder({}, None, unlisted={root: _outside(root)})
     found: list[Path] = []
     lists: dict[Path, FileLists] = {}
     unlisted: dict[Path, BandroomError] = {}
@@ -136,6 +146,8 @@ def soundfont_folder(ws: Workspace) -> Folder:
             try:
                 if path.is_file():
                     found.append(path)
+                    if not ws.contains(path):
+                        lists[path] = FileLists((), {}, [], _outside(path, ws))
             except OSError as exc:
                 found.append(path)
                 lists[path] = FileLists((), {}, [], _read_failure(ws, path, exc))
@@ -207,6 +219,15 @@ def _read_failure(ws: Workspace, path: Path, exc: OSError) -> BandroomError:
     shown = "soundfonts/" + ("" if path == ws.soundfonts_dir else soundfont_name(ws, path))
     return BandroomError("BAD_SOUNDFONT", f"{shown} cannot be read", where="soundfont",
                          hint="It is there, but this computer did not let Bandroom read it (its permissions, its disk). Tell the person.")
+
+
+def _outside(path: Path, ws: Workspace | None = None) -> BandroomError:
+    """BAD_SOUNDFONT for ``soundfonts/`` itself (no ``ws``) or a soundfont in it (``ws``) that a link leads out of the
+    project folder: Bandroom reads soundfonts only inside it."""
+    shown = "soundfonts/" + ("" if ws is None else soundfont_name(ws, path))
+    return BandroomError("BAD_SOUNDFONT", f"{shown} leads outside the project folder", where="soundfont",
+                         hint="Bandroom reads soundfonts only inside the project folder, and left the link as it is. Tell the person: "
+                              "a soundfont file put in soundfonts/ itself (not a link to one elsewhere) can be played.")
 
 
 def _changed(ws: Workspace, path: Path) -> BandroomError:
@@ -287,21 +308,59 @@ def _listing(ws: Workspace, *, besides: Path | None = None) -> str:
     return f"Soundfonts: {', '.join(paths[:20]) or 'none'}. get_sounds lists them."
 
 
-def install_default(ws: Workspace) -> list[Path]:
-    """Download the default soundfont and its license into the project folder. Files already there are kept."""
-    ws.soundfonts_dir.mkdir(parents=True, exist_ok=True)
-    written = []
-    for item in DEFAULT:
-        target = ws.soundfonts_dir / item.name
-        if not target.exists():
-            _download(item, target)
-            written.append(target)
-    return written
+@dataclass(frozen=True)
+class Installed:
+    """What one download of the default soundfont and its license did in ``soundfonts/``: the files it put there
+    (``written``), the names it did not put its file at because one was put there while it was downloaded (``left``,
+    left as they are), and why it stopped (``failed``; what was put there before that stays)."""
+
+    written: tuple[Path, ...] = ()
+    left: tuple[Path, ...] = ()
+    failed: BandroomError | None = None
 
 
-def download_if_missing(ws: Workspace) -> list[Path]:
-    """Download the default soundfont again when the project folder has no soundfont at all."""
-    return [] if default_soundfont(ws) else install_default(ws)
+def install_default(ws: Workspace) -> Installed:
+    """What ``bandroom init`` downloads: the default soundfont Bandroom names and its license (``_install``)."""
+    return _install(ws, with_bank=True)
+
+
+def download_if_missing(ws: Workspace) -> Installed:
+    """What ``bandroom connect`` downloads again (``_install``): the default soundfont Bandroom names only when the
+    project folder has no default soundfont, and its license wherever that soundfont is in the folder's order. A
+    folder that cannot be looked into is ``failed``, and nothing is downloaded."""
+    try:
+        with_bank = default_soundfont(ws) is None
+    except BandroomError as exc:
+        return Installed(failed=exc)
+    return _install(ws, with_bank=with_bank)
+
+
+def _install(ws: Workspace, *, with_bank: bool) -> Installed:
+    """Download into the project's ``soundfonts/`` (made when it is not there: ``_bank_folder``) what of the default
+    soundfont Bandroom names (``with_bank``) and its license is not there, each decided once by one look at its name
+    (``_file_at``): a name that holds a file is there, and nothing is downloaded for it. The license goes only with that
+    very soundfont: the one just downloaded, or the file under its name with its fixed size and SHA-256
+    (``_designated``, read only when the license is missing), never with a soundfont of the person's own. A look that
+    fails is the outcome, never taken for an answer: what was downloaded before it stays in ``written``, and it is why
+    the rest stopped (``failed``). A file put at a name while its download runs is left as it is (``left``)."""
+    bank, notice = DEFAULT
+    written: list[Path] = []
+    left: list[Path] = []
+
+    def get(item: Download, target: Path) -> None:
+        (written if _download(item, target) else left).append(target)
+
+    try:
+        folder = _bank_folder(ws)
+        target, notice_target = folder / bank.name, folder / notice.name
+        if with_bank and not _file_at(target, f"soundfonts/{bank.name}"):
+            get(bank, target)
+        if not _file_at(notice_target, f"soundfonts/{notice.name}") and (
+                target in written or (target not in left and _designated(ws, bank, target))):
+            get(notice, notice_target)
+    except BandroomError as exc:
+        return Installed(tuple(written), tuple(left), exc)
+    return Installed(tuple(written), tuple(left))
 
 
 def missing_hint(ws: Workspace) -> str:
@@ -311,36 +370,117 @@ def missing_hint(ws: Workspace) -> str:
     )
 
 
-def _download(item: Download, target: Path) -> None:
-    """Fetch one file into a temporary name beside the target; keep it only if its size and hash match."""
-    partial = target.with_name(f".{target.name}.part")
+def _bank_folder(ws: Workspace) -> Path:
+    """``soundfonts/``, made when it is not there, for a download to be put in: a folder of the project itself.
+    SOUNDFONT_NOT_SAVED when it is something else there (a file, or a link out of the project folder), which is left as
+    it is."""
+    folder = ws.soundfonts_dir
+    if os.path.lexists(folder) and not ws.contains(folder):
+        raise _not_saved(folder, "soundfonts/", "it leads outside the project folder")
+    try:
+        folder.mkdir(exist_ok=True)
+    except FileExistsError as exc:
+        raise _not_saved(folder, "soundfonts/", "it is there, but it is not a folder") from exc
+    except OSError as exc:
+        raise _not_saved(folder, "soundfonts/", exc.strerror or str(exc)) from exc
+    return folder
+
+
+def _file_at(target: Path, shown: str) -> bool:
+    """Whether a file (or a link to one) is at ``target``'s name, for an install to leave it as it is: False only when
+    nothing is there. A name that holds something else (a folder, a link to nothing) cannot take a download, and a name
+    this computer did not let Bandroom look at (in a folder this account may not search) is neither there nor not: both
+    are SOUNDFONT_NOT_SAVED, and what is there is left as it is."""
+    def refused(exc: OSError) -> BandroomError:
+        return _not_saved(target, shown, f"this computer did not let Bandroom look at it ({exc.strerror or exc})")
+
+    try:
+        os.lstat(target)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise refused(exc) from exc
+    try:
+        if stat.S_ISREG(os.stat(target).st_mode):
+            return True
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):  # those: a link that leads to no file
+            raise refused(exc) from exc
+    raise _not_saved(target, shown, "something other than a file is there")
+
+
+def _designated(ws: Workspace, item: Download, target: Path) -> bool:
+    """Whether the file at ``target`` is ``item`` itself, by its fixed size and SHA-256 (its name alone does not say so):
+    False when it is known not to be (nothing or no file there, one leading out of the project folder, another size or
+    content). A file this computer did not let Bandroom look at or read cannot be told either way, so nothing is
+    downloaded for it, and that is the outcome (``_read_failure``: BAD_SOUNDFONT)."""
+    try:
+        if not (target.is_file() and ws.contains(target)) or target.stat().st_size != item.size:
+            return False
+        with target.open("rb") as f:
+            return _sha256(f) == item.sha256
+    except FileNotFoundError:
+        return False  # gone since it was looked at: not there
+    except OSError as exc:
+        raise _read_failure(ws, target, exc) from exc
+
+
+def _download(item: Download, target: Path) -> bool:
+    """Download one file into a temporary file of its own beside ``target`` (``staged_bytes``), and put it in place as a
+    new file (``put_new``) only if its size and SHA-256 are the ones fixed for it. False when a file was put at
+    ``target`` meanwhile: that one is left as it is, and the download is not kept. What the network did not give is
+    SOUNDFONT_DOWNLOAD, other bytes than fixed SOUNDFONT_MISMATCH, and what this computer did not let be saved
+    SOUNDFONT_NOT_SAVED; none of them leaves a temporary file. The staged file has one owner at a time: ``staged_bytes``
+    while it is written, this until it is put in place, then ``put_new``."""
     digest = hashlib.sha256()
     size = 0
-    try:
-        with fetch(item.url) as source, open(partial, "wb") as out:
-            while chunk := source.read(CHUNK):
-                size += len(chunk)
-                if size > item.size:
-                    break
-                digest.update(chunk)
-                out.write(chunk)
-        if size != item.size or digest.hexdigest() != item.sha256:
+
+    def received() -> Iterator[bytes]:
+        nonlocal size
+        try:
+            with fetch(item.url) as source:
+                while chunk := source.read(CHUNK):
+                    size += len(chunk)
+                    if size > item.size:
+                        return
+                    digest.update(chunk)
+                    yield chunk
+        except (OSError, http.client.HTTPException) as exc:  # HTTPException: the connection broke off mid-file
             raise BandroomError(
-                "SOUNDFONT_MISMATCH",
-                f"{item.name} from {item.url} is not the expected file ({size} bytes)",
+                "SOUNDFONT_DOWNLOAD",
+                f"Could not download {item.name} from {item.url}: {getattr(exc, 'reason', None) or exc}",
                 where=str(target),
-                hint="The file on the server changed or the download was cut off. Try `bandroom connect` again later, or put a soundfont in the folder yourself.",
-            )
-        os.replace(partial, target)
-    except (OSError, http.client.HTTPException) as exc:  # HTTPException: the connection broke off mid-file
+                hint="Check the internet connection, then run `bandroom connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in soundfonts/ yourself.",
+            ) from exc
+
+    try:
+        staged = staged_bytes(target.parent, target.name, received())  # its own failure leaves no staged file
+    except OSError as exc:
+        raise _not_saved(target, f"soundfonts/{item.name}", exc.strerror or str(exc)) from exc
+    if size != item.size or digest.hexdigest() != item.sha256:
+        drop(staged)  # never put in place
         raise BandroomError(
-            "SOUNDFONT_DOWNLOAD",
-            f"Could not download {item.name} from {item.url}: {getattr(exc, 'reason', None) or exc}",
+            "SOUNDFONT_MISMATCH",
+            f"{item.name} from {item.url} is not the expected file ({size} bytes)",
             where=str(target),
-            hint="Check the internet connection, then run `bandroom connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in soundfonts/ yourself.",
-        ) from exc
-    finally:
-        partial.unlink(missing_ok=True)
+            hint="The file on the server changed or the download was cut off. Try `bandroom connect` again later, or put a soundfont in the folder yourself.",
+        )
+    try:
+        put_new(staged, target)  # which removes the staged name, placed or not
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        raise _not_saved(target, f"soundfonts/{item.name}", exc.strerror or str(exc)) from exc
+    return True
+
+
+def _not_saved(where: Path, shown: str, why: str) -> BandroomError:
+    """SOUNDFONT_NOT_SAVED: a download that this computer did not let be put in ``soundfonts/``."""
+    return BandroomError(
+        "SOUNDFONT_NOT_SAVED", f"The default soundfont could not be saved at {shown}: {why}", where=str(where),
+        hint="Nothing there was replaced. Check that soundfonts/ in the project folder is a folder that can be written to, then run "
+             "`bandroom connect` there; or put a .sf2 or .sf3 soundfont in soundfonts/ yourself.",
+    )
 
 
 # --- what a soundfont offers -----------------------------------------------
@@ -374,16 +514,22 @@ def soundfont_digest(ws: Workspace, folder: Folder, name: str) -> str:
     known = _HASHES.get(path)
     if known is not None and known[0] == state:
         return known[1]
-    digest = hashlib.sha256()
     with _observed(ws, folder, path):
         if _file_state(path) != state:
             raise _changed(ws, path)
         with path.open("rb") as f:
-            while chunk := f.read(CHUNK):
-                digest.update(chunk)
+            digest = _sha256(f)
         if _file_state(path) != state:
             raise _changed(ws, path)
-    _HASHES[path] = (state, digest.hexdigest())
+    _HASHES[path] = (state, digest)
+    return digest
+
+
+def _sha256(f: IO[bytes]) -> str:
+    """The SHA-256 of what is left to read in ``f``, read a part at a time."""
+    digest = hashlib.sha256()
+    while chunk := f.read(CHUNK):
+        digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -487,8 +633,13 @@ def soundfont_offer(ws: Workspace, soundfont: str | None = None, folder: Folder 
 
 def _read(ws: Workspace, soundfont: str | None, read: Callable[[Path], T], folder: Folder | None = None) -> tuple[str, T]:
     """Read the chosen soundfont (``chosen_soundfont``). Refused, with the other soundfonts, when it is missing (also
-    when it is gone by the time it is read: ``_present``) or cannot be read."""
-    path = chosen_soundfont(ws, soundfont, folder)
+    when it is gone by the time it is read: ``_present``) or cannot be read, as the look at the folder found it too
+    (its lists' failure: one that leads outside the project folder is never read)."""
+    seen = _seen(ws, folder)
+    path = chosen_soundfont(ws, soundfont, seen)
+    failed = seen.lists.get(path)
+    if failed is not None and failed.error is not None:
+        raise _unreadable(ws, path, failed.error)
     with _present(ws, path):
         try:
             return soundfont_name(ws, path), read(path)

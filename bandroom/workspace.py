@@ -7,7 +7,7 @@
     config.json      machine-local settings: agent tokens
     cache/           the selection made in the studio, and the revision each agent last saw
     listening/       the person's listening permission, and each common audio output released for an AI (bandroom/listening.py)
-  soundfonts/        the soundfont the song plays with (bandroom init downloads the default; bandroom connect downloads a missing one)
+  soundfonts/        the soundfont the song plays with (bandroom init downloads the default and its license; bandroom connect what is missing of them)
   common.mid         where an export of the latest state goes, written only when one is asked for
   exports/           where an export of an earlier revision goes
   AGENTS.md          project instructions for the assistant
@@ -28,7 +28,7 @@ import os
 import secrets
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +88,12 @@ class Workspace:
         created, so a folder with one is a whole project; a `.bandroom/` folder without one is not a project."""
         return self.db_path.is_file()
 
+    def contains(self, path: Path) -> bool:
+        """Whether ``path``, its links followed, is in the project folder: the project folder's own files and folders,
+        wherever they are spelled from, and nothing a link leads to outside it."""
+        found, root = path.resolve(), self.root.resolve()
+        return found == root or root in found.parents
+
 
 def check_ascii_path(path: Path) -> None:
     """Reject project paths with non-ASCII characters anywhere in the absolute path."""
@@ -120,19 +126,32 @@ def find_workspace(start: Path) -> Workspace:
 # --- files ---------------------------------------------------------------
 
 
-def staged_bytes(folder: Path, name: str, data: bytes, *, mode: int | None = None) -> Path:
-    """``data`` in a new temporary file in ``folder``, beside where ``name`` goes, for the caller to put in place; none
-    is left when this fails."""
+def staged_bytes(folder: Path, name: str, data: bytes | Iterable[bytes], *, mode: int | None = None) -> Path:
+    """``data`` (bytes, or the parts of them as they come) in a new temporary file of its own in ``folder``, beside where
+    ``name`` goes, for the caller to put in place. When this fails, its own failure is raised, and the temporary file
+    is not left (``drop``)."""
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
+            for part in (data,) if isinstance(data, bytes) else data:
+                fh.write(part)
         if mode is not None:
             os.chmod(tmp, mode)
     except BaseException:
-        discard(Path(tmp))
+        drop(Path(tmp))
         raise
     return Path(tmp)
+
+
+def put_new(staged: Path, target: Path) -> None:
+    """The staged file ``staged`` put in place at ``target`` whole, as a new file, never over another: a name already
+    taken, whatever by, is left as it is (FileExistsError). The link decides: once it is made the file is there; the
+    staged name, wanted no more either way, is removed after it, and one that cannot be removed changes nothing of what
+    was done or why it failed (``drop``)."""
+    try:
+        os.link(staged, target)
+    finally:
+        drop(staged)
 
 
 def discard(path: Path) -> None:
@@ -156,7 +175,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
     try:
         os.replace(tmp, path)
     except BaseException:
-        discard(tmp)
+        drop(tmp)
         raise
 
 
@@ -192,7 +211,14 @@ def new_token() -> str:
     return secrets.token_urlsafe(24)
 
 
-CONFIG_HINT = "Run `bandroom connect` in the project folder: it writes the settings again, then restart the MCP client there."
+CONFIG_HINT = ("The main agent runs `bandroom connect` in the project folder: it writes the settings again. Then ask the person to "
+               "restart the MCP client there.")
+
+
+def usable_token(value: Any) -> bool:
+    """A token of the shape Bandroom gives (``new_token``): text, not empty, ASCII only (``hmac.compare_digest`` compares
+    no other text). Any other value is no agent's token."""
+    return isinstance(value, str) and value != "" and value.isascii()
 
 
 def load_config(ws: Workspace) -> dict[str, Any]:
@@ -220,11 +246,24 @@ def give_main_agent_token(ws: Workspace, config: dict[str, Any]) -> str:
     return token
 
 
-def agent_for_token(config: dict[str, Any], token: str) -> str | None:
-    for agent_id, entry in sorted(config.get("agents", {}).items()):
-        if hmac.compare_digest(entry.get("token", ""), token):
+def agent_for_token(config: dict[str, Any], token: Any) -> str | None:
+    """The agent the settings ``config`` give ``token`` to, compared in constant time and only between tokens of the shape
+    Bandroom gives (``usable_token``): a value of another shape, given or kept, names no agent, and an entry of another
+    shape is left as it is."""
+    agents = config.get("agents")
+    if not usable_token(token) or not isinstance(agents, dict):
+        return None
+    for agent_id, entry in sorted(agents.items()):
+        kept = entry.get("token") if isinstance(entry, dict) else None
+        if usable_token(kept) and hmac.compare_digest(kept, token):
             return agent_id
     return None
+
+
+def mcp_args(ws: Workspace) -> list[str]:
+    """What a client starts this project's MCP server with, after the Python that runs Bandroom: the one place the
+    entry ``bandroom connect`` writes (``mcp_entry``) and the check of it (``doctor``) both take them from."""
+    return ["-m", "bandroom", "mcp", "--project", str(ws.root)]
 
 
 def mcp_entry(ws: Workspace, token: str) -> dict[str, Any]:
@@ -234,43 +273,63 @@ def mcp_entry(ws: Workspace, token: str) -> dict[str, Any]:
     return {
         "type": "stdio",
         "command": sys.executable,
-        "args": ["-m", "bandroom", "mcp", "--project", str(ws.root)],
+        "args": mcp_args(ws),
         "env": {TOKEN_ENV: token},
     }
 
 
-def write_mcp_json(ws: Workspace, token: str) -> None:
-    """Add or update the bandroom entry in .mcp.json, keeping any other servers."""
-    data: dict[str, Any] = {}
-    if ws.mcp_json.exists():
-        try:
-            data = read_json(ws.mcp_json)
-        except json.JSONDecodeError as exc:
-            raise BandroomError(
-                "BAD_MCP_JSON",
-                f"{ws.mcp_json} is not valid JSON: {exc}",
-                where=str(ws.mcp_json),
-                hint="Fix or remove .mcp.json, then run the command again.",
-            ) from exc
-        if not isinstance(data, dict):
-            raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json} must contain a JSON object", where=str(ws.mcp_json))
-    servers = data.setdefault("mcpServers", {})
-    servers[MCP_SERVER_NAME] = mcp_entry(ws, token)
+MCP_JSON_HINT = ("Bandroom changes only its own 'bandroom' entry and keeps the rest of .mcp.json as it is, so it leaves this file "
+                 "alone. Ask the person to correct .mcp.json or remove it, then run the command again.")
+
+
+def read_mcp_json(ws: Workspace) -> dict[str, Any]:
+    """What .mcp.json holds, for its servers (``mcpServers``) to be read or the bandroom entry put among them: none when
+    there is no file. A file that is not a JSON object, or whose ``mcpServers`` is not an object, is BAD_MCP_JSON: what
+    else it holds is the person's, so only they can put it right; ``bandroom connect`` writes the bandroom entry only
+    into an object of servers. A file this computer does not let Bandroom read is BAD_MCP_JSON with why: neither absent
+    nor invalid, and left as it is."""
+    try:
+        data = read_json(ws.mcp_json)
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise BandroomError(
+            "BAD_MCP_JSON", f"{ws.mcp_json} cannot be read: {exc.strerror or exc}", where=str(ws.mcp_json),
+            hint="Bandroom left it as it is. Ask the person to check that they can read and write .mcp.json (its permissions), "
+                 "then run the command again.",
+        ) from exc
+    except ValueError as exc:
+        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json} is not valid JSON: {exc}", where=str(ws.mcp_json), hint=MCP_JSON_HINT) from exc
+    if not isinstance(data, dict):
+        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json} must contain a JSON object", where=str(ws.mcp_json), hint=MCP_JSON_HINT)
+    if not isinstance(data.get("mcpServers", {}), dict):
+        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json}: mcpServers must be an object of servers", where=str(ws.mcp_json), hint=MCP_JSON_HINT)
+    return data
+
+
+def write_mcp_json(ws: Workspace, token: str, data: dict[str, Any] | None = None) -> None:
+    """Add or update the bandroom entry in .mcp.json, keeping everything else in it: ``data``, what the file holds as
+    ``read_mcp_json`` read it (read now when not given)."""
+    data = read_mcp_json(ws) if data is None else data
+    data.setdefault("mcpServers", {})[MCP_SERVER_NAME] = mcp_entry(ws, token)
     write_json(ws.mcp_json, data, mode=0o600)
 
 
 def connect(ws: Workspace) -> dict[str, Any]:
-    """Rewrite the main agent's .mcp.json entry for this folder and this Python. Settings that are missing or cannot be
-    read are written again, with a new token for the main agent."""
+    """Rewrite the main agent's .mcp.json entry for this folder and this Python. A .mcp.json Bandroom cannot write its
+    entry into (``read_mcp_json``) is refused before anything is written. Settings that are missing or cannot be read are
+    written again, with a new token for the main agent; so is the main agent's entry when it holds no token of the shape
+    Bandroom gives (``usable_token``). Any other agent's entry is kept as it is."""
+    data = read_mcp_json(ws)
     try:
         config = load_config(ws)
     except BandroomError:
         config = {"agents": {}}
     entry = config["agents"].get(MAIN_AGENT_ID)
-    if not isinstance(entry, dict) or not isinstance(entry.get("token"), str):
+    if not isinstance(entry, dict) or not usable_token(entry.get("token")):
         give_main_agent_token(ws, config)
     token = config["agents"][MAIN_AGENT_ID]["token"]
-    write_mcp_json(ws, token)
+    write_mcp_json(ws, token, data)
     return mcp_entry(ws, token)
 
 

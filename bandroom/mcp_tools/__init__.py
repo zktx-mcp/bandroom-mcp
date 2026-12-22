@@ -1,5 +1,5 @@
-"""MCP tools. ``BandroomServer.call_tool`` identifies the caller once per call, and ``Calls.answer`` finishes every
-answer, failure or not; the tool checks its input and calls core."""
+"""MCP tools. ``BandroomServer.call_tool`` admits each call to a known tool (``Admission``), identifies the caller
+once per call, and ``Calls.answer`` finishes every answer, failure or not; the tool checks its input and calls core."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ import contextvars
 import functools
 import json
 import logging
+import math
 import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from itertools import groupby
+from time import monotonic
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from mcp.server.mcpserver import MCPServer
@@ -23,7 +25,7 @@ from bandroom.core import tagging, tags, views
 from bandroom.core.answers import answer_text, write_answer
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
-from bandroom.core.exports import export_project
+from bandroom.core.exports import call_deadline, export_project
 from bandroom.core.project import guide_file
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
@@ -45,7 +47,7 @@ from bandroom.export.mix import MIX_LEVELS
 from bandroom.jsonutil import base64_text, either
 from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
-from bandroom.workspace import TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions
+from bandroom.workspace import CONFIG_HINT, TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions
 
 
 class Calls:
@@ -54,7 +56,7 @@ class Calls:
 
     def __init__(self, store: EventStore, ws: Workspace, token: str | None) -> None:
         self.store, self.ws, self.token = store, ws, token
-        self._calling: contextvars.ContextVar[str] = contextvars.ContextVar("calling")
+        self._calling: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("calling")
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
         """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
@@ -71,9 +73,10 @@ class Calls:
             return None, _unexpected("Identifying the caller")
 
     @contextmanager
-    def made_by(self, agent: str) -> Iterator[None]:
-        """The tool's own work, done as ``agent`` (``caller``) and only inside this."""
-        entered = self._calling.set(agent)
+    def made_by(self, agent: str, deadline: float) -> Iterator[None]:
+        """The tool's own work, done as ``agent`` (``caller``) and only inside this, with the engine's part of it done
+        before ``deadline`` (``deadline``), the one the call took as it was dispatched."""
+        entered = self._calling.set((agent, deadline))
         try:
             yield
         finally:
@@ -81,7 +84,11 @@ class Calls:
 
     def caller(self) -> str:
         """The agent making the current call."""
-        return self._calling.get()
+        return self._calling.get()[0]
+
+    def deadline(self) -> float:
+        """When the engine's work for the current call must be done (``exports.call_deadline``)."""
+        return self._calling.get()[1]
 
     def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None) -> CallToolResult:
         """Every answer of a call, failure or not. An identified caller's carries what others changed after the
@@ -192,7 +199,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
                     hint=f"Leave {name} out, or use a detail that takes it: {others}.",
                 )
         state = store.state  # one read: a performed read's held values are of this state's performance
-        held = (engine_held(ws, state),) if with_held else ()
+        held = (engine_held(ws, state, deadline=calls.deadline()),) if with_held else ()
         return view(state, *held, *(given[name] for name in takes))
 
     @tool(
@@ -518,7 +525,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "on or whether you heard it: report only what you actually heard (get_guide('listening'))."
     )
     def listen(bars: str) -> Output:
-        return common_output(ws, store, bars, caller())
+        return common_output(ws, store, bars, caller(), calls.deadline())
 
 
 def _span(effect: str, setting: str) -> str:
@@ -575,17 +582,11 @@ def guide(topic: str | None) -> dict[str, Any]:
 def identify(token: str | None, ws: Workspace) -> str:
     """Resolve the calling agent from the token its client started the server with."""
     if not token:
-        raise BandroomError(
-            "NO_TOKEN",
-            f"Bandroom was started without a token ({TOKEN_ENV} is not set)",
-            hint="Ask the person to run `bandroom connect` in the project folder, then restart the MCP client there.",
-        )
+        raise BandroomError("NO_TOKEN", f"Bandroom was started without a token ({TOKEN_ENV} is not set)", hint=CONFIG_HINT)
     agent_id = agent_for_token(load_config(ws), token)
     if agent_id is None:
         raise BandroomError(
-            "BAD_TOKEN",
-            "The Bandroom token is not valid for this project",
-            hint="The .mcp.json entry belongs to another project. Ask the person to run `bandroom connect` in this folder, then restart the MCP client there.",
+            "BAD_TOKEN", "The Bandroom token is not valid for this project", hint=f"The .mcp.json entry belongs to another project. {CONFIG_HINT}",
         )
     return agent_id
 
@@ -655,16 +656,54 @@ def _shapes(annotation: Any) -> set[Any]:
     return {origin or annotation}
 
 
+ADMITTED = 128  # the calls one server takes at once: what it starts with and the most it holds
+REFILL = 16  # the calls it takes again each second, continuously
+
+
+class Admission:
+    """How fast one server takes calls to its tools, held in memory while it runs (a token bucket): it starts with
+    ``ADMITTED`` calls and gains ``REFILL`` a second, up to ``ADMITTED``, so bursts of composing and listening are taken
+    and only a loop of calls faster than that is refused. Nothing is counted per agent, argument or session, and
+    nothing is kept when the server stops. ``clock`` is the time it goes by (``time.monotonic``)."""
+
+    def __init__(self, clock: Callable[[], float] = monotonic) -> None:
+        self._clock = clock
+        self._left = float(ADMITTED)
+        self._at = clock()
+
+    def wait(self) -> float:
+        """0 when a call is taken now (and counted), or the seconds until one can be: the call is not counted."""
+        now = self._clock()
+        self._left = min(float(ADMITTED), self._left + (now - self._at) * REFILL)
+        self._at = now
+        if self._left >= 1:
+            self._left -= 1
+            return 0.0
+        return (1 - self._left) / REFILL
+
+
+def _too_many(wait: float) -> BandroomError:
+    seconds = math.ceil(wait)
+    return BandroomError(
+        "TOO_MANY_CALLS",
+        f"Tool calls are coming faster than this Bandroom server takes them ({ADMITTED} at once, then {REFILL} a second)",
+        where="tool",
+        hint=f"Nothing was done for this call. Wait {seconds} second{'' if seconds == 1 else 's'}, then make it again.",
+    )
+
+
 class BandroomServer(MCPServer):
-    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: the tool's name and argument names are checked
-    against what the tool takes, argument values against their types, a tool's own refusal is passed on as it is, and anything that breaks unexpectedly is
-    INTERNAL_ERROR (details go to the server's error output)."""
+    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: a call to a tool made faster
+    than the server takes calls (``Admission``) is refused before anything else, the tool's name and argument names are
+    checked against what the tool takes, argument values against their types, a tool's own refusal is passed on as it
+    is, and anything that breaks unexpectedly is INTERNAL_ERROR (details go to the server's error output)."""
 
     _accepted: dict[str, dict[str, Any]] | None = None  # each tool's arguments and their JSON schemas
     calls: Calls  # who makes each call and what every answer ends with (``register_tools``)
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._values: dict[str, Callable[[dict[str, Any]], Any]] = {}  # each tool's check of its argument values
+        self.admission = Admission()
         super().__init__(*args, **kwargs)
 
     def add_tool(self, fn: Callable[..., Any], name: str | None = None, **options: Any) -> None:
@@ -676,9 +715,14 @@ class BandroomServer(MCPServer):
         self._values[name or fn.__name__] = registered.fn_metadata.validate_arguments
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        deadline = call_deadline()  # as the call is dispatched, before the tool's work goes to a worker
         if self._accepted is None:
             self._accepted = {tool.name: (tool.input_schema or {}).get("properties", {}) for tool in await self.list_tools()}
-        agent, unidentified = self.calls.identify()  # once per call, before anything else, so every answer can carry the news
+        if name in self._accepted and (wait := self.admission.wait()) > 0:
+            # refused as it comes, before the caller is identified: nothing is done, read or told, so the news it has
+            # not seen is told by its next call
+            return _answer(_too_many(wait).to_dict(), is_error=True)
+        agent, unidentified = self.calls.identify()  # once per call taken, before its checks, so every answer can carry the news
         try:
             if name not in self._accepted:
                 raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
@@ -691,7 +735,7 @@ class BandroomServer(MCPServer):
                 raise _argument_error(exc, self._accepted[name]) from exc
             if agent is None:
                 raise unidentified or _unexpected("Identifying the caller")
-            with self.calls.made_by(agent):
+            with self.calls.made_by(agent, deadline):
                 try:
                     return await super().call_tool(name, arguments, context)
                 except ToolError as exc:
@@ -709,7 +753,7 @@ def _unexpected(what: str) -> BandroomError:
     return BandroomError(
         "INTERNAL_ERROR",
         f"{what} failed unexpectedly",
-        hint="Tell the person; `bandroom doctor` in the project folder checks the project. Other tools still work.",
+        hint="Tell the person. The main agent can run `bandroom doctor` in the project folder to check the project. Other tools still work.",
     )
 
 

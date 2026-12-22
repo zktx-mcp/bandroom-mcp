@@ -297,6 +297,38 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None
     assert "[warn] soundfont" in capsys.readouterr().out
 
 
+def test_a_soundfont_that_leads_outside_the_project_is_not_read(fonts, tmp_path) -> None:
+    """Soundfonts are read only inside the project folder: a link out of it, at a soundfont's name or at soundfonts/
+    itself, is listed or refused for that, the next soundfont is not taken as the default in its place, nothing is
+    downloaded through it, and a link inside the project is read as ever."""
+    from bandroom import soundfont
+
+    ws = fonts["ws"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "Big.sf2").write_bytes(soundfont_file(OTHER))
+    linked = ws.soundfonts_dir / "A_linked.sf2"  # first by name: the default
+    linked.symlink_to(elsewhere / "Big.sf2")
+    rows = {row["soundfont"]: row for row in soundfont_list(ws)}
+    assert "leads outside the project folder" in rows["A_linked.sf2"]["error"] and rows["A_linked.sf2"]["default"]
+    assert "error" not in rows["Test.sf2"]
+    for asked in ({}, {"soundfont": "A_linked.sf2"}):
+        refused = error(tool(fonts, "get_sounds", asked))
+        assert refused["code"] == "BAD_SOUNDFONT" and "leads outside the project folder" in refused["message"]
+    linked.unlink()
+    linked.symlink_to(ws.soundfonts_dir / "piano" / "Concert.sf2")  # a link inside the project
+    assert payload(tool(fonts, "get_sounds"))["soundfont"] == "A_linked.sf2"
+    linked.unlink()
+    moved = tmp_path / "moved"
+    ws.soundfonts_dir.rename(moved)
+    ws.soundfonts_dir.symlink_to(moved)
+    held = sorted(p.name for p in moved.iterdir())
+    assert error(tool(fonts, "get_sounds"))["code"] == "BAD_SOUNDFONT"
+    assert soundfont.install_default(ws).failed.code == "SOUNDFONT_NOT_SAVED"
+    assert soundfont.download_if_missing(ws).failed.code == "BAD_SOUNDFONT"
+    assert sorted(p.name for p in moved.iterdir()) == held
+
+
 def test_a_soundfont_bandroom_may_not_read_stops_only_what_needs_it(fonts) -> None:
     """A soundfont this computer does not let Bandroom look at (in a folder it may not search) or read is listed as one
     that cannot be read (BAD_SOUNDFONT), without the computer's own words; the song is played without it while nothing

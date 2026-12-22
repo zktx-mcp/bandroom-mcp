@@ -2,7 +2,7 @@
 
 This folder is a Bandroom project: one song. Use the `bandroom` MCP tools for this project. The local server settings are in `.mcp.json`.
 
-- If the `bandroom` tools are missing or fail to start, ask the person to run `bandroom doctor` in this folder and follow what it says.
+- If the `bandroom` tools are missing or fail to start, run `bandroom doctor` in this folder yourself and follow what it says. Ask the person only for what is theirs to do: approving the MCP server in their app, or restarting it.
 - Call `join` first: it tells you which agent you are, your role, and the state of the song.
 - Read the song with `get_state`. Use `detail="song"`, `detail="track"` or `detail="section"` for settings. Use `detail="notes"` for section notes and `detail="performed"` with `bars` for timing and available synthesizer values. Read `detail="clip"` before changing a clip.
 - When the person says "this part", "here" or "the selected part", call `get_selection`: it returns the tracks and bars they selected in the studio.
@@ -22,5 +22,5 @@ The person sees and hears the song in a local web page, selects tracks and bars 
 - It starts a local server and prints the address (`http://127.0.0.1:<port>/`); it opens no browser. Open that address only in your app's embedded browser, never in an external browser. If you cannot, tell the person, and do not offer an external browser instead.
 - If you started one earlier in this session, open the same address again instead of starting another. A second one takes the next free port.
 - `listen` does not need the studio: Bandroom's server makes the audio, with the studio open or closed.
-- Tracks use the first eligible `.sf2` or `.sf3` file by name directly in `soundfonts/` unless they name another. Files in subfolders can be selected by path. If `bandroom init` could not download the soundfont and there is no default file, `bandroom connect` retries. Pass any `NO_SOUNDFONT` hint to the person.
+- Tracks use the first eligible `.sf2` or `.sf3` file by name directly in `soundfonts/` unless they name another. Files in subfolders can be selected by path. If `bandroom init` could not download its default soundfont or that soundfont's license, `bandroom connect` downloads the soundfont again only when there is no default file, and its license whenever that soundfont is there without it. Pass any `NO_SOUNDFONT` hint to the person.
 - **Download RMIDI** packages MIDI and a sound bank in an `.rmi` file. The studio checks the file when the person requests it and shows any number changes or why it could not supply the file. A song read cannot confirm a download or save. Ask the person to check the result in the intended player and the soundfont licenses before sharing it.

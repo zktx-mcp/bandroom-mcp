@@ -49,7 +49,7 @@ def expected_rows(name: str) -> list[dict[str, Any]]:
 
 
 def recorded(tmp_path: Path, name: str) -> EventStore:
-    store = EventStore.open(tmp_path / f"{name}.db")
+    store = EventStore.create(tmp_path / f"{name}.db")
     record(store, name)
     return store
 

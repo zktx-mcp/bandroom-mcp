@@ -16,6 +16,7 @@ import shutil
 import sys
 import wave
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from mcp import Client
@@ -292,6 +293,28 @@ def test_an_output_is_released_as_kept_or_not_at_all_and_its_number_names_only_i
     rows = listening.listening(empty["ws"], empty["store"])["outputs"]
     assert [row["output_id"] for row in rows] == [5, 4, 3, 1] and set(rows[2]) == {"output_id", "error"}
     assert allow(empty, False) == {"allowed": False} and replayed(empty, 1) == (200, data)
+
+    # names no release gives, though they read as numbers: no output of their own, and nothing else is kept from being
+    # told, listed or played, nor the next output from being released
+    monkeypatch.setattr(listening, "_put", put)
+    (folder / "outputs" / "1.json").write_bytes((folder / "outputs" / "000001.json").read_bytes())
+    (folder / "outputs" / "².json").write_text('{"output_id": 2}', encoding="utf-8")  # a superscript two
+    assert request(empty, "status")[0] == 200 and shown(empty) is False
+    assert [row["output_id"] for row in listening.listening(empty["ws"], empty["store"])["outputs"]] == [5, 4, 3, 1]
+    allow(empty)
+    sixth, made = given(tool(empty, "listen", {"bars": "1"}))
+    assert replayed(empty, sixth["output_id"]) == (200, made)
+    # a record whose number is not the whole number its name gives, all else of it as released: listed by that name's
+    # number with why, not played, and the others still played; a digit that is not a decimal one names no output
+    record = folder / "outputs" / "000001.json"
+    released = record.read_bytes()
+    write_json(record, {**json.loads(released), "output_id": True})
+    rows = listening.listening(empty["ws"], empty["store"])["outputs"]
+    assert [row["output_id"] for row in rows] == [sixth["output_id"], 5, 4, 3, 1] and set(rows[4]) == {"output_id", "error"}
+    assert replayed(empty, 1) == (404, "OUTPUT_CHANGED") and replayed(empty, sixth["output_id"]) == (200, made)
+    assert replayed(empty, quote("²")) == (404, "NO_SUCH_OUTPUT")
+    record.write_bytes(released)
+    assert replayed(empty, 1) == (200, data)
 
 
 def test_an_engine_failure_tells_no_details_of_this_computer(empty):

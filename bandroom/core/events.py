@@ -18,8 +18,8 @@ from typing import Any, Callable
 from bandroom.core import replay
 from bandroom.core.replay import EventRow
 from bandroom.core.rules import prepare
-from bandroom.core.state import REVERTED, clone, state_hash
-from bandroom.db import connect
+from bandroom.core.state import REVERTED, clone, main_agent, state_hash
+from bandroom import db
 from bandroom.errors import BandroomError
 
 # The log as ``outline`` gives it keeps only these events' payloads: a revert's says which revision it went to.
@@ -52,10 +52,39 @@ class EventStore:
         self.log_file: tuple[int, int] | None = None
 
     @classmethod
-    def open(cls, db_path: Path) -> EventStore:
-        store = cls(connect(db_path))
+    def create(cls, db_path: Path) -> EventStore:
+        """A new, empty log at ``db_path`` for a project being made (``project._first_events``): the only opener that
+        makes a database."""
+        store = cls(db.create(db_path))
         found = os.stat(db_path)
         store.log_file = (found.st_dev, found.st_ino)
+        return store
+
+    @classmethod
+    def open(cls, db_path: Path) -> EventStore:
+        """The log of the project already at ``db_path``, as it is: opening it never makes the file or gives it a schema.
+        Its identity (``log_file``) is the file's as found before connecting, and the file the path names once the log
+        is replayed must still be that one (``project_at``): PROJECT_REPLACED otherwise, so a song read from one file
+        never takes another file's identity. A file that holds no created song (no event table, or no song and main
+        agent recorded: an empty log too) is BAD_EVENT_LOG, and so is one that cannot be read, with why (``_not_read``);
+        the file is left as it is. The connection is closed whenever the log is not opened."""
+        conn: sqlite3.Connection | None = None
+        try:
+            found = os.stat(db_path)
+            conn = db.open_existing(db_path)
+            if not db.has_events(conn):
+                raise _not_a_project_log(db_path, "it holds no event log")
+            store = cls(conn)
+            store.log_file = (found.st_dev, found.st_ino)
+            store.project_at(db_path, where="project")
+            if store._state.get("song") is None or main_agent(store._state) is None:
+                raise _not_a_project_log(db_path, "it holds no song made by bandroom init")
+        except BaseException as exc:
+            if conn is not None:
+                conn.close()
+            if isinstance(exc, (OSError, sqlite3.Error)):
+                raise _not_read(db_path, exc) from exc
+            raise
         return store
 
     def log_at(self, db_path: Path) -> list[int] | None:
@@ -179,6 +208,28 @@ class EventStore:
         """Apply events another process recorded since our cached state."""
         if self.latest_revision() != self._state["revision"]:
             replay.apply_from(self.conn, self._state)
+
+
+def _not_a_project_log(db_path: Path, why: str) -> BandroomError:
+    """BAD_EVENT_LOG: the file where a project's event log is found holds none of a created song (``EventStore.open``)."""
+    return BandroomError(
+        "BAD_EVENT_LOG", f"{db_path} is not the event log of a Bandroom song: {why}", where=str(db_path),
+        hint="Bandroom left the file as it is and opened nothing. Check that this is the song's own project folder.",
+    )
+
+
+def _not_read(db_path: Path, exc: OSError | sqlite3.Error) -> BandroomError:
+    """Why the file where a project's event log is found could not be read (``EventStore.open``), as this computer or
+    SQLite said: a file SQLite cannot read as a database holds no song's log (``_not_a_project_log``); anything else is
+    the storage not letting it be read, with its cause, and is not taken for a file without a song."""
+    if getattr(exc, "sqlite_errorname", None) == "SQLITE_NOTADB":
+        return _not_a_project_log(db_path, "it is not an SQLite database")
+    cause = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+    return BandroomError(
+        "BAD_EVENT_LOG", f"{db_path} cannot be read: {cause}", where=str(db_path),
+        hint="Bandroom left the file as it is and opened nothing. Check that this computer lets the person read and write the "
+             "file and its folder (permissions, disk), and that this is the song's own project folder.",
+    )
 
 
 def utc_now() -> str:

@@ -21,6 +21,14 @@ from bandroom.workspace import Workspace, discard, drop, folder_lock, staged_byt
 CALL_SECONDS = 120  # no call takes longer, the person's answer included
 ASK_MARGIN = 10  # of those, what is kept for starting the dialog, putting the file in place and answering
 
+
+def call_deadline() -> float:
+    """When the engine's work for a tool call that starts now must be done: the call's time less what is kept for
+    answering. An MCP call takes it once, as it is dispatched (``BandroomServer.call_tool``), for ``listen`` and the
+    performed read. It bounds that work only, not the whole call."""
+    return monotonic() + CALL_SECONDS - ASK_MARGIN
+
+
 OSASCRIPT = "/usr/bin/osascript"
 # The dialog: a fixed script. What it names (the file and the revision) and how long it waits are its arguments, never
 # part of it. Cancel is the default button, so only choosing Replace replaces the file.
@@ -63,9 +71,8 @@ def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, 
     a song is never written into another project's folder.
     Gives the file's path, and what was left over after it was written."""
     store.project_at(ws.db_path, where="output")
-    root = ws.root.resolve()
     folder, name = asked.parent.resolve(), asked.name
-    if folder != root and root not in folder.parents:
+    if not ws.contains(folder):
         raise BandroomError(
             "OUTSIDE_PROJECT",
             f"{asked} is outside the project folder {ws.root}",
