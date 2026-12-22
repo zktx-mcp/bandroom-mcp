@@ -16,7 +16,7 @@ import pytest
 PACKAGE = Path(__file__).parent.parent / "bandroom"
 COMPUTATION = sorted(
     [
-        *(PACKAGE / "core" / f"{name}.py" for name in ("state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs", "keys", "signature", "held", "matching", "sounds")),
+        *(PACKAGE / "core" / f"{name}.py" for name in ("state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs", "keys", "signature", "held", "matching", "sounds", "lyrics", "resources")),
         *(PACKAGE / "dsl").glob("*.py"),
         *(PACKAGE / "export").glob("*.py"),
         *(PACKAGE / "midi").glob("*.py"),
@@ -29,7 +29,7 @@ ALLOWED_STDLIB = {"__future__", "typing", "dataclasses", "collections", "copy", 
 ALLOWED_THIRD_PARTY = {"mido"}
 ALLOWED_OWN = {
     "bandroom.core.state", "bandroom.core.layout", "bandroom.core.fold", "bandroom.core.rules", "bandroom.core.views", "bandroom.core.gm", "bandroom.core.placed", "bandroom.core.tool_input", "bandroom.core.tags", "bandroom.core.inputs",
-    "bandroom.core.keys", "bandroom.core.signature", "bandroom.core.held", "bandroom.core.matching", "bandroom.core.sounds", "bandroom.errors", "bandroom.jsonutil", "bandroom.spans",
+    "bandroom.core.keys", "bandroom.core.signature", "bandroom.core.held", "bandroom.core.matching", "bandroom.core.sounds", "bandroom.core.lyrics", "bandroom.core.resources", "bandroom.errors", "bandroom.jsonutil", "bandroom.spans",
 }  # fmt: skip
 
 

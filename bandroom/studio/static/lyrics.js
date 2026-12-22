@@ -1,36 +1,92 @@
-// Karaoke caption: shows the line being sung and colors each syllable as the
-// playhead passes it. Lyrics come with the song (`track.lyrics`); a syllable
-// ending in a space ends a word, one ending in a newline ends a line. One
-// track's lyrics are shown: the selected track's, or the first track's that has any.
+// Karaoke caption: shows the line being sung and colors each syllable as the playhead passes it. It shows one source
+// at a time, named in the selector beside it: lyrics a track sings (fitted to its melody as it is: `track.lyrics`), or
+// a track's note lyrics (`track.note_lyrics`), each as the song sends them. The song's other lyrics (not fitted, or
+// fitted to a melody that changed or a track that is gone: `song.lyrics`) are listed with how they stand and their
+// words, so lyrics written before any track are seen too. A syllable ending in a space ends a word, one ending in a
+// newline ends a line (the server gives every line ending as one newline). Selecting a track shows what it sings: its
+// first lyrics, else its note lyrics. Choosing a source only changes what this page shows, so it is open whenever a
+// song is shown, also while the studio is not ready to change the song (``studio.readiness``).
 
 import { studio, trackWithId } from "./app.js";
 
 const box = document.getElementById("lyrics");
 const nowEl = document.getElementById("lyrics-now");
 const nextEl = document.getElementById("lyrics-next");
+const sourceEl = document.getElementById("lyrics-source");
 
+// Why lyrics are not sung now, by how their fit stands (`state`), and whether their track is gone (`track` null).
+const NOT_SUNG = {
+  none: () => "Not fitted to a melody yet: ask your AI to fit these lyrics.",
+  stale: (l) => l.track === null
+    ? "The track these lyrics were fitted to is gone: ask your AI to fit them again."
+    : `The melody of ${l.track} changed since these lyrics were fitted: ask your AI to fit them again.`,
+};
+
+let sources = [];
+// The source shown, as chosen on a song of one project: {project, key}. Its key names lyrics by name or note lyrics by
+// track id, which a song of another project may have too, so it is kept only while the song shown is of the project it
+// was chosen on (``studio.isShown``), whatever order the project and its song are read in.
+let chosen = null;
+const chosenKey = () => (chosen && studio.isShown(chosen.project) ? chosen.key : null);
 let lines = [];
 let shown = { now: -1, next: -1 }; // the indexes in `lines` the two slots show; -1 for an empty slot
 
-function build() {
+// The voice and vocoder lyrics name, as written (whether or not they are in Resources/), each said for what it is.
+const sungBy = (l) => `${l.voice ? ` · voice ${l.voice}` : ""}${l.vocoder ? ` · vocoder ${l.vocoder}` : ""}`;
+
+function listSources(song) {
+  const out = [];
+  for (const t of song.tracks) {
+    for (const l of t.lyrics) {
+      out.push({ key: `lyrics:${l.lyrics}`, track: t.id, label: `${l.lyrics} · ${t.track}${sungBy(l)}`, syllables: l.syllables });
+    }
+    if (t.note_lyrics.length) out.push({ key: `notes:${t.id}`, track: t.id, label: `${t.track} · note lyrics`, syllables: t.note_lyrics });
+  }
+  for (const l of song.lyrics) {
+    if (l.state === "current") continue; // its track lists it, with what it sings
+    out.push({ key: `lyrics:${l.lyrics}`, track: l.track_id ?? null, label: `${l.lyrics} · ${l.state === "none" ? "not fitted" : "stale"}${sungBy(l)}`,
+               notice: NOT_SUNG[l.state](l), text: l.text });
+  }
+  return out;
+}
+
+// What a track shows when it is selected: its first source; else the one shown stays (`kept`), or the first that is sung.
+function defaultFor(trackId, kept) {
+  return sources.find((s) => s.track === trackId && s.syllables)
+    ?? sources.find((s) => s.key === kept)
+    ?? sources.find((s) => s.syllables)
+    ?? sources[0];
+}
+
+function build({ fromTrack = false } = {}) {
   const song = studio.song;
   if (!song) return;
+  sources = listSources(song);
   const selected = trackWithId(studio.selectedTrack());
-  const track = selected?.lyrics?.length ? selected : song.tracks.find((t) => t.lyrics?.length);
-  const syllables = track?.lyrics ?? []; // in the order the song sends them: the server's, kept as handed
+  const kept = chosenKey();
+  const source = (!fromTrack && sources.find((s) => s.key === kept)) || defaultFor(selected?.id, kept);
+  chosen = source ? { project: song.project, key: source.key } : null;
+  sourceEl.replaceChildren(...sources.map((s) => new Option(s.label, s.key, false, s.key === source.key)));
   lines = [];
   let line = null;
-  for (const [start, dur, text] of syllables) {
+  for (const [start, dur, text] of source?.syllables ?? []) { // in the order the song sends them: the server's, kept as handed
     if (!line) lines.push((line = { start, end: start + dur, syllables: [] }));
     line.syllables.push({ start, end: start + dur, text: text.replace(/\n$/, "") });
     line.end = start + dur;
     if (text.endsWith("\n")) line = null;
   }
-  // the lines shown were of the lines before: both slots are emptied, so the ones these lines show are written anew and
-  // a slot these lines leave empty shows nothing
+  // the lines shown were of the source before: both slots are emptied, so the ones these lines show are written anew, a
+  // slot these lines leave empty shows nothing, and no notice or words of the source before stay
   fill(nowEl, (shown.now = -1));
   fill(nextEl, (shown.next = -1));
-  box.hidden = lines.length === 0;
+  box.hidden = sources.length === 0;
+  box.classList.toggle("not-sung", Boolean(source?.notice));
+  if (source?.notice) {
+    nowEl.textContent = nowEl.title = source.notice;
+    nextEl.textContent = source.text.replace(/\n+$/, "").replace(/\n/g, " / ");
+    nextEl.title = source.text;
+    return;
+  }
   update(studio.playhead ?? 0);
 }
 
@@ -65,7 +121,11 @@ function update(tick) {
   });
 }
 
-document.addEventListener("song", build);
-document.addEventListener("track-selected", build);
+sourceEl.addEventListener("change", () => {
+  chosen = { project: studio.song?.project, key: sourceEl.value }; // of the song shown, which the list was made from
+  build();
+});
+document.addEventListener("song", () => build());
+document.addEventListener("track-selected", () => build({ fromTrack: true }));
 studio.onPlayhead = update;
 build(); // the first song loaded before this script

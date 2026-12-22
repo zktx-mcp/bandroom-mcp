@@ -30,13 +30,14 @@ from bandroom.core.project import guide_file
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names, supplied
-from bandroom.engine import held as engine_held
+from bandroom.core.resources import voices_view
+from bandroom.engine import held as engine_held, observe_resources
 from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
-from bandroom.core.state import CLIPS_WRITTEN, EFFECTS_SET, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS, agents
+from bandroom.core.state import CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS, agents
 from bandroom.core.rules import MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.compile_notes import MIN_VELOCITY
@@ -166,29 +167,34 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
 
     @tool(
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, track instruments and owners, agents and counts. "
-        "detail='song': song info including starting_values, section names, chords, effects and the library, and what the song keeps but does not play (not_played). "
+        "detail='song': song info including starting_values, section names, chords, effects and the library, every lyrics with how its fit stands, "
+        "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play (needs track). "
         "detail='section': grid, chords, defaults, clips and occurrence_settings in one section (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
-        "detail='clip': that clip exactly as written, with lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
+        "detail='clip': that clip exactly as written, with note lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
         "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here. "
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
         "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
-        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed'))."
+        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed')). "
+        "detail='lyrics': lyrics whole (needs lyrics, their name): text, language, marks, voice, vocoder, how their fit stands (state: current, stale or none) "
+        "and, when current, each syllable with its notes and where it is sung; with a voice or vocoder, what is known of them in Resources/ (resources). "
+        "detail='melody': the notes a track plays, numbered in the order it plays them over the whole song, with the melody identity a fit is "
+        "written with and what its lyrics sing on them (needs track; get_guide('lyrics'))."
     )
     def get_state(
         detail: Literal[tuple(_GET_STATE)] = "summary",  # type: ignore[valid-type]
         section: str | None = None,
         track: str | None = None,
         bars: str | None = None,
+        lyrics: str | None = None,
     ) -> dict[str, Any]:
-        given = {"section": section, "track": track, "bars": bars}
-        view, takes, with_held = _GET_STATE[detail]
+        given = {"section": section, "track": track, "bars": bars, "lyrics": lyrics}
+        view, takes, reads = _GET_STATE[detail]
         for name, value in given.items():
             if value is None and name in takes:
                 raise BandroomError(
-                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name,
-                    hint="Give song bars, such as bars='9' or bars='9-12'." if name == "bars" else "Use a name from the song's occurrences or tracks."
+                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=_NEEDED_HINTS.get(name, "Use a name from the song's occurrences or tracks.")
                 )
             if value is not None and name not in takes:
                 others = ", ".join(f"detail='{d}'" for d, (_, its, _) in _GET_STATE.items() if name in its)
@@ -199,8 +205,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
                     hint=f"Leave {name} out, or use a detail that takes it: {others}.",
                 )
         state = store.state  # one read: a performed read's held values are of this state's performance
-        held = (engine_held(ws, state, deadline=calls.deadline()),) if with_held else ()
-        return view(state, *held, *(given[name] for name in takes))
+        named = [given[name] for name in takes]
+        if reads == _HELD:
+            return view(state, engine_held(ws, state, deadline=calls.deadline()), *named)
+        if reads == _RESOURCES:  # read only if the view needs it: lyrics that name a voice or vocoder
+            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()))
+        return view(state, *named)
 
     @tool(
         "Edit shared sections, the order of occurrences, or settings for an occurrence. "
@@ -319,13 +329,38 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "keeps on bars or beats the section does not have now (not_played), which stay. "
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
         f"position is bar:beat:tick from the section start ({PPQ} ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
-        f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (one syllable). A clip may also hold automation: controllers, bend, pressure, "
+        f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (a note lyric: text the MIDI file carries on that note; words a voice sings are write_lyrics'). A clip may also hold automation: controllers, bend, pressure, "
         "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
         "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         return write_answer(store.append(caller(), CLIPS_WRITTEN, {"track": track, "clips": clips}))
+
+    @tool(
+        "Write lyrics: words kept apart from the notes, under a name (lyrics), written whole each time; give only the name (no text) to take them away. "
+        "text: the words as they are sung and shown, line ends included. language: a BCP 47 tag for the whole text (en, ja, ko). "
+        "marks: ranges of the text with their own language or a pronunciation hint, [{'from': 6, 'to': 11, 'language': 'en', 'hint': '...'}]. "
+        "voice: the voicebank that sings them, and vocoder: the vocoder they are sung with, each by its folder's path inside the project's Resources/ "
+        "folder, as get_voices lists them (kept as given, whether or not it is there; no vocoder is chosen unless you give one). "
+        "fit: which notes of one track sing them, {'track': 'Vocal', 'melody': the identity get_state(detail='melody', track) gives, "
+        "'syllables': [[end, [note numbers]], ...]}: each syllable is the text from where the one before ended up to end, sung on those notes, "
+        "the first its onset and the rest holding it ([] for text not sung). Notes not listed are not sung. Every place in the text counts its "
+        "characters (code points) from 0. "
+        "A change to the melody leaves the lyrics as they are and their fit stale (write answers list lyrics_stale): read the melody again and write the fit again. "
+        "Whoever owns a track writes what it sings; lyrics no track sings are the main agent's. Read get_guide('lyrics')."
+    )
+    def write_lyrics(
+        lyrics: str,
+        text: str | None = None,
+        language: str | None = None,
+        marks: list[dict[str, Any]] | None = None,
+        voice: str | None = None,
+        vocoder: str | None = None,
+        fit: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        given = {"lyrics": lyrics, "text": text, "language": language, "marks": marks, "voice": voice, "vocoder": vocoder, "fit": fit}
+        return write_answer(store.append(caller(), LYRICS_WRITTEN, supplied(given)))
 
     @tool(
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
@@ -395,6 +430,18 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         folder = soundfont_folder(ws)  # one look at soundfonts/ for the sounds and the list
         name, listed = soundfont_sounds(ws, soundfont, folder)
         return {"soundfonts": soundfont_list(ws, folder), "soundfont": name, **sound_list(listed, program=program, search=search)}
+
+    @tool(
+        "List the voicebanks and vocoders in the project's Resources/ folder (subfolders too), each by its folder's path there, as write_lyrics "
+        "takes them for voice and vocoder. A voicebank is a folder whose dsconfig.yaml declares an acoustic model, a vocoder a folder with a vocoder.yaml. "
+        "Each voicebank gives whether its acoustic model file is there (acoustic: 'file', or why not) and the languages its files name, each list by "
+        "where it is written: language_ids (its language table) and dictionaries, with num_lang, use_lang_id and the vocoder its config names "
+        "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those that write the same eight acoustic settings and "
+        "whose models are there. None of this says how well a language is sung. problems: what could not be read, and what was not looked into "
+        "(a link is never followed). Read get_guide('lyrics')."
+    )
+    def get_voices() -> dict[str, Any]:
+        return voices_view(observe_resources(ws, store, calls.deadline()))
 
     @tool(
         "Put a tag on part of the song, or on the whole song, with a first memo under it when you give text. tracks and from_bar/to_bar "
@@ -591,16 +638,25 @@ def identify(token: str | None, ws: Workspace) -> str:
     return agent_id
 
 
-# Each level of get_state: its view, what it is read with beside detail (passed to the view in this order), and
-# whether the view reads the engine's held state too (passed before them).
-_GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], bool]] = {
-    "summary": (views.summary, (), False),
-    "song": (views.song_view, (), False),
-    "track": (views.track_view, ("track",), False),
-    "section": (views.section_view, ("section",), False),
-    "notes": (views.notes_view, ("section", "track"), False),
-    "clip": (views.clip_view, ("section", "track"), False),
-    "performed": (views.performed_view, ("bars",), True),
+_HELD, _RESOURCES = "held", "resources"
+# Each level of get_state: its view, what it is read with beside detail (passed to the view in this order), and what
+# else the view reads, if anything: the engine's held state (``_HELD``, passed before them), or Resources/
+# (``_RESOURCES``, passed as ``resources``, a reader the view calls only when it needs it).
+_GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], str | None]] = {
+    "summary": (views.summary, (), None),
+    "song": (views.song_view, (), None),
+    "track": (views.track_view, ("track",), None),
+    "section": (views.section_view, ("section",), None),
+    "notes": (views.notes_view, ("section", "track"), None),
+    "clip": (views.clip_view, ("section", "track"), None),
+    "performed": (views.performed_view, ("bars",), _HELD),
+    "lyrics": (views.lyrics_view, ("lyrics",), _RESOURCES),
+    "melody": (views.melody_view, ("track",), None),
+}
+# What to give when a detail needs an argument left out, beside a section's or a track's name.
+_NEEDED_HINTS = {
+    "bars": "Give song bars, such as bars='9' or bars='9-12'.",
+    "lyrics": "Give the lyrics' name; get_state(detail='song') lists them.",
 }
 
 

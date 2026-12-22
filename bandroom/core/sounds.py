@@ -48,9 +48,11 @@ def has_soundfont_suffix(name: str) -> bool:
 
 
 def is_visible_path(name: str) -> bool:
-    """Whether ``name``, a path inside ``soundfonts/`` with '/' between folders and nothing else (a backslash is a
-    character of a name, as macOS and Linux allow), has no part empty or hidden (a part that starts with '.', which
-    also leaves out '.' and '..', so a path never leaves the folder). A folder that is not is not looked into."""
+    """Whether ``name``, a path inside a project folder (``soundfonts/``, or ``Resources/`` for a lyrics' voice) with
+    '/' between folders and nothing else (a backslash is a character of a name, as macOS and Linux allow), has no part
+    empty or hidden (a part that starts with '.', which also leaves out '.' and '..', so a path never leaves the
+    folder). A folder that is not is not looked into. It judges the path as written only: whether anything is there,
+    and whether it can be read, is for whoever reads the folder."""
     return all(part and not part.startswith(".") for part in name.split("/"))
 
 

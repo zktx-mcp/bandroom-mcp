@@ -1,6 +1,6 @@
 # Third-party files
 
-Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. Nothing is built when Bandroom runs.
+Release files, pinned, and one file Bandroom changed (below). The screen loads them through the import map, `imports.json` (the server puts it in `index.html`); the studio's audio worklet (`../engine/worklet.js`) and the server's engine run (`bandroom/engine/held.mjs`) load the same files by the same map. `yaml/` is the server's alone: the server's reader of `Resources/` (`bandroom/engine/resources.mjs`) loads it as CommonJS by its path, and it is not in the map. Nothing is built when Bandroom runs.
 
 | Folder | Package | Version | License | Files taken |
 |---|---|---|---|---|
@@ -8,6 +8,7 @@ Release files, pinned, and one file Bandroom changed (below). The screen loads t
 | `spessasynth_core/` | [spessasynth_core](https://github.com/spessasus/spessasynth_core) | 4.4.16 | Apache-2.0 | `dist/index.js` changed by Bandroom (below), `dist/rolldown-runtime-D8jQpDG7.js` |
 | `fflate/` | [fflate](https://github.com/101arrowz/fflate) | 0.8.4 | MIT | `esm/browser.js` |
 | `stb-vorbis/` | [stb-vorbis](https://www.npmjs.com/package/stb-vorbis) | 0.0.8 | Apache-2.0 | `dist/index.js` |
+| `yaml/` | [yaml](https://www.npmjs.com/package/yaml) | 2.9.1 | ISC | the JavaScript files of `dist/` (CommonJS), unchanged; package archive SHA-256 `4ef6c54cf559b8a207b7b518378230805a1c84af239b14960e8c67c7d59de5d3` |
 
 Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses. Check playback in the studio after any update.
 

@@ -105,6 +105,7 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 PROJECT_CREATED, LIBRARY_ADDED = "project_created", "library_added"
 SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "effects_set"
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
+LYRICS_WRITTEN = "lyrics_written"
 REVERTED = "reverted"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos). A revert leaves them as they are.
 ANNOTATION_KEYS = ("tags",)
@@ -256,6 +257,14 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
         }
 
 
+def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """Lyrics written whole under their name, or taken away (no record); the song holds ``lyrics`` only while it has some."""
+    lyrics = {name: record for name, record in (state.get("lyrics") or {}).items() if name != p["lyrics"]}
+    if p["record"] is not None:
+        lyrics[p["lyrics"]] = p["record"]
+    hold(state, "lyrics", lyrics)
+
+
 # --- tags and memos: about the song, kept apart from what a revert changes ----
 
 
@@ -337,6 +346,7 @@ _HANDLERS = {
     MEMO_DELETED: _deleted(True),
     MEMO_RESTORED: _deleted(False),
     CLIPS_WRITTEN: _clips_written,
+    LYRICS_WRITTEN: _lyrics_written,
 }
 
 EVENT_TYPES = (*_HANDLERS, REVERTED)

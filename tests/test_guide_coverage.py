@@ -15,6 +15,7 @@ import pytest
 
 import bandroom
 
+from bandroom.core.lyrics import CURRENT, FIT_FIELDS, LYRICS_FIELDS, MARK_FIELDS, STALE, UNFITTED
 from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, SONG_INFO_FIELDS, TUNING_SETTINGS
 from bandroom.core.tracks import PATCH_FIELDS
 from bandroom.core.state import EVENT_TYPES
@@ -104,10 +105,11 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("an instrument by its numbers", list(PATCH_FIELDS)),
         ("song info fields", list(SONG_INFO_FIELDS)),
         ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
-        ("get_state views", ["summary", "section", "notes", "clip"]),
+        ("get_state views", ["summary", "section", "notes", "clip", "lyrics", "melody"]),
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
-        ("write responses", ["written", "range", "lyrics", "automation", "changes_by_others"]),
+        ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
+        ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "sung_input_hash", "pieces", "sung", "lyrics_count"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
         ("change types", list(EVENT_TYPES)),
     ],
@@ -179,6 +181,7 @@ def test_the_summary_row_names_only_what_the_summary_holds(song) -> None:
     row = next(line for line in guide("tools")["text"].splitlines() if line.startswith('| `detail="summary"`'))
     named = set(re.findall(r"`([a-z_]+)`", row))
     song["store"].append("human", "track_updated", {"track": "Piano", "owner": "human"})  # a track says its owner when not the main agent's
+    song["store"].append("ai.main", "lyrics_written", {"lyrics": "verse1", "text": "la"})  # and a song with lyrics counts them
     summary = payload(tool(song, "get_state"))
     held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["occurrences"] for field in section}
     assert "occurrences" in named and named <= held, named - held  # the row is found and read

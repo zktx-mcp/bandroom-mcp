@@ -36,6 +36,7 @@ from bandroom.core.state import (
     CLIPS_WRITTEN,
     EFFECTS_SET,
     LIBRARY_ADDED,
+    LYRICS_WRITTEN,
     PROJECT_CREATED,
     REVERTED,
     SONG_INFO_SET,
@@ -59,9 +60,12 @@ from bandroom.core.state import (
     resolve_ref,
     role_of,
     created_at_revision,
+    track_names_by_id,
     written_entry,
 )
+from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, fitted, written as lyrics_written
 from bandroom.core.sounds import is_soundfont_name
+from bandroom.export.smf import sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.dsl.clip_fields import CURVE_FIELDS, CURVES
@@ -161,7 +165,7 @@ Reach = Callable[[tuple[Any, ...]], bool]
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = (CLIPS_WRITTEN, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, REVERTED)
+_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, REVERTED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -1623,6 +1627,26 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
     return target, {"track": track_name, "clips": out}, reached
 
 
+# --- lyrics_written -------------------------------------------------------
+
+
+def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Write lyrics whole, or take them away (``lyrics.written``). A track's owner decides what it sings: whoever writes
+    lyrics a track sings now, or fits them to a track, must own that track; lyrics no track sings, before the write or
+    after it, are the main agent's."""
+    check_argument_names("Lyrics", p, LYRICS_FIELDS)
+    decided = sending(state)  # the melodies a fit is checked against, as the song sends them
+    name, record = lyrics_written(state, decided, p)
+    singing = [lyrics.track for lyrics in fitted(state, decided) if lyrics.name == name and lyrics.state == CURRENT]
+    if record is not None and "fit" in record:
+        singing.append(track_names_by_id(state)[record["fit"]["track"]])
+    if not singing:
+        _require_role(state, author, (), "write lyrics no track sings")
+    for track_name in dict.fromkeys(singing):
+        require_owner(author, str(track_name), state["tracks"][track_name], person_may=False)
+    return name, {"lyrics": name, "record": record}
+
+
 def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:
     """A curve with no points yet, moving as ``source`` does: the curve a kept point of ``source`` joins when the clip
     written has none of it."""
@@ -1719,6 +1743,7 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     TRACK_UPDATED: _track_updated,
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips_written,
+    LYRICS_WRITTEN: _lyrics_written,
     REVERTED: _reverted,
 }
 _PREPARERS.update(TAG_PREPARERS)

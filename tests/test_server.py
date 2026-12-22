@@ -300,6 +300,8 @@ def the_largest_summary(empty):
     for n in range(12):  # each memo row at its largest: renamed since (in multibyte letters) and deleted since
         store.append("human", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
         store.append("human", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
+    for part in ("verse1", "verse2", "harmony", "tenor", "bass", "bridge"):  # vocal parts with their voices, which the summary counts
+        store.append("ai.main", "lyrics_written", {"lyrics": f"{multibyte('**')}_{part}", "text": LONG_MEMO, "voice": f"choir/{part}"})
     return tool(empty, "get_state")
 
 
@@ -310,6 +312,7 @@ def test_the_largest_summary_fits_in_2_kb_and_tells_a_few_changes_by_where_they_
     assert own_bytes(answer) <= 2048
     summary = payload(answer)
     assert [set(a) for a in summary["agents"]] == [{"agent_id", "role"}] * 2 and all("owner" in t for t in summary["tracks"])
+    assert summary["lyrics_count"] == 6 and "'lyrics'" in summary["read_more"]
     told = summary["changes_by_others"]
     assert len(told["changes"]) == CHANGES_SHOWN
     assert all(c["tag"].endswith(RENAMED) and c["deleted"] for c in told["changes"])  # the news says where they are now

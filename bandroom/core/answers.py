@@ -4,9 +4,9 @@ A write answers its revision and a summary of what changed, made from what the e
 the event's type, the state before and after it, the payload recorded, and which kept things the call reached as the
 rules decided it from what was given): what it changed, what it leaves kept but not
 played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
-lists and clips it wrote), and what it brought back. The answer
+lists and clips it wrote), what it brought back, and the lyrics it left stale. The answer
 has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
-are (the song's, each track's), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
+are (the song's, each track's; the stale lyrics by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
 """
 
@@ -21,10 +21,12 @@ from bandroom.core.history import reverted
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, MEMO_DELETED, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED, TRACK_CREATED,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED, TRACK_CREATED,
     TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
-from bandroom.core.views import NotPlayed, classified, clip_brief, describe_track, effects_view, lines, occurrence_list, returned_items, song_written
+from bandroom.core.views import (
+    NotPlayed, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, stale_lyrics,
+)
 from bandroom.jsonutil import json_text
 
 ANSWER_BYTES = 2048  # what a write answers stays within 2 KB on the reference song (``reference_song`` in tests/conftest.py)
@@ -35,6 +37,9 @@ def write_answer(appended: Appended) -> dict[str, Any]:
     before, after = appended.before, appended.after
     layout = song_layout(after)  # the song as the write left it, laid out once for the whole answer
     out: dict[str, Any] = {"revision": appended.revision, **_CHANGED[appended.type](appended, layout)}
+    stale = stale_lyrics(before, after)
+    if stale:
+        out["lyrics_stale"] = stale
     now, then = classified(after, layout), classified(before, song_layout(before))
     kept = now.kept
     if appended.type != STRUCTURE_SET:  # the structure decides where everything plays, so all that is kept is its answer
@@ -46,6 +51,8 @@ def write_answer(appended: Appended) -> dict[str, Any]:
     out.update({name: lines(items) for name, items in listed.items()})
     if _size(out) > ANSWER_BYTES:
         out.update({name: _by_owner(items, _READ[name]) for name, items in listed.items()})
+        if stale:
+            out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
     return out
 
 
@@ -62,6 +69,7 @@ def _size(answer: dict[str, Any]) -> int:
 _READ = {
     "not_played": "get_state lists what is kept: detail='song' the song's (not_played), detail='track' a track's, detail='clip' a clip's.",
     "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
+    "lyrics_stale": "get_state detail='song' lists every lyrics with how its fit stands; stale ones need a new fit.",
 }
 
 
@@ -110,6 +118,11 @@ def _clips(appended: Appended, layout: Layout) -> dict[str, Any]:
     return {"track": track, "written": [{"section": entry["clip"]["section"], **clip_brief(after, layout, track, entry["clip"])} for entry in appended.payload["clips"]]}
 
 
+def _lyrics(appended: Appended, layout: Layout) -> dict[str, Any]:
+    name = appended.payload["lyrics"]
+    return lyrics_written(appended.after, name) if appended.payload["record"] is not None else {"deleted": name}
+
+
 def _reverted(appended: Appended, layout: Layout) -> dict[str, Any]:
     return reverted(appended.log, appended.after)
 
@@ -129,6 +142,7 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     TRACK_UPDATED: _track,
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips,
+    LYRICS_WRITTEN: _lyrics,
     REVERTED: _reverted,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

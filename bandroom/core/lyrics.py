@@ -1,0 +1,354 @@
+"""Lyrics: words kept apart from the notes, and fitted to one track's melody by whoever writes them.
+
+The song keeps lyrics by name (``state["lyrics"]``), each a whole record written at once:
+
+- ``text``: the words exactly as written, line ends included;
+- ``language``: optional, a language tag (BCP 47) for the whole text;
+- ``marks``: optional ranges of the text (``from``, ``to``), each with a ``language`` and/or a ``hint`` (how to say
+  it, kept as given);
+- ``voice``: optional, the voicebank that sings them, by its folder's path inside the project's ``Resources/`` folder,
+  as written (in a subfolder or not);
+- ``vocoder``: optional, the vocoder they are sung with, by its folder's path inside ``Resources/``, as written. Left
+  out, none is chosen: no vocoder is taken for one, the voicebank's own included;
+- ``fit``: optional, which notes of one track sing which part of the text.
+
+A voice and a vocoder are references whose form is checked (``is_visible_path``), not whether anything is there: a
+write never reads ``Resources/``. What is known of the ones a record names is read apart (``core.resources``).
+
+A place in the text is counted in code points, as the text's characters are counted when it is sliced: a letter
+written precomposed is one, a letter followed by a combining mark is two. No place may fall inside what is read as
+one character (``splits_character``): between a letter and a combining mark after it, between conjoining letters that join
+into one syllable block, or between the CR and LF of one line ending; a refusal names all three (``ONE_CHARACTER``). No
+wider rule of what is one character is checked.
+
+A fit names the track by its id and holds the identity of the melody it was made on (``melody_identity``): the
+notes the track plays, as the song performs them (``TrackSending.placed``: each pass of each occurrence, transposed,
+in order), numbered from 1. Its syllables split the text in order: each is the text up to its ``end`` and the notes
+that sing it, the first its onset, the rest holding it on. A note no syllable lists is not sung, and a syllable with
+no notes is not sung. A change to the melody never changes the lyrics: their fit stands until the melody it was made
+on is no longer the track's (the track is gone, or its notes, their order, lengths or pitches changed), and is then
+stale (``fitted``). Note lyrics (a note's own ``lyric``) are another thing: MIDI text on a note, with no voice.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from bandroom.core.inputs import find_name, name_key, track_of
+from bandroom.core.placed import PlacedNote
+from bandroom.core.sounds import is_visible_path
+from bandroom.core.state import track_names_by_id
+from bandroom.core.tool_input import refuse_unknown
+from bandroom.errors import BandroomError, require
+from bandroom.jsonutil import is_whole, sha256_hex
+
+if TYPE_CHECKING:
+    from bandroom.export.smf import Sending
+    from bandroom.export.tempo import TimeMap
+
+# What write_lyrics takes, and what a fit and a mark hold.
+LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "fit")
+# What sings lyrics, as a record names it: each by its folder inside Resources/ (``_resource``).
+SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
+# What a record holds besides its fit: the words, their languages and what sings them.
+WRITTEN = ("text", "language", "marks", *(key for key, _ in SUNG_BY))
+FIT_FIELDS = ("track", "melody", "syllables")
+MARK_FIELDS = ("from", "to", "language", "hint")
+# How lyrics stand against their track's melody: fitted to it as it is, fitted to a melody it no longer has (or to a
+# track that is gone), or not fitted.
+CURRENT, STALE, UNFITTED = "current", "stale", "none"
+FIRST_NOTE = 1  # the number of the first note a track plays
+
+# The syntax of a language tag (RFC 5646 §2.1, Language-Tag): a langtag, a private use tag, or one of the irregular
+# grandfathered tags (the regular ones have the langtag's syntax). Letters in either case; whether a subtag is
+# registered is not checked.
+_ALNUM = "[A-Za-z0-9]"
+_LANGTAG = (
+    "(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8})"  # language, with up to three extended language subtags
+    "(?:-[A-Za-z]{4})?"  # script
+    "(?:-(?:[A-Za-z]{2}|[0-9]{3}))?"  # region
+    f"(?:-(?:{_ALNUM}{{5,8}}|[0-9]{_ALNUM}{{3}}))*"  # variants
+    f"(?:-[0-9A-WYZa-wyz](?:-{_ALNUM}{{2,8}})+)*"  # extensions, each a singleton other than x
+    f"(?:-[Xx](?:-{_ALNUM}{{1,8}})+)?"  # private use
+)
+_IRREGULAR = (
+    "en-GB-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak", "i-klingon", "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao", "i-tay",
+    "i-tsu", "sgn-BE-FR", "sgn-BE-NL", "sgn-CH-DE",
+)
+_LANGUAGE_RE = re.compile(f"{_LANGTAG}|[Xx](?:-{_ALNUM}{{1,8}})+|" + "|".join(map(re.escape, _IRREGULAR)), re.IGNORECASE | re.ASCII)
+
+# A line ending as text is written (Unicode §5.8: CR LF, LF or CR), and as lyric events and the studio carry it: one LF.
+_LINE_ENDING = re.compile("\r\n|\r|\n")
+LINE_END = "\n"
+
+
+# --- the text --------------------------------------------------------------
+
+
+def _syllable_type(char: str) -> str:
+    """The syllable block type of a character (UAX #29, rules GB6-GB8): L, V, T, LV, LVT, or '' for none."""
+    code = ord(char)
+    if 0x1100 <= code <= 0x115F or 0xA960 <= code <= 0xA97C:
+        return "L"
+    if 0x1160 <= code <= 0x11A7 or 0xD7B0 <= code <= 0xD7C6:
+        return "V"
+    if 0x11A8 <= code <= 0x11FF or 0xD7CB <= code <= 0xD7FB:
+        return "T"
+    if 0xAC00 <= code <= 0xD7A3:
+        return "LV" if (code - 0xAC00) % 28 == 0 else "LVT"
+    return ""
+
+
+# Conjoining letters that join into one syllable block (UAX #29 rules GB6-GB8): no place falls between them.
+_JOINED = {("L", "L"), ("L", "V"), ("L", "LV"), ("L", "LVT"), ("LV", "V"), ("LV", "T"), ("V", "V"), ("V", "T"), ("LVT", "T"), ("T", "T")}
+
+# What a place inside the text may not fall inside of, as ``splits_character`` checks and a refusal says it.
+ONE_CHARACTER = "a letter with its combining marks, a syllable block written as conjoining letters, or the carriage return and newline of one line ending"
+
+
+def splits_character(text: str, at: int) -> bool:
+    """Whether a place inside ``text`` (0 < ``at`` < its length) falls inside what is read as one character
+    (``ONE_CHARACTER``): before a combining mark (Unicode general category Mn, Mc or Me), between conjoining letters that join
+    (``_JOINED``), or inside a CR LF line ending (UAX #29 rule GB3)."""
+    return (
+        unicodedata.category(text[at]) in ("Mn", "Mc", "Me")
+        or (_syllable_type(text[at - 1]), _syllable_type(text[at])) in _JOINED
+        or text[at - 1 : at + 1] == "\r\n"
+    )
+
+
+def with_line_ends(text: str) -> str:
+    """Text as lyric events and the studio carry it: each line ending (CR LF, LF or CR) one ``LINE_END``, the rest as
+    written."""
+    return _LINE_ENDING.sub(LINE_END, text)
+
+
+def _place(text: str, at: Any, *, where: str, low: int = 0) -> int:
+    """A place in the text: a whole number from ``low`` to its length, not inside a character (``splits_character``)."""
+    require(
+        is_whole(at, low, len(text)), "BAD_LYRICS", f"{where} must be a place in the text, a whole number from {low} to {len(text)}, got {at!r}", where=where,
+        hint="Places count the text's characters (code points) from 0: a precomposed letter is one, a letter and a combining mark after it two.",
+    )
+    require(
+        at in (0, len(text)) or not splits_character(text, at), "BAD_LYRICS", f"{where} ({at}) falls inside a character: {text[max(at - 2, 0) : at + 2]!r}",
+        where=where, hint=f"Move it before or after the whole character: {ONE_CHARACTER}.",
+    )
+    return at
+
+
+def pieces(record: dict[str, Any]) -> list[tuple[str, list[int]]]:
+    """The syllables of a fit: each piece of the text with the numbers of the notes that sing it."""
+    text, start, out = record["text"], 0, []
+    for end, numbers in record["fit"]["syllables"]:
+        out.append((text[start:end], numbers))
+        start = end
+    return out
+
+
+# --- the melody ------------------------------------------------------------
+
+
+def melody_identity(track_id: int, placed: list[PlacedNote]) -> str:
+    """What a fit is made on: the track, and each note it plays by its song tick, length and pitch, in order. The
+    same for a melody unchanged by a rename or a change elsewhere in the song; another for a track made again under
+    the same name, or a note moved, added, taken away, lengthened or transposed."""
+    return sha256_hex([track_id, [[p.start, p.note.duration, p.pitch] for p in placed]])
+
+
+@dataclass(frozen=True)
+class Syllable:
+    """One syllable of lyrics fitted to the melody as it is: its number in the fit (from 1), its piece of the text, and
+    the notes that sing it (onset first), by their numbers and as placed. No notes: it is not sung."""
+
+    number: int
+    text: str
+    numbers: tuple[int, ...]
+    notes: tuple[PlacedNote, ...]
+
+    @property
+    def start(self) -> int:
+        return self.notes[0].start
+
+    @property
+    def end(self) -> int:
+        return self.notes[-1].end
+
+
+@dataclass(frozen=True)
+class Fitted:
+    """Lyrics as their fit stands now (``fitted``): their name and record, ``CURRENT``, ``STALE`` or ``UNFITTED``, the
+    track's name now (None when the fit's track is gone or there is no fit), and, only when current, every syllable."""
+
+    name: str
+    record: dict[str, Any]
+    state: str
+    track: str | None
+    syllables: tuple[Syllable, ...] = ()
+
+    @property
+    def sung(self) -> list[Syllable]:
+        """The syllables sung, in order."""
+        return [s for s in self.syllables if s.notes]
+
+
+def fitted(state: dict[str, Any], decided: Sending) -> list[Fitted]:
+    """Every lyrics of the song by name, with how its fit stands against what the song sends now (``decided``)."""
+    names = track_names_by_id(state)
+    out = []
+    for name, record in sorted(state.get("lyrics", {}).items()):
+        fit = record.get("fit")
+        if fit is None:
+            out.append(Fitted(name, record, UNFITTED, None))
+            continue
+        track = names.get(fit["track"])
+        placed = decided.tracks[track].placed if track is not None else []
+        if track is None or melody_identity(fit["track"], placed) != fit["melody"]:
+            out.append(Fitted(name, record, STALE, track))
+            continue
+        syllables = tuple(
+            Syllable(n, piece, tuple(numbers), tuple(placed[k - FIRST_NOTE] for k in numbers))
+            for n, (piece, numbers) in enumerate(pieces(record), 1)
+        )
+        out.append(Fitted(name, record, CURRENT, track, syllables))
+    return out
+
+
+def sung_on(state: dict[str, Any], decided: Sending) -> dict[str, list[Fitted]]:
+    """The lyrics each track sings now (fitted to its melody as it is), by track name, each track's by name."""
+    out: dict[str, list[Fitted]] = {}
+    for lyrics in fitted(state, decided):
+        if lyrics.state == CURRENT:
+            out.setdefault(lyrics.track, []).append(lyrics)  # type: ignore[arg-type]
+    return out
+
+
+def sung_input(lyrics: Fitted, times: TimeMap) -> dict[str, Any]:
+    """What a singing synthesizer is given for current lyrics: the text with its language, marks, voice and vocoder as
+    written, and each syllable with the notes that sing it, by song tick, end and pitch and by their seconds on the
+    song's time map. The voice and vocoder are the references chosen, not the files: what files they were is known only
+    where they are used."""
+    record = lyrics.record
+    return {
+        **{key: record[key] for key in WRITTEN if key in record},
+        "syllables": [[s.text, [[p.start, p.end, p.pitch, times.seconds(p.start), times.seconds(p.end)] for p in s.notes]] for s in lyrics.syllables],
+    }
+
+
+def sung_input_hash(lyrics: Fitted, times: TimeMap) -> str:
+    """The identity of what a singing synthesizer is given (``sung_input``): it changes with the words, their
+    language, marks, voice or vocoder, the notes or the tempo."""
+    return sha256_hex(sung_input(lyrics, times))
+
+
+# --- writing ---------------------------------------------------------------
+
+
+def lyrics_named(state: dict[str, Any], given: Any) -> tuple[str, dict[str, Any]]:
+    """The lyrics a call names, by their name as the song keeps them (LYRICS_MISSING)."""
+    kept = state.get("lyrics", {})
+    name = find_name(kept, given)
+    if name is None:
+        raise BandroomError("LYRICS_MISSING", f"No lyrics {given!r}", where="lyrics", hint=f"Lyrics: {', '.join(sorted(kept)) or 'none'}. write_lyrics writes new ones.")
+    return name, kept[name]
+
+
+def written(state: dict[str, Any], decided: Sending, p: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """The lyrics a write names (by the name the song keeps, or a new one) and their whole record as written; None
+    when the write takes them away (no text)."""
+    given = p.get("lyrics")
+    require(isinstance(given, str) and name_key(given) != "", "BAD_LYRICS","Lyrics need a name", where="lyrics", hint="Name them as you will call them: verse1, chorus.")
+    if p.get("text") is None:
+        extra = [key for key in LYRICS_FIELDS if key not in ("lyrics", "text") and p.get(key) is not None]
+        require(not extra, "BAD_LYRICS",f"Lyrics without text are taken away, and take no {', '.join(extra)}", where=extra[0] if extra else None,
+                hint="Give the text to write them, or only the name to take them away.")
+        name, _ = lyrics_named(state, given)
+        return name, None
+    name = find_name(state.get("lyrics", {}), given) or given
+    text = p["text"]
+    require(isinstance(text, str) and text != "", "BAD_LYRICS","'text' must be the lyrics' words, not empty", where="text")
+    record: dict[str, Any] = {"text": text}
+    if p.get("language") is not None:
+        record["language"] = _language(p["language"], where="language")
+    if p.get("marks") is not None:
+        record["marks"] = _marks(text, p["marks"])
+    for key, what in SUNG_BY:
+        if p.get(key) is not None:
+            record[key] = _resource(p[key], key, what)
+    if p.get("fit") is not None:
+        record["fit"] = _fit(state, decided, text, p["fit"])
+    return name, record
+
+
+def _resource(value: Any, key: str, what: str) -> str:
+    """A voice or vocoder as written: a folder's path inside Resources/ by its form (``is_visible_path``)."""
+    require(isinstance(value, str) and is_visible_path(value), "BAD_LYRICS", f"Invalid {key} {value!r}", where=key,
+            hint=f"A {what} by its folder's path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'; get_voices lists them.")
+    return value
+
+
+def _language(value: Any, *, where: str) -> str:
+    require(isinstance(value, str) and _LANGUAGE_RE.fullmatch(value) is not None, "BAD_LYRICS", f"Invalid language tag {value!r}", where=where,
+            hint="A language tag (BCP 47, RFC 5646) such as en, ja, ko, pt-BR or zh-Hant-TW; its syntax is checked, not whether its subtags are registered.")
+    return value
+
+
+def _marks(text: str, marks: Any) -> list[dict[str, Any]]:
+    """Ranges of the text with a language or a pronunciation hint, in order and apart."""
+    require(isinstance(marks, list), "BAD_LYRICS","'marks' must be a list", where="marks")
+    out: list[dict[str, Any]] = []
+    for i, mark in enumerate(marks):
+        where = f"marks[{i}]"
+        require(isinstance(mark, dict), "BAD_LYRICS","Each mark must be an object", where=where)
+        refuse_unknown(mark, MARK_FIELDS, "BAD_LYRICS","mark fields", where=where, takes=f"; a mark takes {', '.join(MARK_FIELDS)}")
+        start = _place(text, mark.get("from"), where=f"{where}.from", low=out[-1]["to"] if out else 0)
+        end = _place(text, mark.get("to"), where=f"{where}.to", low=start + 1)
+        kept: dict[str, Any] = {"from": start, "to": end}
+        if mark.get("language") is not None:
+            kept["language"] = _language(mark["language"], where=f"{where}.language")
+        if mark.get("hint") is not None:
+            require(isinstance(mark["hint"], str) and mark["hint"] != "", "BAD_LYRICS","A hint must be text", where=f"{where}.hint")
+            kept["hint"] = mark["hint"]
+        require(len(kept) > 2, "BAD_LYRICS","A mark gives a language, a hint or both", where=where)
+        out.append(kept)
+    return out
+
+
+def _fit(state: dict[str, Any], decided: Sending, text: str, fit: Any) -> dict[str, Any]:
+    """A fit as written: on the melody the caller read (it must still be the track's), its syllables splitting the
+    whole text in order, each note listed starting after the one listed before it."""
+    require(isinstance(fit, dict), "BAD_LYRICS","'fit' must be an object", where="fit")
+    refuse_unknown(fit, FIT_FIELDS, "BAD_LYRICS","fit fields", where="fit", takes=f"; a fit takes {', '.join(FIT_FIELDS)}")
+    track_name, track = track_of(state, fit.get("track"), where="fit.track")
+    placed = decided.tracks[track_name].placed
+    identity = melody_identity(track["id"], placed)
+    require(
+        fit.get("melody") == identity, "BAD_LYRICS",f"The melody of {track_name} is not the one given", where="fit.melody",
+        hint=f"Its notes changed, or it is another track, since the melody was read. Read get_state(detail='melody', track='{track_name}') again and fit the lyrics to that.",
+    )
+    syllables = fit.get("syllables")
+    require(isinstance(syllables, list) and syllables, "BAD_LYRICS","'syllables' must be a non-empty list of [end, notes]", where="fit.syllables")
+    out: list[list[Any]] = []
+    end, last = 0, None  # the end of the syllable before, and the note listed last
+    for i, syllable in enumerate(syllables):
+        where = f"fit.syllables[{i}]"
+        require(isinstance(syllable, list) and len(syllable) == 2 and isinstance(syllable[1], list), "BAD_LYRICS","A syllable is [end, notes]", where=where,
+                hint="end: where its piece of the text ends; notes: the numbers of the notes that sing it, the onset first ([] when not sung).")
+        end = _place(text, syllable[0], where=f"{where}[0]", low=end + 1)
+        for k, number in enumerate(syllable[1]):
+            at = f"{where}[1][{k}]"
+            require(is_whole(number, FIRST_NOTE, len(placed)), "BAD_LYRICS",f"{track_name} has no note {number!r}", where=at,
+                    hint=f"Its notes are numbered {FIRST_NOTE}-{len(placed)} in the order it plays them." if placed else f"{track_name} plays no notes.")
+            note = placed[number - FIRST_NOTE]
+            require(
+                last is None or note.start > placed[last - FIRST_NOTE].start, "BAD_LYRICS",
+                f"Note {number} does not start after note {last}, listed before it", where=at,
+                hint="List the notes in the order they play, each starting later than the one before: one lyrics is one line, so notes that start together cannot both be sung.",
+            )
+            last = number
+        out.append([end, list(syllable[1])])
+    require(end == len(text), "BAD_LYRICS",f"The syllables end at {end}, not at the end of the text ({len(text)})", where="fit.syllables",
+            hint="Every piece of the text belongs to a syllable; give a piece no one sings [] for its notes.")
+    return {"track": track["id"], "melody": identity, "syllables": out}

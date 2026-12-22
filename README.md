@@ -15,6 +15,8 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 | Structure | Shared sections, their playing order and the settings for each occurrence. |
 | Track | A named part, such as Piano or Drums, with a starting instrument and optional instrument changes. |
 | Clip | What one track plays in one section. When a section comes back, its clips play again. |
+| Lyrics | Words to sing, kept apart from the notes under a name (one per verse or part), with their language and the voicebank and vocoder chosen to sing them. The AI fits them to a track's melody; when the melody changes, the words stay and the AI fits them again. |
+| Voicebank, vocoder | A singing voice, and what turns its output into sound, each a folder in the project's `Resources/` folder. Parts can share them or use different ones. |
 | Automation | Values that change over time while notes sound: MIDI controllers (volume, expression, sustain pedal, ...), pitch bend, channel and per-key pressure, and NRPN parameters. |
 | Revision | The number of a change. Every change gets the next number. |
 | Agent | An AI app connected to the project. The main agent is the one you talk to; it may change the song. |
@@ -28,7 +30,7 @@ Bandroom lets an AI assistant write music with you. You ask for music in plain w
 - macOS
 - Python 3.11 or later
 - An AI app that can run local MCP servers over standard input and output (stdio), with an embedded browser for the studio
-- Node.js 22 or later for the server to read synthesizer values, check RMIDI downloads and make the audio an AI listens to
+- Node.js 22 or later for the server to read synthesizer values, check RMIDI downloads, make the audio an AI listens to and read the voicebanks and vocoders in `Resources/`
 - An internet connection when creating a project, to download its soundfont (about 40 MB) and that soundfont's license. `bandroom connect` downloads that soundfont again only when `soundfonts/` has no default soundfont, and its license whenever that soundfont is there without it. Bandroom does not connect to the internet otherwise.
 
 ## Install
@@ -68,6 +70,7 @@ Then:
 | `.bandroom/project.db` | Every change to the song, in order. This is the song itself; the other files are made from it. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
 | `.bandroom/listening/` | Whether you let an AI listen in this project, and every piece of audio released for an AI (about 11.5 MB per minute of audio) |
+| `Resources/` | Voicebanks and vocoders for lyrics, each in a folder (folder names not starting with `.`). Bandroom reads their configuration files and checks that the model files they name are there. It follows no link and reads nothing outside this folder. |
 | `soundfonts/` | Bandroom tries to download MuseScore_General (MIT) and its license at setup. It checks each download against a fixed size and hash, and never puts one over a file already there. The first eligible `.sf2` or `.sf3` file by name directly in this folder is the default. Tracks can also use files in subfolders. A link to a file outside the project folder is not read. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
 | `exports/` | Where exports of earlier revisions go |
@@ -90,7 +93,7 @@ Then:
 | Tool | What it does |
 |---|---|
 | `join` | Which agent is calling, its role, and a summary of the song |
-| `get_state` | Read the summary, song, track, section, clip or notes. Use `detail="song"` for song info, chords, effects and the library. Use `detail="performed"` with `bars` for timing and available synthesizer values. |
+| `get_state` | Read the summary, song, track, section, clip or notes. Use `detail="song"` for song info, chords, effects, the library and the song's lyrics. Use `detail="performed"` with `bars` for timing and available synthesizer values. Use `detail="lyrics"` for lyrics and their fit, and `detail="melody"` for the numbered notes a track plays. |
 | `get_guide` | The composing guide: how to use the tools and how to make notes sound played by people |
 | `get_selection` | The tracks and bars selected in the studio |
 | `set_structure` | Section grids and chords, occurrence order and settings |
@@ -98,7 +101,9 @@ Then:
 | `set_effects` | The song's reverb, chorus, delay and equalizer (Roland GS) |
 | `create_track`, `set_track`, `delete_track` | Tracks: instrument (by name or by program and bank numbers, and the soundfont it comes from), style, mix, pitch-bend range, tuning, GS part settings, channel mode messages, system exclusive and sequencer-specific events |
 | `get_sounds` | The soundfonts in `soundfonts/` and the sounds each offers |
+| `get_voices` | The voicebanks and vocoders in `Resources/`: what their files say of their languages, and which vocoders match which voicebank's settings |
 | `write_clips` | Notes and automation, one clip per section |
+| `write_lyrics` | Lyrics with their language, pronunciation marks, voicebank and vocoder, and their fit to a track's melody. The MIDI file carries the sung syllables as lyric events, and the studio shows them as a caption. No voice sings them: the track plays its instrument. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |
 | `export_midi` | Write MIDI for the latest or an earlier revision |
@@ -118,4 +123,4 @@ python3.11 -m venv .venv
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0); their licenses are in `bandroom/studio/static/vendor/`. Its core file is spessasynth_core 4.4.16 as Bandroom changed it; `bandroom/studio/static/vendor/README.md` says which file changed and from what release. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.
+MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0), and the server reads YAML with yaml (ISC); their licenses are in `bandroom/studio/static/vendor/`. Its core file is spessasynth_core 4.4.16 as Bandroom changed it; `bandroom/studio/static/vendor/README.md` says which file changed and from what release. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.

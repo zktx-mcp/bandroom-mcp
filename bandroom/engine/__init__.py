@@ -25,6 +25,10 @@ of it (no Node, the engine failed) the answer says so and carries no held state.
 The common audio output (``common_audio``) is the one sound the server makes, for an AI the person lets listen
 (``bandroom.listening``): not another renderer, but the studio's own song processor (``worklet.js``) run in Node on the
 same performance, from the song's beginning, as the page runs it at Play.
+
+The server's Node also reads the project's ``Resources/`` folder for the voicebanks and vocoders lyrics name
+(``observe_resources``: ``resources.mjs``), because their configurations are YAML and its YAML reader is a Node one.
+It finds and parses only. What they declare is judged in ``core.resources``.
 """
 
 from __future__ import annotations
@@ -35,13 +39,13 @@ import logging
 import shutil
 import subprocess
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from threading import Timer
 from time import monotonic
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
 from bandroom.errors import BandroomError
@@ -49,6 +53,9 @@ from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_b
 from bandroom.jsonutil import base64_text, canonical_json, json_text
 from bandroom.soundfont import chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_name, soundfont_path, soundfont_row
 from bandroom.workspace import Workspace
+
+if TYPE_CHECKING:
+    from bandroom.core.events import EventStore
 
 HELPER = Path(__file__).with_name("held.mjs")
 RATE = 48_000  # the run advances the clock only; the rate sets the frames the schedule maps to, not what is read
@@ -201,10 +208,11 @@ def _load(ws: Workspace, played: Performance) -> list[tuple[Bank, bytes]]:
     return loaded
 
 
-def _node() -> str:
+def _node(needed_for: str = "to read what the synthesizer holds") -> str:
+    """The Node.js the server runs its engine files with; NO_ENGINE, saying what it is ``needed_for``, without one."""
     node = shutil.which("node")
     if node is None:
-        raise BandroomError("NO_ENGINE", "Node.js is needed to read what the synthesizer holds, and it was not found",
+        raise BandroomError("NO_ENGINE", f"Node.js is needed {needed_for}, and it was not found",
                             hint="Install Node.js 22 or later and start Bandroom again.")
     return node
 
@@ -213,19 +221,20 @@ def _engine_failed(message: str, done: subprocess.CompletedProcess[bytes]) -> Ba
     """ENGINE_FAILED for an engine run that ended with an error. What the engine wrote about it goes to this process's
     own log only, never into an answer, which can reach an AI app and can hold this computer's paths."""
     logging.getLogger(__name__).error("%s (exit status %s): %s", message, done.returncode, done.stderr.decode("utf-8", "replace").strip()[-800:])
-    return BandroomError("ENGINE_FAILED", message, hint="What the engine reported is in Bandroom's log on this computer. Editing and the MIDI file are not affected.")
+    return BandroomError("ENGINE_FAILED", message, hint="What the engine reported is in Bandroom's log on this computer. Editing and the MIDI file do not need the engine.")
 
 
 def _header(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> dict[str, Any]:
     return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
 
 
-def _time_left(deadline: float) -> float:
-    """The seconds an engine child launched now has before a tool call's ``deadline`` (``exports.call_deadline``), the
-    one decision both children of a call are launched by: ENGINE_FAILED when none are left, so none is launched."""
+def _time_left(deadline: float, what: str = "the synthesizer engine") -> float:
+    """The seconds a Node child launched now has before a tool call's ``deadline`` (``exports.call_deadline``), the
+    one decision every child of a call is launched by: ENGINE_FAILED, naming ``what`` was to run, when none are left,
+    so none is launched."""
     seconds = deadline - monotonic()
     if seconds <= 0:
-        raise BandroomError("ENGINE_FAILED", "No time was left in this call to run the synthesizer engine")
+        raise BandroomError("ENGINE_FAILED", f"No time was left in this call to run {what}")
     return seconds
 
 
@@ -294,6 +303,53 @@ def common_audio(ws: Workspace, played: Performance, start: float, end: float, d
     if len(samples) != made["frames"] * 2 * 4:
         raise BandroomError("ENGINE_FAILED", "The synthesizer engine's audio was cut short")
     return made["frames"], samples
+
+
+RESOURCES_READER = Path(__file__).with_name("resources.mjs")
+REPLACED = 3  # the reader's exit status when the log path named another file than this server opened, or none (resources.mjs)
+
+
+def observe_resources(ws: Workspace, store: EventStore, deadline: float, requested: Iterable[str] = ()) -> dict[str, Any]:
+    """What the project's ``Resources/`` folder holds for singing, as the Node reader observed it (``resources.mjs``):
+    every voicebank and vocoder configuration, with the files each names, and how each ``requested`` folder (a
+    lyrics' voice or vocoder) stands, for ``core.resources`` to judge. Only what is inside the folder is read, and no
+    link is followed.
+
+    It is of the project ``store`` reads (``EventStore.project``, given to the reader exactly, as decimal text): the
+    reader looks at the log path as ``EventStore.log_at`` does before it reads anything and again before it tells what
+    it read, and this is the only look made here, so a failure to look is the reader's. A log path that names another
+    file or none is PROJECT_REPLACED; nothing the reader found is used, and it may have read in Resources/ already.
+    Refused without Node (NO_ENGINE), and when the reader cannot be launched, fails (a failed look at the log too: it
+    shows neither), does not finish before ``deadline``, no time is left to launch it, or what it tells cannot be read
+    (ENGINE_FAILED). What went wrong goes to this process's log only."""
+    node = _node("to read the voicebanks and vocoders in Resources/")
+    seconds = _time_left(deadline, "the reader of Resources/")
+    opened = [str(number) for number in store.project or ()]  # none known: no file is it (log_at)
+    job = json_text({"root": str(ws.root), "log": {"path": str(ws.db_path), "file": opened}, "requested": list(requested)})
+    try:
+        done = subprocess.run([node, str(RESOURCES_READER), job], capture_output=True, timeout=seconds, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise BandroomError("ENGINE_FAILED", f"Reading Resources/ did not finish in the {seconds:.0f} seconds this call had",
+                            hint="Read it again; a folder with many files takes longer.") from exc
+    except OSError as exc:
+        logging.getLogger(__name__).error("The reader of Resources/ could not be launched", exc_info=exc)
+        raise BandroomError("ENGINE_FAILED", "The reader of Resources/ could not be launched",
+                            hint="What went wrong is in Bandroom's log on this computer. Check that Node.js runs.") from exc
+    if done.returncode == REPLACED:
+        raise BandroomError(
+            "PROJECT_REPLACED", "When Resources/ was read, the log of the project opened here was not at its path (missing, or another file)",
+            where="project",
+            hint="Nothing found in Resources/ was used. Tell the person; they can check which folder holds this project before restarting "
+                 "Bandroom (the AI app's server, or the studio) there.",
+        )
+    if done.returncode != 0:
+        raise _engine_failed("Reading the voicebanks and vocoders in Resources/ failed", done)
+    try:
+        return json.loads(done.stdout)
+    except ValueError as exc:
+        logging.getLogger(__name__).error("The reader of Resources/ told something that is not JSON: %r", done.stdout[:200], exc_info=exc)
+        raise BandroomError("ENGINE_FAILED", "What the reader of Resources/ told could not be read",
+                            hint="What went wrong is in Bandroom's log on this computer.") from exc
 
 
 class FileCheck:

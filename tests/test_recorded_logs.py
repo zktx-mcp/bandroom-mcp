@@ -12,7 +12,9 @@ occurrence; `note_tails` holds notes that ring past their section, same-pitch no
 beats; `track_changes` renames, locks, unlocks and deletes tracks; `tags` writes and moves tags and memos around
 a renamed section, a renamed track and an undo; `sounds` chooses a variation by bank, drum kits, a second drum
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages, gives an instrument by
-its numbers and writes key pressure, NRPN values and a shape per point.
+its numbers and writes key pressure, NRPN values and a shape per point; `lyrics` writes lyrics before any track,
+fits two verses to the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint
+and with a language), makes them stale with a melody change, undoes it and takes the first lyrics away.
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected
 files again with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py`` and inspect the diff.

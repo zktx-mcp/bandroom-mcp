@@ -13,11 +13,12 @@ Read `words` first if a term here is new to you.
 | `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
 | `set_song_info` | Change the title, starting tempo, key and time signature, copyright, markers, cue points, texts, system exclusive and sequencer-specific events. See `song_info`. |
 | `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
-| `get_sounds` | The soundfonts, and the sounds of one beyond General MIDI: variations and drum kits. See `instruments`. |
+| `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
 | `set_track` | Change a track's instrument, style, mix, bend range, tuning, `gs` and mode messages (`channel`), `new_name`, `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`. The notes stay. |
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
+| `write_lyrics` | Write lyrics apart from the notes and fit them to one track's melody. See `lyrics`. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
@@ -26,7 +27,7 @@ Read `words` first if a term here is new to you.
 
 A successful write returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
 
-**Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and so does `write_lyrics` for lyrics on a track (see `lyrics`), and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 **Errors** are `{code, message, where, hint}`: `where` points at the clip, note or field. Read `errors` for the ones you are likely to meet.
 
@@ -34,15 +35,17 @@ A successful write returns its `revision`. An answer to a call that identified y
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
-| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library` and `not_played`. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` and its `owner` if not the main agent; `agents`, `tag_count`, `lyrics_count` when there are lyrics. Names are never shortened; `read_more` says where the rest is. |
+| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, each lyrics' `state`, `track`, `voice` and `vocoder`, and `not_played`. |
 | `detail="track"`, `track` | One track whole: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). |
-| `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, lyrics, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
+| `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
 | `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
-| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
+| `detail="clip"`, `section`, `track` | The clip exactly as it was written, with note lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
+| `detail="lyrics"`, `lyrics` | Lyrics whole, with how their fit stands. See `lyrics`. |
+| `detail="melody"`, `track` | The notes the track plays, numbered, and the `melody` a fit is written with. See `lyrics`. |
 
-- **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, lyrics and release velocities.
+- **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
 - To send the order again, take `occurrences` from the summary as read. See `structure` for section and occurrence edits.
 - Each `detail` takes only the arguments in its row; others are refused (`BAD_ARGUMENT`). `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
@@ -52,7 +55,8 @@ A successful write returns its `revision`. An answer to a call that identified y
 1. `set_structure`: the sections and the chords. Clips cannot be written before the structure exists.
 2. `create_track` for each instrument.
 3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip in a call is wrong, nothing from that call is written; fix what the error points at and send the call again.
-4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `lyrics` (how many) and `automation` should be what you meant.
+4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `note_lyrics` (how many) and `automation` should be what you meant.
+5. For a sung part, write its words with `write_lyrics` and fit them to the melody (see `lyrics`).
 
 ## MIDI files
 
@@ -75,7 +79,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 | `duration` | `1n 2n 4n 8n 16n 32n`, dotted `4n.`, triplet `8t`, or a whole number of ticks (a number, not text). |
 | `velocity` | 1–127, whole. Default 90. |
 | `release_velocity` | Optional, 0–127 (default 64, the neutral release): how the note is let go. |
-| `lyric` | Optional: the syllable sung on the note. End it with a space when a word ends there, and with a newline when a line ends there. |
+| `lyric` | Optional: a note lyric, text the MIDI file carries on this note (a lyric event), copied with the clip wherever it plays. End it with a space when a word ends there, and with a newline when a line ends there. Words a voice sings are lyrics: see `lyrics`. |
 
 **Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick can move the start back by up to one tick less than a beat (−479 in 4/4 or −239 in 6/8). For example, `2:1:-6` is six ticks before bar 2. See `performance`.
 

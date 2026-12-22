@@ -5,7 +5,7 @@ The event log keeps each change in order. A successful write returns its `revisi
 ## The two tools
 
 - `revert()` undoes the last change that is in effect. Call it again to undo the one before. It stops at the song as it was created (`NOTHING_TO_UNDO`).
-- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, section grids, occurrence order and settings, tracks, notes, mix and effects; tags and memos stay as they are.
+- `revert(to_revision=N)` puts the **whole song** as it was right after revision N: song info, section grids, occurrence order and settings, tracks, notes, lyrics, mix and effects; tags and memos stay as they are.
 - `get_history()` lists the latest 9 changes, newest first; `limit` lists more, `limit=0` all of them, and `before` the ones before a revision (to read on where `read_more` says). A memo someone else wrote that calls you has `mentions_you: true`; read it with `get_tags(tag)`.
 
 A revert applies to the whole song, not to one track. To restore one clip without reverting the song, use a copy of its earlier contents and write that clip again. The tools only read the current clip.
@@ -41,6 +41,7 @@ A revert applies to the whole song, not to one track. To restore one clip withou
 | `track_created`, `track_updated` | A new track; a track's instrument, style, mix, bend range, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track and its clips removed. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
+| `lyrics_written` | Lyrics written whole, or taken away (`write_lyrics`). A revert brings back the lyrics as they were, fit included. | the lyrics |
 | `library_added` | The main agent registered when the project was created. | the agent (`ai.main@1`) |
 | `tag_created`, `tag_updated`, `tag_deleted`, `tag_restored` | A tag made, renamed or moved, deleted, restored (see `tags`). A revert leaves tags and memos as they are, so these have no `in_effect`. | the tag (its name before a rename) |
 | `memo_written`, `memo_deleted`, `memo_restored` | A memo written or changed, deleted, restored. | the tag |

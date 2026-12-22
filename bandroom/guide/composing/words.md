@@ -31,6 +31,16 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
 | track | A named part such as `Piano`. Tools use its name as `track`. A track can change instruments as the song plays. |
 | clip | One track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
+| lyrics | Words to sing, kept apart from the notes under a name (`"verse1"`): their `text`, `language`, `marks`, `voice` and `vocoder`, and their `fit`. A melody edit never changes them. `write_lyrics` writes them, `get_state` with `detail="lyrics"` reads them. |
+| fit | Which notes of one track's melody sing which syllable of lyrics. It holds while that melody stays as it was read: its state is `current`; `stale` once the melody changed or its track is gone; `none` without a fit. |
+| syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
+| performed note number | A note of a track's melody, counted from 1 in the order the song plays it: each time a section plays, each pass of a repeat. `get_state` with `detail="melody"` numbers them. Not a pitch (a MIDI note number). |
+| melody identity | The `melody` of a track as read: its notes' song ticks, lengths and pitches in order, and the track itself. A fit is written with it, and holds while it is the track's. |
+| voice | The voicebank that sings lyrics, by its folder's path inside `Resources/`. `get_voices` lists them. |
+| vocoder | What turns a voicebank's output into sound, chosen per lyrics by its folder's path inside `Resources/`; none unless chosen. Parts may share one or use different ones. |
+| marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
+| sung input | What a singing synthesizer is given for current lyrics: the syllables with their notes and seconds, the language, marks, voice and vocoder as written. `sung_input_hash` changes when any of these does. |
+| note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
 | mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |

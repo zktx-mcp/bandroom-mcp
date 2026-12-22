@@ -140,6 +140,7 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 
 /* Karaoke caption. A syllable fills with the accent color as it is sung. */
 .lyrics {
+  position: relative;
   flex: 0 0 auto;
   padding: 10px 14px 12px;
   text-align: center;
@@ -150,6 +151,10 @@ dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 .lyrics-now, .lyrics-next { white-space: pre; } /* after .fits: a lyric keeps its spaces */
 .lyrics-now { height: 34px; font-size: 24px; font-weight: 700; letter-spacing: .5px; }
 .lyrics-next { height: 20px; font-size: 14px; color: var(--dim); }
+/* Which source the caption shows, at its left; lyrics no track sings show why, and their words, dimmed. */
+.lyrics-source { position: absolute; left: 14px; top: 10px; max-width: 18%; font-size: 12px; }
+.lyrics-now, .lyrics-next { margin: 0 calc(18% + 10px); } /* clear of the selector on both sides, so the line stays centered */
+.lyrics.not-sung .lyrics-now { font-size: 14px; font-weight: 400; color: var(--dim); }
 .lyrics-now .syl {
   --sung: 0%;
   background: linear-gradient(90deg, #ffd166 var(--sung), #6b7280 var(--sung));

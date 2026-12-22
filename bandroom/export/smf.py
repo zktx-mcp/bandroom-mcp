@@ -3,8 +3,9 @@
 Track 0 is the conductor: tempo, time signature, key signature and section
 markers. Every song track gets a MIDI track with its name, the agents that
 wrote it (a text meta event), a program change and its notes, on a channel of
-its own (see ``sending``). Sung syllables are written as lyric meta
-events on their notes. The first drum track plays on channel 10; another drum
+its own (see ``sending``). Lyric meta events carry each note lyric on its
+note and each syllable of the lyrics a track sings at the note it starts on
+(``lyric_events``; see ``core/lyrics.py``). The first drum track plays on channel 10; another drum
 track is made a drum part on its own channel with a GS message. Each
 track also starts with its mix (volume, pan, reverb, chorus and delay sends: the
 instrument family's defaults unless the track sets its own), and piano
@@ -38,12 +39,13 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass, field
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 import mido
 
 from bandroom.core.gm import instrument_name
 from bandroom.core.layout import Layout, clip_label, song_layout
+from bandroom.core.lyrics import FIRST_NOTE, LINE_END, Fitted, sung_on, with_line_ends
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.state import body_drums, ordered_tracks, library_body, require_project, written_patch
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of
@@ -334,6 +336,7 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         sent_tracks.append((origin, timed))
 
     add(None, _conductor(state, layout, decided.exclusive))
+    singing = sung_on(state, decided)  # the lyrics each track sings, fitted to its melody as it is sent
 
     note_count = 0
     for track_name, track in ordered_tracks(state):
@@ -388,7 +391,8 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
             events.append((placed.end, _OFF, note.pitch, mido.Message("note_off", channel=channel, note=note.pitch, velocity=note.release_velocity), None, source))
             note_count += 1
         # in MIDI lyric events a carriage return ends a line
-        events += [(at, kind, n, text_meta("lyrics", placed.note.lyric.replace("\n", "\r"))) for at, kind, n, placed in lyric_events(sent)]
+        events += [(e.tick, e.kind, e.index, text_meta("lyrics", e.text.replace(LINE_END, "\r")), None, e.source)
+                   for e in lyric_events(sent, singing.get(track_name, []))]
 
         # Controller values, pitch bend and pressure: the mix, the pedal and the clips' automation.
         lanes = sent.automation
@@ -463,10 +467,35 @@ def event_order(event: tuple[Any, ...]) -> tuple[int, int, int]:
     return event[0], event[1], event[2]
 
 
-def lyric_events(sent: TrackSending) -> list[tuple[int, int, int, PlacedNote]]:
-    """The sung syllables a track sends, as events (tick, ``_LYRIC``, index, the placed note carrying the syllable):
-    the file's lyric events, and what a reader of the lyrics takes in ``event_order``."""
-    return [(placed.start, _LYRIC, n, placed) for n, placed in enumerate(sent.placed) if placed.note.lyric is not None]
+NOTE_LYRIC, LYRICS = "note lyric", "lyrics"  # where a lyric event comes from (``LyricEvent.source``)
+
+
+class LyricEvent(NamedTuple):
+    """A lyric event a track sends: its tick, ``_LYRIC`` and its index among the track's lyric events (the place in
+    ``TrackSending.placed`` of the note it starts on), as ``event_order`` reads them; its text, how long what it names
+    lasts, in ticks, and where it comes from: a note lyric, ("note lyric", occurrence id, pass, the note's index in its
+    clip), or a syllable of lyrics the track sings, ("lyrics", their name, the syllable's number). Its text is as
+    written, each line ending one ``LINE_END`` (``with_line_ends``)."""
+
+    tick: int
+    kind: int
+    index: int
+    text: str
+    length: int
+    source: tuple[Any, ...]
+
+
+def lyric_events(sent: TrackSending, sung: list[Fitted]) -> list[LyricEvent]:
+    """The lyric events a track sends, from both sources, kept apart by ``source``: each note lyric on its note, and
+    the onset of each syllable sung of the lyrics the track sings (``sung``, fitted to its melody as it is). The file's
+    lyric events, and what the studio shows, in ``event_order``."""
+    out = [LyricEvent(placed.start, _LYRIC, n, with_line_ends(placed.note.lyric), placed.note.duration,
+                      (NOTE_LYRIC, placed.occurrence.id, placed.pass_, placed.note.index))
+           for n, placed in enumerate(sent.placed) if placed.note.lyric is not None]
+    for lyrics in sung:
+        out += [LyricEvent(s.start, _LYRIC, s.numbers[0] - FIRST_NOTE, with_line_ends(s.text), s.end - s.start, (LYRICS, lyrics.name, s.number))
+                for s in lyrics.sung]
+    return out
 
 
 def _timed(events: list[Event], song_end: int) -> list[tuple[int, Any, InstrumentUse | None, tuple[Any, ...] | None]]:

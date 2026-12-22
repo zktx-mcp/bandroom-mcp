@@ -24,7 +24,11 @@ from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PRESSURE
 from bandroom.export.effects import EFFECTS
 from bandroom.export.mix import track_mix
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
-from bandroom.export.smf import event_order, lyric_events, sending
+from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, event_order, lyric_events, sending
+from bandroom.core.lyrics import (
+    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_input_hash, sung_on, with_line_ends,
+)
+from bandroom.core.resources import chosen
 from bandroom.core.held import BEND_RANGE, LIMIT, Held, HeldSeries, Point, Stretch, owned, series
 from bandroom.spans import from_start, starts_in, value_at
 from bandroom.errors import BandroomError
@@ -334,7 +338,7 @@ def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     return {**song_heading(state, layout), "occurrences": occurrence_list(layout.occurrences), "track_count": len(state["tracks"])}
 
 
-READ_MORE = "get_state detail: 'song' (info, chords), 'section' (settings), 'track'. get_tags for tags and memos."
+READ_MORE = "get_state detail: 'song' (info, chords, lyrics), 'section' (settings), 'track', 'lyrics', 'melody'. get_tags for tags and memos."
 
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:
@@ -345,10 +349,101 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "occurrences": occurrence_list(layout.occurrences),
         "seconds": song_seconds(state, layout),
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
+        **({"lyrics_count": len(state["lyrics"])} if state.get("lyrics") else {}),
         "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
         "tag_count": len(live_tags(state)),
         **({"not_played_count": len(off)} if (off := not_played_items(state, layout)) else {}),
         "read_more": READ_MORE,
+    }
+
+
+def _sung_by(lyrics: Fitted) -> dict[str, Any]:
+    """The voice and vocoder lyrics name, as written; each only when chosen, whether or not it is there."""
+    return {key: lyrics.record[key] for key, _ in SUNG_BY if key in lyrics.record}
+
+
+def _fit_track(lyrics: Fitted) -> dict[str, Any]:
+    """The track lyrics are fitted to, by its name now, or null when it is gone (no track name is null); nothing
+    without a fit."""
+    return {"track": lyrics.track} if "fit" in lyrics.record else {}
+
+
+def _lyrics_row(lyrics: Fitted) -> dict[str, Any]:
+    """Lyrics in a line: their name, how their fit stands (``lyrics.fitted``), its track, and their voice and vocoder."""
+    return {"lyrics": lyrics.name, "state": lyrics.state, **_fit_track(lyrics), **_sung_by(lyrics)}
+
+
+def lyrics_written(state: dict[str, Any], name: str) -> dict[str, Any]:
+    """What a write of lyrics answers: the lyrics in a line (``_lyrics_row``) and, fitted, how many syllables the fit
+    has and how many of them are sung."""
+    found = next(item for item in fitted(state, sending(state)) if item.name == name)
+    counts = {"syllable_count": len(found.syllables), "sung_count": len(found.sung)} if found.state == CURRENT else {}
+    return {**_lyrics_row(found), **counts}
+
+
+def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """The lyrics a change left stale that were sung before it: their track's melody changed, or the track is gone."""
+    if not any("fit" in record for record in (after.get("lyrics") or {}).values()):
+        return []
+    sung_before = {lyrics.name for lyrics in fitted(before, sending(before)) if lyrics.state == CURRENT}
+    return [lyrics.name for lyrics in fitted(after, sending(after)) if lyrics.name in sung_before and lyrics.state == STALE]
+
+
+def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[str]], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Lyrics whole: their words, language, marks, voice and vocoder as written, how their fit stands and its
+    syllables. Only a current fit gives where each syllable is sung, and what a singing synthesizer is given
+    (``sung_input_hash``); a stale one gives its pieces of the text, to fit again. With a voice or vocoder named and
+    ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
+    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the
+    lyrics and their fit are told either way."""
+    name, _ = lyrics_named(state, lyrics)
+    decided = sending(state)
+    found = next(item for item in fitted(state, decided) if item.name == name)
+    record = found.record
+    out: dict[str, Any] = {"lyrics": name, **{key: record[key] for key in WRITTEN if key in record}, "state": found.state, **_fit_track(found)}
+    if found.state == CURRENT:
+        out.update({**lyrics_syllables(decided, found), "sung_input_hash": sung_input_hash(found, time_map(state, decided.layout))})
+    elif "fit" in record:
+        out["pieces"] = [piece for piece, _ in pieces(record)]
+        out["hint"] = "The melody it was fitted to changed or is gone: read get_state(detail='melody', track) and write the fit again with write_lyrics."
+    if resources is not None and (named := _sung_by(found)):
+        try:
+            out["resources"] = chosen(record, resources(list(named.values())))
+        except BandroomError as exc:
+            out["resources_unavailable"] = exc.to_dict()
+    return out
+
+
+def lyrics_syllables(decided: Sending, lyrics: Fitted) -> dict[str, Any]:
+    """The syllables of current lyrics, each with the notes that sing it and, when sung, where it starts and ends."""
+    grid = decided.layout.song_grid
+    return {
+        "format": ["piece of the text", "performed note numbers (onset first; none: not sung)", "start (bar:beat:tick over the song)", "end"],
+        "syllables": [[s.text, list(s.numbers), *([format_position(s.start, grid), format_position(s.end, grid)] if s.notes else [])] for s in lyrics.syllables],
+    }
+
+
+def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
+    """A track's melody as lyrics are fitted to it: every note it plays, numbered in the order it plays them (each
+    pass of each occurrence), with the identity of that melody a fit is written with, and what the lyrics it sings
+    now sing on those notes."""
+    track, current = track_of(state, track)
+    decided = sending(state)
+    placed = decided.tracks[track].placed
+    grid = decided.layout.song_grid
+    name = str if is_drums(state, current["instrument"]) else pitch_name
+    on_track = [lyrics for lyrics in fitted(state, decided) if lyrics.track == track]
+    sung = {lyrics.name: [[s.text, list(s.numbers)] for s in lyrics.syllables] for lyrics in on_track if lyrics.state == CURRENT}
+    stale = [lyrics.name for lyrics in on_track if lyrics.state != CURRENT]
+    return {
+        "track": track,
+        "melody": melody_identity(current["id"], placed),
+        "format": ["performed note number", "start (bar:beat:tick over the song)", "section", "occurrence (which time the section plays)", "pass", "pitch",
+                   f"duration (ticks, PPQ {PPQ})"],
+        "notes": [[n, format_position(p.start, grid), p.occurrence.section, p.occurrence.number, p.pass_, name(p.pitch), p.note.duration]
+                  for n, p in enumerate(placed, FIRST_NOTE)],
+        **({"sung": sung} if sung else {}),
+        **({"stale": stale} if stale else {}),
     }
 
 
@@ -363,9 +458,13 @@ def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dic
 
 def song_view(state: dict[str, Any]) -> dict[str, Any]:
     """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library
-    (``song_written``), and what it keeps but does not play."""
+    (``song_written``), every lyrics in a line (``_lyrics_row``), and what it keeps but does not play."""
     layout = song_layout(state)
-    return {**song_written(state, layout), **({"not_played": off} if (off := not_played(state, layout, owner=None)) else {})}
+    return {
+        **song_written(state, layout),
+        **({"lyrics": [_lyrics_row(lyrics) for lyrics in fitted(state, sending(state))]} if state.get("lyrics") else {}),
+        **({"not_played": off} if (off := not_played(state, layout, owner=None)) else {}),
+    }
 
 
 def song_written(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
@@ -467,14 +566,17 @@ def timeline(state: dict[str, Any], held: Held) -> dict[str, Any]:
     song = state["song"] or {}
     played = held_series(held)
     sent_at_all = decided.refused is None  # a song that cannot be sent sends nothing, a track's exclusive events included
+    every_lyrics = fitted(state, decided)
+    singing = sung_on(state, decided)
     tracks = []
     for track_name, track in ordered_tracks(state):
         body = library_body(state, track["instrument"])
         sent = decided.tracks[track_name]
         clips = state["clips"].get(track_name, {})
         notes = [[p.start, p.note.duration, p.pitch, p.note.velocity] for p in sent.placed]
-        # the syllables in the order the file sends them (``event_order``), which the page keeps
-        lyrics = [[p.start, p.note.duration, p.note.lyric] for *_, p in sorted(lyric_events(sent), key=event_order)]
+        # the lyric events the file sends, in its order (``event_order``), which the page keeps: each source apart
+        sung = singing.get(track_name, [])
+        sent_lyrics = sorted(lyric_events(sent, sung), key=event_order)
         tracks.append(
             {
                 "id": track["id"],  # what the studio holds the track by, from the row to the edit
@@ -497,7 +599,10 @@ def timeline(state: dict[str, Any], held: Held) -> dict[str, Any]:
                                     if sent_at_all else [],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
-                "lyrics": lyrics,
+                # its note lyrics, and the syllables of each lyrics it sings, each as [tick, ticks, text]
+                "note_lyrics": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[0] == NOTE_LYRIC],
+                "lyrics": [{"lyrics": lyrics.name, **_sung_by(lyrics),
+                            "syllables": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[:2] == (LYRICS, lyrics.name)]} for lyrics in sung],
                 # what the synthesizer holds for the track over the song (``track_held``): the parts that receive its
                 # channel, and on each, where it receives it, the values the performed read shows, each as a lane, and
                 # the sound it plays
@@ -542,6 +647,11 @@ def timeline(state: dict[str, Any], held: Held) -> dict[str, Any]:
         "total_ticks": layout.end,
         "chords": _chord_charts(structure),
         "tracks": tracks,
+        # every lyrics of the song, sung or not, with or without tracks: its words (each line ending one LF), how its
+        # fit stands, and the track it is fitted to by its name now (null when it is gone) and its id (none when there
+        # is no fit, or its track is gone)
+        "lyrics": [{**_lyrics_row(lyrics), "text": with_line_ends(lyrics.record["text"]),
+                    **({"track_id": lyrics.record["fit"]["track"]} if lyrics.track is not None else {})} for lyrics in every_lyrics],
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
@@ -867,8 +977,8 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
 
 
 def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dict[str, Any]) -> dict[str, Any]:
-    """What a written clip holds: how many notes, their range (drum numbers on a drum track), how many carry a lyric,
-    and the automation by name."""
+    """What a written clip holds: how many notes, their range (drum numbers on a drum track), how many carry a note
+    lyric, and the automation by name."""
     compiled = layout.compile_clip(clip, where=clip_label(track_name, clip["section"]))
     drums = is_drums(state, state["tracks"][track_name]["instrument"])
     name = str if drums else pitch_name
@@ -876,7 +986,7 @@ def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dic
     return {
         "notes": len(compiled.notes),
         "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
-        "lyrics": sum(1 for note in compiled.notes if note.lyric is not None),
+        "note_lyrics": sum(1 for note in compiled.notes if note.lyric is not None),
         "automation": curve_names(layout, clip["section"], compiled.curves, drums=drums),
     }
 

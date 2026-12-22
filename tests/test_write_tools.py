@@ -34,7 +34,7 @@ def test_ai_builds_a_song_from_nothing(empty) -> None:
     drums = payload(tool(empty, "create_track", {"track": "Drums", "instrument": "drums"}))
     assert drums["drums"] is True and drums["instrument"].startswith("gm.drum_kit")
     clips = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": NOTES_A}]}))
-    assert clips["written"] == [{"section": "A", "notes": 3, "range": "C4-G4", "lyrics": 1, "automation": []}]
+    assert clips["written"] == [{"section": "A", "notes": 3, "range": "C4-G4", "note_lyrics": 1, "automation": []}]
     payload(tool(empty, "write_clips", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]}))
 
     # Off-grid ticks survive, and the song reads back as written.

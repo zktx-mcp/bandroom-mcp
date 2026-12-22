@@ -5,8 +5,9 @@ Clip shape::
     {"section": "A", "kind": "notes",
      "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n", "velocity": 90, "lyric": "la "}]}
 
-``lyric`` is optional: the syllable sung on that note. End it with a space when
-a word ends there, and with a newline when a line of the lyrics ends there.
+``lyric`` is optional: the note lyric, text the MIDI file carries on that note
+(no voice sings it; words a voice sings are lyrics, ``core/lyrics.py``). End it
+with a space when a word ends there, and with a newline when a line ends there.
 ``release_velocity`` is optional: the note-off (release) velocity, 0-127, 64 when left out.
 
 A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``,
@@ -58,7 +59,7 @@ class Note(NamedTuple):
     pitch: int
     velocity: int
     release_velocity: int = NEUTRAL_RELEASE_VELOCITY
-    lyric: str | None = None  # the syllable sung on it
+    lyric: str | None = None  # its note lyric
     index: int = 0  # index of the authored note
 
 
