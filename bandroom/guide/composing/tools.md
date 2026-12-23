@@ -8,10 +8,10 @@ Read `words` first if a term here is new to you.
 |---|---|
 | `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
-| `get_selection` | The tracks and bars the person selected in the studio. Call it when they say "this part" or "here"; see `directions`. |
+| `get_selection` | What the person selected in the studio, when they say "this part" or "here"; see `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
-| `set_song_info` | Change the title, starting tempo, key and time signature, copyright, markers, cue points, texts, system exclusive and sequencer-specific events. See `song_info`. |
+| `set_song_info` | Change the title, the starting tempo, key and time signature, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
 | `create_track` | Add a track with an instrument, and optionally its mix. |
@@ -19,13 +19,15 @@ Read `words` first if a term here is new to you.
 | `delete_track` | Delete a track and its clips. A revert brings them back. |
 | `write_clips` | Write notes and automation: one clip per section on one track. |
 | `write_lyrics` | Write lyrics apart from the notes and fit them to one track's melody. See `lyrics`. |
+| `sing` | Ask an open studio page to render lyrics your track sings, whole, as the person's Sing does; no audio comes back. See `singing`. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
-| `export_midi` | When the person asks for a file: write the current song to `common.mid`, or give `at_revision` to write a particular revision to `exports/`. See “MIDI files”. |
-| `listen` | When the person lets you listen in this project: the common audio output of song `bars`, as WAV audio after the JSON. The person can play the same audio in the studio. See `listening`. |
+| `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
+| `listen` | The common audio output of song `bars`, as WAV audio after the JSON, while the person lets you listen; they can play it in the studio. See `listening`. |
+| `get_backups`, `backup`, `restore`, `new_draft` | The work's numbered backups in `Work/`. Only when the person asks: back up the work, restore a backup, or start a new draft. |
 
-A successful write returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/`.
+A successful write returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
 
 **Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and so does `write_lyrics` for lyrics on a track (see `lyrics`), and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 

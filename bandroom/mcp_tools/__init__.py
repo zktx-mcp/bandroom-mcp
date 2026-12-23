@@ -1,10 +1,19 @@
 """MCP tools. ``BandroomServer.call_tool`` admits each call to a known tool (``Admission``), identifies the caller
-once per call, and ``Calls.answer`` finishes every answer, failure or not; the tool checks its input and calls core."""
+once per call, and ``Calls.answer`` finishes every answer, failure or not; the tool checks its input and calls core.
+
+The protocol itself is the Node host's (``src/mcp.mts``): it hands each call here with its arguments as the client
+wrote them, read by Python's JSON reader (``bandroom.server``), and sends back what ``call_tool`` answers. A tool is
+registered with its description and signature (``BandroomServer.add_tool``): its JSON schema, how its argument values
+are read and how a refusal names what an argument takes are one reading of that signature (``ToolArguments``,
+``Takes``). A tool that waits on the host (an engine run, the person's answer, a studio page) is a coroutine, and so is
+every call."""
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import functools
+import inspect
 import json
 import logging
 import math
@@ -13,44 +22,51 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from itertools import groupby
 from time import monotonic
-from typing import Annotated, Any, Literal, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
-from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
-from mcp.types import AudioContent, CallToolResult, TextContent
-from pydantic import ValidationError
-
+from bandroom import host, works
 from bandroom.core import tagging, tags, views
 from bandroom.core.answers import answer_text, write_answer
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import call_deadline, export_project
-from bandroom.core.project import guide_file
+from bandroom.core.project import MAIN_APP, guide_path
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import sound_list
 from bandroom.core.tool_input import check_argument_names, supplied
 from bandroom.core.resources import voices_view
-from bandroom.core.vocals import Work
-from bandroom.engine import held as engine_held, observe_resources, work_read
+from bandroom.core import singing
+from bandroom.core.events import utc_now
+from bandroom.core.lyrics import lyrics_named
+from bandroom.core.rules import require_sings
+from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
+from bandroom.engine import ask_sing, held as engine_held, observe_resources, render_evidence, sing_step, sing_steps, singing_inputs, work_read
 from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
 from bandroom.core.lyrics import VOCAL_MIX
-from bandroom.core.state import CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS, agents
+from bandroom.core.state import CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS, agents
 from bandroom.core.rules import MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.compile_notes import MIN_VELOCITY
 from bandroom.dsl.parse import PPQ
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, require
 from bandroom.export.effects import SETTINGS
 from bandroom.export.mix import MIX_LEVELS
-from bandroom.jsonutil import base64_text, either
+from bandroom.jsonutil import base64_text, either, json_number
 from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
-from bandroom.workspace import CONFIG_HINT, TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions
+from bandroom.workspace import (
+    CONFIG_HINT, MAIN_AGENT_ID, TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions, seen_work,
+)
+
+# How the tool sing waits for a studio page: how many times its request is decided again while the song moves on, how
+# often it looks at the request, and how long before the call's deadline it stops looking.
+SING_TRIES = 3
+SING_POLL_S = 0.5
+SING_RESERVE_S = 2.0
 
 
 class Calls:
@@ -59,15 +75,19 @@ class Calls:
 
     def __init__(self, store: EventStore, ws: Workspace, token: str | None) -> None:
         self.store, self.ws, self.token = store, ws, token
-        self._calling: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("calling")
+        self._calling: contextvars.ContextVar[tuple[str, float, str | None]] = contextvars.ContextVar("calling")
+        # The work this server's last answer made from the work was made from (``answer``): what its caller has read.
+        # Kept by this server alone, for the one client that started it: another server of the same agent reads for
+        # its own client, and what that one read decides nothing here.
+        self._read: str | None = None
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
         """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
         that is wrong in itself is told that first. The agent is named by the settings kept in the project folder, so
-        that folder must still hold the log this server reads (``EventStore.project_at``): in a folder that holds
-        another project now, no call is made (PROJECT_REPLACED)."""
+        that folder must still hold the project this server opened (``EventStore.project_here``): in a folder that
+        holds another project now, no call is made (PROJECT_REPLACED)."""
         try:
-            self.store.project_at(self.ws.db_path, where="project")
+            self.store.project_here()
             return identify(self.token, self.ws), None
         except BandroomError as exc:
             return None, exc
@@ -76,14 +96,24 @@ class Calls:
             return None, _unexpected("Identifying the caller")
 
     @contextmanager
-    def made_by(self, agent: str, deadline: float) -> Iterator[None]:
+    def made_by(self, agent: str, deadline: float, expected: str | None = None) -> Iterator[None]:
         """The tool's own work, done as ``agent`` (``caller``) and only inside this, with the engine's part of it done
-        before ``deadline`` (``deadline``), the one the call took as it was dispatched."""
-        entered = self._calling.set((agent, deadline))
+        before ``deadline`` (``deadline``), the one the call took as it was dispatched, and, for a call that changes
+        the work, only on the work ``expected`` (``decided``)."""
+        entered = self._calling.set((agent, deadline, expected))
         try:
             yield
         finally:
             self._calling.reset(entered)
+
+    @contextmanager
+    def decided(self) -> Iterator[list[works.WorkFile]]:
+        """The tool's own work, before it is answered: every read and write of it is of the work the current call
+        expects (``made_by``; WORK_REPLACED otherwise), and of whichever work is there for a call that expects none.
+        The list holds the work it was made from once done (``EventStore.reads``), empty for work that read none (the
+        guide, the backups' list, the soundfonts)."""
+        with self.store.expecting(self._calling.get()[2]), self.store.reads() as read:
+            yield read
 
     def caller(self) -> str:
         """The agent making the current call."""
@@ -93,48 +123,76 @@ class Calls:
         """When the engine's work for the current call must be done (``exports.call_deadline``)."""
         return self._calling.get()[1]
 
-    def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None) -> CallToolResult:
-        """Every answer of a call, failure or not. An identified caller's carries what others changed after the
-        revision it was last answered at (``changes_by_others``) at its top level, beside everything else it says. One
-        state read after the call's own work gives both the end of what is told and where tags are now, so whatever is
-        recorded later is told next time; the first answer tells nothing and begins from there. The answer is made
-        before its revision is kept as seen, so an answer that cannot be made is not taken as told: that failure is
-        raised as it is. The seen-revision file is the folder's, so it is read and kept only while the folder holds the
-        log this server reads (``EventStore.log_at``): a folder moved or swapped since is one whose file cannot be
-        read. A seen-revision file that cannot be read or written does not change what the call did: the
-        answer goes out as it is (with the news when only keeping failed), the file is left as it is, and why goes to
-        the error output.
+    def context(self) -> str | None:
+        """The work this server's last answer made from the work was made from: what a call that changes the work (or
+        backs it up, restores a backup or starts a new draft) is decided from, so it is made only while that work is the
+        active one (``EventStore.expecting``, ``works``). None before this server's first such answer: whichever work is
+        there is then the one the call reads first."""
+        return self._read
+
+    def expected(self) -> str | None:
+        """The work the current call expects (``made_by``), for what it does outside the event log (``works``)."""
+        return self._calling.get()[2]
+
+    def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None,
+               read: works.WorkFile | None = None) -> dict[str, Any]:
+        """Every answer of a call, failure or not; ``read``: the work its body was made from (``decided``), none for
+        one made from no work. An identified caller's carries what others changed after the revision it was last
+        answered at (``changes_by_others``) at its top level, beside everything else it says. One state read after the
+        call's own work, of the work the body was made from while it is the active one, gives both the end of what is
+        told and where tags are now, so whatever is recorded later is told next time; the first answer tells nothing
+        and begins from there. What is seen is kept per work (``bandroom.works``): when the active work is another than
+        the one the caller was last answered in, or than the one the body was made from (a restore or a new draft put
+        it in place, before or after the body was made), the answer says so (``work_replaced``) instead of telling
+        changes, and once a call is answered without failing the news begins again from that work; a failed one leaves
+        what is seen as it was, so the news is told again. Being told is not having read: only an answer made from the
+        work, without failing, keeps that work as the one this server's caller decides from (``context``), so after a
+        replacement its changes are refused until it reads the work there now. The answer is made before its revision
+        is kept as seen, so an answer that cannot be made is not taken as told: that failure is raised as it is. The
+        seen-revision file is the folder's, so it is read and kept only inside the project's gate, while the folder
+        holds the project this server opened (``workspace.gate``): a folder moved or swapped since is one whose file is
+        not read. A seen-revision file that cannot be read or written does not change what the call did: the answer
+        goes out as it is (with the news when only keeping failed), the file is left as it is, and why goes to the
+        error output.
 
         An answer that gives a common audio output (``output``) is made only as the output is released
-        (``Output.release``): with the person's permission checked at that moment, its id in the answer and the output
-        kept in the project, on every path an answer can take, so no answer with audio exists unless the output was
-        released. An output refused or not kept raises, so the call is answered as a failure, without audio; one
-        released stays released whatever happens to the seen revision."""
+        (``Output.release``): with the person's permission checked at that moment, on every path an answer can take, so
+        no answer with audio exists unless the permission was on then. An output refused raises, so the call is answered
+        as a failure, without audio. Nothing of the output is kept."""
 
-        def made_of(told: dict[str, Any]) -> CallToolResult:
+        def made_of(told: dict[str, Any]) -> dict[str, Any]:
             if output is None:
                 return _answer(told, is_error=is_error)
-            return output.release(lambda output_id: _answer({"output_id": output_id, **told, "given": GIVEN}, audio=output.wav))
+            return output.release(lambda: _answer({**told, "given": GIVEN}, audio=output.wav))
 
         if agent is None:
             return made_of(body)
         told: dict[str, Any] | None = None
-        made: CallToolResult | None = None
+        made: dict[str, Any] | None = None
         try:
-            if self.store.log_at(self.ws.db_path) is None:
-                raise ValueError(f"{self.ws.db_path} is not the event log this server has open: its revisions are not this folder's")
             with seen_revisions(self.ws) as seen:
-                since = last_seen(seen, agent)
-                state = self.store.state
-                others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
-                told = {**body, "changes_by_others": others} if others else body
+                state = self.store.state  # the work there now
+                work = self.store.work
+                assert work is not None
+                was = seen_work(seen, agent)
+                replaced = (was is not None and was != work.id) or (read is not None and read.id != work.id)
+                if replaced:
+                    told = {**body, "work_replaced": _replaced_news(work)}
+                else:
+                    since = last_seen(seen, agent, work.id)
+                    others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
+                    told = {**body, "changes_by_others": others} if others else body
                 made = made_of(told)
-                keep_seen(self.ws, seen, agent, state["revision"])
+                if not (replaced and is_error):
+                    keep_seen(self.ws, seen, agent, work.id, state["revision"])
         except Exception as exc:
             if told is not None and made is None:
                 raise  # the answer itself could not be made
             logging.getLogger(__name__).error("What %s has seen could not be read or kept", agent, exc_info=exc)
-        return made if made is not None else made_of(body)
+        answered = made if made is not None else made_of(body)
+        if read is not None and not is_error:
+            self._read = read.id  # what this server's caller has read: the work its changes are decided from
+        return answered
 
 
 def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token: str | None) -> None:
@@ -143,29 +201,38 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
     calls = mcp.calls = Calls(store, ws, token)
     caller = calls.caller
 
-    def tool(description: str) -> Callable[[Callable[..., dict[str, Any] | Output]], Any]:
+    def tool(description: str) -> Callable[[Callable[..., Any]], Any]:
         """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
         identified. A failure is answered by ``BandroomServer`` the same way. A tool that makes a common audio output
         returns it (``Output``), and its answer gives it as it is released."""
 
-        def register(fn: Callable[..., dict[str, Any] | Output]) -> Any:
+        def register(fn: Callable[..., Any]) -> Any:
             @functools.wraps(fn)
-            def run(*args: Any, **kwargs: Any) -> CallToolResult:
-                made = fn(*args, **kwargs)
+            async def run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+                with calls.decided() as read:
+                    made = fn(*args, **kwargs)
+                    if inspect.iscoroutine(made):  # a tool that waits on the host
+                        made = await made
+                of = read[-1] if read else None  # the work the answer is made from
                 if isinstance(made, Output):
-                    return calls.answer(caller(), made.said, output=made)
-                return calls.answer(caller(), made)
+                    return calls.answer(caller(), made.said, output=made, read=of)
+                return calls.answer(caller(), made, read=of)
 
-            return mcp.tool(description=description, structured_output=False)(run)
+            mcp.add_tool(run, description=description)
+            return run
 
         return register
 
-    @tool("Confirm who you are in this project (agent id and role) and get a short summary of the song. Call this first.")
+    @tool(
+        "Confirm who you are in this project (agent id and role) and get a short summary of the song, with the active work it is the song of "
+        "(work: its id, when it was put in place and where it came from, as get_backups gives it). Call this first."
+    )
     def join() -> dict[str, Any]:
         agent_id = caller()
         state = store.state
+        assert store.work is not None  # the work this state was read from
         body = agents(state).get(agent_id, {})
-        return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state))}
+        return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()}
 
     @tool(
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, track instruments and owners, agents and counts. "
@@ -179,14 +246,16 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
         "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
         "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed')). "
-        "detail='lyrics': lyrics whole (needs lyrics, their name): text, language, marks, voice, vocoder, how their fit stands (state: current, stale or none) "
+        "detail='lyrics': lyrics whole (needs lyrics, their name): text, language, marks, voice, vocoder, lexicons, how their fit stands (state: current, stale or none) "
         "and, when current, each syllable with its notes and where it is sung; with a voice or vocoder, what is known of them in Resources/ (resources); "
-        "their mix; and their sung line, which the person makes in the studio: line current, stale (made before a change to the words, voice, vocoder, "
-        "notes or tempo), none, or unreadable, apart from what they need before they can be sung at all (needs: fit, voice, vocoder). "
+        "their mix; and their sung line, the studio's render of the whole lyrics: line current (rendered as they are now), stale (rendered, and changed since: "
+        "words, voice, vocoder, lexicon, notes or tempo; never played), none, or unreadable; the render it plays (current: its place, and given: what its "
+        "models were given, each phoneme sounding with its time and pitch, not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
+        "apart from what they need before they can be rendered at all (needs: fit, voice, vocoder). "
         "detail='melody': the notes a track plays, numbered in the order it plays them over the whole song, with the melody identity a fit is "
         "written with and what its lyrics sing on them (needs track; get_guide('lyrics'))."
     )
-    def get_state(
+    async def get_state(
         detail: Literal[tuple(_GET_STATE)] = "summary",  # type: ignore[valid-type]
         section: str | None = None,
         track: str | None = None,
@@ -211,15 +280,16 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         state = store.state  # one read: a performed read's held values are of this state's performance
         named = [given[name] for name in takes]
         if reads == _HELD:
-            return view(state, engine_held(ws, state, deadline=calls.deadline()), *named)
+            return view(state, await engine_held(ws, state, deadline=calls.deadline()), *named)
         if reads == _RESOURCES:  # Resources/ read only if the view needs it: lyrics that name a voice or vocoder
             work: Work | BandroomError
             try:  # the work's rows are told with the state of the revision they were read at
                 work = work_read(ws, store, calls.deadline())
-                state = store.state_of(work.revision)
+                state = store.state_of(work.revision, work=work.work)
             except BandroomError as exc:  # a replaced folder too: the opened log's lyrics, nothing of the folder's
                 work = exc  # told as such, never as no line
-            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work)
+            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work,
+                        evidence=functools.partial(render_evidence, ws, store, calls.deadline()))
         return view(state, *named)
 
     @tool(
@@ -353,13 +423,15 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "marks: ranges of the text with their own language or a pronunciation hint, [{'from': 6, 'to': 11, 'language': 'en', 'hint': '...'}]. "
         "voice: the voicebank that sings them, and vocoder: the vocoder they are sung with, each by its folder's path inside the project's Resources/ "
         "folder, as get_voices lists them (kept as given, whether or not it is there; no vocoder is chosen unless you give one). "
+        "lexicons: pronunciation lexicons the project supplies, by language tag, each a file's path inside Resources/ ({'en': 'lexicons/en.dict'}); "
+        "words of that language are looked up there before the voicebank's own dictionary. None is chosen or guessed for a language you do not name. "
         "fit: which notes of one track sing them, {'track': 'Vocal', 'melody': the identity get_state(detail='melody', track) gives, "
         "'syllables': [[end, [note numbers]], ...]}: each syllable is the text from where the one before ended up to end, sung on those notes, "
         "the first its onset and the rest holding it ([] for text not sung). Notes not listed are not sung. Every place in the text counts its "
         "characters (code points) from 0. "
         "A change to the melody leaves the lyrics as they are and their fit stale (write answers list lyrics_stale): read the melody again and write the fit again. "
         f"mix: how loud their sung line is heard and where, {{'volume', 'pan'}}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (default volume {VOCAL_MIX['volume']}, "
-        f"pan {VOCAL_MIX['pan']} center; 0 volume is silent); it is no part of what is sung, so changing it needs no new line. "
+        f"pan {VOCAL_MIX['pan']} center; 0 volume is silent); it is no part of what is rendered, so changing it needs no new render. "
         "Whoever owns a track writes what it sings; lyrics no track sings are the main agent's. Read get_guide('lyrics')."
     )
     def write_lyrics(
@@ -369,10 +441,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         marks: list[dict[str, Any]] | None = None,
         voice: str | None = None,
         vocoder: str | None = None,
+        lexicons: dict[str, str] | None = None,
         fit: dict[str, Any] | None = None,
         mix: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        given = {"lyrics": lyrics, "text": text, "language": language, "marks": marks, "voice": voice, "vocoder": vocoder, "fit": fit, "mix": mix}
+        given = {"lyrics": lyrics, "text": text, "language": language, "marks": marks, "voice": voice, "vocoder": vocoder, "lexicons": lexicons,
+                 "fit": fit, "mix": mix}
         return write_answer(store.append(caller(), LYRICS_WRITTEN, supplied(given)))
 
     @tool(
@@ -430,10 +504,13 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         return remove_track(store, caller(), track)
 
     @tool(
-        "List the soundfonts in the project's soundfonts/ folder (subfolders too) "
+        "List the soundfonts in the project's Resources/ folder (subfolders too) "
         "and the sounds one of them offers beyond the " f"{DATA_BYTE_VALUES}" " General MIDI ones: variations of a program "
-        "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which tracks play from when they name none, "
-        "is the first by name directly in soundfonts/, listed first and marked default; with soundfonts only in subfolders there is none. "
+        "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which a sound chosen without naming one is taken from, "
+        "is the first by name directly in Resources/, listed first and marked default; with soundfonts only in subfolders there is none. "
+        "A track keeps the soundfont its sound was taken from, by path and content (its instrument's resource): files added, renamed or put in its "
+        "place later never change it. While that file is gone or another one, the track is not played or heard: the person can switch it off to hear "
+        "the rest, put the file back, or have its sound chosen again (set_track). "
         "soundfont: which one (its path; default: the default one). "
         "Without program or search: how many sounds there are, which programs have variations, and the drum kits. program: every sound at that "
         "program number. search: sounds whose name contains the text. Give a sound's exact name as the instrument in create_track or set_track, "
@@ -449,8 +526,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "takes them for voice and vocoder. A voicebank is a folder whose dsconfig.yaml declares an acoustic model, a vocoder a folder with a vocoder.yaml. "
         "Each voicebank gives whether its acoustic model file is there (acoustic: 'file', or why not) and the languages its files name, each list by "
         "where it is written: language_ids (its language table) and dictionaries, with num_lang, use_lang_id and the vocoder its config names "
-        "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those that write the same eight acoustic settings and "
-        "whose models are there. None of this says how well a language is sung. problems: what could not be read, and what was not looked into "
+        "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those whose eight acoustic settings hold the same as "
+        "the voicebank's and whose models are there (of the eight, only the voicebank's hop size and lowest and highest mel frequency have a "
+        "value when left out, the DiffSinger format's 512 samples, 40 Hz and 16000 Hz, named in settings_defaulted; any other setting left out "
+        "has none and matches nothing). None of this says how well a language is sung. problems: what could not be read, and what was not looked into "
         "(a link is never followed). Read get_guide('lyrics')."
     )
     def get_voices() -> dict[str, Any]:
@@ -531,7 +610,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "Returns selection=null when nothing is selected."
     )
     def get_selection() -> dict[str, Any]:
-        selection = load_selection(ws, store.state)
+        state = store.state  # one read: the selection is described from the work it was made in, as it is now
+        assert store.work is not None
+        selection = load_selection(ws, state, store.work.id)
         if selection is None:
             return {
                 "selection": None,
@@ -574,20 +655,134 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "With at_revision, writes the song as it was after that revision to exports/at-NNNNNN.mid. The answer's revision is the one the file holds. "
         "A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
     )
-    def export_midi(at_revision: int | None = None) -> dict[str, Any]:
-        return export_project(store, ws, at_revision=at_revision)
+    async def export_midi(at_revision: int | None = None) -> dict[str, Any]:
+        return await export_project(store, ws, at_revision=at_revision)
 
     @tool(
-        "Listen to song bars ('9' or '9-12') when the person lets an AI listen in this project (they turn it on in the studio; "
-        "otherwise the answer is LISTENING_NOT_ALLOWED). The answer gives the common audio output: the song as the studio plays it "
-        "from its beginning, with the sung lines the person made and without the tracks and lyrics they switched off, cut to those bars, "
-        "as WAV audio after the JSON, which names its output_id, revision, bars and seconds, what was switched off (muted), how each lyrics' "
-        "sung line stands (vocals) and which lines added something to this audio's mix (sung: not whether they can be heard in it). "
-        "The person can play that same audio in the studio by its output_id. Bandroom cannot tell whether your app passed the audio "
-        "on or whether you heard it: report only what you actually heard (get_guide('listening'))."
+        "List the backups of the project's work, in Work/: each by its number (the file NNN.name.bak; the person may rename the part between "
+        "the number and .bak), its file name and when it was saved; and the active work (work): when it was put in place and where it came from "
+        "(origin: new, a new draft, or restored from a backup), or null when there is none. Changes nothing."
     )
-    def listen(bars: str) -> Output:
-        return common_output(ws, store, bars, caller(), calls.deadline())
+    def get_backups() -> dict[str, Any]:
+        current = works.current(ws)
+        return {"work": None if current is None else current.to_dict(), "backups": works.backups(ws, saved=True)}
+
+    @tool(
+        "Back up the active work, only when the person asks for it: the song, its history, tags and memos, the render each lyrics keeps and the "
+        "mutes, frozen as the next numbered file in Work/ (NNN.work.bak), checked to read back as the song; sing requests are not part of it. The work itself does not change. As every change, "
+        "it is made only on the active work you last read (WORK_REPLACED otherwise: read the song again). A backup in place whose "
+        "completion failed is told as such (WORK_UNCONFIRMED). Main agent only."
+    )
+    def backup() -> dict[str, Any]:
+        _main_only(caller(), "back up the work")
+        return works.backup(ws, expect=calls.expected())
+
+    @tool(
+        "Restore a backup, only when the person asks for that one: number, its number from get_backups. The work there now is backed up first "
+        "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
+        "Nothing is replaced when the backup or the copy cannot be made and read "
+        "back as a song, or when the work there is not the active work you last read (WORK_REPLACED: read the song again). Once the copy is "
+        "in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before are refused "
+        "(WORK_REPLACED) until the song is read again. Main agent only."
+    )
+    def restore(number: int) -> dict[str, Any]:
+        _main_only(caller(), "restore a backup")
+        return works.restore(ws, number, expect=calls.expected())
+
+    @tool(
+        "Start a new draft, only when the person asks for one: a new song (title, default the project folder's name; key, bpm and time_sig, "
+        f"default {NEW_SONG['key']}, {NEW_SONG['bpm']} and {NEW_SONG['time_sig']}) becomes the active work, with this project's soundfonts, "
+        "voicebanks, settings and listening permission. The work there now is backed up first (backup in the answer): nothing of it is "
+        "carried into the new song, and what the person wants to keep from it is yours to carry on in the conversation. Nothing is replaced "
+        "when the work there cannot be backed up and read back as a song, or when it is not the active work you last read (WORK_REPLACED: "
+        "read the song again). Once the new song is in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes "
+        "decided from the work before are refused (WORK_REPLACED) until the song is read again. Main agent only."
+    )
+    def new_draft(
+        title: str | None = None,
+        key: str = NEW_SONG["key"],
+        bpm: float = NEW_SONG["bpm"],
+        time_sig: str = NEW_SONG["time_sig"],
+    ) -> dict[str, Any]:
+        _main_only(caller(), "start a new draft")
+        song = {"title": title or ws.root.name, "key": key, "bpm": json_number(bpm), "time_sig": time_sig, "main_app": MAIN_APP}
+        return works.new_work(ws, song, expect=calls.expected())
+
+    @tool(
+        "Listen to song bars ('9' or '9-12') when the person lets an AI listen in this project (a new project starts with it on; they "
+        "turn it off or on in the studio; while it is off the answer is LISTENING_NOT_ALLOWED). The answer gives the common audio output: the song as the studio plays it "
+        "from its beginning, with each lyrics' render that is current and without the tracks and lyrics switched off, cut to those bars, "
+        "as WAV audio after the JSON, which names the work it is of (work), its revision, bars and seconds, what was switched off (muted), how "
+        "each lyrics' sung line stands (vocals: a line not current is left out and nothing is rendered for it here; ask the person to render it, "
+        "ask with sing, or work without it) and which renders added something to this audio's mix (sung: not whether they can be heard in it). "
+        "The audio is in this answer only: Bandroom keeps no copy, so to hear bars again, listen again. Bandroom cannot tell whether your app "
+        "passed the audio on or whether you heard it: report only what you actually heard (get_guide('listening'))."
+    )
+    async def listen(bars: str) -> Output:
+        return await common_output(ws, store, bars, calls.deadline())
+
+    @tool(
+        "Have the studio render lyrics (lyrics: their name) whole, as the person's Sing does: an open studio page of this project takes your request "
+        f"within {CLAIM_SECONDS} seconds and renders, in the page, the whole lyrics as they are now with their voice and vocoder, rests silent; nothing "
+        "is rendered on the server, and editing or listening never renders. You may ask for lyrics a track of yours sings (lyrics no track sings: the "
+        "main agent). They are checked first, and what is asked is what was checked: words that cannot be said (no hint, lexicon or voicebank "
+        "dictionary says them; lexicons are files the project supplies in Resources/), a fit that does not match a word, or what the voicebank cannot "
+        "do is refused with what to change (CANNOT_SING), and nothing is asked. When no page takes it, it is withdrawn and nothing is rendered "
+        "(SING_NOT_CLAIMED). When the files of the voice, vocoder or a lexicon are not the ones the lyrics were rendered with, or the voicebank lost a "
+        "model it was rendered with or has one it was rendered without, the page does not render: only the person confirms that, in the studio "
+        "(outcome confirmation_needed). The answer "
+        "says how your request stands (request: its last step, claimed or finished with its outcome, and since when; claimed says a page took it, not "
+        "that it is still at it) and what the voicebank predicts (predict); later, get_state(detail='lyrics') gives the newest request of the lyrics "
+        "(request, with its id): yours until another is asked for them. No audio is given: listen to "
+        "hear it, when the person lets you; lyrics not rendered as they are now are left out of what you hear, and listen says so "
+        "(get_guide('lyrics'))."
+    )
+    async def sing(lyrics: str) -> dict[str, Any]:
+        agent, deadline = caller(), calls.deadline()
+        for _ in range(SING_TRIES):  # checked, then asked of the song as it was checked, and kept only while it still is
+            state = store.state
+            name, _ = lyrics_named(state, lyrics)
+            require_sings(state, agent, name)
+            line = singing.line(state, name)
+            planned = singing.plan(line, singing_inputs(ws, store, deadline, **singing.inputs(line)))  # what cannot be rendered is refused before it is asked
+            number = ask_sing(ws, store, deadline, state["revision"], {"lyrics": name, "input": line.input, "agent": agent, "made": utc_now()})
+            if number is not None:
+                break
+        else:
+            raise BandroomError("WORK_CONFLICT", "The song kept changing while the sing request was being checked and kept", hint="Nothing was asked. Ask again.")
+        withdrawn = False
+        try:  # the request is kept: whatever fails from here, it is told with it
+            told = sing_steps(ws, store, deadline, number)
+            until = min(monotonic() + CLAIM_SECONDS, deadline - SING_RESERVE_S)
+            while not told["steps"] and monotonic() < until:
+                await asyncio.sleep(SING_POLL_S)
+                told = sing_steps(ws, store, deadline, number)
+            if not told["steps"]:
+                try:
+                    sing_step(ws, store, deadline, number, WITHDRAWN, {"outcome": "not_claimed"}, utc_now(), unless=(CLAIMED, WITHDRAWN))
+                    withdrawn = True
+                except BandroomError as exc:
+                    if exc.code != "SING_REQUEST_TAKEN":
+                        raise
+                    told = sing_steps(ws, store, deadline, number)  # a page claimed it as it was being withdrawn
+            while not withdrawn and FINISHED not in told["steps"] and monotonic() < deadline - SING_RESERVE_S:  # how it ends, while the call may wait
+                await asyncio.sleep(SING_POLL_S)
+                told = sing_steps(ws, store, deadline, number)
+        except BandroomError as exc:
+            raise BandroomError(
+                exc.code, f"Sing request {number} for the lyrics {name} was kept; then: {exc.message}", where=exc.where,
+                hint=f"A studio page may still take it and render: get_state(detail='lyrics', lyrics='{name}') gives the newest request of the lyrics, "
+                     f"this one while its id is {number}. {exc.hint or ''}".strip(),
+            ) from exc
+        if withdrawn:
+            raise BandroomError(
+                "SING_NOT_CLAIMED", f"Sing request {number} for the lyrics {name} was kept, then withdrawn: no studio page of this project took it "
+                f"within {CLAIM_SECONDS} seconds. Nothing will be rendered for it.", where="lyrics",
+                hint="Ask the person to open the studio for this project (bandroom studio) and keep it open, then ask again.",
+            )
+        return {"lyrics": name, "request": request_state({**told["request"], "steps": told["steps"]}), "phrases": len(planned["phrases"]),
+                "predict": planned["predict"],
+                "hint": f"get_state(detail='lyrics', lyrics) says how the render stands, and the newest request of the lyrics: this one while its id is {number}."}
 
 
 def _span(effect: str, setting: str) -> str:
@@ -627,8 +822,7 @@ GUIDE_INDEX = "index"
 
 
 def guide_topics() -> list[str]:
-    folder = guide_file("composing")
-    return sorted(p.name[:-3] for p in folder.iterdir() if p.name.endswith(".md") and p.name != f"{GUIDE_INDEX}.md")
+    return sorted(name[:-3] for name, _ in host.list_dir(guide_path("composing")) if name.endswith(".md") and name != f"{GUIDE_INDEX}.md")
 
 
 def guide(topic: str | None) -> dict[str, Any]:
@@ -637,8 +831,25 @@ def guide(topic: str | None) -> dict[str, Any]:
     name = topic or GUIDE_INDEX
     if name != GUIDE_INDEX and name not in topics:
         raise BandroomError("UNKNOWN_TOPIC", f"There is no guide topic {topic!r}", where="topic", hint=f"Topics: {', '.join(topics)}.")
-    text = guide_file("composing", f"{name}.md").read_text(encoding="utf-8")
+    text = host.read_text(guide_path("composing", f"{name}.md"))
     return {"topic": name, "topics": topics, "text": text}
+
+
+def _main_only(agent: str, action: str) -> None:
+    """Only the main agent backs up the work or puts another in place (NOT_MAIN, as the write rules refuse a change
+    that is the main agent's): known by the settings that name it (``workspace.MAIN_AGENT_ID``), since there may be no
+    work to read its role from."""
+    require(agent == MAIN_AGENT_ID, "NOT_MAIN", f"{agent} may not {action}", hint="Ask the main agent to do this.")
+
+
+def _replaced_news(work: works.WorkFile) -> dict[str, Any]:
+    """What an answer says when the active work is another than the one its caller was last answered in."""
+    return {
+        "work": work.to_dict(),
+        "hint": "The project's active work is another one than in your last answer: a restore or a new draft put it in place. What you read "
+                "before is of the work that was there then; calls that change the work are refused (WORK_REPLACED) until you read this one "
+                "(get_state). Read the song again before changing it.",
+    }
 
 
 def identify(token: str | None, ws: Workspace) -> str:
@@ -655,8 +866,8 @@ def identify(token: str | None, ws: Workspace) -> str:
 
 _HELD, _RESOURCES = "held", "resources"
 # Each level of get_state: its view, what it is read with beside detail (passed to the view in this order), and what
-# else the view reads, if anything: the engine's held state (``_HELD``, passed before them), or Resources/
-# (``_RESOURCES``, passed as ``resources``, a reader the view calls only when it needs it).
+# else the view reads, if anything: the engine's held state (``_HELD``, passed before them), or Resources/ and the work
+# (``_RESOURCES``: ``resources`` and ``evidence``, readers the view calls only when it needs them, and ``work``).
 _GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], str | None]] = {
     "summary": (views.summary, (), None),
     "song": (views.song_view, (), None),
@@ -675,56 +886,171 @@ _NEEDED_HINTS = {
 }
 
 
-def _answer(body: dict[str, Any], *, is_error: bool = False, audio: bytes | None = None) -> CallToolResult:
-    """Every answer of a tool, failure or not: the body as compact JSON text, so every client gives the agent the same
-    thing once (the size of a text answer is the size of this text). An answer that gives a common audio output has its
-    WAV bytes after the text, as an audio item (base64, audio/wav), and nothing else."""
-    content: list[TextContent | AudioContent] = [TextContent(type="text", text=answer_text(body))]
+def _answer(body: dict[str, Any], *, is_error: bool = False, audio: bytes | None = None) -> dict[str, Any]:
+    """Every answer of a tool, failure or not (an MCP CallToolResult, as JSON): the body as compact JSON text, so every
+    client gives the agent the same thing once (the size of a text answer is the size of this text). An answer that
+    gives a common audio output has its WAV bytes after the text, as an audio item (base64, audio/wav), and nothing
+    else."""
+    content: list[dict[str, Any]] = [{"type": "text", "text": answer_text(body)}]
     if audio is not None:
-        content.append(AudioContent(type="audio", data=base64_text(audio), mime_type="audio/wav"))
-    return CallToolResult(content=content, is_error=is_error)
+        content.append({"type": "audio", "data": base64_text(audio), "mimeType": "audio/wav"})
+    return {"content": content, "isError": is_error}
 
 
-class ToolArguments(FuncMetadata):
-    """How a tool's argument values are read, by the same reading for Bandroom's check and for the call (each reads the
-    original arguments with it, so both take one meaning; it is not one shared read): each value strictly as the
-    tool's declared type takes it, so text is text wherever the argument takes text, the text "null" included. Text
-    holding a JSON list or object is read as that list or object only for an argument that takes that shape and no
-    text (``pre_parse_json``), as some clients send them; a JSON null stays a null, and an argument left out keeps its
-    default."""
-
-    def pre_parse_json(self, data: dict[str, Any]) -> dict[str, Any]:
-        out = dict(data)
-        for name, value in data.items():
-            field = self.arg_model.model_fields.get(name)
-            if field is None or not isinstance(value, str):
-                continue
-            shapes = _shapes(field.annotation)
-            if str in shapes or not shapes & {list, dict}:
-                continue
-            try:
-                parsed = json.loads(value)
-            except (ValueError, RecursionError):
-                continue
-            if type(parsed) in shapes & {list, dict}:
-                out[name] = parsed
-        return out
-
-    def validate_arguments(self, arguments_to_validate: dict[str, Any]) -> dict[str, Any]:
-        return self.arg_model.model_validate(self.pre_parse_json(arguments_to_validate), strict=True).model_dump_one_level()
+_SCALARS = {str: "string", int: "integer", float: "number", bool: "boolean"}  # a declared scalar, by its JSON type
+_SAID = {"integer": "a whole number", "number": "a number", "string": "text", "boolean": "true or false", "object": "an object", "array": "a list"}
 
 
-def _shapes(annotation: Any) -> set[Any]:
-    """The kinds of value a declared type takes: ``int | str | dict[str, Any]`` takes int, str and dict; a Literal its
-    values' kinds."""
-    origin = get_origin(annotation)
-    if origin is Annotated:
-        return _shapes(get_args(annotation)[0])
-    if origin is Union or origin is types.UnionType:
-        return set().union(*(_shapes(option) for option in get_args(annotation)))
-    if origin is Literal:
-        return {type(value) for value in get_args(annotation)}
-    return {origin or annotation}
+class Takes:
+    """What one argument takes, read once from its declared type (``Takes.of``): its JSON schema (``schema``), whether
+    a value is taken as it is (``takes``), which JSON kinds of value it takes (``kinds``) and how a refusal names what
+    it takes (``said``) are all this one reading. It reads only what tools declare: ``Any``, ``None``, ``str``,
+    ``int``, ``float``, ``bool``, a ``Literal`` of their values, ``list[T]``, ``dict[str, T]`` and unions of these
+    (``Annotated`` as its type); any other declared type is refused as the tool is registered."""
+
+    def __init__(self, kind: str, items: tuple[Takes, ...] = (), choices: tuple[Any, ...] = ()) -> None:
+        self.kind = kind  # union, choice, array, object, any, null, or a scalar's JSON type
+        self.items = items  # a union's options; an array's items or an object's values (one)
+        self.choices = choices
+
+    @classmethod
+    def of(cls, annotation: Any) -> Takes:
+        origin, args = get_origin(annotation), get_args(annotation)
+        if origin is Annotated:
+            return cls.of(args[0])
+        if origin is Union or origin is types.UnionType:
+            return cls("union", tuple(cls.of(option) for option in args))
+        if origin is Literal:
+            return cls("choice", choices=args)
+        if origin is list and len(args) == 1:
+            return cls("array", (cls.of(args[0]),))
+        if origin is dict and len(args) == 2 and args[0] is str:
+            return cls("object", (cls.of(args[1]),))
+        if annotation is Any:
+            return cls("any")
+        if annotation is None or annotation is type(None):
+            return cls("null")
+        if annotation in _SCALARS:
+            return cls(_SCALARS[annotation])
+        raise TypeError(f"A tool argument cannot be declared as {annotation!r}")
+
+    @property
+    def schema(self) -> dict[str, Any]:
+        """Its JSON schema, as a tool's input schema gives it."""
+        if self.kind == "union":
+            return {"anyOf": [option.schema for option in self.items]}
+        if self.kind == "choice":
+            kinds = {type(choice) for choice in self.choices}
+            named = _SCALARS.get(next(iter(kinds))) if len(kinds) == 1 else None
+            return {"enum": list(self.choices), **({"type": named} if named else {})}
+        if self.kind == "array":
+            return {"items": self.items[0].schema, "type": "array"}
+        if self.kind == "object":
+            return {"additionalProperties": True if self.items[0].kind == "any" else self.items[0].schema, "type": "object"}
+        if self.kind == "any":
+            return {}
+        return {"type": self.kind}
+
+    def takes(self, value: Any) -> bool:
+        """Whether ``value`` is taken as it is: a whole number only as a whole number (not true, not 73.0), a number as
+        a whole number or a fraction, text only as text (the text "null" included), true or false only as themselves, a
+        list or an object only with every item of the type it takes, a choice only as one of its values."""
+        if self.kind == "union":
+            return any(option.takes(value) for option in self.items)
+        if self.kind == "choice":
+            return any(type(value) is type(choice) and value == choice for choice in self.choices)
+        if self.kind == "array":
+            return type(value) is list and all(self.items[0].takes(item) for item in value)
+        if self.kind == "object":
+            return type(value) is dict and all(type(key) is str and self.items[0].takes(item) for key, item in value.items())
+        if self.kind == "any":
+            return True
+        if self.kind == "null":
+            return value is None
+        if self.kind == "number":
+            return type(value) in (int, float)
+        return _SCALARS.get(type(value)) == self.kind
+
+    @property
+    def kinds(self) -> frozenset[str]:
+        """The JSON kinds of value it takes: ``int | str | dict[str, Any]`` takes integer, string and object."""
+        if self.kind == "union":
+            return frozenset().union(*(option.kinds for option in self.items))
+        if self.kind == "choice":
+            return frozenset(_SCALARS.get(type(choice), "any") for choice in self.choices)
+        return frozenset({self.kind})
+
+    def said(self) -> str:
+        """What it takes, as a refusal names it: "a whole number or text", "a list of text", "one of: summary, song",
+        with ", or leave it out" when it takes null."""
+        if self.kind == "choice":
+            return "one of: " + ", ".join(map(str, self.choices))
+        options = self.items if self.kind == "union" else (self,)
+        kinds = []
+        for option in options:
+            kind = option.schema.get("type")
+            if kind == "array" and option.items[0].schema.get("type") not in (None, "object"):
+                kinds.append(f"a list of {option.items[0].said()}")
+            elif kind in _SAID:
+                kinds.append(_SAID[kind])
+        if _SAID["number"] in kinds and _SAID["integer"] in kinds:  # a number covers whole ones
+            kinds.remove(_SAID["integer"])
+        optional = ", or leave it out" if self.kind == "union" and any(option.kind == "null" for option in self.items) else ""
+        return (" or ".join(kinds) or "a JSON value") + optional
+
+
+_NOT_GIVEN = object()
+_SHAPES = {list: "array", dict: "object"}
+
+
+class ToolArguments:
+    """How a tool's argument values are read, from its signature (``fn``: each parameter an argument, what it takes read
+    once from its annotation (``Takes``), its default what it is left out as): the one reading Bandroom checks a call
+    by, calls the tool with, lists the tool's input schema from (``schema``) and names a refusal by. Each value is taken
+    strictly as its argument takes it (``Takes.takes``). Text holding a JSON list or object is read as that list or
+    object only for an argument that takes that shape and no text, as some clients send them; a JSON null stays a null,
+    and an argument left out keeps its default."""
+
+    def __init__(self, fn: Callable[..., Any]) -> None:
+        hints = get_type_hints(fn, include_extras=True)
+        self.parameters = [(name, Takes.of(hints.get(name, Any)), parameter.default) for name, parameter in inspect.signature(fn).parameters.items()]
+        properties = {}
+        for name, takes, default in self.parameters:
+            shown = takes.schema
+            if default is not inspect.Parameter.empty:
+                shown["default"] = default
+            shown["title"] = name.replace("_", " ").title()
+            properties[name] = dict(sorted(shown.items()))
+        required = [name for name, _, default in self.parameters if default is inspect.Parameter.empty]
+        self.schema = {"properties": properties, **({"required": required} if required else {}),
+                       "title": f"{fn.__name__}Arguments", "type": "object"}
+
+    def values(self, given: dict[str, Any]) -> dict[str, Any]:
+        """The values the tool is called with, by argument; BAD_ARGUMENT naming, in the order of the signature, each
+        argument whose value is not taken or that is required and left out, with what it takes."""
+        values: dict[str, Any] = {}
+        wrong: dict[str, str] = {}
+        for name, takes, default in self.parameters:
+            value = given.get(name, _NOT_GIVEN)
+            if isinstance(value, str) and "string" not in takes.kinds and takes.kinds & {"array", "object"}:
+                try:
+                    parsed = json.loads(value)
+                except (ValueError, RecursionError):
+                    parsed = None
+                if _SHAPES.get(type(parsed)) in takes.kinds:
+                    value = parsed
+            if value is _NOT_GIVEN:
+                if default is inspect.Parameter.empty:
+                    wrong[name] = f"{name} is required and takes {takes.said()}"
+                else:
+                    values[name] = default
+            elif takes.takes(value):
+                values[name] = value
+            else:
+                wrong[name] = f"{name} takes {takes.said()}"
+        if wrong:
+            raise BandroomError("BAD_ARGUMENT", "; ".join(wrong.values()), where=next(iter(wrong)), hint="The tool's description says what each argument means.")
+        return values
 
 
 ADMITTED = 128  # the calls one server takes at once: what it starts with and the most it holds
@@ -763,58 +1089,88 @@ def _too_many(wait: float) -> BandroomError:
     )
 
 
-class BandroomServer(MCPServer):
-    """The MCP server. Every failure of a call comes back as {code, message, where, hint}: a call to a tool made faster
-    than the server takes calls (``Admission``) is refused before anything else, the tool's name and argument names are
-    checked against what the tool takes, argument values against their types, a tool's own refusal is passed on as it
-    is, and anything that breaks unexpectedly is INTERNAL_ERROR (details go to the server's error output)."""
+@functools.total_ordering
+class _Tool:
+    """A registered tool: its name, description, how its arguments are read (``ToolArguments``) and its function."""
 
-    _accepted: dict[str, dict[str, Any]] | None = None  # each tool's arguments and their JSON schemas
+    def __init__(self, fn: Callable[..., Any], description: str) -> None:
+        self.name, self.description, self.fn = fn.__name__, description, fn
+        self.arguments = ToolArguments(fn)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Tool) and self.name == other.name
+
+    def __lt__(self, other: _Tool) -> bool:
+        return self.name < other.name
+
+    def listed(self) -> dict[str, Any]:
+        """The tool as the server lists it (an MCP Tool, as JSON)."""
+        return {"name": self.name, "description": self.description, "inputSchema": self.arguments.schema}
+
+
+# The tools that change the work, or put another in its place: each is decided from the work this server's caller last
+# read (an answer made from it), so it is made only while that one is the active work (``Calls.context``,
+# ``EventStore.expecting``; for a backup, a restore or a new draft, checked inside the project's gate by ``works``):
+# after a restore or a new draft, one made from what was read of the work before is refused (WORK_REPLACED), never
+# applied to the one there now, until the caller reads the work there now. Being told of the replacement (any answer)
+# is not reading it.
+WORK_WRITES = frozenset({
+    "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "set_track", "delete_track",
+    "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "revert", "export_midi", "sing",
+    "backup", "restore", "new_draft",
+})
+
+
+class BandroomServer:
+    """The MCP server's tools. Every failure of a call comes back as {code, message, where, hint}: a call to a tool made
+    faster than the server takes calls (``Admission``) is refused before anything else, the tool's name and argument
+    names are checked against what the tool takes, argument values against their types, a tool's own refusal is passed
+    on as it is, and anything that breaks unexpectedly is INTERNAL_ERROR (details go to the server's error output).
+    ``name``, ``version`` and ``instructions`` are what the server tells a client as it starts (``bandroom.server``)."""
+
     calls: Calls  # who makes each call and what every answer ends with (``register_tools``)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self._values: dict[str, Callable[[dict[str, Any]], Any]] = {}  # each tool's check of its argument values
+    def __init__(self, name: str, *, version: str, instructions: str) -> None:
+        self.name, self.version, self.instructions = name, version, instructions
+        self._tools: dict[str, _Tool] = {}
         self.admission = Admission()
-        super().__init__(*args, **kwargs)
 
-    def add_tool(self, fn: Callable[..., Any], name: str | None = None, **options: Any) -> None:
+    def add_tool(self, fn: Callable[..., Any], *, description: str) -> None:
         """Register a tool, with how its argument values are read (``ToolArguments``): the one reading Bandroom checks
-        them by before the call and the SDK calls the tool with (``Tool.run`` reads them through its metadata)."""
-        super().add_tool(fn, name, **options)
-        registered = self._tool_manager.get_tool(name or fn.__name__)
-        registered.fn_metadata = ToolArguments(**{field: getattr(registered.fn_metadata, field) for field in FuncMetadata.model_fields})
-        self._values[name or fn.__name__] = registered.fn_metadata.validate_arguments
+        them by and calls the tool with."""
+        self._tools[fn.__name__] = _Tool(fn, description)
 
-    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
-        deadline = call_deadline()  # as the call is dispatched, before the tool's work goes to a worker
-        if self._accepted is None:
-            self._accepted = {tool.name: (tool.input_schema or {}).get("properties", {}) for tool in await self.list_tools()}
-        if name in self._accepted and (wait := self.admission.wait()) > 0:
+    def list_tools(self) -> list[dict[str, Any]]:
+        """Every tool, as the server lists them, in the order they were registered."""
+        return [tool.listed() for tool in self._tools.values()]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+        """One call, answered (an MCP CallToolResult, as JSON)."""
+        deadline = call_deadline()  # as the call is dispatched
+        accepted = {tool: registered.arguments.schema["properties"] for tool, registered in self._tools.items()}
+        if name in accepted and (wait := self.admission.wait()) > 0:
             # refused as it comes, before the caller is identified: nothing is done, read or told, so the news it has
             # not seen is told by its next call
             return _answer(_too_many(wait).to_dict(), is_error=True)
         agent, unidentified = self.calls.identify()  # once per call taken, before its checks, so every answer can carry the news
         try:
-            if name not in self._accepted:
-                raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(self._accepted))}.")
-            check_argument_names(name, (arguments or {}).keys(), set(self._accepted[name]))
-            try:
-                # Values are taken as they are, as the studio and the write rules take them: no true for 1, 73.0 for 73,
-                # "12" for 12 or the text "null" for null (``ToolArguments``).
-                self._values[name](arguments or {})
-            except ValidationError as exc:
-                raise _argument_error(exc, self._accepted[name]) from exc
+            if name not in accepted:
+                raise BandroomError("UNKNOWN_TOOL", f"No tool named {name!r}", where="tool", hint=f"The tools: {', '.join(sorted(accepted))}.")
+            check_argument_names(name, (arguments or {}).keys(), set(accepted[name]))
+            tool = self._tools[name]
+            # Values are taken as they are, as the studio and the write rules take them: no true for 1, 73.0 for 73, "12"
+            # for 12 or the text "null" for null (``ToolArguments``).
+            values = tool.arguments.values(arguments or {})
             if agent is None:
                 raise unidentified or _unexpected("Identifying the caller")
-            with self.calls.made_by(agent, deadline):
+            expected = self.calls.context() if name in WORK_WRITES else None
+            with self.calls.made_by(agent, deadline, expected):
                 try:
-                    return await super().call_tool(name, arguments, context)
-                except ToolError as exc:
-                    if isinstance(exc.__cause__, BandroomError):
-                        raise exc.__cause__ from None
-                    if isinstance(exc.__cause__, ValidationError):
-                        raise _argument_error(exc.__cause__, self._accepted[name]) from exc
-                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc.__cause__ or exc)
+                    return await tool.fn(**values)
+                except BandroomError:
+                    raise
+                except Exception as exc:
+                    logging.getLogger(__name__).error("Tool %s failed", name, exc_info=exc)
                     raise _unexpected(name) from exc
         except BandroomError as exc:
             return self.calls.answer(agent, exc.to_dict(), is_error=True)
@@ -828,35 +1184,6 @@ def _unexpected(what: str) -> BandroomError:
     )
 
 
-_KINDS = {"integer": "a whole number", "number": "a number", "string": "text", "boolean": "true or false", "object": "an object", "array": "a list"}
-
-
-def _takes(schema: dict[str, Any]) -> str:
-    """What an argument takes, from its JSON schema: "a whole number or text", "a list of text", "one of: summary, section"."""
-    if "enum" in schema:
-        return "one of: " + ", ".join(map(str, schema["enum"]))
-    kinds = []
-    for option in schema.get("anyOf", [schema]):
-        kind = option.get("type")
-        if kind == "array" and option.get("items", {}).get("type") not in (None, "object"):
-            kinds.append(f"a list of {_takes(option['items'])}")
-        elif kind in _KINDS:
-            kinds.append(_KINDS[kind])
-    if _KINDS["number"] in kinds and _KINDS["integer"] in kinds:  # a number covers whole ones
-        kinds.remove(_KINDS["integer"])
-    optional = ", or leave it out" if {"type": "null"} in schema.get("anyOf", []) else ""
-    return (" or ".join(kinds) or "a JSON value") + optional
-
-
-def _argument_error(exc: ValidationError, arguments: dict[str, Any]) -> BandroomError:
-    """Argument values of the wrong type, named by argument with what each takes. A value is taken as it is: true is not 1, nor 73.0 73."""
-    wrong: dict[str, str] = {}
-    for error in exc.errors():
-        argument = str(error["loc"][0]) if error["loc"] else "arguments"
-        wrong.setdefault(argument, "is required and takes" if error["type"] == "missing" else "takes")
-    return BandroomError(
-        "BAD_ARGUMENT",
-        "; ".join(f"{argument} {verb} {_takes(arguments.get(argument, {}))}" for argument, verb in wrong.items()),
-        where=next(iter(wrong)),
-        hint="The tool's description says what each argument means.",
-    )
+def unexpected_answer(what: str) -> dict[str, Any]:
+    """The answer of a call no tool's own answer could be made for (``_unexpected``): why goes to the error output."""
+    return _answer(_unexpected(what).to_dict(), is_error=True)

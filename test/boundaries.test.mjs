@@ -1,0 +1,400 @@
+// Bandroom's input and output at its real boundaries, run with Node's test runner on the built command (npm run build;
+// node --test test/): a project made by `bandroom init`, its MCP servers started from its own .mcp.json entry, each a
+// process of its own, and spoken to through the SDK's client and, where the written form of a number matters, as raw
+// JSON-RPC lines; its studio over HTTP; and the host's download from an HTTP server. What Bandroom's Python decides is
+// checked by the Python tests (tests/); here, that it reaches the wire as decided, that waits on the host (an engine
+// run, the RMIDI check's child) keep the event loop serving, and that writers in separate processes keep one log.
+//
+// Offline: the default soundfont's two files are put in Resources/ before init, so init downloads nothing. They are the
+// stand-in server's files (tests/support.py FAKE_SERVER) under the default's names, and the voicebank sing is asked
+// with is the test one (tests/voicebank.py put_bank): the Python tests' own definitions, written by their Python as the
+// tests load it (tests/python.mjs), so each is defined once. No model is run: this test, as the page, finishes the
+// request.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { callAsync } from "../dist/host.mjs";
+import { testPython } from "../tests/python.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MAIN = path.join(ROOT, "dist", "main.mjs");
+
+let py;
+
+/** ``code`` run by the tests' Python (tests/python.mjs), loaded once: test files written from the Python tests' own
+ * definitions. */
+async function python(code) {
+  py ??= await testPython();
+  py.runPython(code);
+}
+
+/** ``args`` run with the built command, to its end: its status and what it wrote. */
+function bandroom(args, env, cwd = undefined) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [MAIN, ...args], { env, cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (data) => (stdout += data));
+    child.stderr.on("data", (data) => (stderr += data));
+    child.once("error", reject);
+    child.once("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+let folder;
+let song;
+let env;
+let entry;
+
+before(async () => {
+  folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bandroom-boundaries-")));
+  song = path.join(folder, "song");
+  env = { PATH: process.env.PATH ?? "", HOME: folder };
+  await python(`
+from pathlib import Path
+from bandroom import soundfont
+from tests.support import FAKE_SERVER
+resources = Path(${JSON.stringify(path.join(song, "Resources"))})
+resources.mkdir(parents=True)
+for download, data in zip(soundfont.DEFAULT, FAKE_SERVER.values()):
+    (resources / download.name).write_bytes(data)
+`);
+  const init = await bandroom(["init", song, "--title", "Test Song"], env);
+  assert.equal(init.status, 0, init.stderr);
+  entry = JSON.parse(await fs.readFile(path.join(song, ".mcp.json"), "utf8")).mcpServers.bandroom;
+});
+
+after(async () => {
+  if (folder) await fs.rm(folder, { recursive: true, force: true });
+});
+
+async function connected(cwd = song) {
+  const transport = new StdioClientTransport({ command: entry.command, args: entry.args, env: { ...env, ...entry.env }, cwd, stderr: "pipe" });
+  const client = new Client({ name: "bandroom-test", version: "0" });
+  await client.connect(transport);
+  return client;
+}
+
+function told(result) {
+  assert.equal(result.isError, false, result.content[0].text);
+  return JSON.parse(result.content[0].text);
+}
+
+test("an MCP client lists the tools and writes a song through them", async () => {
+  const client = await connected();
+  try {
+    const { tools } = await client.listTools();
+    const named = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
+    told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], occurrences: [{ section: "A", id: null }] } }));
+    told(await client.callTool({ name: "create_track", arguments: { track: "Piano", instrument: "Acoustic Grand Piano" } }));
+    told(await client.callTool({ name: "write_clips", arguments: { track: "Piano", clips: [{ section: "A", kind: "notes", notes: [{ position: "1:1:0", pitch: "C4", duration: "4n" }] }] } }));
+    assert.match(JSON.stringify(told(await client.callTool({ name: "get_state" }))), /"Piano"/);
+  } finally {
+    await client.close();
+  }
+  // init made the person's folders: Library/ for reference material, Resources/ with the soundfont, Work/ with the work
+  for (const name of ["Library", "Resources", "Work"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
+});
+
+test("a server started outside the folder serves the project its entry names", async () => {
+  const elsewhere = await fs.mkdtemp(path.join(folder, "elsewhere-"));
+  const client = await connected(elsewhere);
+  try {
+    assert.equal(told(await client.callTool({ name: "join" })).agent_id, "ai.main");
+  } finally {
+    await client.close();
+  }
+});
+
+test("a server started in a copy of the project serves the copy, never the project its entry names", async () => {
+  const copy = path.join(folder, "copy");
+  await fs.cp(song, copy, { recursive: true });
+  const client = await connected(copy);
+  try {
+    told(await client.callTool({ name: "set_song_info", arguments: { title: "Copied" } }));
+  } finally {
+    await client.close();
+  }
+  const original = await connected();
+  try {
+    assert.equal(told(await original.callTool({ name: "get_state" })).title, "Test Song");
+  } finally {
+    await original.close();
+  }
+});
+
+test("a server outside any project fails on the error output only", async () => {
+  const nowhere = await fs.mkdtemp(path.join(folder, "nowhere-"));
+  const ran = await bandroom(["mcp"], env, nowhere);
+  assert.equal(ran.status, 1);
+  assert.equal(ran.stdout, ""); // the output is the protocol's
+  assert.match(ran.stderr, /NOT_A_PROJECT/);
+});
+
+test("an MCP server answers a ping while a tool call waits on an engine run", async () => {
+  const client = await connected();
+  try {
+    const order = [];
+    const reading = client.callTool({ name: "get_state", arguments: { detail: "performed", bars: "1" } }).then((result) => {
+      order.push("read");
+      return result;
+    });
+    await client.ping();
+    order.push("ping");
+    told(await reading);
+    assert.deepEqual(order, ["ping", "read"]);
+  } finally {
+    await client.close();
+  }
+});
+
+/** The MCP server, spoken to as raw JSON-RPC lines: ``send`` writes one line, ``answer(id)`` awaits the response to it. */
+async function rawServer() {
+  const child = spawn(entry.command, entry.args, { env: { ...env, ...entry.env }, cwd: song, stdio: ["pipe", "pipe", "pipe"] });
+  const answers = new Map();
+  const waiting = new Map();
+  let pending = "";
+  child.stdout.on("data", (data) => {
+    pending += data;
+    for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
+      const message = JSON.parse(pending.slice(0, end));
+      pending = pending.slice(end + 1);
+      if (message.id === undefined) continue;
+      answers.set(message.id, message);
+      waiting.get(message.id)?.(message);
+    }
+  });
+  return {
+    send: (line) => child.stdin.write(`${line}\n`),
+    answer: (id) => (answers.has(id) ? Promise.resolve(answers.get(id)) : new Promise((resolve) => waiting.set(id, resolve))),
+    close: () => {
+      child.stdin.end();
+      return new Promise((resolve) => child.once("close", resolve));
+    },
+  };
+}
+
+test("a tool call's arguments reach Bandroom as written: 73.0 is not the whole number 73", async () => {
+  const server = await rawServer();
+  try {
+    server.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "raw", version: "0" } } }));
+    await server.answer(1);
+    server.send('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    server.send('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73.0}}}');
+    server.send('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_song_info","arguments":{"sequence_number":73}}}');
+    const fraction = (await server.answer(2)).result;
+    assert.equal(fraction.isError, true);
+    const refused = JSON.parse(fraction.content[0].text);
+    assert.equal(refused.code, "BAD_ARGUMENT");
+    assert.match(refused.message, /sequence_number takes a whole number/);
+    assert.equal((await server.answer(3)).result.isError, false);
+  } finally {
+    await server.close();
+  }
+});
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/** The project's studio, started with the built command (``args`` after its folder: a free port unless given): its
+ * process and the address it opened. */
+async function openStudio(args = undefined) {
+  const given = args ?? ["--port", String(await freePort())];
+  const studio = spawn(process.execPath, [MAIN, "studio", song, ...given], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const url = await new Promise((resolve, reject) => {
+    let out = "";
+    studio.stdout.on("data", (data) => {
+      out += data;
+      const found = /Open (http:\/\/\S+)/.exec(out);
+      if (found) resolve(found[1]);
+    });
+    studio.once("close", (status) => reject(new Error(`The studio ended (${status}) before it listened`)));
+  });
+  return { studio, url };
+}
+
+test("the studio answers over HTTP: the song with its engine run, its files whole, and a verified RMIDI file", async () => {
+  const { studio, url } = await openStudio();
+  try {
+    const page = await fetch(url);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type"), /^text\/html/);
+    // a file of the page reaches the browser whole, as long as it is on disk and as its length says
+    const script = await fetch(new URL("/static/app.js", url));
+    const sent = Buffer.from(await script.arrayBuffer());
+    assert.equal(script.status, 200);
+    assert.equal(Number(script.headers.get("content-length")), sent.length);
+    assert.ok(sent.equals(await fs.readFile(path.join(ROOT, "bandroom", "studio", "static", "app.js"))));
+    const foreign = await fetch(new URL("/api/status", url), { headers: { origin: "http://example.test" } });
+    assert.equal(foreign.status, 403);
+    const status = await fetch(new URL("/api/status", url));
+    assert.equal(status.status, 200);
+    const { project } = await status.json();
+    const read = await fetch(new URL("/api/song", url));
+    assert.equal(read.status, 200);
+    const shown = await read.json();
+    assert.deepEqual(shown.project, project);
+    assert.equal(shown.playback.unavailable, undefined, JSON.stringify(shown.playback.unavailable));
+    const rmidi = await fetch(new URL(`/api/rmidi?project=${encodeURIComponent(JSON.stringify(project))}`, url));
+    const checked = await rmidi.json();
+    assert.equal(rmidi.status, 200, JSON.stringify(checked.error));
+    assert.equal(Buffer.from(checked.data, "base64").subarray(0, 4).toString("latin1"), "RIFF");
+  } finally {
+    studio.kill("SIGINT");
+  }
+});
+
+test("the studio started without a port takes the next free one when the first is busy", async () => {
+  // the ports the studio tries, in order, as Bandroom's Python names them
+  const tried = py.runPython("from bandroom.studio import DEFAULT_PORT\nfrom bandroom.studio.server import PORT_TRIES\n[DEFAULT_PORT, PORT_TRIES]");
+  const [first, tries] = tried.toJs();
+  tried.destroy();
+  const other = net.createServer();
+  const held = await new Promise((resolve) => {
+    other.once("error", () => resolve(false)); // another program has it already: busy all the same
+    other.listen(first, "127.0.0.1", () => resolve(true));
+  });
+  const { studio, url } = await openStudio([]);
+  try {
+    const port = Number(new URL(url).port);
+    assert.ok(port > first && port < first + tries, url);
+    assert.equal((await fetch(new URL("/api/status", url))).status, 200);
+  } finally {
+    studio.kill("SIGINT");
+    if (held) await new Promise((resolve) => other.close(resolve));
+  }
+});
+
+test("the studio on a port another program listens on fails as a command, and serves nothing", async () => {
+  const other = net.createServer();
+  await new Promise((resolve, reject) => {
+    other.once("error", reject);
+    other.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const busy = other.address().port;
+    const ran = await bandroom(["studio", song, "--port", String(busy)], env);
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr, /PORT_IN_USE/);
+    assert.ok(ran.stderr.includes(`127.0.0.1:${busy} (`), ran.stderr); // the port tried, with the system's reason
+    assert.doesNotMatch(ran.stdout, /Open http/);
+  } finally {
+    await new Promise((resolve) => other.close(resolve));
+  }
+});
+
+test("the host refuses a download its server cuts short, and leaves no file behind", async () => {
+  const declared = 1000;
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(declared) });
+    response.write(Buffer.alloc(declared / 2, 1), () => request.socket.destroy()); // half of it reaches the host, then the connection ends
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const into = await fs.mkdtemp(path.join(folder, "download-"));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/Default.sf3`;
+    const [kind, why] = await callAsync("download", JSON.stringify({ url, folder: into, name: "Default.sf3", limit: declared }));
+    assert.equal(kind, "error", why);
+    assert.equal(JSON.parse(why).kind, "network", why);
+    assert.deepEqual(await fs.readdir(into), []);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("listen answers over MCP with the bars' WAV audio after the text that names it, and keeps none of it", async () => {
+  const client = await connected(); // a new project lets an AI listen (bandroom init)
+  try {
+    const result = await client.callTool({ name: "listen", arguments: { bars: "1" } });
+    const said = told(result);
+    assert.deepEqual(result.content.map((item) => [item.type, item.mimeType]), [["text", undefined], ["audio", "audio/wav"]]);
+    const audio = Buffer.from(result.content[1].data, "base64");
+    const { work } = told(await client.callTool({ name: "join" }));
+    assert.deepEqual([audio.length, said.bars, said.work], [said.bytes, "1", work.id]);
+    assert.deepEqual([audio.subarray(0, 4).toString("latin1"), audio.subarray(8, 12).toString("latin1")], ["RIFF", "WAVE"]);
+    assert.deepEqual(await fs.readdir(path.join(song, ".bandroom", "listening")), ["permission.json"]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("sing over MCP waits for a studio page to claim its request, and answers how the page finished it", async () => {
+  await python(`
+from pathlib import Path
+from tests.voicebank import put_bank
+put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
+`);
+  const client = await connected();
+  const { studio, url } = await openStudio();
+  try {
+    const { melody } = told(await client.callTool({ name: "get_state", arguments: { detail: "melody", track: "Piano" } }));
+    told(await client.callTool({ name: "write_lyrics", arguments: {
+      lyrics: "lead", text: "la\n", language: "en", marks: [{ from: 0, to: 2, hint: "en/aa" }], voice: "singer", vocoder: "vocoder",
+      fit: { track: "Piano", melody, syllables: [[3, [1]]] },
+    } }));
+    const asking = client.callTool({ name: "sing", arguments: { lyrics: "lead" } });
+    // as the page does: a song read names the pending request; the page claims it, then finishes it
+    let read;
+    let request;
+    for (let looks = 0; request?.state !== "pending"; looks += 1) {
+      assert.ok(looks < 60, "No song read named the sing request");
+      if (looks) await new Promise((resolve) => setTimeout(resolve, 250));
+      read = await (await fetch(new URL("/api/song", url))).json();
+      request = read.vocals.find((vocal) => vocal.lyrics === "lead")?.request;
+    }
+    const post = async (route, body) => {
+      const answer = await fetch(new URL(route, url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: read.project, ...body }) });
+      const data = await answer.json();
+      assert.equal(answer.status, 200, JSON.stringify(data.error));
+      return data;
+    };
+    const claimed = await post("/api/sing/claim", { request: request.id });
+    assert.deepEqual([claimed.request, claimed.lyrics, claimed.input], [request.id, "lead", request.input]);
+    const outcome = { outcome: "failed", message: "No model is run in this test." };
+    await post("/api/sing/outcome", { request: request.id, ...outcome });
+    const answered = told(await asking);
+    assert.deepEqual([answered.request.id, answered.request.state, answered.request.outcome], [request.id, "finished", outcome]);
+  } finally {
+    studio.kill("SIGINT");
+    await client.close();
+  }
+});
+
+test("writers in separate processes at the same moment each take the next revision: none lost, none taken twice", async () => {
+  // three MCP servers of the project, each a process of its own that has read the work before any of them writes
+  const writers = await Promise.all([1, 2, 3].map(() => connected()));
+  try {
+    for (const writer of writers) told(await writer.callTool({ name: "get_state" }));
+    const first = told(await writers[0].callTool({ name: "set_song_info", arguments: { title: "Before the writers" } })).revision;
+    const written = await Promise.all(writers.flatMap((writer, n) => [1, 2, 3, 4, 5].map(async (take) => {
+      const title = `Writer ${n + 1}, take ${take}`;
+      return { title, revision: told(await writer.callTool({ name: "set_song_info", arguments: { title } })).revision };
+    })));
+    assert.deepEqual(written.map(({ revision }) => revision).sort((a, b) => a - b), written.map((_, at) => first + 1 + at));
+    // the song is what the last revision wrote, as another process reads it
+    const last = written.find(({ revision }) => revision === first + written.length);
+    assert.equal(told(await writers[1].callTool({ name: "get_state" })).title, last.title);
+  } finally {
+    await Promise.all(writers.map((writer) => writer.close()));
+  }
+});

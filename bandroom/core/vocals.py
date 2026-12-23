@@ -1,28 +1,39 @@
-"""What the song plays of the sung lines the work keeps, and which tracks and lyrics parts the person switched off.
+"""What the song plays of the vocal renders the work keeps, and which tracks and lyrics parts the person switched off.
 
-The work kept beside the events (``engine/work.mjs``) holds each sung line the person accepted, by the lyrics part and
-the sung input it was made from (``core.singing.kept``), and each mute the person set. Neither is part of the song's
-history: undo and redo do not change them, and a step back finds the line made for that state again. What they mean
-is decided here, from the state at the very revision the work was read at (``Work.revision``), so a read never pairs
-rows with another state:
+The work kept beside the events (``engine/work.mjs``) holds, as they are now and with no history of them, the one
+render each lyrics part keeps (the last one the studio kept of the whole part, named by the input it was rendered from
+and the track it was fitted to, ``core.singing.kept``), what each part was rendered with, each mute setting of the
+person and the agents' sing requests while they are of use. None is part of the song's history: undo and redo do not change them. What they mean is decided
+here, from the state at the very revision the work was read at (``Work.revision``), so a read never pairs rows with
+another state:
 
-- the line a lyrics part plays (``vocals``): among the rows of that part only, while its fit is current, the row of
-  its sung input as it is now (``core.lyrics.sung_input_hash``) on the track it is fitted to, the newest of that key as
-  the work gives it. Never the newest row of the project, never by the input alone, never by voice. A part with rows
-  but none of its input now has a stale line (its words, voice, vocoder, notes or the tempo changed); one with none has
-  no line; when the work could not be read, whether it has one is unknown (``UNREADABLE``), not none. Every line kept
-  for the part (``Vocal.lines``) is given with it, as evidence of the files it was sung with (``core.singing``);
-- what it needs before it can be sung at all (``needs``): a current fit, a voice and a vocoder, apart from its line;
-- the mutes (``muted``): the newest setting of each key, of what the song has now: a track by its id (the revision
-  that created it, kept on a rename; a track made again is another), a lyrics part by its name.
+- the render a lyrics part plays (``vocals``): while its fit is current, the render the part keeps when it was made
+  from the part's input as it is now (``core.phrases.line_input``), on the track the part is fitted to. Never another
+  part's, never by voice, never one made from another input, and never a part of one. The part's line is current when
+  its render is that one (a step back to the state it was made of makes it current again), stale when its render is of
+  another input (words, voice, vocoder, lexicon, notes or tempo changed where they are sung: the whole part is rendered
+  again), none with no render; when the work could not be read, whether it has one is unknown (``UNREADABLE``), not
+  none. What the part was rendered with (``Vocal.known``: each fact of the files of each voice, vocoder and lexicon a
+  render of it was made with, kept apart from the render and when another took its place) is given with it, as the
+  evidence a new render is compared with (``core.singing.changed_from``);
+- what it needs before it can be rendered at all (``needs``): a current fit that sings a note, a voice and a vocoder,
+  apart from its line;
+- its newest sing request (``Vocal.request``), and its last step kept: pending (none yet), claimed by a studio page,
+  withdrawn by the call that asked, or finished with its outcome. A claimed request says when the page took it, not
+  that the page is still at it: a page closed meanwhile never finishes it, and the next request for the part, once a
+  later one was claimed, lets it go (``engine/work.mjs`` ask);
+- the mutes (``muted``): the setting of each key, of what the song has now: a track by its id (the revision that
+  created it, kept on a rename; a track made again is another), a lyrics part by its name.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from bandroom.core.lyrics import CURRENT, fitted, sung_input_hash, vocal_mix
+from bandroom.core.lyrics import CURRENT, fitted, vocal_mix
+from bandroom.core.phrases import line_input, phrases
 from bandroom.core.state import track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import time_map
@@ -31,28 +42,95 @@ from bandroom.jsonutil import is_whole
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
 
-# How a lyrics part's sung line stands: the work keeps one made from it as it is now, only ones made from it as it was,
-# none, or the work could not be read.
+# How a lyrics part's sung line stands: the render the work keeps for it was made from it as it is now, from it as it
+# was, there is none, or the work could not be read.
 LINE_CURRENT, LINE_STALE, LINE_NONE, UNREADABLE = "current", "stale", "none", "unreadable"
 TRACK, LYRICS = "track", "lyrics"  # the kinds of mute keys
 
 
 @dataclass(frozen=True)
 class Work:
-    """The work as one read gave it (``engine.work_read``): the events revision it was read at, the newest row of each
-    lyrics part, track and input (no samples; the newest of each key is decided there, ``engine/work.mjs``), the newest
-    mute setting by (kind, key), and the newest row ids (what a poll compares)."""
+    """The work as one read gave it (``engine.work_read``): the events revision it was read at, the render each lyrics
+    part keeps (its row: no provenance, evidence or samples), the mute setting of each (kind, key), the newest row ids (what a poll compares), the newest
+    sing request of each lyrics part with its steps, the work file it was read from (``bandroom.works``: its id), whose
+    state at that revision is the one its rows are paired with (``EventStore.state_of``), and what each lyrics part was
+    rendered with (``known``: by part, each fact's value as ``core.singing.known`` names them)."""
 
     revision: int
     renders: tuple[dict[str, Any], ...]
     mutes: dict[tuple[str, str], bool]
     changes: dict[str, int]
+    requests: tuple[dict[str, Any], ...] = ()
+    work: str | None = None
+    known: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+def placed(row: dict[str, Any]) -> dict[str, Any]:
+    """A render as the song places it: its id, where it starts and ends on the song's time map (seconds), its rate,
+    samples, SHA-256 and when it was made."""
+    seconds, samples = row["start"] * row["hop"] / row["rate"], row["frames"] * row["hop"]
+    return {"id": row["id"], "seconds": seconds, "end": seconds + samples / row["rate"], "rate": row["rate"], "samples": samples,
+            "sha256": row["sha256"], "made": row["made"]}
+
+
+def given(row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    """What a render's models were given, from its evidence (``core.singing.kept``), as reads tell it: for each phrase,
+    whether its durations and pitch were predicted or written, and each phoneme sounding in what was kept of it, as
+    [phoneme, start, end (seconds on the song's time map: frames of the render's grid), the lowest and highest pitch it
+    was given (MIDI)]. What the models were given, not what is heard: listening says that."""
+    rate, hop = row["rate"], row["hop"]
+    out = []
+    for phrase in evidence["phrases"]:
+        first = phrase["render"]["start"]  # the frame the models' output starts at
+        kept_from = first + phrase["crop"]["offset"]
+        kept_to = kept_from + phrase["crop"]["frames"]
+        at, sounding = first, []
+        for phoneme, frames in zip(phrase["phonemes"], phrase["durations"]):
+            a, b = max(at, kept_from), min(at + frames, kept_to)
+            if a < b:
+                pitch = phrase["pitch"][a - first : b - first]
+                sounding.append([phoneme, round(a * hop / rate, 3), round(b * hop / rate, 3), round(min(pitch), 2), round(max(pitch), 2)])
+            at += frames
+        # not predicted: each phoneme from its note's start to the next onset, a vowel held over notes as one
+        out.append({"duration": "predicted" if phrase["predicted"]["duration"] else "the notes' own",
+                    "pitch": "predicted" if phrase["predicted"]["pitch"] else "the notes' own", "phonemes": sounding})
+    return {"format": ["phoneme", "start (s)", "end (s)", "lowest pitch given (MIDI)", "highest"], "phrases": out}
+
+
+def told_given(row: dict[str, Any], evidence: Callable[[int], dict[str, Any]]) -> dict[str, Any]:
+    """What the models of the render ``row`` were given (``given``), from its evidence as ``evidence`` reads it by the
+    render's id, or why that could not be read (``given_unavailable``): every other fact read with it stands either
+    way. Read only when asked for one render, never with every song read."""
+    try:
+        return {"given": given(row, evidence(row["id"]))}
+    except BandroomError as exc:
+        return {"given_unavailable": exc.to_dict()}
+
+
+# How a sing request stands: its last step kept (``engine/work.mjs``), or none yet.
+PENDING, CLAIMED, WITHDRAWN, FINISHED = "pending", "claimed", "withdrawn", "finished"
+# How long after it was asked a studio page may claim a sing request: the asking call waits that long, then withdraws
+# it, and a page never takes an older one.
+CLAIM_SECONDS = 20
+
+
+def request_state(request: dict[str, Any]) -> dict[str, Any]:
+    """A sing request as reads tell it: its id, who asked and when, the input it was asked for, how it stands (its last
+    step kept, and when: ``since``), and what it finished with."""
+    steps = request["steps"]
+    state = FINISHED if FINISHED in steps else WITHDRAWN if WITHDRAWN in steps else CLAIMED if CLAIMED in steps else PENDING
+    out = {"id": request["id"], "agent": request["agent"], "made": request["made"], "input": request["input"], "state": state}
+    if state != PENDING:
+        out["since"] = steps[state]["made"]
+    if state in (FINISHED, WITHDRAWN):
+        out["outcome"] = steps[state]["detail"]
+    return out
 
 
 @dataclass(frozen=True)
 class Vocal:
     """A lyrics part as the song plays it: its fit's state, its track (name and id now), its mix, what it needs before
-    it can be sung, how its line stands, and the line played when current."""
+    it can be rendered, how its line stands, and the render it plays."""
 
     name: str
     fit: str
@@ -64,28 +142,12 @@ class Vocal:
     own_mix: dict[str, int]
     needs: tuple[str, ...]
     line: str
-    current: dict[str, Any] | None = None
-    input: str | None = None  # the identity of its sung input now (``sung_input_hash``), while its fit is current
-    # every line the work keeps for the part (the newest of each track and input), none when it could not be read: the
-    # evidence of what its voice and vocoder were sung with before (``core.singing.changed_from``), not what it plays
-    lines: tuple[dict[str, Any], ...] = ()
-
-    @property
-    def seconds(self) -> float:
-        """Where the current line starts on the song's time map."""
-        assert self.current is not None
-        return self.current["start"] * self.current["hop"] / self.current["rate"]
-
-    @property
-    def samples(self) -> int:
-        assert self.current is not None
-        return self.current["frames"] * self.current["hop"]
-
-    @property
-    def end(self) -> float:
-        """Where the current line ends on the song's time map."""
-        assert self.current is not None
-        return self.seconds + self.samples / self.current["rate"]
+    input: str | None = None  # what it is rendered from now (``core.phrases.line_input``), while its fit is current
+    current: dict[str, Any] | None = None  # the render it plays: the one it keeps, when of its input now, on its track
+    # what its voices, vocoders and lexicons were rendered with (``Work.known``; none known when the work could not be
+    # read): what a new render is compared with (``core.singing.changed_from``)
+    known: dict[str, str] = field(default_factory=dict)
+    request: dict[str, Any] | None = None  # its newest sing request (``request_state``)
 
     def summary(self) -> dict[str, Any]:
         """As reads tell it."""
@@ -94,17 +156,17 @@ class Vocal:
         if self.needs:
             out["needs"] = list(self.needs)
         if self.input is not None:
-            out["input"] = self.input  # what Sing is asked for: the sung input shown, and no other (``/api/sing``)
+            out["input"] = self.input  # what Sing is asked for: the part as shown, and no other (``/api/sing``)
         if self.current is not None:
-            c = self.current
-            out["current"] = {"id": c["id"], "seconds": self.seconds, "end": self.end, "rate": c["rate"], "samples": self.samples,
-                              "sha256": c["sha256"], "made": c["made"]}
+            out["current"] = placed(self.current)
+        if self.request is not None:
+            out["request"] = self.request
         return out
 
 
 def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[Vocal]:
-    """Every lyrics part of ``state`` (the state at ``work.revision``) with the line it plays, by name; ``work`` None
-    when it could not be read."""
+    """Every lyrics part of ``state`` (the state at ``work.revision``) with the render it plays, by name; ``work``
+    None when it could not be read."""
     if work is not None:
         require(work.revision == state["revision"], "BAD_EVENT_LOG", f"The work was read at revision {work.revision}, not {state['revision']}")
     times = time_map(state, decided.layout)
@@ -112,18 +174,22 @@ def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[V
     out = []
     for lyrics in fitted(state, decided):
         record = lyrics.record
-        needs = tuple(["fit"] if lyrics.state != CURRENT else []) + tuple(key for key in ("voice", "vocoder") if key not in record)
-        made_from = sung_input_hash(lyrics, times) if lyrics.state == CURRENT else None
-        current, rows, line = None, [], UNREADABLE
+        found = phrases(lyrics, times) if lyrics.state == CURRENT else []
+        # a fit current and singing a note, as ``core.singing.line`` takes it: a fit that sings none needs one that does
+        needs = tuple(["fit"] if not found else []) + tuple(key for key in ("voice", "vocoder") if key not in record)
+        made_from = line_input(record, found) if lyrics.state == CURRENT else None
+        line, request, current = UNREADABLE, None, None
+        known: dict[str, str] = {}
         if work is not None:
-            rows = [row for row in work.renders if row["lyrics"] == lyrics.name]  # this part's lines first
-            if made_from is not None:
-                # the work gives one row for each lyrics part, track and input (the newest): the key a line is chosen by
-                current = next((row for row in rows if row["input"] == made_from and row["track"] == record["fit"]["track"]), None)
-            line = LINE_CURRENT if current is not None else LINE_STALE if rows else LINE_NONE
+            kept = next((row for row in work.renders if row["lyrics"] == lyrics.name), None)  # the work keeps one per part
+            request = next((request_state(r) for r in work.requests if r["lyrics"] == lyrics.name), None)
+            if kept is not None and made_from is not None and kept["input"] == made_from and kept["track"] == record["fit"]["track"]:
+                current = kept
+            line = LINE_CURRENT if current else LINE_STALE if kept else LINE_NONE
+            known = work.known.get(lyrics.name, {})
         out.append(Vocal(
             lyrics.name, lyrics.state, lyrics.track, ids.get(lyrics.track) if lyrics.track else None, record.get("voice"), record.get("vocoder"),
-            vocal_mix(record), dict(record.get("mix", {})), needs, line, current, made_from, tuple(rows),
+            vocal_mix(record), dict(record.get("mix", {})), needs, line, made_from, current, known, request,
         ))
     return out
 

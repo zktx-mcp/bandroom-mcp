@@ -1,4 +1,6 @@
-"""The studio's time map against an independent reading of the exported file's tempo."""
+"""The studio's time map against an independent reading of the exported file's tempo. What the engine held over time
+is checked where the engine runs (``tests/waiting/authority.py``); the studio's reads here are made without an engine
+run (``conftest.engine_not_run``)."""
 
 from __future__ import annotations
 
@@ -6,10 +8,12 @@ import re
 
 import pytest
 
-from .authority_reads import at, bar, bar_rows, breakpoint_rows, lane, performed
-from .authority_support import BAR, Q, ask, events, install, play, start, studio, write
-from .conftest import new_occurrences, registered_tools
+from .authority_reads import breakpoint_rows
+from .authority_support import BAR, Q, ask, events, install, start, studio
+from .conftest import registered_tools
 from .midi_view import song_bytes
+
+pytestmark = pytest.mark.usefixtures("engine_not_run")
 
 
 def midi_clock(data):
@@ -61,8 +65,8 @@ def test_the_page_receives_timed_breakpoints_through_the_end(arrival, bars):
 
 
 def test_the_performed_read_and_when_to_check_it_are_discoverable(empty):
-    state = next(t for t in registered_tools(empty) if t.name == "get_state")
-    assert "performed" in state.description and "bars" in state.input_schema["properties"]
+    state = next(t for t in registered_tools(empty) if t["name"] == "get_state")
+    assert "performed" in state["description"] and "bars" in state["inputSchema"]["properties"]
     guide = ask(empty, "get_guide")
     pages = [ask(empty, "get_guide", topic=topic)["text"] for topic in guide["topics"]]
     directions = "\n".join(section.lower() for page in pages for section in re.split(r"\n## ", page)
@@ -70,32 +74,3 @@ def test_the_performed_read_and_when_to_check_it_are_discoverable(empty):
     for topic in (r"get_state", r"bars", r"shared|every occurrence|all occurrences|same clip", r"\blast\b",
                   r"starting|initial|defaults?|fallback", r"transition|seam", r"kept|retained|past the end|not_played"):
         assert re.search(topic, directions), f"Missing guidance for {topic} in the performed read topics"
-
-
-def test_last_moves_and_shared_clip_edits_reach_the_remaining_occurrence(empty):
-    install(empty)
-    order = ask(empty, "set_structure", sections=[{"name": "Verse", "bars": 1}],
-                occurrences=new_occurrences("Verse", "Verse"))["occurrences"]
-    ask(empty, "set_structure", occurrence_settings=[{
-        "occurrence": {"last": "Verse"}, "tempo_map": [{"bar": 1, "bpm": 80}], "key_changes": [{"bar": 1, "key": "A"}],
-    }])
-    ask(empty, "create_track", track="Lead", instrument=40)
-    write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 45]]}])
-    ask(empty, "set_song_info", bpm=112, key="F")
-    edit = write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 83]]}])
-    states = play(empty)
-    result = performed(empty, 1, 2)
-    assert result["revision"] == edit["revision"]
-    rows = bar_rows(result)
-    assert list(rows) == [1, 2]
-    for number, bpm, key in [(1, 112, "F"), (2, 80, "A")]:
-        row = rows[number]
-        tick = (number - 1) * BAR
-        assert row["occurrence"] == order[number - 1]["id"]
-        assert (row["tempo"], row["key"]) == (bpm, key)
-        # a later bar of a read gives only what differs: the bar read alone gives every value
-        assert at(lane(bar(empty, number), "expression"), tick) == states[tick]["cc"][11] == 83
-    ask(empty, "set_structure", occurrences=order[:1])
-    remaining = bar(empty, 1)
-    assert remaining["occurrence"] == order[0]["id"]
-    assert (remaining["tempo"], remaining["key"]) == (80, "A")

@@ -16,6 +16,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `performed` | After a change, you check what plays where you did not write: shared clips, moved `last` settings, starting values that reach later bars, transitions, kept points. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `lyrics` | The song has words to sing: write them apart from the notes, with their language and voice, and fit them to a melody, verse by verse, again whenever the melody changes. |
+| `singing` | Lyrics are to be heard: when a whole part is rendered and played, how its words are said, asking with `sing`, and reading what was rendered. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person or another agent wrote there, or answer them. |
 | `history` | You want to undo or redo a change, revert to an earlier revision, or see who changed what. |

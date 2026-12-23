@@ -1,6 +1,6 @@
 # Listening: the common audio output
 
-The person decides, separately for each project, whether you may listen. They turn AI listening on or off in the studio. Without it, `listen` answers `LISTENING_NOT_ALLOWED` and gives no audio. Do not ask again if they decline. You cannot turn it on yourself.
+The person decides, separately for each project, whether you may listen. A new project starts with AI listening on; they turn it off or on again in the studio. While it is off, `listen` answers `LISTENING_NOT_ALLOWED` and gives no audio. Do not ask again if they decline. You cannot turn it on yourself.
 
 ## What `listen` gives
 
@@ -8,22 +8,20 @@ Call `listen` with song bars (`bars="9"` or `bars="9-12"`, counted over the song
 
 The answer is JSON text followed by one WAV audio item: 48 kHz, stereo, 16-bit. The JSON gives:
 
-- `output_id`: the number of this common audio output in the project. No other output ever has it.
+- `work`: the id of the work the audio was made from (as `join` and `get_backups` name it). After a restore or a new draft, audio of another work is told apart by it.
 - `revision`: the song revision it was made from.
 - `bars` and `seconds`: the bars, and where they start and end on the song's time map.
-- `frames`, `rate`, `channels`, `format`, `sha256` and `bytes`: what the audio is.
+- `frames`, `rate`, `channels`, `format` and `bytes`: what the audio is.
 - `muted`: the `tracks` and `lyrics` the person switched off, left out of the audio.
-- `vocals`: each lyrics' sung `line` in the song (`current`, with its `render` id; `stale`; `none`), and what it `needs` before it can be sung.
-- `sung`: the lyrics whose sung line added something to this audio (current, not switched off, a volume above 0, not silent there). It says what the audio was given, not what you hear of it.
+- `vocals`: how each lyrics' render stands (`line`: `current`, with its `render` id; `stale`; `none`), and what it `needs` before it can be rendered.
+- `sung`: the lyrics whose render added something to this audio's mix (current, not switched off, a volume above 0, not silent there). It says what the audio was given, not what you hear of it.
 - `given`: the reminder of what Bandroom does and does not know.
 
-The audio is the song as the studio's Play plays it from its beginning, cut to those bars: with each lyrics' current sung line at its mix, and without the tracks and lyrics the person switched off. Notes and pedals held from earlier bars carry into the first bar as they would in playback. The audio stops at the song's end. A stale or missing line is not sung: only the person can sing it again, in the studio.
+The audio is the song as the studio's Play plays it from its beginning, cut to those bars: with each lyrics' current render at its mix, and without the tracks and lyrics the person switched off. Notes and pedals held from earlier bars carry into the first bar as they would in playback. The audio stops at the song's end. A stale or missing render is left out, and listening never renders: ask the person to render it, ask with `sing`, or work without it (see `singing`).
+
+The audio is in that answer only. Bandroom keeps no copy and no list of what it gave: to hear bars again, call `listen` again. The person hears the same thing by playing those bars in the studio with the same mutes.
 
 Asking for many bars, or bars late in the song, takes longer: the whole song is played up to the last bar you ask for, within the call's time limit. A long answer may be more than your app accepts.
-
-## What the person hears
-
-The person can play every output released for you in the studio's AI listening window, by its `output_id`, as exactly the same audio. Outputs stay in the project after the person stops listening. When you talk about what you heard, name the `output_id`, so that they can play the same one.
 
 ## What you may say
 
@@ -31,6 +29,6 @@ Bandroom knows that it made the audio and put it in its answer to your app. It d
 
 - Say that you heard something only if you actually perceived the audio. Reading the JSON is not hearing.
 - If your app gave you no audio, or you could not hear it, say so and work from the numbers (see `performed`).
-- Keep apart what you read, what you heard and what the person heard.
+- Keep apart what you read, what you heard and what the person heard. When you talk about what you heard, name the bars and the revision, so the person can play the same passage.
 
 Listening changes nothing else: your role, track owners and what you may edit stay the same.

@@ -1,24 +1,35 @@
 // The sung lines: each lyrics part of the song shown on a lane of its own below the tracks' (song.vocals: its track, its
-// mix, how its line stands and the line it plays), with its waveform where the line is in the song, and its mute. The
-// lanes and heads are apart from the tracks': no track row, lock, tag, selection or piano roll counts them.
+// mix, how its line stands and its current render), with that render's waveform where it is in the song, and its mute.
+// The lanes and heads are apart from the tracks': no track row, lock, tag, selection or piano roll counts them.
 //
-// The samples of a kept line are read by its id, checked against the SHA-256 the song names for it, kept by that content
+// The samples of a render are read by its id, checked against the SHA-256 the song names for it, kept by that content
 // (as the song processor holds them), and shared by the waveform and playback (``studio.vocalSamples``, which
-// playback.js copies to the song processor). The page keeps only the lines the song shown plays, and none of a project
-// no longer served. A line whose samples cannot be read says so on its head, with what to do.
+// playback.js copies to the song processor). The page keeps only the renders the song shown plays (a stale one never),
+// and none of a project no longer served. A render whose samples cannot be read says so on its part's head, with what
+// to do.
 
-import { projectQuery, request, showError, studio } from "./app.js";
+import { api, projectQuery, request, showError, studio } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const ROW_H = 36;
 const WAVE = "#7bd88f";
 const STATES = {
-  current: "sung line ready",
-  stale: "sung line out of date: sing it again (the words, voice, vocoder, notes or tempo changed)",
-  none: "no sung line yet: Sing makes one",
-  unreadable: "whether a sung line is kept cannot be read now",
+  current: "rendered as it is now",
+  stale: "its render is out of date, and not played: render it again (its words, voice, vocoder, lexicon, notes or tempo changed)",
+  none: "not rendered yet",
+  unreadable: "whether it is rendered cannot be read now",
 };
-const NEEDS = { fit: "a fit to its track's melody as it is", voice: "a voice", vocoder: "a vocoder" };
+const REQUESTS = {
+  pending: "waiting for a studio page",
+  claimed: "taken by a studio page (not finished: a page closed meanwhile never finishes it)",
+  withdrawn: "withdrawn: no page took it",
+  finished: "finished",
+};
+
+// The render a lyrics part plays is its current one (song.vocals ``current``), whole, or none.
+// What a lyrics part needs before it can be rendered at all (song.vocals ``needs``), as the heads and the choice before
+// Play (singing.js) name it.
+export const NEEDS = { fit: "a fit to its track's melody as it is that sings a note", voice: "a voice", vocoder: "a vocoder" };
 
 const samples = new Map(); // a line's content (its SHA-256) -> a promise of its samples (Float32Array)
 const ready = new Map(); // the same key -> the samples, once read
@@ -107,15 +118,33 @@ function renderHeads() {
       el.querySelector(".name").textContent = v.lyrics;
       const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
       const failed = v.current && unread.get(v.current.sha256)?.err;
+      const asked = v.request;
       el.classList.toggle("unread", !!failed);
-      el.querySelector(".detail").textContent = failed ? "sung line cannot be read"
-        : needs.length ? `needs ${needs.join(", ")}` : v.line === "current" ? `on ${v.track}` : v.line;
+      const detail = el.querySelector(".detail");
+      detail.textContent = failed ? "render cannot be read"
+        : needs.length ? `needs ${needs.join(", ")}` : v.line === "current" ? `on ${v.track}`
+        : v.line === "stale" ? "render out of date" : v.line === "none" ? "not rendered" : v.line;
+      if (v.current) {
+        // what the models of the render it plays were given, when the person asks for it here
+        const open = () => showGiven(project, v);
+        detail.setAttribute("role", "button");
+        detail.tabIndex = 0;
+        detail.onclick = open;
+        detail.onkeydown = (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          open();
+        };
+      }
       el.title = [
         `${v.lyrics}${v.track ? `, sung on ${v.track}` : ""}`,
-        needs.length ? `Before it can be sung it needs ${needs.join(", ")}.` : null,
-        failed ? `Its sung line cannot be read: ${failed.message ?? failed}. ${failed.hint ?? "The studio reads it again with the next song read."}`
+        needs.length ? `Before it can be rendered it needs ${needs.join(", ")}.` : null,
+        failed ? `Its render cannot be read: ${failed.message ?? failed}. ${failed.hint ?? "The studio reads it again with the next song read."}`
           : STATES[v.line] ?? v.line,
-        v.current ? `Line ${v.current.id}, kept ${v.current.made}` : null, // which result plays, after a Sing or a save not confirmed
+        // which render plays, after a render or a save not confirmed
+        v.current ? `Render ${v.current.id}, kept ${v.current.made}. Click "${detail.textContent}" for what its models were given.` : null,
+        asked ? `Sing request ${asked.id} by ${asked.agent}: ${REQUESTS[asked.state] ?? asked.state}${asked.since ? ` since ${asked.since}` : ""}`
+          + `${asked.outcome ? ` (${asked.outcome.outcome}${asked.outcome.message ? `: ${asked.outcome.message}` : ""})` : ""}` : null,
         `Mix: volume ${v.mix.volume}, pan ${v.mix.pan}${v.own_mix.length ? "" : " (the default)"}`,
       ].filter(Boolean).join("\n");
       return el;
@@ -124,6 +153,45 @@ function renderHeads() {
   studio.offerMutes?.();
   studio.redraw?.();
 }
+
+// What the models of the render a lyrics part plays were given (``/api/sing/given``: core.vocals ``told_given``, the
+// same as an AI's lyrics read gives it), read only when the person asks on the part's head, never with a song read:
+// each phrase's phonemes as they sound in the render, with their times on the song and the pitch they were given, and
+// whether durations and pitch were predicted. What the models were given, not what is heard.
+const givenDialog = $("given-dialog");
+let givenAsked = 0; // the newest ask: an answer to an older one, or of a project no longer served, says nothing
+async function showGiven(project, v) {
+  const asked = ++givenAsked;
+  $("given-title").textContent = `${v.lyrics}: render ${v.current.id}`;
+  $("given-text").replaceChildren();
+  $("given-status").textContent = "Reading…";
+  if (!givenDialog.open) givenDialog.showModal();
+  let told;
+  try {
+    told = await api(`/api/sing/given?${projectQuery(project)}&lyrics=${encodeURIComponent(v.lyrics)}`);
+  } catch (err) {
+    if (asked === givenAsked) $("given-status").textContent = `${err?.code ?? "FAILED"}: ${err?.message ?? err}`;
+    return;
+  }
+  if (asked !== givenAsked) return;
+  $("given-title").textContent = `${told.lyrics}: render ${told.render}`;
+  if (told.given_unavailable) {
+    $("given-status").textContent = `What its models were given cannot be read now: ${told.given_unavailable.message}`;
+    return;
+  }
+  $("given-status").textContent = "What its models were given, not what is heard.";
+  $("given-text").replaceChildren(...told.given.phrases.map((phrase, i) => {
+    const row = document.createElement("div");
+    row.textContent = `Phrase ${i + 1} (durations: ${phrase.duration}; pitch: ${phrase.pitch}): ` + phrase.phonemes.map(([phoneme, start, end, low, high]) =>
+      `${phoneme} ${start.toFixed(3)}–${end.toFixed(3)} s, MIDI ${low === high ? low : `${low}–${high}`}`).join(" · ");
+    return row;
+  }));
+}
+$("given-close").addEventListener("click", () => givenDialog.close());
+document.addEventListener("project", () => {
+  givenAsked++;
+  if (givenDialog.open) givenDialog.close();
+});
 
 // The lanes, at the arrangement's width and song length (app.js drawArrange calls this), with the playhead.
 studio.drawVocals = (w, total) => {
@@ -144,14 +212,14 @@ studio.drawVocals = (w, total) => {
     const y = row * ROW_H;
     ctx.fillStyle = "#2c3038";
     ctx.fillRect(0, y + ROW_H - 1, w, 1);
-    if (!v.current) return;
-    const key = v.current.sha256;
-    const data = ready.get(key);
-    if (data) return drawLine(ctx, v, data, w, total, y);
+    const render = v.current;
+    if (!render) return;
+    const data = ready.get(render.sha256);
+    if (data) drawLine(ctx, v, render, data, w, total, y);
     // read once for this song read (``studio.vocalSamples`` draws it when it is here, and says a failure, which is not
     // asked again here until the next song read)
-    if (samples.has(key) || unread.has(key)) return;
-    studio.vocalSamples(studio.song.project, { id: v.current.id, lyrics: v.lyrics, sha256: key, samples: v.current.samples }).catch(() => {});
+    else if (!samples.has(render.sha256) && !unread.has(render.sha256))
+      studio.vocalSamples(studio.song.project, { id: render.id, lyrics: v.lyrics, sha256: render.sha256, samples: render.samples }).catch(() => {});
   });
   if (studio.playhead != null) {
     ctx.fillStyle = "#ffffff";
@@ -159,12 +227,12 @@ studio.drawVocals = (w, total) => {
   }
 };
 
-// A line's waveform: each pixel column's lowest and highest sample, over the seconds the time map gives that column.
-// The samples are shared by content; where they are drawn is the kept line's own (its id: its start and rate).
-function drawLine(ctx, v, data, w, total, y) {
-  const id = `${v.current.id}|${w}|${total}`;
+// A render's waveform: each pixel column's lowest and highest sample, over the seconds the time map gives that column.
+// The samples are shared by content; where they are drawn is the render's own (its id: its start and rate).
+function drawLine(ctx, v, row, data, w, total, y) {
+  const id = `${row.id}|${w}|${total}`;
   if (!peaks.has(id)) {
-    const { seconds, rate } = v.current;
+    const { seconds, rate } = row;
     const column = [];
     const first = Math.max(0, Math.floor((studio.toTick(seconds) / total) * w));
     const last = Math.min(w, Math.ceil((studio.toTick(seconds + data.length / rate) / total) * w));

@@ -54,9 +54,10 @@ async function play({ schedule, banks, channel }) {
   await synth.ready;
 
   const states = {};
-  for (const { tick, data, origin, binding } of schedule) {
-    // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same.
-    if (data[0] !== 0xff) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding });
+  for (const { tick, data, origin, binding, lacking } of schedule) {
+    // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same. A
+    // channel message of a track whose sound cannot be played is never sent either.
+    if (data[0] !== 0xff && !lacking) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding });
     const c = synth.midiChannels[channel];
     const p = c.preset;
     // Overwrite within a tick, never across ticks.

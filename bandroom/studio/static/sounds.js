@@ -15,7 +15,8 @@ const $ = (id) => document.getElementById(id);
 // The whole choice is of that project: the lists it reads (soundfonts, sounds) name it (the server answers only for
 // it), the track is found only while it is the project served and shown (``studio.isCurrent``), and the picker closes
 // once another one is known ("project" event). It opens only while the song shown can be worked on (app.js
-// ``offerHeads``), and its rows and Use are offered only while they can be used (``rowsWhy``). A soundfont's bytes for
+// ``offerHeads``), and its rows and Use are offered only while they can be used (``rowsWhy``; Use also not while the
+// song is asked to play: ``useWhy``). A soundfont's bytes for
 // a preview are asked for by path and used only when their content is the one the list named (``bankBytes``).
 let picker = null;
 // a soundfont as the synthesizer loads it, by its bank's id (its path and content: "<path>@<sha256>") -> the list
@@ -69,7 +70,7 @@ studio.openSoundPicker = async (t, project) => {
     const current = picker.soundfonts.find((f) => font && f.soundfont === font) ?? picker.soundfonts.find((f) => f.default) ?? picker.soundfonts[0];
     renderSoundfonts();
     if (current) await showSoundfont(current.soundfont);
-    else $("sounds-list").textContent = "No soundfont in soundfonts/."; // listed whole: a folder not listed is a row
+    else $("sounds-list").textContent = "No soundfont in Resources/."; // listed whole: a folder not listed is a row
     if (active(owner)) $("sounds-search").focus();
   } catch (err) {
     if (!active(owner)) return;
@@ -91,6 +92,9 @@ const SENT = {
 // choice sent, or the song shown cannot be worked on (app.js ``studio.readiness``: the lists, the bytes and the change
 // are the server's). Searching the list shown stays.
 const rowsWhy = () => SENT[picker?.sent] ?? studio.readiness();
+// Why the sound picked cannot be used now (Use, a double-click on it, Enter): as the rows, or while the song is asked to
+// play (playback.js ``studio.playState``), as another sound changes what plays. Picking and hearing sounds stay.
+const useWhy = () => rowsWhy() ?? (studio.playState?.() ? "Stop the song to use another sound." : null);
 
 function eligible(sound) {
   const track = pickedTrack();
@@ -98,8 +102,9 @@ function eligible(sound) {
 }
 
 function renderUse() {
-  $("sounds-use").disabled = !eligible(picker?.picked);
-  $("sounds-use").title = rowsWhy() ?? "";
+  const why = useWhy();
+  $("sounds-use").disabled = !!why || !eligible(picker?.picked);
+  $("sounds-use").title = why ?? "";
 }
 
 // The rows offered as the lists are drawn, the choice is sent or answered and the readiness changes: off with why (a
@@ -110,7 +115,8 @@ function offerRows() {
   for (const row of $("sounds-list").querySelectorAll(".sounds-row")) offer(row, why);
   renderUse();
 }
-document.addEventListener("readiness", () => {
+// and when the song starts or stops being asked to play (``useWhy``)
+for (const event of ["readiness", "transport"]) document.addEventListener(event, () => {
   if (picker && dialog.open) offerRows();
 });
 
@@ -123,7 +129,7 @@ function renderSoundfonts() {
       folder = f.folder;
       const head = document.createElement("div");
       head.className = "sounds-folder";
-      head.textContent = folder ? `${folder}/` : "soundfonts/";
+      head.textContent = folder ? `${folder}/` : "Resources/";
       list.append(head);
     }
     const item = document.createElement("button");
@@ -293,10 +299,11 @@ async function pick(s, row) {
   }
 }
 
-// The picked sound by its numbers in the soundfont it was picked from, as the server lists them (``instrument``); the
-// server decides what that sound is.
+// The picked sound by its numbers in the soundfont it was picked from, as the server lists them (``instrument``), with
+// the content that list was read from (``sha256``): the server decides what that sound is, from that very file only, and
+// refuses it (SOUNDFONT_CHANGED) when another file is at that path now.
 async function apply() {
-  if (!dialog.open || !eligible(picker?.picked)) return;
+  if (!dialog.open || useWhy() || !eligible(picker?.picked)) return;
   const owner = picker;
   const { track, list: shown, picked } = owner;
   owner.sent = "waiting";
@@ -305,7 +312,7 @@ async function apply() {
   const label = `Starting instrument for ${pickedTrack().track} (track ${track})`;
   tell(`Saving ${picked.name}…`);
   // Once submitted this is a song edit, independent of the dialog's lifetime.
-  const error = await change("/api/track", { track, instrument: picked.instrument, soundfont: shown.soundfont, project: owner.project },
+  const error = await change("/api/track", { track, instrument: picked.instrument, soundfont: shown.soundfont, sha256: shown.sha256, project: owner.project },
     owner.edit, () => { if (active(owner)) closePicker(); }, label);
   if (!active(owner)) return;
   if (error) tell(`${error.message} ${error.hint ?? ""}`);

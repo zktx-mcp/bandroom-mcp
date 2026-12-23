@@ -1,21 +1,17 @@
 """MIDI export: what the bytes of the short golden song contain. Its bytes are checked with the other logs in test_recorded_logs."""
 
 
-from bandroom.core.events import EventStore
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 
-from .conftest import record
+from .conftest import fresh_log, record
 from .midi_view import tempos, track
 
 
 def golden_state(tmp_path):
-    store = EventStore.create(tmp_path / "golden.db")
-    try:
-        record(store, "basic")
-        return store.state
-    finally:
-        store.close()
+    store = fresh_log(tmp_path / "golden.bandroom")
+    record(store, "basic")
+    return store.state
 
 
 def test_midi_contents(tmp_path):

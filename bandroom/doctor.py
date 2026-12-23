@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import errno
-import os
-import stat
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from typing import Any
 
+from bandroom import host
 from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
-from bandroom.soundfont import soundfont_folder, soundfont_sounds
+from bandroom.soundfont import SHOWN, soundfont_folder, soundfont_sounds
 from bandroom.workspace import (
     MCP_SERVER_NAME,
     TOKEN_ENV,
@@ -34,7 +33,7 @@ class Check:
     detail: str
 
 
-def run_checks(path: Path) -> list[Check]:
+def run_checks(path: Any) -> list[Check]:
     checks = [_python()]
     checks.extend(_project(path))
     return checks
@@ -47,7 +46,7 @@ def _python() -> Check:
     return Check("python", FAIL, f"{version}; Bandroom needs 3.11 or newer")
 
 
-def _project(path: Path) -> list[Check]:
+def _project(path: Any) -> list[Check]:
     try:
         ws = find_workspace(path)
     except BandroomError as exc:
@@ -56,7 +55,7 @@ def _project(path: Path) -> list[Check]:
 
     checks = [Check("project", OK, str(ws.root))]
     try:
-        with EventStore.open(ws.db_path) as store:
+        with EventStore.open(ws) as store:
             state = store.state  # one read: the revision and the hash are of the same state
         checks.append(Check("event log", OK, f"{state['revision']} events, state {state_hash(state)[:12]}"))
     except BandroomError as exc:
@@ -93,19 +92,22 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
     # One look at the command decides: nothing there, a look this computer refused (a folder on its path this account may
     # not search: neither there nor not), or what is there.
     try:
-        found = os.stat(command)
+        found = host.stat(command)
     except OSError as exc:
-        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
-            return Check(".mcp.json", FAIL, f"{command} does not exist (Python moved or reinstalled?); {fix}")
-        return Check(".mcp.json", FAIL, f"this computer did not let Bandroom look at {command} ({exc.strerror or exc}); "
-                                        f"check that this account may open the folders on its path, or {fix}")
-    if not stat.S_ISREG(found.st_mode) or not os.access(command, os.X_OK):
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+            found = None
+        else:
+            return Check(".mcp.json", FAIL, f"this computer did not let Bandroom look at {command} ({exc.strerror or exc}); "
+                                            f"check that this account may open the folders on its path, or {fix}")
+    if found is None:
+        return Check(".mcp.json", FAIL, f"{command} does not exist (Node.js moved or reinstalled?); {fix}")
+    if found.kind != "file" or not found.mode & 0o111:
         return Check(".mcp.json", FAIL, f"{command} is not a program this computer may run; {fix}")
     expected = mcp_args(ws)
     # Only the project folder differs, and it is a folder's path as connect writes one: a moved or copied folder, which a
     # client started in it still finds (the working directory wins: ``server.resolve_workspace``). Anything else in its
     # place starts something other than this project's server, or nothing a client can start.
-    moved = isinstance(args, list) and len(args) == len(expected) and args[:-1] == expected[:-1] and isinstance(args[-1], str) and Path(args[-1]).is_absolute()
+    moved = isinstance(args, list) and len(args) == len(expected) and args[:-1] == expected[:-1] and isinstance(args[-1], str) and args[-1].startswith("/")
     if args != expected and not moved:
         return Check(".mcp.json", FAIL, f"it does not start Bandroom's MCP server (its args are not the ones connect writes); {fix}")
     token = env.get(TOKEN_ENV) if isinstance(env, dict) else None
@@ -119,11 +121,11 @@ def _mcp_json(ws: Workspace, config: dict) -> Check:
 def _soundfonts(ws: Workspace) -> Check:
     """The default soundfont, which tracks play from unless they name another, must be there and its preset list
     readable. Only that list is read: whether the soundfont plays is not checked here."""
-    folder = soundfont_folder(ws)  # one look at soundfonts/ for the default and the count
+    folder = soundfont_folder(ws)  # one look at Resources/ for the default and the count
     try:
         default, sounds = soundfont_sounds(ws, None, folder)
     except BandroomError as exc:
         return Check("soundfont", WARN, f"{exc.message}; the studio needs one to play the song. {exc.hint}")
     count = len(folder.paths)
     return Check("soundfont", OK, f"default {default}: its preset list reads ({len(sounds)} presets; not played here)"
-                 + (f"; {count} in soundfonts/" if count > 1 else ""))
+                 + (f"; {count} in {SHOWN}" if count > 1 else ""))

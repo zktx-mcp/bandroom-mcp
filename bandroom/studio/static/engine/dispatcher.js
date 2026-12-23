@@ -14,9 +14,12 @@
 //   FF type bytes… of a meta event. A meta event stays in the schedule and is never delivered: a raw FF resets the
 //   receiver.
 // - origin: who sent it, as the schedule names it. binding: the bank of its use, on that use's CC0/CC32.
+// - lacking: a channel message of a track whose sound cannot be played (its soundfont is missing, unreadable, another
+//   file now, or none was kept): it stays in the schedule and is never delivered, so nothing is synthesized in its place.
 //
 // Host (given to the cursor):
-// - deliver(message, group, index): one message (never a meta event) with its group number and schedule index.
+// - deliver(message, group, index): one message (never a meta event, never a lacking one) with its group number and
+//   schedule index.
 // - delivered(group, tick, frame): optional, once every message of the group is delivered.
 // - cut(onsetGroup): the cut at an audio start.
 // Advance (given to service and prepare): advance(offset, frames) moves the engine `frames` forward, rendered from
@@ -181,7 +184,7 @@ export class ScheduleCursor {
             i++
         ) {
             const m = this.messages[i];
-            if (m.data[0] !== META) this.host.deliver(m, group, i);
+            if (m.data[0] !== META && !m.lacking) this.host.deliver(m, group, i);
         }
         this.onset = group;
         this.host.delivered?.(

@@ -244,8 +244,8 @@ def _placements(selections: list[RequiredSound], sources: list[dict[str, Any]], 
             yield chosen, headers
 
 
-def _assess(check: FileCheck, state: dict[str, Any], played: Performance, evidence: dict[str, Any],
-            deadline: float) -> dict[str, Any]:
+async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, evidence: dict[str, Any],
+                  deadline: float) -> dict[str, Any]:
     sources = evidence["sources"]
     selections = _selections(played, evidence)
     written = {s.use: written_patch(library_body(state, s.use.instrument)) for s in selections if s.use}
@@ -308,7 +308,7 @@ def _assess(check: FileCheck, state: dict[str, Any], played: Performance, eviden
     for moves, headers in _placements(selections, sources, written, competing, deadline, blocked):
         copies = [{"program": program, "bank": bank, "source": source} for (program, bank), source in headers.items()]
         built = export_bytes(state, moves=moves) if moves else None
-        answer = check.check(played, built, copies)
+        answer = await check.check(played, built, copies)
         if answer.get("matched"):
             reported = [{**describe(s), "to": patch_numbers(moves[s.use])} for s in selections if s.use in moves]
             return {"moves": reported, "data": base64_text(answer["data"])}
@@ -327,7 +327,7 @@ def _assess(check: FileCheck, state: dict[str, Any], played: Performance, eviden
     raise conflict(blocked[0], reason)
 
 
-def rmidi(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
+async def rmidi(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
     """Check the whole song and return the verified file for this download."""
     result: dict[str, Any] = {"revision": state["revision"]}
     title = (state.get("song") or {}).get("title") or ws.root.name
@@ -335,8 +335,10 @@ def rmidi(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
     try:
         played = performance(ws, state)
         result["performance"] = played.id
-        with file_check(ws, played, title, deadline) as (check, evidence):
-            assessed = _assess(check, state, played, evidence, deadline)
+        if (why := played.withheld()) is not None:  # the file carries every track's soundfont, switched off or not
+            raise why
+        async with file_check(ws, played, title, deadline) as (check, evidence):
+            assessed = await _assess(check, state, played, evidence, deadline)
         return {**result, **assessed, "title": title}
     except BandroomError as exc:
         return {**result, "error": exc.to_dict()}

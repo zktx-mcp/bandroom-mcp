@@ -1,5 +1,6 @@
-"""What the song plays of the sung lines the work keeps, and what is switched off (``core.vocals``), decided from the
-state at the revision the work was read at; and the sung line's mix, written with the lyrics (``write_lyrics`` mix)."""
+"""What the song plays of the whole vocal render each lyrics part keeps, and what is switched off (``core.vocals``),
+decided from the state at the revision the work was read at; and the sung line's mix, written with the lyrics
+(``write_lyrics`` mix)."""
 
 from __future__ import annotations
 
@@ -9,25 +10,27 @@ import pytest
 
 from bandroom.core import history
 from bandroom.core.events import EventStore
-from bandroom.core.lyrics import VOCAL_MIX, fitted, sung_input_hash, vocal_mix
+from bandroom.core.lyrics import VOCAL_MIX, fitted, vocal_mix
+from bandroom.core.phrases import line_input, phrases
 from bandroom.core.vocals import LINE_CURRENT, LINE_NONE, LINE_STALE, UNREADABLE, Work, mute_rows, muted, vocals
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
 from bandroom.export.tempo import time_map
 
-from .test_singing import rewrite_lead, write_lead
+from .test_singing import MARKS, SPLIT, rewrite_lead, write_lead
 
 
 def input_now(store: EventStore, name: str = "lead") -> str:
+    """What the lyrics part is rendered from as it is now (``core.phrases.line_input``)."""
     state = store.state
     decided = sending(state)
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
-    return sung_input_hash(lyrics, time_map(state, decided.layout))
+    return line_input(lyrics.record, phrases(lyrics, time_map(state, decided.layout)))
 
 
 def row(id_: int, lyrics: str, track: int, made_from: str) -> dict[str, Any]:
-    return {"id": id_, "lyrics": lyrics, "track": track, "input": made_from, "rate": 44100, "hop": 512, "start": 54, "frames": 10,
-            "sha256": f"{id_:064x}", "made": "2026-12-01T00:00:00.000Z"}
+    return {"id": id_, "lyrics": lyrics, "track": track, "input": made_from, "identity": f"{id_:064x}", "rate": 44100, "hop": 512, "start": 54,
+            "frames": 10, "sha256": f"{id_:064x}", "made": "2026-12-01T00:00:00.000Z"}
 
 
 def work_of(store: EventStore, renders: list[dict[str, Any]], mutes: dict[tuple[str, str], bool] | None = None) -> Work:
@@ -46,7 +49,7 @@ def test_the_mix_is_the_lines_place_and_no_part_of_what_is_sung(store: EventStor
     rewrite_lead(store, mix={"volume": 90, "pan": None})  # null: the default, not kept
     assert store.state["lyrics"]["lead"]["mix"] == {"volume": 90}
     assert vocal_mix(store.state["lyrics"]["lead"]) == {"volume": 90, "pan": 64}
-    assert input_now(store) == sung  # the same line plays on
+    assert input_now(store) == sung  # the same render plays on
     rewrite_lead(store)  # a whole write: a mix left out is the default again
     assert "mix" not in store.state["lyrics"]["lead"]
     for wrong, where in (({"send": 3}, "mix"), ({"volume": 128}, "mix.volume"), ({"pan": "left"}, "mix.pan"), ([90], "mix")):
@@ -55,27 +58,42 @@ def test_the_mix_is_the_lines_place_and_no_part_of_what_is_sung(store: EventStor
         assert (refused.value.code, refused.value.where) == ("BAD_MIX", where)
 
 
-def test_a_part_plays_the_newest_line_of_its_own_input_now(store: EventStore) -> None:
-    write_lead(store)
+def test_a_part_plays_the_render_of_its_input_now_on_its_track(store: EventStore) -> None:
+    write_lead(store, SPLIT)
     track = store.state["tracks"]["Vocal"]["id"]
     now = input_now(store)
-    # as the work gives them (engine/work.mjs): the newest row of each lyrics part, track and input
-    rows = [row(2, "lead", track, "0" * 64), row(3, "lead", track, now), row(4, "other", track, now), row(5, "lead", track + 1, now)]
-    found = part(store, work_of(store, rows))
-    # its own row of its input and track now: not the newest of the project (5, 4), nor of the part (5)
-    assert (found.line, found.current["id"], found.needs) == (LINE_CURRENT, 3, ())
-    assert [line["id"] for line in found.lines] == [2, 3, 5]  # every line of the part, whichever plays: evidence of what it was sung with
-    assert found.seconds == 54 * 512 / 44100 and found.samples == 5120
+    # as the work gives them (engine/work.mjs): the one render each lyrics part keeps
+    other = row(4, "other", track, now)
+    found = part(store, work_of(store, [row(3, "lead", track, now), other]))
+    # its own render, of its input and track now: never another part's (4), though it is newer and of the same input
+    assert (found.line, found.current["id"], found.input, found.needs) == (LINE_CURRENT, 3, now, ())
     summary = found.summary()
-    assert summary["current"]["id"] == 3 and summary["mix"] == VOCAL_MIX and summary["own_mix"] == []
-    # rows of another input only: stale; none at all: none; the work not read: not known, never none
-    stale = part(store, work_of(store, [rows[0], rows[3]]))
-    assert (stale.line, stale.current, [line["id"] for line in stale.lines]) == (LINE_STALE, None, [2, 5])  # kept, though it plays none
-    assert part(store, work_of(store, [rows[2]])).line == LINE_NONE
+    assert (summary["current"]["id"], summary["current"]["seconds"], summary["current"]["samples"]) == (3, 54 * 512 / 44100, 5120)
+    assert (summary["input"], summary["mix"], summary["own_mix"]) == (now, VOCAL_MIX, [])
+    # its render of another input, or fitted to another track: stale, playing none; none at all: none; the work not
+    # read: not known, never none
+    for made in (row(2, "lead", track, "0" * 64), row(5, "lead", track + 1, now)):
+        stale = part(store, work_of(store, [made, other]))
+        assert (stale.line, stale.current) == (LINE_STALE, None)
+        assert "current" not in stale.summary()
+    assert part(store, work_of(store, [other])).line == LINE_NONE
     assert part(store, None).line == UNREADABLE
+    # what the part was rendered with, apart from any render it keeps: its own only, and none known unread
+    told = Work(store.state["revision"], (other,), {}, {}, known={"lead": {"fact": "value"}, "other": {"another": "value"}})
+    assert (part(store, told).known, part(store, None).known) == ({"fact": "value"}, {})
     # a read paired with another state is refused
     with pytest.raises(BandroomError):
         vocals(store.state, sending(store.state), Work(store.state["revision"] - 1, (), {}, {}))
+
+
+def test_a_change_where_the_part_is_sung_stales_all_of_it(store: EventStore) -> None:
+    write_lead(store, SPLIT)
+    track = store.state["tracks"]["Vocal"]["id"]
+    rows = [row(1, "lead", track, input_now(store))]
+    # another hint for the last syllable, sung in the second phrase only: nothing of the render plays
+    rewrite_lead(store, SPLIT, marks=[*MARKS[:2], {"from": 6, "to": 8, "hint": "en/aa"}])
+    changed = part(store, work_of(store, rows))
+    assert (changed.line, changed.current) == (LINE_STALE, None)
 
 
 def test_a_tempo_change_stales_the_line_and_keeps_the_fit_and_undo_finds_it_again(store: EventStore) -> None:
@@ -86,7 +104,7 @@ def test_a_tempo_change_stales_the_line_and_keeps_the_fit_and_undo_finds_it_agai
     changed = part(store, work_of(store, rows))
     assert (changed.fit, changed.line, changed.needs) == ("current", LINE_STALE, ())
     history.undo(store, "ai.main")
-    assert part(store, work_of(store, rows)).current["id"] == 1  # the line kept for that state plays again
+    assert part(store, work_of(store, rows)).current["id"] == 1  # the render the part keeps, made for that state, plays again
     # a melody change stales the fit too, and says it needs one
     store.append("ai.main", "clips_written", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "1n"}]}]})
     stale = part(store, work_of(store, rows))

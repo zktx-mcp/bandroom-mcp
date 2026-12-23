@@ -1,4 +1,5 @@
-"""Everything about a song happens inside its folder: a whole session leaves nothing elsewhere."""
+"""Everything about a song happens inside its folder: a whole session leaves nothing elsewhere. The studio's song is
+read without an engine run (``conftest.engine_not_run``): the engine's own files are the package's, not the project's."""
 
 from __future__ import annotations
 
@@ -6,10 +7,14 @@ import os
 import stat
 from pathlib import Path
 
+import pytest
+
 from bandroom.cli import main
 from bandroom.core.project import create_project
 
-from .conftest import new_occurrences, get, opened, payload, post, serving, tool
+from .conftest import finished, get, new_occurrences, opened, payload, post, serving, tool
+
+pytestmark = pytest.mark.usefixtures("engine_not_run")
 
 
 def tree(root: Path, skip: Path) -> dict[str, int]:
@@ -32,7 +37,7 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
     isolated_home.chmod(stat.S_IRUSR | stat.S_IXUSR)  # anything that tries to write to the home folder fails loudly
     before = tree(tmp_path, folder)
     try:
-        with opened(create_project(folder, title="Folder Song").workspace) as session:
+        with opened(finished(create_project(folder, title="Folder Song")).workspace) as session:
             payload(tool(session, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
             payload(tool(session, "create_track", {"track": "Lead", "instrument": "Flute"}))
             payload(tool(session, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C5", "duration": "2n"}]}]}))
@@ -45,14 +50,15 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
                 lead = session["store"].state["tracks"]["Lead"]["id"]  # the studio holds a track by its id
                 assert post(server, "/api/selection", {"selection": {"tracks": [lead], "from_bar": 1, "to_bar": 2}})[0] == 200
                 assert post(server, "/api/undo")[0] == 200
-        assert main(["export", str(folder), "--at-revision", "4"]) == 0
-        assert main(["doctor", str(folder)]) == 0
-        assert main(["connect", str(folder)]) == 0
+        assert finished(main(["export", str(folder), "--at-revision", "4"])) == 0
+        assert finished(main(["doctor", str(folder)])) == 0
+        assert finished(main(["connect", str(folder)])) == 0
         capsys.readouterr()
     finally:
         isolated_home.chmod(stat.S_IRWXU)
     assert tree(tmp_path, folder) == before  # nothing outside the project folder was created or changed
     assert list(isolated_home.iterdir()) == []
     made = {str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()}
-    assert {".bandroom/project.db", ".bandroom/config.json", ".bandroom/cache/selection.json", "soundfonts/Default.sf3", "common.mid", "AGENTS.md", ".mcp.json"} <= made
+    assert {"Work/work.bandroom", ".bandroom/config.json", ".bandroom/cache/selection.json", ".bandroom/listening/permission.json",
+            "Resources/Default.sf3", "common.mid", "AGENTS.md", ".mcp.json"} <= made
     assert any(name.startswith("exports/") for name in made)

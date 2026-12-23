@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from .authority_support import BAR, Q, ask, track_row
-
-
-def performed(session, first, last=None):
-    bars = str(first) if last is None else f"{first}-{last}"
-    return ask(session, "get_state", detail="performed", bars=bars)
+from .authority_support import BAR, Q, track_row
+from .waiting.harness import performed
 
 
 def bar_rows(answer):
@@ -20,8 +16,9 @@ def bar_rows(answer):
     return indexed
 
 
-def bar(session, number):
-    rows = bar_rows(performed(session, number))
+async def bar(session, number):
+    """The performed read of one bar: its row (``harness.performed``)."""
+    rows = bar_rows(await performed(session, number))
     assert list(rows) == [number]
     return rows[number]
 

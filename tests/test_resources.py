@@ -3,20 +3,21 @@ the tools give them: `get_voices`, and `get_state(detail="lyrics")` for the voic
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from bandroom import host
 from bandroom.core import views
+from bandroom.core.events import EventStore
 from bandroom.core.resources import SETTINGS
 
 from .conftest import Session, error, payload, tool
-
-# The eight settings a voicebank and a vocoder must write alike, as a real bank writes them.
-ALIKE = {"sample_rate": 44100, "hop_size": 512, "win_size": 2048, "fft_size": 2048, "num_mel_bins": 128, "mel_fmin": 40, "mel_fmax": 16000, "mel_scale": "slaney"}
+from .conftest import resources as resources_folder
+from .voicebank import ALIKE
 
 
 def yaml(values: dict) -> str:
@@ -41,7 +42,7 @@ def banks(song: Session, tmp_path: Path) -> Session:
     it shares with it; a second voicebank whose model path leaves Resources/; a vocoder shared by folders and one
     written for another hop size; a broken config with a good voicebank inside its folder; and a link to a bank
     elsewhere."""
-    root = song["ws"].root / "Resources"
+    root = resources_folder(song["ws"])
     put(root, "choir/soprano/dsconfig.yaml", yaml({
         "acoustic": "acoustic.onnx", "languages": "languages.json", "dictionaries": {"en": "dsdict-en.yaml", "ko": "dsdict-ko.yaml", "ar": "dsdict-ar.yaml"},
         "num_lang": 2, "use_lang_id": True, "vocoder": "nsf_hifigan", **ALIKE,
@@ -52,7 +53,7 @@ def banks(song: Session, tmp_path: Path) -> Session:
     put(root, "choir/soprano/dsvocoder/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE}))
     put(root, "choir/soprano/dsvocoder/model.onnx")
     put(root, "choir/alto/dsconfig.yaml", yaml({"acoustic": "../../../song.onnx", **ALIKE}))
-    put(song["ws"].root, "song.onnx")  # in the project, outside Resources/: not looked at
+    put(root.parent, "song.onnx")  # in the project, outside Resources/: not looked at
     put(root, "shared/vocoder.yaml", yaml({"model": "model.onnx", **{k: v for k, v in ALIKE.items() if k != "mel_scale"}}))  # its model is not there
     put(root, "wide/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE, "hop_size": 256}))
     put(root, "wide/model.onnx")
@@ -82,7 +83,8 @@ def test_get_voices_lists_what_each_bank_says_and_what_it_could_not_read(banks: 
 
 
 def test_a_project_with_voicebanks_and_no_soundfont_lists_its_voicebanks(banks: Session) -> None:
-    shutil.rmtree(banks["ws"].soundfonts_dir)
+    for soundfont in [*resources_folder(banks["ws"]).glob("*.sf2"), *resources_folder(banks["ws"]).glob("*.sf3")]:
+        soundfont.unlink()  # the soundfonts go; the voicebanks and vocoders beside them stay
     error(tool(banks, "get_sounds"))  # no instrument to list
     assert [voice["voice"] for voice in payload(tool(banks, "get_voices"))["voices"]] == ["broken/inner", "choir/alto", "choir/soprano"]
 
@@ -101,15 +103,15 @@ def test_each_part_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session
     lead = resources(banks, "lead")
     assert lead["voice"]["language_ids"] == ["en", "ko", "ja"]  # what get_voices gives for it
     assert lead["vocoder"] == {"model": "file", "agrees": False, "settings_matched": [s for s in SETTINGS if s != "hop_size"],
-                               "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": []}
+                               "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": [], "settings_defaulted": []}
     # the whole text's language and each mark's, by exact text in each list as written
     assert lead["languages"] == [{"language": "ko", "language_ids": True, "dictionaries": True}, {"language": "en", "language_ids": True, "dictionaries": True},
                                  {"language": "fr", "language_ids": False, "dictionaries": False}]
-    # parts share a vocoder or use their own; a missing model or an unwritten setting never agrees
+    # parts share a vocoder or use their own; a missing model or a setting the vocoder leaves out never agrees
     write(banks, "harmony", voice="choir/soprano", vocoder="shared")
     write(banks, "answer", voice="choir/soprano", vocoder="choir/soprano/dsvocoder", language="ar")
     assert resources(banks, "harmony")["vocoder"] == {"model": "missing", "agrees": False, "settings_matched": list(SETTINGS[:-1]), "settings_differ": {},
-                                                      "settings_unknown": ["mel_scale"]}
+                                                      "settings_unknown": ["mel_scale"], "settings_defaulted": []}
     answer = resources(banks, "answer")
     assert answer["vocoder"]["agrees"] is True and answer["languages"] == [{"language": "ar", "language_ids": False, "dictionaries": True}]
     # what is not a voicebank or vocoder there says why, and only what is not there is missing
@@ -125,10 +127,30 @@ def test_each_part_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session
     assert "resources" not in payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "plain"}))
 
 
+def test_a_setting_a_voicebank_leaves_out_holds_the_formats_own_value(banks: Session) -> None:
+    root = resources_folder(banks["ws"])
+    written = {key: value for key, value in ALIKE.items() if key not in ("hop_size", "mel_fmin", "mel_fmax")}
+    put(root, "solo/dsconfig.yaml", yaml({"acoustic": "acoustic.onnx", "fmin": 60, "fmax": 1200, **written}))  # fmin and fmax are other keys
+    put(root, "solo/acoustic.onnx")
+    voices = {voice.pop("voice"): voice for voice in payload(tool(banks, "get_voices"))["voices"]}
+    defaulted = ["hop_size", "mel_fmin", "mel_fmax"]
+    assert voices["solo"] == {"acoustic": "file", "settings_defaulted": defaulted, "matching_vocoders": ["choir/soprano/dsvocoder"]}
+    # told apart from what is written, however they compare
+    write(banks, "lead", voice="solo", vocoder="wide")
+    assert resources(banks, "lead")["vocoder"] == {"model": "file", "agrees": False, "settings_matched": [s for s in SETTINGS if s != "hop_size"],
+                                                   "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": [], "settings_defaulted": defaulted}
+    # written as something else, a setting is not known: it does not hold the format's own value
+    put(root, "solo/dsconfig.yaml", yaml({"acoustic": "acoustic.onnx", **written, "mel_fmin": "low"}))
+    write(banks, "lead", voice="solo", vocoder="choir/soprano/dsvocoder")
+    told = resources(banks, "lead")
+    assert (told["vocoder"]["agrees"], told["vocoder"]["settings_unknown"], told["vocoder"]["settings_defaulted"]) == (False, ["mel_fmin"], ["hop_size", "mel_fmax"])
+    assert told["voice"]["matching_vocoders"] == []
+
+
 def test_a_path_is_told_as_it_stands_part_by_part(banks: Session, tmp_path: Path) -> None:
     """A config's path through a link or a file is that, not the file a shortcut of it names; a sibling's table is
     read; a refused bundled vocoder is no vocoder of the voicebank; a name held by the wrong kind is told so."""
-    root = banks["ws"].root / "Resources"
+    root = resources_folder(banks["ws"])
     put(root, "choir/alto/acoustic.onnx")
     (root / "choir/alto/sub").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     put(root, "choir/alto/dsconfig.yaml", yaml({"acoustic": "sub/../acoustic.onnx", "languages": "../soprano/languages.json", **ALIKE}))
@@ -157,7 +179,7 @@ def test_a_path_is_told_as_it_stands_part_by_part(banks: Session, tmp_path: Path
 
 def test_resources_that_cannot_be_listed_are_unreadable_not_missing(banks: Session) -> None:
     write(banks, "lead", voice="choir/soprano", vocoder="wide")
-    root = banks["ws"].root / "Resources"
+    root = resources_folder(banks["ws"])
     root.chmod(0o300)  # it can be passed through, not listed
     try:
         listed = payload(tool(banks, "get_voices"))
@@ -170,85 +192,68 @@ def test_resources_that_cannot_be_listed_are_unreadable_not_missing(banks: Sessi
 
 def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_this_one(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     write(banks, "lead", voice="choir/soprano")
-    db = banks["ws"].db_path
-    kept = db.with_name("opened.db")
-    launch = subprocess.run
+    dot = Path(str(banks["ws"].dot))  # the project is known by its .bandroom folder
+    kept = dot.with_name("opened.bandroom")
     swapped_at = []
 
-    def another_project_first(reader: str):
-        def run(command, *args, **kwargs):
-            if command[1].endswith(reader) and not swapped_at:
-                swapped_at.append(reader)
-                os.replace(db, kept)  # the opened project moves away, another takes its place, after the call was identified
-                shutil.copyfile(kept, db)
-            return launch(command, *args, **kwargs)
+    def another_project_first(where: str) -> None:
+        if not swapped_at:
+            swapped_at.append(where)
+            os.replace(dot, kept)  # the opened project moves away, another takes its place, after the call was identified
+            shutil.copytree(kept, dot)
 
-        return run
+    def put_back() -> None:
+        if kept.exists():
+            shutil.rmtree(dot)
+            os.replace(kept, dot)
 
-    # replaced as Resources/ is read: the lyrics of the opened log are told, nothing the reader found
-    monkeypatch.setattr("bandroom.engine.subprocess.run", another_project_first("resources.mjs"))
+    # replaced as Resources/ is read (the host's reader): the lyrics of the opened log are told, nothing the reader found
+    engine_read = host.engine_read
+
+    def reading(reader, job):
+        if reader == "resources":
+            another_project_first("resources")
+        return engine_read(reader, job)
+
+    monkeypatch.setattr(host, "engine_read", reading)
     try:
         read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
     finally:
-        os.replace(kept, db)
-    assert swapped_at == ["resources.mjs"] and read["line"] == "none"
+        put_back()
+    monkeypatch.setattr(host, "engine_read", engine_read)
+    assert swapped_at == ["resources"] and read["line"] == "none"
     assert (read["text"], read["voice"], read["resources_unavailable"]["code"]) == ("abc def\n", "choir/soprano", "PROJECT_REPLACED")
     assert "resources" not in read
-    # replaced as the work is read, before: neither the folder's work nor its Resources/ is told, the lyrics still are
+    # replaced as the work is read (its own store), before: neither the folder's work nor its Resources/ is told, the
+    # lyrics still are
     swapped_at.clear()
-    monkeypatch.setattr("bandroom.engine.subprocess.run", another_project_first("work.mjs"))
+    work_job = EventStore.work_job
+
+    def working(store, job, data=None):
+        another_project_first("work")
+        return work_job(store, job, data)
+
+    monkeypatch.setattr(EventStore, "work_job", working)
     try:
         read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
     finally:
-        os.replace(kept, db)
-    assert swapped_at == ["work.mjs"] and (read["text"], read["line"], read["work_unavailable"]["code"]) == ("abc def\n", "unreadable", "PROJECT_REPLACED")
+        put_back()
+    assert swapped_at == ["work"] and (read["text"], read["line"], read["work_unavailable"]["code"]) == ("abc def\n", "unreadable", "PROJECT_REPLACED")
     assert read["resources_unavailable"]["code"] == "PROJECT_REPLACED" and "resources" not in read
-
-
-def test_a_log_that_cannot_be_looked_at_after_the_call_began_is_no_replacement(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The caller was identified; then the log cannot be looked at: the reader fails, nothing it found is used, the
-    lyrics are read, and no replacement is claimed."""
-    write(banks, "lead", voice="choir/soprano")
-    folder = banks["ws"].db_path.parent
-    launch = subprocess.run
-
-    def log_not_looked_at(*args, **kwargs):
-        folder.chmod(0o600)  # its names can be listed, nothing in it looked at
-        try:
-            return launch(*args, **kwargs)
-        finally:
-            folder.chmod(0o755)
-
-    monkeypatch.setattr("bandroom.engine.subprocess.run", log_not_looked_at)
-    failed = ("ENGINE_FAILED", "Reading the voicebanks and vocoders in Resources/ failed")  # not that the folder changed
-    refused = error(tool(banks, "get_voices"))
-    assert (refused["code"], refused["message"]) == failed
-    read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
-    assert (read["text"], read["voice"], read["state"]) == ("abc def\n", "choir/soprano", "none") and "resources" not in read
-    assert (read["resources_unavailable"]["code"], read["resources_unavailable"]["message"]) == failed
 
 
 @pytest.mark.parametrize("child", ["not launched", "not understood"])
 def test_a_reader_that_fails_takes_nothing_from_the_lyrics(banks: Session, monkeypatch: pytest.MonkeyPatch, child: str) -> None:
     write(banks, "lead", voice="choir/soprano")
 
-    def failed(command, **kwargs):
+    def failed(reader, job):  # the host's reader of Resources/: not started, or its answer not one the host reads
         if child == "not launched":
-            raise OSError("exec format error")
-        return subprocess.CompletedProcess(command, 0, b"not json", b"")
+            raise OSError(errno.ENOEXEC, "Exec format error")
+        raise host.HostError("The reader's answer is not JSON")
 
-    monkeypatch.setattr("bandroom.engine.subprocess.run", failed)
+    monkeypatch.setattr(host, "engine_read", failed)
     assert error(tool(banks, "get_voices"))["code"] == "ENGINE_FAILED"
     read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
     assert (read["text"], read["voice"], read["resources_unavailable"]["code"]) == ("abc def\n", "choir/soprano", "ENGINE_FAILED")
-
-
-def test_without_node_the_lyrics_are_read_and_get_voices_says_what_failed(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    write(banks, "lead", voice="choir/soprano")
-    monkeypatch.setattr("bandroom.engine.shutil.which", lambda name: None)
-    refused = error(tool(banks, "get_voices"))
-    assert refused["code"] == "NO_ENGINE" and "Resources/" in refused["message"]
-    read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
-    assert (read["text"], read["voice"], read["state"]) == ("abc def\n", "choir/soprano", "none") and "resources" not in read
-    assert read["resources_unavailable"]["code"] == "NO_ENGINE"
+    assert "resources" not in read
     assert views.lyrics_view(banks["store"].state, "lead")["voice"] == "choir/soprano"  # a read that does not ask reads nothing

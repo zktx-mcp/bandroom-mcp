@@ -8,6 +8,7 @@ import unicodedata
 from pathlib import Path
 
 import bandroom
+from bandroom import mcp_tools
 from bandroom.core.project import guide_text
 from bandroom.midi import numbers
 from bandroom.export.system_exclusive import PART_SETTINGS
@@ -44,30 +45,38 @@ def test_server_instructions_point_to_the_guide():
     assert "`get_guide`" in INSTRUCTIONS
 
 
+TOOL_LISTS = ("WORK_WRITES",)  # the code's own lists of tools by name (``mcp_tools``): references to tools, not words of the code
+
+
 def code_words() -> set[str]:
-    """Every string Bandroom's code writes: field names, setting values, event types and the rest."""
-    return {
-        node.value
-        for path in Path(bandroom.__file__).parent.rglob("*.py")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
+    """Every string Bandroom's code writes: field names, setting values, event types and the rest; not what its lists of
+    tools (``TOOL_LISTS``) name."""
+    words: set[str] = set()
+    for path in Path(bandroom.__file__).parent.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        listed = {id(node) for assign in ast.walk(tree) if isinstance(assign, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id in TOOL_LISTS for target in assign.targets) for node in ast.walk(assign.value)}
+        words |= {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in listed}
+    return words
 
 
 def test_every_text_an_ai_reads_names_only_what_there_is(song):
     """A name written as code (`set_track`, `set_track(track, ...)`, `changes_by_others`) is a tool, an argument, a guide
-    topic, a JSON literal, or a word Bandroom's code uses. A tool that is renamed or removed leaves its old name unknown
-    wherever it is still written, as long as no tool name is also a word of the code."""
+    topic, a JSON literal, or a word Bandroom's code uses. The code's lists of tools name only tools there are, and are
+    not taken for its words: a tool renamed or removed leaves its old name unknown wherever it is still written, the
+    code's lists included, unless the code also writes that word for something else (an answer's field: the backup a
+    restore made)."""
     tools = registered_tools(song)
-    assert not {t.name for t in tools} & code_words()
-    known = {t.name for t in tools} | {a for t in tools for a in t.input_schema.get("properties") or {}}
+    names = {t["name"] for t in tools}
+    assert {tool for listing in TOOL_LISTS for tool in getattr(mcp_tools, listing)} <= names
+    known = names | {a for t in tools for a in t["inputSchema"].get("properties") or {}}
     known |= {"index", *guide_topics(), "true", "false", "null"} | code_words() | set(PART_SETTINGS)  # GS part settings: some names are composed
     texts = {
         "the server instructions": INSTRUCTIONS,
         "AGENTS.md": guide_text(),
         "README.md": (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8"),
         **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
-        **{f"{t.name}'s description": t.description or "" for t in tools},
+        **{f"{t['name']}'s description": t.get("description") or "" for t in tools},
     }
     unknown = sorted(
         (where, name)
@@ -87,7 +96,7 @@ def test_the_guide_names_what_the_export_adds():
 
 def test_the_readme_lists_every_tool(song):
     readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    assert [t.name for t in registered_tools(song) if f"`{t.name}`" not in readme] == []
+    assert [t["name"] for t in registered_tools(song) if f"`{t['name']}`" not in readme] == []
 
 
 def test_tools_page_lists_exactly_the_registered_tools(song):
@@ -95,7 +104,7 @@ def test_tools_page_lists_exactly_the_registered_tools(song):
     first_cells = re.findall(r"^\| ([^|]+) \|", table, flags=re.MULTILINE)
     listed = {name for cell in first_cells for name in re.findall(r"`(\w+)`", cell)}
 
-    assert listed == {t.name for t in registered_tools(song)}
+    assert listed == {t["name"] for t in registered_tools(song)}
 
 
 def test_guide_pages_stay_readable_in_one_call():

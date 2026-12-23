@@ -1,39 +1,43 @@
-"""What the tests share: an isolated home and soundfont server, projects, tool calls, the studio, and soundfonts."""
+"""What the tests share: an isolated home and soundfont server, projects, tool calls, the studio, and soundfonts.
+
+The tests run under Pyodide in the Node host (``tests/pyodide.mjs``), so everything Bandroom reads and writes goes
+through the host as in the product. They check what Bandroom's Python decides: a tool call is made on the server's
+tools (``BandroomServer.call_tool``) and a studio request on the studio (``Studio.handle``), each answered as Python
+answers it. The protocol, the web server and every wait on the host (a download, a child process, the clock) are
+checked where Node's event loop runs them: the Node tests in ``test/``, which also await the checks of
+``tests/waiting``. What needs nothing of pytest is in ``tests/support.py``, shared with those checks."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
-import hashlib
-import http.client
-import io
 import itertools
 import json
-import struct
-import subprocess
-import threading
-import urllib.error
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import pytest
-from mcp import Client
 
+from bandroom import host
 from bandroom.core.held import Held
 from bandroom import soundfont
 from bandroom.core import exports
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
-from bandroom.core.tracks import create_track, set_track
-from bandroom.server import create_server
-from bandroom.studio.server import StudioServer
-from bandroom.workspace import MAIN_AGENT_ID, Workspace, load_config
+from bandroom.core.tracks import set_track
+from bandroom.studio import DEFAULT_PORT
+from bandroom.studio import server as studio_server
+from bandroom.studio.server import Studio
+from bandroom.workspace import Workspace
+
+from .support import (  # noqa: F401  (shared with the tests through here)
+    FAKE_SERVER, GESTURES, MAIN, OFFLINE_DEFAULT, OTHER, PRESETS, REAL_DOWNLOADS, SHOWN_READS, Session, as_the_page, build_song, call, chunk, error,
+    fake_download, finished, fresh_log, from_the_page, handled, new_occurrences, opened, payload, resources, server_of, shown_project,
+    soundfont_file, tool, use_soundfonts,
+)
 
 GOLDEN = Path(__file__).parent / "golden"
-REAL_DOWNLOADS = (soundfont.DEFAULT, soundfont.fetch)  # the module's own downloads, before the stand-in below replaces them
 _SYLLABLES = itertools.count()
 
 
@@ -47,45 +51,12 @@ def multibyte(template: str) -> str:
 # --- the machine ---------------------------------------------------------------------------------------------------
 
 
-def chunk(kind: bytes, data: bytes) -> bytes:
-    return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
-
-
-def soundfont_file(presets: list[tuple[str, int, int]], *, name: str = "", copyright: str = "") -> bytes:
-    """A soundfont laid out as real ones are (an INFO list, the samples, the preset data) with a preset list of
-    (name, program, bank) and no sounds in it, enough for Bandroom and the synthesizer engine to read: the preset data
-    has every chunk the format requires, each with only its closing record. Text chunks end in a zero and pad to even
-    sizes."""
-
-    texts = [(b"INAM", name), (b"ICOP", copyright)]
-    info = b"INFO" + chunk(b"ifil", struct.pack("<HH", 2, 1)) + b"".join(chunk(kind, text.encode("latin-1") + b"\0") for kind, text in texts if text)
-    records = b"".join(struct.pack("<20sHHHIII", preset.encode(), program, bank, 0, 0, 0, 0) for preset, program, bank in presets)
-    closing = [  # after the preset headers, the zones and instruments: none, each chunk its closing record only
-        (b"pbag", struct.pack("<HH", 0, 0)), (b"pmod", bytes(10)), (b"pgen", bytes(4)),
-        (b"inst", struct.pack("<20sH", b"EOI", 0)), (b"ibag", struct.pack("<HH", 0, 0)), (b"imod", bytes(10)), (b"igen", bytes(4)),
-        (b"shdr", struct.pack("<20sIIIIIBbHH", b"EOS", 0, 0, 0, 0, 0, 0, 0, 0, 0)),
-    ]  # fmt: skip
-    pdta = b"pdta" + chunk(b"phdr", records + struct.pack("<20sHHHIII", b"EOP", 0, 0, 0, 0, 0, 0)) + b"".join(chunk(kind, data) for kind, data in closing)
-    sdta = b"sdta" + chunk(b"smpl", b"\0\0\0\0")
-    return chunk(b"RIFF", b"sfbk" + chunk(b"LIST", info) + chunk(b"LIST", sdta) + chunk(b"LIST", pdta))
-
-
-FAKE_SERVER = {"Default.sf3": soundfont_file([("Grand Piano", 0, 0), ("Standard", 0, 128)]), "Default_License.md": b"license text"}
-
-
-def fake_fetch(url: str):
-    name = url.rsplit("/", 1)[-1]
-    if name not in FAKE_SERVER:
-        raise urllib.error.URLError("no route to host")
-    return io.BytesIO(FAKE_SERVER[name])
-
-
 @pytest.fixture(autouse=True, scope="session")
 def offline_soundfonts() -> Iterator[None]:
     """A small stand-in server for the default soundfont: tests never reach the internet."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(soundfont, "DEFAULT", tuple(soundfont.Download(name, f"https://example.test/{name}", len(data), hashlib.sha256(data).hexdigest()) for name, data in FAKE_SERVER.items()))
-        patch.setattr(soundfont, "fetch", fake_fetch)
+        patch.setattr(soundfont, "DEFAULT", OFFLINE_DEFAULT)
+        patch.setattr(host, "download", fake_download)
         yield
 
 
@@ -104,7 +75,7 @@ def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     unless the test gives their answer (``person_answers``). The commands that would have shown one, in order."""
     shown: list[list[str]] = []
 
-    def no_one_to_ask(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    async def no_one_to_ask(command: list[str], timeout: float) -> host.Ran:
         shown.append(command)
         raise OSError("no dialog is shown in the tests")
 
@@ -115,9 +86,9 @@ def dialogs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 def person_answers(monkeypatch: pytest.MonkeyPatch, shown: list[list[str]], stdout: bytes = b"Replace\n", returncode: int = 0, stderr: bytes = b"") -> None:
     """Every replace dialog from here on is answered as osascript reports the person's answer: Replace by default."""
 
-    def answered(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    async def answered(command: list[str], timeout: float) -> host.Ran:
         shown.append(command)
-        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+        return host.Ran(returncode, None, False, stdout, stderr.decode("utf-8", "replace"))
 
     monkeypatch.setattr(exports, "run_dialog", answered)
 
@@ -127,7 +98,7 @@ def person_answers(monkeypatch: pytest.MonkeyPatch, shown: list[list[str]], stdo
 
 def new_project(folder: Path) -> InitResult:
     """The test project: Test Song in A minor at 96 bpm."""
-    return create_project(folder / "song", title="Test Song", key="Am", bpm=96)
+    return finished(create_project(folder / "song", title="Test Song", key="Am", bpm=96))
 
 
 @pytest.fixture
@@ -137,22 +108,9 @@ def project(tmp_path: Path) -> InitResult:
 
 @pytest.fixture
 def store(project: InitResult) -> Iterator[EventStore]:
-    s = EventStore.open(project.workspace.db_path)
+    s = EventStore.open(project.workspace)
     yield s
     s.close()
-
-
-Session = dict[str, Any]  # a project as the main agent uses it: {"ws", "store", "token"}
-MAIN = object()  # "use the project's main token"
-
-
-@contextmanager
-def opened(ws: Workspace) -> Iterator[Session]:
-    store = EventStore.open(ws.db_path)
-    try:
-        yield {"ws": ws, "store": store, "token": load_config(ws)["agents"][MAIN_AGENT_ID]["token"]}
-    finally:
-        store.close()
 
 
 @pytest.fixture
@@ -169,51 +127,9 @@ def song(empty: Session) -> Session:
     return empty
 
 
-def new_occurrences(*sections: str) -> list[dict]:
-    return [{"section": name, "id": None} for name in sections]
-
-
-def build_song(store: EventStore) -> None:
-    """A small song on top of a fresh project, made as the tools make it: A2 B1 A2, a piano and drums, two clips."""
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")})
-    create_track(store, "ai.main", "Piano", "Acoustic Grand Piano", "sparse")
-    create_track(store, "ai.main", "Drums", "drums")
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]})
-    store.append("ai.main", "clips_written", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]})
-
-
-def call(target, name: str, args: dict | None = None):
-    """Call a tool on a server, or on a client target such as the stdio parameters."""
-    async def run():
-        async with Client(target) as client:
-            return await client.call_tool(name, args or {})
-
-    return asyncio.run(run())
-
-
-def tool(session: Session, name: str, args: dict | None = None, *, token=MAIN):
-    """Call a tool through the MCP server, as the main agent unless another token is given."""
-    return call(create_server(session["store"], session["ws"], session["token"] if token is MAIN else token), name, args)
-
-
-def payload(result) -> dict[str, Any]:
-    assert not result.is_error, result.content[0].text
-    return json.loads(result.content[0].text)
-
-
-def error(result) -> dict[str, Any]:
-    assert result.is_error
-    return json.loads(result.content[0].text)
-
-
-def registered_tools(session: Session) -> list:
-    """The tools the MCP server lists, with their descriptions and input schemas."""
-
-    async def run():
-        async with Client(create_server(session["store"], session["ws"], session["token"])) as client:
-            return (await client.list_tools()).tools
-
-    return asyncio.run(run())
+def registered_tools(session: Session) -> list[dict[str, Any]]:
+    """The tools the MCP server lists ({name, description, inputSchema}), in the order they are listed."""
+    return server_of(session).list_tools()
 
 
 def record(store: EventStore, name: str) -> None:
@@ -226,71 +142,16 @@ def record(store: EventStore, name: str) -> None:
 
 
 @contextmanager
-def serving(ws: Workspace, store: EventStore) -> Iterator[StudioServer]:
-    server = StudioServer(ws, store, port=0)
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)  # shutdown waits one poll
-    thread.start()
-    try:
-        yield server
-    finally:
-        server.shutdown()
-        server.server_close()
+def serving(ws: Workspace, store: EventStore) -> Iterator[Studio]:
+    """The studio of the project, served on the default port."""
+    yield Studio(ws, store, DEFAULT_PORT)
 
 
 @pytest.fixture
-def studio(song: Session) -> Iterator[StudioServer]:
+def studio(song: Session) -> Iterator[Studio]:
     """The studio on the small song."""
     with serving(song["ws"], song["store"]) as server:
         yield server
-
-
-def request(server: StudioServer, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    try:
-        conn.request(method, path, body=body, headers=headers or {})
-        res = conn.getresponse()
-        return res.status, res.read(), dict(res.getheaders())
-    finally:
-        conn.close()
-
-
-# What the page sends for the song it shows: the project that song came with, which the server takes the request for.
-# A request naming its own project is sent as it is.
-SHOWN_READS = ("/api/song.mid", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
-GESTURES = ("/api/selection", "/api/track", "/api/undo", "/api/redo", "/api/tags/", "/api/memos/")
-
-
-def shown_project(server: StudioServer) -> list[int] | None:
-    """The project of the song the page shows, as the server's answers name it."""
-    return server.store.project
-
-
-def as_the_page(project: list[int] | None, method: str, path: str, body: Any = None) -> tuple[str, Any]:
-    """A request (path and body) as the page sends it for the song it shows, of ``project``: a read of that song names
-    it in the query, a gesture in the body. One naming its own project is sent as it is."""
-    if method == "GET" and path.split("?")[0] in SHOWN_READS and "project=" not in path:
-        path += ("&" if "?" in path else "?") + urlencode({"project": json.dumps(project)})
-    if method == "POST" and path.startswith(GESTURES) and (body is None or (isinstance(body, dict) and "project" not in body)):
-        body = {**(body or {}), "project": project}
-    return path, body
-
-
-def get(server: StudioServer, path: str, headers: dict[str, str] | None = None, method: str = "GET") -> tuple[int, bytes, dict[str, str]]:
-    """A GET as the page sends it (``as_the_page``)."""
-    path, _ = as_the_page(shown_project(server), method, path)
-    return request(server, method, path, headers=headers)
-
-
-def post(server: StudioServer, path: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
-    """A POST as the studio page sends it (``as_the_page``): JSON, or an empty body."""
-    path, body = as_the_page(shown_project(server), "POST", path, body)
-    data = b"" if body is None else json.dumps(body).encode()
-    status, raw, _ = request(server, "POST", path, data, {"Content-Type": "application/json", "Content-Length": str(len(data)), **(headers or {})})
-    return status, json.loads(raw)
-
-
-def studio_song(server: StudioServer) -> dict[str, Any]:
-    return json.loads(get(server, "/api/song")[1])
 
 
 def nothing_held(revision: int) -> Held:
@@ -298,24 +159,40 @@ def nothing_held(revision: int) -> Held:
     return Held(revision, None, unavailable={"code": "NOT_RUN", "message": "The engine is not run in this test"})
 
 
-def studio_midi(server: StudioServer) -> bytes:
+@pytest.fixture
+def engine_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the synthesizer holds is the engine's run, a wait on the host: the studio makes none here (``nothing_held``),
+    for the tests of what it reads of what is written. What it holds is checked in ``tests/waiting``."""
+
+    async def not_run(ws: Any, state: dict[str, Any], decided: Any = None, *, deadline: float | None = None) -> Any:
+        return nothing_held(state["revision"])
+
+    monkeypatch.setattr(studio_server, "held", not_run)
+
+
+def request(server: Studio, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:
+    """A request answered by the studio (``support.handled``)."""
+    return finished(handled(server, method, path, body, headers))
+
+
+def get(server: Studio, path: str, headers: dict[str, str] | None = None, method: str = "GET") -> tuple[int, bytes, dict[str, str]]:
+    """A GET as the page sends it (``support.from_the_page``)."""
+    return finished(from_the_page(server, method, path, headers=headers))
+
+
+def post(server: Studio, path: str, body: Any = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+    """A POST as the studio page sends it (``support.from_the_page``): JSON, or an empty body."""
+    status, raw, _ = finished(from_the_page(server, "POST", path, body, headers))
+    return status, json.loads(raw)
+
+
+def studio_song(server: Studio) -> dict[str, Any]:
+    return json.loads(get(server, "/api/song")[1])
+
+
+def studio_midi(server: Studio) -> bytes:
     """The MIDI the studio plays: the one in its performance."""
     return base64.b64decode(json.loads(get(server, "/api/song")[1])["playback"]["midi"])
-
-
-# --- soundfonts ----------------------------------------------------------------------------------------------------
-
-PRESETS = [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric Piano", 4, 0), ("Standard", 0, 128), ("Brush", 40, 128)]
-OTHER = [("Concert Grand", 0, 0), ("Bright Grand", 0, 1), ("Studio Kit", 0, 128)]
-
-
-def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] | None = None) -> None:
-    """Replace the project's soundfonts with these (path in soundfonts/ → presets); by default one, Test.sf2."""
-    for old in sorted(ws.soundfonts_dir.rglob("*"), reverse=True):
-        old.rmdir() if old.is_dir() else old.unlink()
-    for name, presets in (fonts or {"Test.sf2": PRESETS}).items():
-        (ws.soundfonts_dir / name).parent.mkdir(parents=True, exist_ok=True)
-        (ws.soundfonts_dir / name).write_bytes(soundfont_file(presets))
 
 
 # The song the size limits are set for, shaped as a real song: 32 bars in 10 sections as they play, 8 tracks with
@@ -418,4 +295,3 @@ def reference_song(session: Session, in_multibyte: bool = False) -> None:
     for track, _, _ in REFERENCE_TRACKS:
         set_track(store, "human", name(track), owner=REFERENCE_OWNERS.get(track, SECOND_AGENT))
     payload(tool(session, "get_state"))  # the main agent reads the song as it is now
-

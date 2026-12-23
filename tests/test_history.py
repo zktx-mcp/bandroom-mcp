@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,9 +13,16 @@ from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
-from bandroom.studio.server import StudioServer
+from bandroom.studio.server import Studio
 
 from .conftest import new_occurrences, build_song, error, get, payload, post, request, tool
+from .support import work_file
+
+
+def replayed(store: EventStore) -> dict:
+    """The state replayed from the start of the work's log, as the file holds it."""
+    with work_file(store.ws) as conn:
+        return replay.replay(conn)
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
@@ -100,15 +108,12 @@ def test_replay_gives_the_same_state_with_reverts_in_the_log(empty) -> None:
     payload(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
     payload(tool(empty, "revert", {"to_revision": 3}))
     live = state_hash(empty["store"].state)
-    reopened = EventStore.open(empty["ws"].db_path)
-    try:
-        assert state_hash(reopened.state) == live  # rebuilt from the log alone
-        assert state_hash(reopened.state_at(empty["store"].latest_revision() - 1)) != live
-    finally:
-        reopened.close()
+    reopened = EventStore.open(empty["ws"])
+    assert state_hash(reopened.state) == live  # rebuilt from the log alone
+    assert state_hash(reopened.state_at(empty["store"].latest_revision() - 1)) != live
 
 
-def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> None:
+def test_the_studio_undoes_and_redoes_as_the_person(studio: Studio) -> None:
     status = json.loads(get(studio, "/api/status")[1])
     assert {k: status[k] for k in ("revision", "can_undo", "can_redo")} == {"revision": studio.store.latest_revision(), "can_undo": True, "can_redo": False}
     status, body = post(studio, "/api/undo")
@@ -132,7 +137,7 @@ def test_the_studio_undoes_and_redoes_as_the_person(studio: StudioServer) -> Non
 
 def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:
     """Undo and redo point at earlier points of the log, some of them revert events themselves; a replay still applies each event once."""
-    from bandroom.core import fold, replay
+    from bandroom.core import fold
 
     build(empty)
     store = empty["store"]
@@ -148,7 +153,7 @@ def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:
         return real(*args, **kwargs)
 
     monkeypatch.setattr(fold, "apply_event", counting)
-    rebuilt = replay.replay(store.conn)
+    rebuilt = replayed(store)
     assert applied == store.latest_revision()  # each event once
     assert state_hash(rebuilt) == store.state_hash()
     assert notes(empty)[0][1] == "E4"
@@ -156,24 +161,20 @@ def test_revert_many_times_keeps_replay_to_one_pass(empty, monkeypatch) -> None:
 
 def test_a_revert_reaches_another_process(project) -> None:
     ws = project.workspace
-    store = EventStore.open(ws.db_path)
-    other = EventStore.open(ws.db_path)
-    try:
-        build_song(store)
-        assert other.state["revision"] == store.latest_revision()  # the other process has caught up to here
-        history.undo(store, "human")
-        history.undo(store, "human")
-        history.redo(store, "human")
-        history.revert_to(store, "human", 4)
-        history.undo(store, "human")
-        # A reader that was already open and a replay from the start agree with the writer.
-        assert state_hash(other.state) == state_hash(replay.replay(store.conn)) == store.state_hash()
-    finally:
-        store.close()
-        other.close()
+    store = EventStore.open(ws)
+    other = EventStore.open(ws)
+    build_song(store)
+    assert other.state["revision"] == store.latest_revision()  # the other process has caught up to here
+    history.undo(store, "human")
+    history.undo(store, "human")
+    history.redo(store, "human")
+    history.revert_to(store, "human", 4)
+    history.undo(store, "human")
+    # A reader that was already open and a replay from the start agree with the writer.
+    assert state_hash(other.state) == state_hash(replayed(store)) == store.state_hash()
 
 
-def test_a_change_writes_no_midi_file(studio: StudioServer) -> None:
+def test_a_change_writes_no_midi_file(studio: Studio) -> None:
     from bandroom.workspace import MAIN_AGENT_ID, load_config
 
     song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["agents"][MAIN_AGENT_ID]["token"]}
@@ -183,7 +184,7 @@ def test_a_change_writes_no_midi_file(studio: StudioServer) -> None:
     assert status == 200 and body["revision"] == before + 1 and "export_warning" not in body
     changed = payload(tool(song, "set_track", {"track": "Piano", "style": "sparse, low"}))
     assert changed["revision"] == before + 2 and "export_warning" not in changed
-    assert not studio.ws.common_mid.exists()
+    assert not Path(str(studio.ws.common_mid)).exists()
 
 
 def test_a_revert_to_the_song_as_it_already_is_is_refused_and_keeps_the_redo(store: EventStore) -> None:

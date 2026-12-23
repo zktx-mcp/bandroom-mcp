@@ -226,6 +226,7 @@ async function load() {
   // where it was, within this song, before it is drawn; another project's song starts where a page opened on it does
   if (studio.playhead != null) studio.playhead = sameProject ? inSong(studio.playhead) : null;
   render();
+  drawWork(); // the work beside the title: the status's, only when it is this song's
   if (selected !== shownBefore) centerRollVertically();
   serving(studio.song.project);
   loadSelection();
@@ -338,20 +339,53 @@ studio.statusAsked = () => statusAsked;
 // The newest status check whose answer, or the lack of one, set ``answering``: an earlier one coming later says nothing.
 let decided = 0;
 
+// Which project folder and active work the server has open, where that work came from, and the numbered backups in Work/,
+// as the status says them (each one's number and file name; get_backups lists the same, with when each was saved): what
+// the person and the AI name when they back up, restore or start a new draft. The work is named by the start of its id, which changes whenever another work is put in place. It is
+// shown beside the title only for the song shown: from a status that names that very song's project and work
+// (``studio.isShown``), drawn again when a song is read (``load``); until the song of the work the status names is read,
+// none is shown, so the title and the work beside it are never of two works.
+let statusWork = null;
+function showWork(project, active, backups) {
+  statusWork = { project, active, backups };
+  drawWork();
+}
+function drawWork() {
+  const el = $("active-work");
+  const { project, active, backups } = statusWork ?? {};
+  if (!active || !studio.isShown(project)) {
+    el.textContent = el.title = "";
+    return;
+  }
+  const origin = active.origin ?? {};
+  const from = origin.kind === "restored" ? `restored from ${origin.backup}` : origin.kind === "draft" ? "new draft" : "new work";
+  const listed = Array.isArray(backups) ? backups : [];
+  const number = (b) => String(b.number).padStart(3, "0");
+  // as many backups as there are, in a few words: each one is in the title
+  const numbers = !listed.length ? "no backups" : listed.length === 1 ? `backup ${number(listed[0])}` : `${listed.length} backups, ${number(listed[0])}–${number(listed.at(-1))}`;
+  el.textContent = `${active.folder} · work ${String(active.id).slice(0, 8)} (${from}) · ${Array.isArray(backups) ? numbers : "backups cannot be listed"}`;
+  el.title = [
+    `Project folder: ${active.folder}`,
+    `Active work ${active.id}, put in place ${active.made} (${from})`,
+    ...(Array.isArray(backups) ? listed.map((b) => b.file) : [`Backups: ${backups?.unavailable?.message ?? "not listed"}`]),
+  ].join("\n");
+}
+
 async function poll() {
   const asked = ++statusAsked;
   let answered = false;
   try {
-    const { project, revision, can_undo, can_redo, performance, unavailable, listening, work } = await api("/api/status");
+    const { project, revision, can_undo, can_redo, performance, unavailable, listening, work, active_work, backups } = await api("/api/status");
     answered = true;
     if (asked > decided) {
       decided = asked;
       answering = true; // the server answers, whatever its song's read does below (``studio.readiness``)
     }
     serving(project); // announces
+    showWork(project, active_work, backups); // beside the title once the song shown is of that work
     showHistory(project, can_undo, can_redo); // none while another project's song is shown, even if it is not read
-    // whether an AI may listen, and the newest common audio output given, in the project the server has open:
-    // independent of the song's revision, and offered only for the song shown when that is this project's
+    // whether an AI may listen in the project the server has open: independent of the song's revision, and offered
+    // only for the song shown when that is this project's
     studio.onListening?.(listening, project, asked);
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
@@ -359,7 +393,8 @@ async function poll() {
     // soundfont put in place, another one missing) is read again, the same refusal again is not
     const playback = studio.song?.playback;
     const refusedOther = performance == null && JSON.stringify(unavailable ?? null) !== JSON.stringify(playback?.unavailable ?? null);
-    // the work kept beside the song (sung lines kept, mutes set) follows its newest rows, and whether it could be read;
+    // the work kept beside the song (sung lines kept, mutes set) follows its newest rows (a row put in place of another
+    // has a new id), and whether it could be read;
     // while a write may have changed this project's work since it was read, it is read again whatever the status says
     // (``readAfterWrite``)
     const workOther = unreadWork === JSON.stringify(project ?? null) || JSON.stringify(work ?? null) !== JSON.stringify(studio.song?.work ?? null);
@@ -582,11 +617,13 @@ function offerHeads() {
 
 // --- mutes ---------------------------------------------------------------------
 // What is switched off is kept with the work, for Play and for what an AI hears alike, and only the song read says it
-// (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known and no mute is being
-// saved; it names the tracks by id and the lyrics parts by name, as the song shown has them.
+// (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known, no mute is being saved
+// and no instance is being prepared to play (playback.js ``studio.playState``: whether it may play is decided by what
+// is switched on before it is asked for, and again while it is prepared); it names the tracks by id and the lyrics parts by name, as the song shown has them.
 let muting = false;
 const muteWhy = () =>
-  studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved." : null);
+  studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved."
+    : studio.playState?.() === "preparing" ? "The song is being prepared to play. Switch tracks and lyrics on or off once it plays, or press Stop." : null);
 
 // The one change of the mutes: the song's answer. Every change goes to playback too (``studio.onMute``), so what plays
 // and what the heads show are the same, and is told (a "mutes" event) to what else asks whether they are known. A song
@@ -664,6 +701,7 @@ export async function saveMute(tracks, lyrics, muted, project = studio.song?.pro
 }
 studio.saveMute = saveMute;
 studio.offerMutes = offerHeads; // the lyrics parts' heads are drawn by vocals.js
+document.addEventListener("transport", offerHeads); // a preparation to play begins or ends (``muteWhy``)
 
 // Every track and lyrics part of the song shown at once: pressed when all are switched off, mixed when some are.
 function drawMuteAll(why = muteWhy()) {
@@ -702,22 +740,21 @@ export function soundsHere(t) {
   return spanAt(t.sounds, studio.playhead ?? 0)?.[1] ?? [];
 }
 
-// A sound's soundfont as the head shows it: none for the default one (the bank the performance holds as default).
-function shownFile(sound) {
-  const bank = studio.song.playback?.banks?.find((b) => b.id === sound.bank_id);
-  return bank?.role === "default" ? null : sound.soundfont ?? null;
-}
-
 // What a track's head says of its sound where the playhead is (``soundsHere``): the name on its button, the soundfont
 // file beside it, and the lines of its hover text. A part is named as the studio counts parts, from 1 (part 0 of the
 // reads is Part 1). What a part selected is what a new attack there starts with, not what a sounding voice uses: a
 // voice keeps the preset it started with, also when a later note takes it over, and the reads say nothing of voices
 // (``held_limit``, the last line). A preset is given by where its soundfont files it: a kit of the drum bank by its
 // program, any other preset by its program and bank, and whether the synthesizer takes it as a drum kit.
-// The written starting instrument stays in the editing information even without a selection.
+// The written starting instrument stays in the editing information even without a selection, with the soundfont it
+// plays from as the work keeps it (``resource``), whichever soundfont is the default now. A track whose sound cannot be
+// played (``lacking``) sends the synthesizer nothing: its head says why.
 function soundText(t) {
   const here = soundsHere(t);
-  const written = `Written at start: ${t.instrument_name}${t.soundfont ? ` from ${t.soundfont}` : ""}`;
+  const kept = t.resource ? `plays from ${t.resource.soundfont}` : "keeps no soundfont, so it plays nothing until its sound is chosen again";
+  const written = `Written at start: ${t.instrument_name}; ${kept}`;
+  if (t.lacking?.length)
+    return { name: "cannot be played", file: null, lines: [...t.lacking.map((e) => `${e.soundfont ?? "No soundfont"}: ${e.message}`), "It is not played: switch it off to play the rest.", written] };
   if (!here) {
     // what the file sends of a track without a channel (none when the song cannot be sent)
     const still = t.exclusive_played?.length ? " Its exclusive events are still sent." : "";
@@ -736,7 +773,7 @@ function soundText(t) {
       }
       return { name: "selection unknown", file: null, line: `${who} has no recorded selection here.` };
     }
-    const file = shownFile(sound);
+    const file = sound.soundfont ?? null; // the file the preset came from, the default one too
     const locator = sound.drum_bank ? `drum bank, program ${sound.program}` : numbers(sound);
     return { name: sound.name, file, line: `${who} has selected ${sound.name}${file ? ` from ${file}` : ""} (${locator})` };
   });

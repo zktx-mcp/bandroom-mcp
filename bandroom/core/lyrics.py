@@ -10,12 +10,16 @@ The song keeps lyrics by name (``state["lyrics"]``), each a whole record written
   as written (in a subfolder or not);
 - ``vocoder``: optional, the vocoder they are sung with, by its folder's path inside ``Resources/``, as written. Left
   out, none is chosen: no vocoder is taken for one, the voicebank's own included;
+- ``lexicons``: optional, a pronunciation lexicon for words of a language, by language tag: a file's path inside
+  ``Resources/``, as written, that the project supplies (``core.singing`` reads the common lexicon format). A language
+  with none named has none: none is looked for or guessed;
 - ``fit``: optional, which notes of one track sing which part of the text;
 - ``mix``: optional, how loud the sung line is heard and where: ``volume`` and ``pan``, each 0-127, only those set
   (``VOCAL_MIX`` for the rest). It is the line's place in the mix, not what is sung: it is no part of the sung input.
 
-A voice and a vocoder are references whose form is checked (``is_visible_path``), not whether anything is there: a
-write never reads ``Resources/``. What is known of the ones a record names is read apart (``core.resources``).
+A voice, a vocoder and a lexicon are references whose form is checked (``is_visible_path``), not whether anything is
+there: a write never reads ``Resources/``. What is known of the ones a record names is read apart
+(``core.resources``, ``core.singing``). How the text is read as words and sung as phrases is ``core.phrases``.
 
 A place in the text is counted in code points, as the text's characters are counted when it is sliced: a letter
 written precomposed is one, a letter followed by a combining mark is two. No place may fall inside what is read as
@@ -49,17 +53,16 @@ from bandroom.jsonutil import is_whole, sha256_hex
 
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
-    from bandroom.export.tempo import TimeMap
 
 # What write_lyrics takes, and what a fit and a mark hold.
-LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "fit", "mix")
+LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "lexicons", "fit", "mix")
 # A sung line's mix when its record sets none: full volume as a track's default is (100 of 127), and centered. Zero
 # volume is silence; the gain is (volume / 127) squared, and the pan an equal-power one centered at 64.
 VOCAL_MIX = {"volume": 100, "pan": 64}
 # What sings lyrics, as a record names it: each by its folder inside Resources/ (``_resource``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
-# What a record holds besides its fit: the words, their languages and what sings them.
-WRITTEN = ("text", "language", "marks", *(key for key, _ in SUNG_BY))
+# What a record holds besides its fit: the words, their languages, what sings them and how their words are said.
+WRITTEN = ("text", "language", "marks", *(key for key, _ in SUNG_BY), "lexicons")
 FIT_FIELDS = ("track", "melody", "syllables")
 MARK_FIELDS = ("from", "to", "language", "hint")
 # How lyrics stand against their track's melody: fitted to it as it is, fitted to a melody it no longer has (or to a
@@ -230,29 +233,6 @@ def sung_on(state: dict[str, Any], decided: Sending) -> dict[str, list[Fitted]]:
     return out
 
 
-def sung_input(lyrics: Fitted, times: TimeMap) -> dict[str, Any]:
-    """What a singing synthesizer is given for current lyrics: the text with its language, marks, voice and vocoder as
-    written, and each syllable with the notes that sing it, by song tick, end and pitch and by their seconds on the
-    song's time map. The voice and vocoder are the references chosen, not the files: what files they were is known only
-    where they are used."""
-    record = lyrics.record
-    return {
-        **{key: record[key] for key in WRITTEN if key in record},
-        "syllables": [[s.text, [[p.start, p.end, p.pitch, times.seconds(p.start), times.seconds(p.end)] for p in s.notes]] for s in lyrics.syllables],
-    }
-
-
-def sung_input_hash(lyrics: Fitted, times: TimeMap) -> str:
-    """The identity of what a singing synthesizer is given (``sung_input``): it changes with the words, their
-    language, marks, voice or vocoder, the notes or the tempo."""
-    return input_identity(sung_input(lyrics, times))
-
-
-def input_identity(sung: dict[str, Any]) -> str:
-    """The identity of a sung input already made (``sung_input``), the one way it is hashed (``sung_input_hash``)."""
-    return sha256_hex(sung)
-
-
 # --- writing ---------------------------------------------------------------
 
 
@@ -287,6 +267,8 @@ def written(state: dict[str, Any], decided: Sending, p: dict[str, Any]) -> tuple
     for key, what in SUNG_BY:
         if p.get(key) is not None:
             record[key] = _resource(p[key], key, what)
+    if p.get("lexicons") is not None:
+        record["lexicons"] = _lexicons(p["lexicons"])
     if p.get("fit") is not None:
         record["fit"] = _fit(state, decided, text, p["fit"])
     if p.get("mix") is not None and (mix := {key: p["mix"][key] for key in VOCAL_MIX if p["mix"].get(key) is not None}):
@@ -306,8 +288,25 @@ def _resource(value: Any, key: str, what: str) -> str:
     return value
 
 
+def _lexicons(value: Any) -> dict[str, str]:
+    """Lexicons as written: by language tag, each a file's path inside Resources/ by its form (``is_visible_path``)."""
+    require(isinstance(value, dict) and value, "BAD_LYRICS", "'lexicons' must name a lexicon file for one language or more", where="lexicons",
+            hint='By language tag, a file\'s path inside the project\'s Resources/ folder: {"en": "lexicons/en.dict"}.')
+    for language, path in value.items():
+        where = f"lexicons.{language}"
+        _language(language, where=where)
+        require(isinstance(path, str) and is_visible_path(path), "BAD_LYRICS", f"Invalid lexicon {path!r} for {language}", where=where,
+                hint="A file's path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'.")
+    return dict(sorted(value.items()))
+
+
+def is_language(value: Any) -> bool:
+    """Whether ``value`` is a language tag by its syntax (BCP 47, ``_LANGUAGE_RE``)."""
+    return isinstance(value, str) and _LANGUAGE_RE.fullmatch(value) is not None
+
+
 def _language(value: Any, *, where: str) -> str:
-    require(isinstance(value, str) and _LANGUAGE_RE.fullmatch(value) is not None, "BAD_LYRICS", f"Invalid language tag {value!r}", where=where,
+    require(is_language(value), "BAD_LYRICS", f"Invalid language tag {value!r}", where=where,
             hint="A language tag (BCP 47, RFC 5646) such as en, ja, ko, pt-BR or zh-Hant-TW; its syntax is checked, not whether its subtags are registered.")
     return value
 

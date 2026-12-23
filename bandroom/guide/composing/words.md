@@ -31,8 +31,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
 | track | A named part such as `Piano`. Tools use its name as `track`. A track can change instruments as the song plays. |
 | clip | One track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
-| lyrics | Words to sing, kept apart from the notes under a name (`"verse1"`): their `text`, `language`, `marks`, `voice`, `vocoder`, `fit` and `mix`. A melody edit never changes them. `write_lyrics` writes them, `get_state` with `detail="lyrics"` reads them. |
-| sung line | The voice the person made for lyrics in the studio (Sing), kept with the project. Play and `listen` mix it while it is `current`; it is `stale` once the words, voice, vocoder, notes or tempo change. |
+| lyrics | Words to sing, kept apart from the notes under a name (`"verse1"`): their `text`, `language`, `marks`, `voice`, `vocoder`, `lexicons`, `fit` and `mix`. A melody edit never changes them. `write_lyrics` writes them, `get_state` with `detail="lyrics"` reads them. |
+| render | A whole lyrics part sung by its voicebank in the studio (Sing, or `sing`), rests silent, kept with the project and never edited. Play and `listen` mix it while it is `current`; once what is sung changes (words, marks, voice, vocoder, lexicon, notes or tempo) the part's `line` is `stale` and it is rendered again whole. See `singing`. |
 | muted | A track or lyrics the person switched off in the studio: left out of Play and `listen` alike, with the song unchanged. |
 | fit | Which notes of one track's melody sing which syllable of lyrics. It holds while that melody stays as it was read: its state is `current`; `stale` once the melody changed or its track is gone; `none` without a fit. |
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
@@ -41,12 +41,12 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | voice | The voicebank that sings lyrics, by its folder's path inside `Resources/`. `get_voices` lists them. |
 | vocoder | What turns a voicebank's output into sound, chosen per lyrics by its folder's path inside `Resources/`; none unless chosen. Parts may share one or use different ones. |
 | marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
-| sung input | What a singing synthesizer is given for current lyrics: the syllables with their notes and seconds, the language, marks, voice and vocoder as written. `sung_input_hash` changes when any of these does. |
+| input | What a lyrics part is rendered from while its fit is current: the sung notes with their seconds, what each sung span says and how, the voice, vocoder and lexicons. `get_state` with `detail="lyrics"` gives it as `input`, which changes when any of these does. |
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
 | mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
-| sound | What an instrument plays, from a soundfont in `soundfonts/` (the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. |
+| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content) and plays only that file. |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
@@ -66,7 +66,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local web page where the person sees and hears the song, selects tracks and bars, sings lyrics and mutes parts. |
 | listening permission | Whether the person lets an AI listen in this project. Only the person turns it on or off, in the studio. |
-| common audio output | The sound of song bars as the studio plays the song from its beginning, which `listen` puts in its answer as WAV audio. Each has an `output_id` that never names another; the person can play the same audio in the studio. Bandroom knows it put it in the answer, not whether you heard it. |
+| common audio output | The sound of song bars as the studio plays the song from its beginning, which `listen` puts in its answer as WAV audio, with the `work`, `revision` and `bars` it was made from. It is in that answer only; the person hears the same by playing those bars in the studio with the same mutes. Bandroom knows it put it in the answer, not whether you heard it. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. It describes each performed span. |

@@ -3,41 +3,49 @@
 ```
 <project>/
   .bandroom/
-    project.db       event log (the source of truth)
     config.json      machine-local settings: agent tokens
-    cache/           the selection made in the studio, and the revision each agent last saw
-    listening/       the person's listening permission, and each common audio output released for an AI (bandroom/listening.py)
-  soundfonts/        the soundfont the song plays with (bandroom init downloads the default and its license; bandroom connect what is missing of them)
+    gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
+    cache/           the selection made in the studio, and what each agent last saw
+    listening/       the person's listening permission (bandroom/listening.py)
+  Library/           the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
+                     makes the folder and changes nothing in it
+  Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom init downloads the
+                     default soundfont and its license; bandroom connect what is missing of them)
+  Work/
+    work.bandroom    the active work: the song, its history, the render of each lyrics part and the mutes (bandroom/works.py)
+    001.work.bak     a backup of a work, numbered; the person may rename the part between the number and .bak
   common.mid         where an export of the latest state goes, written only when one is asked for
   exports/           where an export of an earlier revision goes
   AGENTS.md          project instructions for the assistant
   .mcp.json          tells the MCP client how to start the Bandroom MCP server
 ```
 
-Everything about a song lives in its folder. Bandroom keeps no settings or
-data anywhere else on the computer.
+Everything about a song lives in its folder. Bandroom keeps no settings or data anywhere else on the computer. The
+project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
+active work is backed up, restored or replaced, and is not the project of a copy of the folder.
 """
 
 from __future__ import annotations
 
-import fcntl
 import hmac
 import json
 import logging
-import os
+import posixpath
 import secrets
-import sys
-import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
+from bandroom import host
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import is_whole, json_text
 
 BANDROOM_DIR = ".bandroom"
+WORK_DIR = "Work"
+RESOURCES_DIR = "Resources"
+LIBRARY_DIR = "Library"
 MAIN_AGENT_ID = "ai.main"
 MCP_SERVER_NAME = "bandroom"
 TOKEN_ENV = "BANDROOM_TOKEN"
@@ -45,59 +53,98 @@ TOKEN_ENV = "BANDROOM_TOKEN"
 
 @dataclass(frozen=True)
 class Workspace:
-    root: Path
+    """A project folder (``root``, absolute) and the project it holds (``project``: its ``.bandroom`` folder's device
+    and inode as it was found or made; None when not known)."""
+
+    root: PurePosixPath
+    project: tuple[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "root", PurePosixPath(str(self.root)))
 
     @property
-    def dot(self) -> Path:
+    def dot(self) -> PurePosixPath:
         return self.root / BANDROOM_DIR
 
     @property
-    def db_path(self) -> Path:
-        return self.dot / "project.db"
+    def gate_path(self) -> PurePosixPath:
+        return self.dot / "gate.db"
 
     @property
-    def config_path(self) -> Path:
+    def config_path(self) -> PurePosixPath:
         return self.dot / "config.json"
 
     @property
-    def cache_dir(self) -> Path:
+    def cache_dir(self) -> PurePosixPath:
         return self.dot / "cache"
 
     @property
-    def soundfonts_dir(self) -> Path:
-        return self.root / "soundfonts"
+    def resources_dir(self) -> PurePosixPath:
+        return self.root / RESOURCES_DIR
 
     @property
-    def exports_dir(self) -> Path:
+    def library_dir(self) -> PurePosixPath:
+        return self.root / LIBRARY_DIR
+
+    @property
+    def work_dir(self) -> PurePosixPath:
+        return self.root / WORK_DIR
+
+    @property
+    def exports_dir(self) -> PurePosixPath:
         return self.root / "exports"
 
     @property
-    def common_mid(self) -> Path:
+    def common_mid(self) -> PurePosixPath:
         return self.root / "common.mid"
 
     @property
-    def mcp_json(self) -> Path:
+    def mcp_json(self) -> PurePosixPath:
         return self.root / ".mcp.json"
 
     @property
-    def agent_guide(self) -> Path:
+    def agent_guide(self) -> PurePosixPath:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding an event log. ``bandroom init`` puts the log in place last, once the song is
-        created, so a folder with one is a whole project; a `.bandroom/` folder without one is not a project."""
-        return self.db_path.is_file()
+        """A project is a folder holding a ``.bandroom`` folder and a ``Work`` folder: ``bandroom init`` makes them,
+        and the work folder may hold no active work (``bandroom.works``)."""
+        return all(_kind(path) == "dir" for path in (self.dot, self.work_dir))
 
-    def contains(self, path: Path) -> bool:
-        """Whether ``path``, its links followed, is in the project folder: the project folder's own files and folders,
-        wherever they are spelled from, and nothing a link leads to outside it."""
-        found, root = path.resolve(), self.root.resolve()
+    def found(self) -> Workspace:
+        """This folder with the project its ``.bandroom`` folder is now."""
+        here = host.stat(self.dot)
+        if here is None or here.kind != "dir":
+            raise _not_a_project(str(self.root))
+        return Workspace(self.root, here.identity)
+
+    def contains(self, path: Any) -> bool:
+        """Whether ``path``, its links followed, is in the project folder."""
+        found, root = PurePosixPath(resolved(path)), PurePosixPath(resolved(self.root))
         return found == root or root in found.parents
 
 
-def check_ascii_path(path: Path) -> None:
+def _kind(path: Any) -> str | None:
+    found = host.stat(path)
+    return None if found is None else found.kind
+
+
+def resolved(path: Any) -> str:
+    """``path`` made absolute (from the working directory) with its links followed as far as it exists."""
+    text = str(path)
+    if not text.startswith("/"):
+        text = posixpath.join(host.cwd(), text)
+    text = posixpath.normpath(text)
+    try:
+        return host.realpath(text)
+    except FileNotFoundError:
+        parent, name = posixpath.split(text)
+        return text if parent == text else posixpath.join(resolved(parent), name)
+
+
+def check_ascii_path(path: Any) -> None:
     """Reject project paths with non-ASCII characters anywhere in the absolute path."""
-    text = str(path.resolve())
+    text = resolved(path)
     if not text.isascii():
         raise BandroomError(
             "NON_ASCII_PATH",
@@ -107,60 +154,86 @@ def check_ascii_path(path: Path) -> None:
         )
 
 
-def find_workspace(start: Path) -> Workspace:
-    """Find the project folder at or above ``start`` (like git does)."""
-    start = start.resolve()
-    for candidate in (start, *start.parents):
-        ws = Workspace(candidate)
-        if ws.exists():
-            check_ascii_path(candidate)
-            return ws
-    raise BandroomError(
+def _not_a_project(start: str) -> BandroomError:
+    return BandroomError(
         "NOT_A_PROJECT",
         f"No Bandroom project found at or above {start}",
-        where=str(start),
+        where=start,
         hint="Run `bandroom init` in your project folder first.",
     )
 
 
-# --- files ---------------------------------------------------------------
+def find_workspace(start: Any) -> Workspace:
+    """Find the project folder at or above ``start`` (like git does)."""
+    begin = PurePosixPath(resolved(start))
+    for candidate in (begin, *begin.parents):
+        ws = Workspace(candidate)
+        if ws.exists():
+            check_ascii_path(candidate)
+            return ws.found()
+    raise _not_a_project(str(begin))
 
 
-def staged_bytes(folder: Path, name: str, data: bytes | Iterable[bytes], *, mode: int | None = None) -> Path:
+PROJECT_REPLACED_HINT = ("Projects were moved or swapped while Bandroom had this one open. Nothing was read or changed in the folder's "
+                         "project now. Tell the person: restarting Bandroom (the AI app's server, or the studio) in that folder opens it.")
+
+
+def _replaced() -> BandroomError:
+    return BandroomError("PROJECT_REPLACED", "This folder no longer holds the project that was opened here", where="project",
+                         hint=PROJECT_REPLACED_HINT)
+
+
+def project_here(ws: Workspace) -> None:
+    """PROJECT_REPLACED unless the folder's ``.bandroom`` is still the project ``ws`` was found with: what is kept in
+    the folder (the work, settings, the selection, Resources/, exports, listening) is then this project's. A lookup that
+    fails otherwise is raised as it is."""
+    if ws.project is None:
+        return
+    here = host.stat(ws.dot)
+    if here is None or here.identity != ws.project:
+        raise _replaced()
+
+
+@contextmanager
+def gate(ws: Workspace) -> Iterator[None]:
+    """The project's gate held while inside (``host.gate``), for the project ``ws`` was found with only
+    (``project_here``, before and once held): every Bandroom process acts on the work and on what is kept in the
+    project folder only inside it, so none acts on a file another is changing. Programs other than Bandroom do not take
+    it."""
+    project_here(ws)
+    with host.gate(ws.gate_path):
+        project_here(ws)
+        yield
+
+
+# --- files ---------------------------------------------------------------------------------------------------------
+
+
+def staged_bytes(folder: Any, name: str, data: bytes | Iterable[bytes], *, mode: int | None = None) -> str:
     """``data`` (bytes, or the parts of them as they come) in a new temporary file of its own in ``folder``, beside where
-    ``name`` goes, for the caller to put in place. When this fails, its own failure is raised, and the temporary file
-    is not left (``drop``)."""
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            for part in (data,) if isinstance(data, bytes) else data:
-                fh.write(part)
-        if mode is not None:
-            os.chmod(tmp, mode)
-    except BaseException:
-        drop(Path(tmp))
-        raise
-    return Path(tmp)
+    ``name`` goes, for the caller to put in place. When this fails, its own failure is raised, and no temporary file is
+    left."""
+    return host.stage(folder, name, data if isinstance(data, bytes) else b"".join(data), mode=mode)
 
 
-def put_new(staged: Path, target: Path) -> None:
+def put_new(staged: Any, target: Any) -> None:
     """The staged file ``staged`` put in place at ``target`` whole, as a new file, never over another: a name already
     taken, whatever by, is left as it is (FileExistsError). The link decides: once it is made the file is there; the
     staged name, wanted no more either way, is removed after it, and one that cannot be removed changes nothing of what
     was done or why it failed (``drop``)."""
     try:
-        os.link(staged, target)
+        host.link(staged, target)
     finally:
         drop(staged)
 
 
-def discard(path: Path) -> None:
+def discard(path: Any) -> None:
     """Remove a temporary file that is not wanted, if it is there."""
-    if os.path.lexists(path):
-        os.unlink(path)
+    if host.lstat(path) is not None:
+        host.unlink(path)
 
 
-def drop(path: Path) -> None:
+def drop(path: Any) -> None:
     """``discard``, where a file that cannot be removed changes nothing of what was done or why something failed: it is
     left, and told on the error output."""
     try:
@@ -169,42 +242,30 @@ def drop(path: Path) -> None:
         logging.getLogger(__name__).error("Could not remove %s", path, exc_info=exc)
 
 
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = staged_bytes(path.parent, path.name, data, mode=mode)
+def atomic_write_bytes(path: Any, data: bytes, *, mode: int | None = None) -> None:
+    target = PurePosixPath(str(path))
+    host.make_dir(target.parent, parents=True)
+    tmp = staged_bytes(target.parent, target.name, data, mode=mode)
     try:
-        os.replace(tmp, path)
+        host.rename(tmp, target)
     except BaseException:
         drop(tmp)
         raise
 
 
-@contextmanager
-def folder_lock(folder: Path) -> Iterator[int]:
-    """An exclusive lock on ``folder`` for the short time a Bandroom process reads and changes what it holds, so two
-    of them do not act on the same file at once; the folder's open descriptor, to act on its entries by. Programs
-    other than Bandroom do not take it."""
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield fd
-    finally:
-        os.close(fd)  # which releases the lock
-
-
-def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None:
+def atomic_write_text(path: Any, text: str, *, mode: int | None = None) -> None:
     atomic_write_bytes(path, text.encode("utf-8"), mode=mode)
 
 
-def read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+def read_json(path: Any) -> Any:
+    return json.loads(host.read_text(path))
 
 
-def write_json(path: Path, obj: Any, *, mode: int | None = None) -> None:
+def write_json(path: Any, obj: Any, *, mode: int | None = None) -> None:
     atomic_write_text(path, json_text(obj, indent=2, ensure_ascii=False, end="\n"), mode=mode)
 
 
-# --- config: machine-local settings, never part of the event log ----------
+# --- config: machine-local settings, never part of the work ----------------
 
 
 def new_token() -> str:
@@ -261,18 +322,16 @@ def agent_for_token(config: dict[str, Any], token: Any) -> str | None:
 
 
 def mcp_args(ws: Workspace) -> list[str]:
-    """What a client starts this project's MCP server with, after the Python that runs Bandroom: the one place the
+    """What a client starts this project's MCP server with, after the Node.js that runs Bandroom: the one place the
     entry ``bandroom connect`` writes (``mcp_entry``) and the check of it (``doctor``) both take them from."""
-    return ["-m", "bandroom", "mcp", "--project", str(ws.root)]
+    return [f"{host.root()}/dist/main.mjs", "mcp", "--project", str(ws.root)]
 
 
 def mcp_entry(ws: Workspace, token: str) -> dict[str, Any]:
-    """How a client starts the server: this Python, this project, this agent's token."""
-    if not sys.executable:
-        raise BandroomError("NO_PYTHON", "Cannot tell which Python runs Bandroom", hint="Run bandroom from a normal Python installation.")
+    """How a client starts the server: this Node.js, this Bandroom, this project, this agent's token."""
     return {
         "type": "stdio",
-        "command": sys.executable,
+        "command": host.node(),
         "args": mcp_args(ws),
         "env": {TOKEN_ENV: token},
     }
@@ -316,7 +375,7 @@ def write_mcp_json(ws: Workspace, token: str, data: dict[str, Any] | None = None
 
 
 def connect(ws: Workspace) -> dict[str, Any]:
-    """Rewrite the main agent's .mcp.json entry for this folder and this Python. A .mcp.json Bandroom cannot write its
+    """Rewrite the main agent's .mcp.json entry for this folder and this Node.js. A .mcp.json Bandroom cannot write its
     entry into (``read_mcp_json``) is refused before anything is written. Settings that are missing or cannot be read are
     written again, with a new token for the main agent; so is the main agent's entry when it holds no token of the shape
     Bandroom gives (``usable_token``). Any other agent's entry is kept as it is."""
@@ -333,36 +392,49 @@ def connect(ws: Workspace) -> dict[str, Any]:
     return mcp_entry(ws, token)
 
 
-# --- what each agent has seen: machine-local, never part of the event log --
+# --- what each agent has seen: machine-local, never part of the work -------
 
 
-def _seen_path(ws: Workspace) -> Path:
+def _seen_path(ws: Workspace) -> PurePosixPath:
     return ws.cache_dir / "seen.json"
 
 
 @contextmanager
 def seen_revisions(ws: Workspace) -> Iterator[dict[str, Any]]:
-    """The revision each agent has seen, as the file holds it (none when there is no file yet), for one Bandroom
-    process at a time: the cache folder stays locked (``folder_lock``) from this read until the caller has kept what it
-    told (``keep_seen``). A file that cannot be read or holds no object is an error, and is left as it is."""
-    ws.cache_dir.mkdir(parents=True, exist_ok=True)
-    with folder_lock(ws.cache_dir):
+    """What each agent has seen, as the file holds it (none when there is no file yet): the work it was last answered
+    in and its revision there, the news it has been told. Read and kept inside the project's gate (``gate``), from this
+    read until the caller has kept what it told (``keep_seen``). A file that cannot be read or holds no object is an
+    error, and is left as it is."""
+    with gate(ws):
+        host.make_dir(ws.cache_dir, parents=True)
         path = _seen_path(ws)
-        seen = read_json(path) if path.exists() else {}
+        seen = read_json(path) if host.lstat(path) is not None else {}
         if not isinstance(seen, dict):
             raise ValueError(f"{path} holds no object")
         yield seen
 
 
-def last_seen(seen: dict[str, Any], agent: str) -> int | None:
-    """The revision ``agent`` has seen, from ``seen_revisions``; None before its first answer."""
+def seen_work(seen: dict[str, Any], agent: str) -> str | None:
+    """The work ``agent`` was last answered in (its id, ``bandroom.works``), from ``seen_revisions``: what its news is
+    told from; None before its first answer."""
     value = seen.get(agent)
-    return value if is_whole(value) else None
+    work = value.get("work") if isinstance(value, dict) else None
+    return work if isinstance(work, str) else None
 
 
-def keep_seen(ws: Workspace, seen: dict[str, Any], agent: str, revision: int) -> None:
-    """Keep ``revision`` as what ``agent`` has seen, inside ``seen_revisions``: never lower than what is kept, and every
-    other agent's as it was read."""
-    kept = last_seen(seen, agent)
-    if kept is None or kept < revision:
-        write_json(_seen_path(ws), {**seen, agent: revision})
+def last_seen(seen: dict[str, Any], agent: str, work: str | None) -> int | None:
+    """The revision ``agent`` has seen of the work ``work``, from ``seen_revisions``; None before its first answer there."""
+    value = seen.get(agent)
+    if work is None or seen_work(seen, agent) != work:
+        return None
+    revision = value.get("revision")
+    return revision if is_whole(revision) else None
+
+
+def keep_seen(ws: Workspace, seen: dict[str, Any], agent: str, work: str, revision: int) -> None:
+    """Keep ``revision`` of ``work`` as what ``agent`` has been told, inside ``seen_revisions``: never lower than what
+    is kept of that work; every other agent's as it was read."""
+    kept = last_seen(seen, agent, work)
+    entry: dict[str, Any] = {"work": work, "revision": revision if kept is None else max(kept, revision)}
+    if seen.get(agent) != entry:
+        write_json(_seen_path(ws), {**seen, agent: entry})

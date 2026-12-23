@@ -1,8 +1,10 @@
-"""Changing, renaming, locking and deleting tracks: from the MCP tools and from the studio, through one core function each."""
+"""Changing, renaming, locking and deleting tracks: from the MCP tools and from the studio, through one core function each.
+The studio's song is read without an engine run (``conftest.engine_not_run``)."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,10 +14,12 @@ from bandroom.core.tracks import resolve_program, set_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
-from bandroom.studio.server import StudioServer
+from bandroom.studio.server import Studio
 
 from .conftest import build_song, error, get, payload, post, tool
 from .midi_view import programs
+
+pytestmark = pytest.mark.usefixtures("engine_not_run")
 
 
 def test_program_by_number_or_name() -> None:
@@ -73,25 +77,25 @@ def test_ai_changes_an_instrument_through_the_tool(song) -> None:
     assert error(tool(song, "set_track", {"track": "Drums", "instrument": "Clarinet"}))["code"] == "BAD_INSTRUMENT"
 
 
-def row_id(studio: StudioServer, name: str) -> int:
+def row_id(studio: Studio, name: str) -> int:
     """The id the studio holds a track by: the one on its row in the song the page reads."""
     return next(row["id"] for row in json.loads(get(studio, "/api/song")[1])["tracks"] if row["track"] == name)
 
 
-def test_studio_changes_an_instrument_as_the_person(studio: StudioServer, project) -> None:
+def test_studio_changes_an_instrument_as_the_person(studio: Studio, project) -> None:
     status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": 40})
     assert status == 200 and body["instrument_name"] == "Violin"
-    author, type_, payload = studio.store.conn.execute("SELECT author, type, payload FROM events ORDER BY revision DESC LIMIT 1").fetchone()
-    assert (author, type_) == ("human", "track_updated") and json.loads(payload)["library"][0]["item_id"] == "gm.violin"
+    last = studio.store.events()[-1]  # as the log records it
+    assert (last.author, last.type) == ("human", "track_updated") and last.payload["library"][0]["item_id"] == "gm.violin"
     # The song's MIDI has the change, and the studio wrote no file for it.
     assert programs(read_midi(export_bytes(studio.store.state).data))[0] == 40
-    assert not project.workspace.common_mid.exists()
+    assert not Path(str(project.workspace.common_mid)).exists()
     # An instrument is a name, a number or numbers, as the tools take it.
     status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": ["Flute"]})
     assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")
 
 
-def test_the_person_locks_a_track_of_any_name_length(studio: StudioServer) -> None:
+def test_the_person_locks_a_track_of_any_name_length(studio: Studio) -> None:
     long_name = "Imported_" + "Strings" * 1000  # names have no length limit, so the studio takes them whole
     set_track(studio.store, "human", "Piano", new_name=long_name)
     status, body = post(studio, "/api/track", {"track": row_id(studio, long_name), "owner": "human"})
@@ -130,7 +134,7 @@ def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:
     assert err.value.code == "FORBIDDEN"  # only the person locks, even a track the AI owns
 
 
-def test_the_studio_locks_and_unlocks_a_track(studio: StudioServer, project) -> None:
+def test_the_studio_locks_and_unlocks_a_track(studio: Studio, project) -> None:
     piano = row_id(studio, "Piano")
     status, body = post(studio, "/api/track", {"track": piano, "owner": "human"})
     assert status == 200 and body["owner"] == "human"

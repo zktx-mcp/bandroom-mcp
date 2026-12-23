@@ -121,14 +121,14 @@ def sound(session) -> list[list[tuple[int, str]]]:
 # --- the tools ---------------------------------------------------------------------------------------------------------
 
 
-def test_twenty_six_tools_with_tempo_written_where_it_belongs(empty) -> None:
-    tools = {t.name: set(t.input_schema["properties"]) for t in registered_tools(empty)}
+def test_thirty_one_tools_with_tempo_written_where_it_belongs(empty) -> None:
+    tools = {t["name"]: set(t["inputSchema"]["properties"]) for t in registered_tools(empty)}
     assert sorted(tools) == sorted([
-        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "export_midi", "listen", "set_structure",
-        "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "write_lyrics", "revert", "create_tag", "set_tag",
-        "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo",
+        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "export_midi", "listen", "sing",
+        "set_structure", "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "write_lyrics", "revert", "create_tag",
+        "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "get_backups", "backup", "restore", "new_draft",
     ])  # fmt: skip
-    assert tools["listen"] == {"bars"}
+    assert (tools["listen"], tools["sing"]) == ({"bars"}, {"lyrics"})
     assert tools["set_structure"] == {"sections", "occurrences", "occurrence_settings", "time_sig_resolution"}
     assert tools["set_song_info"] == {
         "title", "bpm", "key", "time_sig", "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts",
@@ -446,6 +446,7 @@ def test_the_song_reads_as_occurrences_and_a_section_with_its_settings(empty) ->
     assert (b["bars"], b["clips"], b["occurrences"]) == (1, {}, [])
 
 
+@pytest.mark.usefixtures("engine_not_run")  # the occurrences and the playback's file are what is written
 def test_the_studio_gets_the_occurrences_as_played(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "W", "bars": 1, "time_sig": "3/4"}], "occurrences": new("A", "W")}))
     payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 2, "to_bar": 2, "count": 2}}]}))

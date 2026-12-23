@@ -206,6 +206,7 @@ def test_explicit_play_range_outside_the_written_form_is_refused_atomically(empt
     assert call(empty, "get_state") == before
 
 
+@pytest.mark.usefixtures("engine_not_run")  # what the synthesizer holds of the cut curve: tests/waiting/curves.py
 def test_a_stored_meter_change_dates_both_targets_past_the_end(empty):
     start(empty, 4, bpm=120, time_sig_changes=[{"bar": 3, "time_sig": "3/4"}])
     settings(empty, tempo_map=[{"bar": 4, "bpm": 54, "ramp": True}])
@@ -235,8 +236,6 @@ def test_a_stored_meter_change_dates_both_targets_past_the_end(empty):
     with serving(empty["ws"], empty["store"]) as studio:
         timeline = studio_song(studio)
     assert [[tick, us(bpm)] for tick, _, bpm in timeline["time_map"]] == [list(point) for point in expected]
-    line = next(c for c in timeline["tracks"][0]["lanes"] if c["name"] == "expression")  # as the synthesizer holds it
-    assert at(line["points"], 2 * Q) == 52
     seconds = sum(value * STEP / Q / 1_000_000 for _, value in expected[:-1])
     assert call(empty, "get_state")["seconds"] == pytest.approx(seconds, abs=0.05)
     # Rewriting this terminal section still leaves the section grid beyond it.
@@ -611,6 +610,7 @@ def test_a_kept_sustain_point_keeps_the_piano_dry_until_unset(empty):
     assert at(pedal, Q) == 127 and at(pedal, BAR) == 0
 
 
+@pytest.mark.usefixtures("engine_not_run")  # whether the track plays is what is written
 def test_an_appended_hold_alone_can_make_an_otherwise_silent_clip_play(empty):
     start(empty, 4)
     lead(empty)
@@ -748,7 +748,7 @@ def test_a_future_only_curve_takes_no_channel_until_an_ending_holds_it(empty):
     assert "Lead" not in midi(empty)  # its only point is past what plays, so the sixteen tracks fit
     settings(empty, appended_bars={"bars": 1})  # recorded, though the song no longer fits
     assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
-    assert not empty["ws"].common_mid.exists()
+    assert not Path(str(empty["ws"].common_mid)).exists()
     call(empty, "delete_track", track="Strings 15")
     assert at(cc(midi(empty), 11), 2 * BAR) == 52
 

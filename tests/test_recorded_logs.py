@@ -1,7 +1,7 @@
 """Recorded logs: inputs recorded through the write rules give the same rows, the same song and the same MIDI.
 
 Each `golden/<name>_input.json` holds the changes sent to be recorded, with their authors and times; together the
-logs use every event type. Recording a log gives `<name>_events.json` (the rows as a project database stores
+logs use every event type. Recording a log gives `<name>_events.json` (the rows as a work file stores
 them), `<name>_state.json` (the song after the last row), `<name>_steps.json` (a hash of the song after each row)
 and `<name>.mid`. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo, effects
 and reverts; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
@@ -40,7 +40,7 @@ from bandroom.export.smf import export_bytes
 from bandroom.midi.compare import compare
 from bandroom.midi.read import read_midi
 
-from .conftest import GOLDEN, record
+from .conftest import GOLDEN, fresh_log, record
 
 NAMES = sorted(path.name.removesuffix("_input.json") for path in GOLDEN.glob("*_input.json"))
 FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
@@ -53,7 +53,7 @@ def expected_rows(name: str) -> list[dict[str, Any]]:
 
 
 def recorded(tmp_path: Path, name: str) -> EventStore:
-    store = EventStore.create(tmp_path / f"{name}.db")
+    store = fresh_log(tmp_path / f"{name}.bandroom")
     record(store, name)
     return store
 

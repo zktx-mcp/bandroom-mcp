@@ -33,13 +33,15 @@ from .conftest import new_occurrences, payload, registered_tools, tool, use_soun
 NOT_MET_BY_TOOLS = {
     "BAD_JSON", "BAD_REQUEST", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
     "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
-    "BAD_MCP_JSON", "GUIDE_MARKERS", "NON_ASCII_PATH", "NOT_A_PROJECT", "NO_PYTHON", "PROJECT_EXISTS",
+    "BAD_MCP_JSON", "GUIDE_MARKERS", "NON_ASCII_PATH", "NOT_A_PROJECT", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI", "BAD_EVENT_LOG",
     "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_HISTORY", "NO_PROJECT", "UNKNOWN_EVENT",
-    "NO_SUCH_OUTPUT",
-    # keeping and fetching what the person sang, and their mutes, in the studio (a kept line is never removed, so
-    # listen never misses one it names)
-    "BAD_SAMPLES", "NO_SUCH_RENDER", "WORK_CONFLICT", "WORK_UNCONFIRMED", "SONG_PARTS_CHANGED",
+    # the studio's side of rendering and mutes: fetching a model, keeping a render, claiming or finishing an agent's
+    # sing request, and setting mutes. The tool sing reads only the request it asked, which is kept while the call may
+    # wait for it (engine/work.mjs ask), and withdraws it only while no page claimed it. (listen reads a render's
+    # samples after the song, so a render replaced between the two is its NO_SUCH_RENDER, in the guide.)
+    "BAD_PREDICTION", "BAD_SAMPLES", "NO_SUCH_REQUEST", "SING_REQUEST_LATE", "SING_REQUEST_TAKEN",
+    "VOICE_CHANGED", "SONG_PARTS_CHANGED",
 }  # fmt: skip
 
 CODE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{4,}")
@@ -87,10 +89,10 @@ def named(term: str, text: str) -> bool:
 def test_every_tool_parameter_is_explained(song) -> None:
     text = guide_code()
     for tool in registered_tools(song):
-        for parameter in tool.input_schema.get("properties") or {}:
-            assert named(parameter, tool.description or ""), f"{tool.name}: its description does not mention '{parameter}'"
-            if tool.name != "get_guide":
-                assert named(parameter, text), f"the guide never mentions {tool.name}'s '{parameter}'"
+        for parameter in tool["inputSchema"].get("properties") or {}:
+            assert named(parameter, tool.get("description") or ""), f"{tool['name']}: its description does not mention '{parameter}'"
+            if tool["name"] != "get_guide":
+                assert named(parameter, text), f"the guide never mentions {tool['name']}'s '{parameter}'"
 
 
 @pytest.mark.parametrize(
@@ -112,7 +114,8 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
-        ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "sung_input_hash", "pieces", "sung", "lyrics_count"]),
+        ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "lyrics_count",
+                           "line", "needs", "request", "given", "given_unavailable", "work_unavailable"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
         ("change types", list(EVENT_TYPES)),
     ],
@@ -162,14 +165,14 @@ def example_call(label: str, value: Any, tools: dict[str, Any]) -> tuple[str, di
         return tool_name, {"track": "Keys", "clips": [value]}
     if tool_name == "write_clips" and part.startswith("clip.") and part.removeprefix("clip.") in CLIP_FIELDS:
         return tool_name, {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], part.removeprefix("clip."): value}]}
-    arguments = tools[tool_name].input_schema.get("properties") or {}
+    arguments = tools[tool_name]["inputSchema"].get("properties") or {}
     assert part in arguments, f"label {label!r}: {tool_name} has no argument {part!r}"
     return tool_name, {**({"track": "Keys"} if "track" in arguments else {}), part: value}
 
 
 @pytest.mark.parametrize(("where", "label", "text"), EXAMPLES, ids=[e[0] for e in EXAMPLES])
 def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, label: str, text: str) -> None:
-    tool_name, arguments = example_call(label, json.loads(text), {t.name: t for t in registered_tools(empty)})
+    tool_name, arguments = example_call(label, json.loads(text), {t["name"]: t for t in registered_tools(empty)})
     use_soundfonts(empty["ws"])  # its sounds include the variation an example names
     sections = [("Intro", 4), ("A", 8), ("B", 8), ("C", 8), ("Outro", 8)]  # 36 bars, each section once: every bar an example names
     payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections], "occurrences": new_occurrences(*(row["name"] for row in [{"name": name, "bars": bars} for name, bars in sections]))}))

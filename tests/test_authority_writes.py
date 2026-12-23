@@ -12,6 +12,7 @@ from .authority_support import ask, events, install, request, start, studio, tra
 from .conftest import REFERENCE_FORM, error, new_occurrences, opened, payload, reference_name, reference_song, tool
 from .midi_view import song_bytes
 
+pytestmark = pytest.mark.usefixtures("engine_not_run")  # the studio's reads here are made without an engine run
 
 @pytest.fixture
 def shortened(empty):
@@ -160,7 +161,7 @@ def test_cut_and_restore_summarize_the_change_on_the_reference_song(empty):
         assert body["revision"] == ask(empty, "get_state")["revision"]
         assert body.get(field), body
         assert "changes_by_others" not in body  # isolated writer, so measure the actual text
-        sizes[field] = len(reply.content[0].text.encode())
+        sizes[field] = len(reply["content"][0]["text"].encode())
         if not isinstance(body[field], list):  # given by whose they are: it says where to read them
             told = body[field]
             assert "get_" in str(told.get("read_more", "")), body
@@ -172,23 +173,28 @@ def test_cut_and_restore_summarize_the_change_on_the_reference_song(empty):
 
 @contextmanager
 def before_write(session, action):
-    """Let another connection finish a real edit immediately before BEGIN IMMEDIATE."""
-    conn = session["store"].conn
+    """Let another connection finish a real edit immediately before the session's first write. The write opens the work
+    inside the project's gate and holds it through its BEGIN IMMEDIATE to its COMMIT (``EventStore.append``), so no other
+    connection can act in between: just before the write opens the work is the last place one can. Everything the
+    request resolved before then (a name, a track, a step in the history) is behind the edit."""
+    store = session["store"]
+    append = store.append
     outcomes = []
 
-    def trace(sql):
-        if not outcomes and sql.lstrip().upper().startswith("BEGIN IMMEDIATE"):
+    def after_another(*args, **kwargs):
+        if not outcomes:
             try:
                 outcomes.append(action())
-            except Exception as exc:  # sqlite otherwise swallows trace callback failures
+            except Exception as exc:  # told after the write, as it is done
                 outcomes.append(exc)
+        return append(*args, **kwargs)
 
-    conn.set_trace_callback(trace)
+    store.append = after_another
     try:
         yield outcomes
     finally:
-        conn.set_trace_callback(None)
-    assert outcomes, "No write transaction observed"
+        del store.append
+    assert outcomes, "No write observed"
     if isinstance(outcomes[0], Exception):
         raise outcomes[0]
 

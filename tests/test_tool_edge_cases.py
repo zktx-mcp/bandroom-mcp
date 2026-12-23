@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from bandroom.core.events import EventStore
 from bandroom.core.gm import close_programs
 from bandroom.core.views import timeline
@@ -444,7 +446,7 @@ def test_returned_lists_only_what_plays_again(empty) -> None:
 def test_an_answer_tells_of_its_own_change_whatever_another_writer_records_next(song, project, monkeypatch) -> None:
     store = song["store"]
     payload(tool(song, "set_song_info", {"markers": [{"bar": 2, "beat": 4, "text": "turn"}]}))
-    other = EventStore.open(project.workspace.db_path)
+    other = EventStore.open(project.workspace)
     record = store.append
 
     def then_another_writer(*args, **kwargs):
@@ -453,10 +455,8 @@ def test_an_answer_tells_of_its_own_change_whatever_another_writer_records_next(
         return appended
 
     monkeypatch.setattr(store, "append", then_another_writer)
-    try:
-        answer = payload(tool(song, "set_track", {"track": "Piano", "style": "soft"}))
-    finally:
-        other.close()
+    answer = payload(tool(song, "set_track", {"track": "Piano", "style": "soft"}))
+    assert store.state["structure"]["sections"]["A"]["bars"] == 1  # the other writer's change was recorded next
     assert "not_played" not in answer and answer["style"] == "soft"  # the marker played in the song this change made
 
 
@@ -488,11 +488,12 @@ def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
     payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [], "texts": []}))
     for i in range(15):
         written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
-    assert "export_warning" not in written and not empty["ws"].common_mid.exists()  # writing writes no file
+    common = Path(str(empty["ws"].common_mid))
+    assert "export_warning" not in written and not common.exists()  # writing writes no file
     # The studio is told why a track has no channel: here it plays and none is left.
     assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T14"} == {(None, True)}
     refused = error(tool(empty, "export_midi"))
-    assert refused["code"] == "TOO_MANY_TRACKS" and "automation" in refused["hint"] and not empty["ws"].common_mid.exists()
+    assert refused["code"] == "TOO_MANY_TRACKS" and "automation" in refused["hint"] and not common.exists()
     # Emptying one track is the way out the guide gives.
     payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
     assert export_bytes(empty["store"].state).tracks == 16

@@ -9,7 +9,8 @@ import pytest
 
 from bandroom.core import views
 from bandroom.core.events import EventStore
-from bandroom.core.lyrics import fitted, sung_input
+from bandroom.core.lyrics import fitted
+from bandroom.core.phrases import WHOLE, line_content, phrases
 from bandroom.core.tracks import create_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes, sending
@@ -17,7 +18,7 @@ from bandroom.export.tempo import time_map
 from bandroom.mcp_tools import guide
 from bandroom.midi.read import read_midi
 
-from .conftest import OTHER, PRESETS, Session, build_song, error, multibyte, nothing_held, payload, record, tool, use_soundfonts
+from .conftest import OTHER, PRESETS, Session, build_song, error, fresh_log, multibyte, nothing_held, payload, record, tool, use_soundfonts
 from .midi_view import named
 
 SUNG = [
@@ -162,16 +163,14 @@ def test_two_verses_on_one_repeated_melody_are_sung_and_shown_alike(store: Event
 
 
 def test_a_recorded_log_sings_two_verses_with_a_held_syllable_and_a_note_not_sung(tmp_path: Path) -> None:
-    store = EventStore.create(tmp_path / "lyrics.db")  # a new log; opening one is for a created song only
-    try:
-        record(store, "lyrics")
-        # notes at 0, 480, 960 (an eighth), 1200 (an eighth) and 1440 in each of the two bars: verse1 holds its last
-        # syllable over the last two notes, verse2 sings the first, second and fourth notes of its bar (6, 7 and 9), leaving the third and fifth out
-        assert sent_lyrics(store.state, "Vocal") == [(0, "Sun "), (480, "is "), (960, "ri"), (1200, "sing\r"), (1920, "Moon "), (2400, "is "), (3120, "high\r")]
-        assert row(store.state, "Vocal")["lyrics"][0]["syllables"][-1] == [1200, 720, "sing\n"]
-        assert [lyrics["lyrics"] for lyrics in views.song_view(store.state)["lyrics"]] == ["verse1", "verse2"]  # draft was taken away
-    finally:
-        store.close()
+    store = fresh_log(tmp_path / "lyrics.bandroom")  # a new work, its song recorded by the log itself
+    record(store, "lyrics")
+    # notes at 0, 480, 960 (an eighth), 1200 (an eighth) and 1440 in each of the two bars: verse1 holds its last
+    # syllable over the last two notes, verse2 sings the first, second and fourth notes of its bar (6, 7 and 9), leaving the third and fifth out
+    assert sent_lyrics(store.state, "Vocal") == [(0, "Sun "), (480, "is "), (960, "ri"), (1200, "sing\r"), (1920, "Moon "), (2400, "is "), (3120, "high\r")]
+    assert row(store.state, "Vocal")["lyrics"][0]["syllables"][-1] == [1200, 720, "sing\n"]
+    assert [lyrics["lyrics"] for lyrics in views.song_view(store.state)["lyrics"]] == ["verse1", "verse2"]  # draft was taken away
+    assert store.state["lyrics"]["verse1"]["lexicons"] == {"en": "lexicons/en.dict"}  # the lexicon a part names, kept with its words
 
 
 def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
@@ -185,7 +184,7 @@ def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
     assert answer["lyrics_stale"] == ["verse1"]
     stale = views.lyrics_view(store.state, "verse1")
     assert stale["state"] == "stale" and stale["track"] == "Vocal" and stale["pieces"] == [piece for piece, _ in VERSE_1]
-    assert "syllables" not in stale and "sung_input_hash" not in stale
+    assert "syllables" not in stale and "input" not in stale and "phrases" not in stale
     assert row(store.state, "Vocal")["lyrics"] == [] and sent_lyrics(store.state, "Vocal") == []
     refused = error(tool(song, "write_lyrics", {"lyrics": "verse1", "text": fit_of(VERSE_1)[0], "fit": {"track": "Vocal", "melody": read, "syllables": fit_of(VERSE_1)[1]}}))
     assert refused["code"] == "BAD_LYRICS" and refused["where"] == "fit.melody"
@@ -292,9 +291,10 @@ def test_note_lyrics_and_lyrics_stay_apart_in_the_file_the_studio_and_what_is_su
     # what a singing synthesizer is given for lyrics is theirs alone: no note lyric, no other lyrics
     decided = sending(store.state)
     lead = next(lyrics for lyrics in fitted(store.state, decided) if lyrics.name == "lead")
-    given = sung_input(lead, time_map(store.state, decided.layout))
-    assert [text for text, _ in given["syllables"]] == ["Hey ", "you\n"] and given["voice"] == "lead"
-    assert given["syllables"][1][1] == [[480, 960, 62, 0.625, 1.25], [960, 1440, 64, 1.25, 1.875]]  # 96 bpm: 0.625 seconds a beat
+    [given] = phrases(lead, time_map(store.state, decided.layout))  # notes that follow one another: one phrase
+    assert [(s.syllable, s.role, [said.word.text for said in s.said]) for s in given.segments] == [(1, WHOLE, ["Hey"]), (2, WHOLE, ["you"])]
+    assert line_content(lead.record, [given])["voice"] == "lead"
+    assert [list(n) for n in given.segments[1].notes] == [[480, 960, 62, 0.625, 1.25], [960, 1440, 64, 1.25, 1.875]]  # 96 bpm: 0.625 seconds a beat
 
 
 def test_two_voices_take_turns_then_sing_together_on_instruments_from_two_soundfonts(song: Session) -> None:
@@ -324,16 +324,19 @@ def test_two_voices_take_turns_then_sing_together_on_instruments_from_two_soundf
     assert sent_lyrics(store.state, "Alto") == [(2 * bar, "Far "), (2 * bar + 480, "away\r"), (SECOND_TIME, "Home "), (SECOND_TIME + 960, "we go\r")]
     # together: each voice is given its own words on its own notes at the same time
     decided = sending(store.state)
-    given = {lyrics.name: sung_input(lyrics, time_map(store.state, decided.layout)) for lyrics in fitted(store.state, decided)}
-    assert (given["call"]["voice"], given["answer"]["voice"]) == ("soprano", "choir/alto")
-    together = {name: [(text, notes[0][2]) for text, notes in sung["syllables"] if notes and notes[0][0] == SECOND_TIME] for name, sung in given.items()}
-    assert together == {"call": [("Home ", 60)], "answer": [("Home ", 57)]}
+    parts = {lyrics.name: lyrics for lyrics in fitted(store.state, decided)}
+    given = {name: phrases(lyrics, time_map(store.state, decided.layout)) for name, lyrics in parts.items()}
+    assert tuple(line_content(parts[name].record, given[name])["voice"] for name in ("call", "answer")) == ("soprano", "choir/alto")
+    together = {name: [(said.word.text, s.notes[0][2]) for phrase in found for s in phrase.segments if s.notes[0][0] == SECOND_TIME for said in s.said]
+                for name, found in given.items()}
+    assert together == {"call": [("Home", 60)], "answer": [("Home", 57)]}
     # the instruments, and everything else the song sends, as before the lyrics
     built = export_bytes(store.state)
     assert [m for m in built.schedule if m.data[:2] != b"\xff\x05"] == [m for m in before if m.data[:2] != b"\xff\x05"]
     uses = {m.origin: m.use.soundfont for m in built.schedule if m.use is not None}
     assert (uses[store.state["tracks"]["Soprano"]["id"]], uses[store.state["tracks"]["Alto"]["id"]]) == ("", "choir/Other.sf2")
-    assert (row(store.state, "Soprano")["soundfonts"], row(store.state, "Alto")["soundfonts"]) == ([None], ["choir/Other.sf2"])
+    # each track names the soundfont its sound was chosen from: the project's default one (Test.sf2) and the second
+    assert (row(store.state, "Soprano")["soundfonts"], row(store.state, "Alto")["soundfonts"]) == (["Test.sf2"], ["choir/Other.sf2"])
 
 
 def test_language_marks_and_voice_stay_with_the_words_and_what_is_sung_follows_them(song: Session) -> None:
@@ -341,15 +344,15 @@ def test_language_marks_and_voice_stay_with_the_words_and_what_is_sung_follows_t
     with_melody(store)
     marks = [{"from": 4, "to": 7, "hint": "too"}]
     write(store, "verse1", VERSE_1, language="en", marks=marks, voice="banks/tenor")
-    first = views.lyrics_view(store.state, "verse1")["sung_input_hash"]
+    first = views.lyrics_view(store.state, "verse1")["input"]
     payload(tool(song, "set_song_info", {"bpm": 140}))  # the same ticks, other seconds
     tempo = views.lyrics_view(store.state, "verse1")
-    assert tempo["state"] == "current" and tempo["sung_input_hash"] != first
+    assert tempo["state"] == "current" and tempo["input"] != first
     write(store, "verse1", VERSE_1, language="en", marks=marks, voice="banks/alto")
-    voice = views.lyrics_view(store.state, "verse1")["sung_input_hash"]
+    voice = views.lyrics_view(store.state, "verse1")["input"]
     write(store, "verse1", [("One ", [1]), *VERSE_1[1:]], language="en", marks=marks, voice="banks/alto")
-    words = views.lyrics_view(store.state, "verse1")["sung_input_hash"]
-    assert len({first, tempo["sung_input_hash"], voice, words}) == 4
+    words = views.lyrics_view(store.state, "verse1")["input"]
+    assert len({first, tempo["input"], voice, words}) == 4
     payload(tool(song, "write_clips", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": MELODY[:4]}]}))
     stale = views.lyrics_view(store.state, "verse1")
     assert stale["state"] == "stale" and (stale["language"], stale["marks"], stale["voice"]) == ("en", marks, "banks/alto")
@@ -367,14 +370,14 @@ def test_a_vocoder_is_chosen_with_the_words_and_kept_through_a_refit_and_an_undo
     write(store, "lead", VERSE_1, voice="choir/soprano")
     write(store, "harmony", [("ooh\n", [1, 2, 3, 4, 5])], voice="choir/alto", vocoder="shared/hifigan")
     assert "vocoder" not in store.state["lyrics"]["lead"]  # none chosen: none kept, none taken for one
-    before = views.lyrics_view(store.state, "lead")["sung_input_hash"]
+    before = views.lyrics_view(store.state, "lead")["input"]
     text, syllables = fit_of(VERSE_1)
     chosen = {"lyrics": "lead", "text": text, "voice": "choir/soprano", "vocoder": "shared/hifigan",
               "fit": {"track": "Vocal", "melody": views.melody_view(store.state, "Vocal")["melody"], "syllables": syllables}}
     answer = payload(tool(song, "write_lyrics", chosen))
     assert (answer["voice"], answer["vocoder"]) == ("choir/soprano", "shared/hifigan")
     shared = store.state["revision"]
-    assert views.lyrics_view(store.state, "lead")["sung_input_hash"] != before
+    assert views.lyrics_view(store.state, "lead")["input"] != before
     assert error(tool(song, "write_lyrics", chosen))["code"] == "NO_CHANGE"
     payload(tool(song, "write_lyrics", {**chosen, "vocoder": "choir/soprano/dsvocoder"}))
     assert [(lyrics["lyrics"], lyrics["vocoder"]) for lyrics in row(store.state, "Vocal")["lyrics"]] == [("harmony", "shared/hifigan"), ("lead", "choir/soprano/dsvocoder")]

@@ -1,9 +1,11 @@
-"""Studio pointers held by the stored id."""
+"""Studio pointers held by the stored id. The studio's reads here are made without an engine run
+(``conftest.engine_not_run``)."""
 
 from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -16,7 +18,14 @@ from bandroom.errors import BandroomError
 from bandroom.workspace import Workspace
 
 from .authority_support import DEFAULT, ask, install, request, start, studio, studio_midi, tag_request, track_ref, track_row, write
-from .conftest import error, opened, tool
+from .conftest import error, finished, opened, tool
+
+pytestmark = pytest.mark.usefixtures("engine_not_run")
+
+
+def _file(path) -> Path:
+    """A path of the project as this computer's file."""
+    return Path(str(path))
 
 
 def select(session, row, bar=1):
@@ -67,16 +76,16 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
     row = track_row(studio(song), "Piano")
     studio(song, "tags/create", {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1, "tag": "hook"})
     tag, = studio(song)["tags"]
-    shown = list(song["store"].log_file)  # the project of the song the page shows
+    shown = dict(song["store"].shown)  # the project and work of the song the page shows
     copy = tmp_path / "copy"
-    shutil.copytree(ws.root, copy)
+    shutil.copytree(str(ws.root), copy)
     made = {
         "track": {"track": track_ref(row), "owner": "human"},
         "selection": {"selection": {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1}},
         "tags/delete": {"tag": tag["created_at_revision"]},
         "undo": {},
     }
-    with opened(Workspace(copy)) as other:  # another project served at the same address
+    with opened(Workspace(copy).found()) as other:  # another project served at the same address
         before = other["store"].latest_revision()
         for path, body in made.items():
             status, data, _ = request(other, path, {**body, "project": shown})
@@ -85,10 +94,10 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         for path in ("song.mid", "rmidi", "selection", "soundfonts", "sounds"):  # what the picker of the old page reads too
             status, data, _ = request(other, f"{path}?{query}")
             assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
-        assert other["store"].latest_revision() == before and not selection_path(other["ws"]).exists()
+        assert other["store"].latest_revision() == before and not _file(selection_path(other["ws"])).exists()
     # The folder now holds the other project while this studio's song stays open: nothing is read or kept there for it.
-    ws.root.rename(tmp_path / "aside")
-    copy.rename(ws.root)
+    _file(ws.root).rename(tmp_path / "aside")
+    copy.rename(str(ws.root))
     for path, body in (("selection", made["selection"]), ("track", {"track": track_ref(row), "instrument": {"program": 0, "bank": 0, "drums": False}, "soundfont": DEFAULT})):
         status, data, _ = request(song, path, body)
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
@@ -96,33 +105,39 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         status, data, _ = request(song, path)
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
     assert error(tool(song, "get_selection"))["code"] == "PROJECT_REPLACED"
-    assert not selection_path(ws).exists()
-    # its own log is still edited from the page: a tag change keeps nothing in the folder
-    assert studio(song, "tags/delete", {"tag": tag["created_at_revision"]})
+    assert not _file(selection_path(ws)).exists()
+    # its song is the work the folder held: a tag change made on it now changes nothing of the folder's project
+    with opened(Workspace(ws.root).found()) as there:
+        before = there["store"].latest_revision()
+        status, data, _ = request(song, "tags/delete", {"tag": tag["created_at_revision"]})
+        assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED"
+        assert there["store"].latest_revision() == before
 
 
 def test_a_log_whose_folder_is_swapped_while_it_is_opened_is_not_taken_for_the_one_there(tmp_path, monkeypatch):
-    """The identity a log is opened with is the file's own: two project folders swapped just after the log was read
-    leave nothing opened under the other one's identity, and each path then reads the log it holds."""
-    one = create_project(tmp_path / "one", title="One").workspace.root
-    two = create_project(tmp_path / "two", title="Two").workspace.root
+    """The identity a log is opened with is the project's it was found in: two project folders swapped just after the
+    log was read leave nothing read under the other one's identity, and each path then reads the log it holds."""
+    one = _file(finished(create_project(tmp_path / "one", title="One")).workspace.root)
+    two = _file(finished(create_project(tmp_path / "two", title="Two")).workspace.root)
     read = replay.replay
 
-    def then_swapped(conn):
-        state = read(conn)
+    def then_swapped(conn, **upto):
+        state = read(conn, **upto)
         one.rename(tmp_path / "aside")
         two.rename(one)
         (tmp_path / "aside").rename(two)
         return state
 
+    found = Workspace(one).found()  # the project at that path, by its identity, as it is opened
+    store = EventStore.open(found)
     monkeypatch.setattr(replay, "replay", then_swapped)
+    assert store.state["song"]["title"] == "One"  # read inside the gate, of the project it was found as, before the swap
     with pytest.raises(BandroomError) as exc:
-        EventStore.open(Workspace(one).db_path)
+        store.state  # the next read finds the other project there: nothing of it is read under this one's identity
     assert exc.value.code == "PROJECT_REPLACED"
     monkeypatch.setattr(replay, "replay", read)
     for folder, title in ((one, "Two"), (two, "One")):
-        with EventStore.open(Workspace(folder).db_path) as store:
-            assert store.state["song"]["title"] == title
+        assert EventStore.open(Workspace(folder).found()).state["song"]["title"] == title
 
 
 def test_a_pending_memo_edit_stays_on_the_original_tag(song):

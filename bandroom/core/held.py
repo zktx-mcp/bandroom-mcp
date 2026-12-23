@@ -67,7 +67,7 @@ LIMIT = ("What the synthesizer decided and holds after each group of messages, r
 
 @dataclass(frozen=True)
 class Bank:
-    """A soundfont as a performance loads it: its path inside ``soundfonts/``, its content and its role there."""
+    """A soundfont as a performance loads it: its path inside ``Resources/``, its content and its role there."""
 
     soundfont: str
     sha256: str
@@ -144,6 +144,13 @@ class Held:
     # for. None when the soundfonts were as the performance names them, and when only the run could not be made or
     # finish (no Node, the engine failed or ran out of time): that leaves the performance playable.
     refused: dict[str, Any] | None = None
+    # the tracks whose sound cannot be played, as the performance tells them (``Performance.lacking``: track, track_id,
+    # soundfont, code, message): they send the synthesizer nothing, so nothing held is theirs
+    lacking: tuple[dict[str, Any], ...] = ()
+
+    def lacking_of(self, track_id: int) -> list[dict[str, Any]]:
+        """Why the track ``track_id`` cannot be played (one entry per sound of it that cannot be); empty when it can."""
+        return [entry for entry in self.lacking if entry["track_id"] == track_id]
 
 
 @dataclass(frozen=True)

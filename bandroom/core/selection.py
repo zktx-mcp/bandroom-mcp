@@ -3,12 +3,13 @@
 The person selects tracks and bars in the studio (Shift+drag, or Shift+click for one bar), then talks to the AI about
 "this part". The studio saves the selection here; the AI reads it with the
 `get_selection` tool. It is a pointer for the conversation, not a change to the
-song, so it lives in the project's cache folder and is never an event.
+song, so it lives in the project's cache folder and is never an event. It is of the work it was made in (its id,
+``bandroom.works``): track ids are a work's own, so a selection made in another work is none of this one.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
 from bandroom.core.layout import Layout, Span, among, bar_labels, bars_text, song_layout
@@ -19,20 +20,21 @@ from bandroom.core.events import utc_now
 from bandroom.errors import BandroomError, require
 from bandroom.export.smf import Sending, sending
 from bandroom.jsonutil import is_whole
-from bandroom.workspace import Workspace, read_json, write_json
+from bandroom.workspace import Workspace, discard, read_json, write_json
 
 FILE = "selection.json"
 
 
-def selection_path(ws: Workspace) -> Path:
+def selection_path(ws: Workspace) -> PurePosixPath:
     return ws.cache_dir / FILE
 
 
-def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Validate and store a selection, or clear it when ``payload`` is empty. Returns what ``load_selection`` returns."""
+def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any] | None, work: str) -> dict[str, Any] | None:
+    """Validate and store a selection made in the work ``work`` (its id; ``state`` is of it), or clear it when
+    ``payload`` is empty. Returns what ``load_selection`` returns."""
     if not payload:
         try:
-            selection_path(ws).unlink(missing_ok=True)
+            discard(selection_path(ws))
         except OSError as exc:
             raise _not_kept(exc) from exc
         return None
@@ -48,6 +50,7 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
         "from_bar": first,
         "to_bar": last,
         "revision": state["revision"],
+        "work": work,
         "time": utc_now(),
     }
     try:
@@ -57,10 +60,11 @@ def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any]
     return describe(selection, state)
 
 
-def load_selection(ws: Workspace, state: dict[str, Any]) -> dict[str, Any] | None:
-    """The selection saved, as ``describe`` says it: None when none is saved. One saved that cannot be read, or is not
-    what ``save_selection`` writes (damaged outside Bandroom), is refused (BAD_SELECTION), not taken for none: the
-    person selected something, and what it was is not known. The file is left as it is."""
+def load_selection(ws: Workspace, state: dict[str, Any], work: str) -> dict[str, Any] | None:
+    """The selection saved in the work ``work`` (its id; ``state`` is of it), as ``describe`` says it: None when none
+    is saved, or the one saved was made in another work. One saved that cannot be read, or is not what
+    ``save_selection`` writes (damaged outside Bandroom), is refused (BAD_SELECTION), not taken for none: the person
+    selected something, and what it was is not known. The file is left as it is."""
     path = selection_path(ws)
     try:
         selection = read_json(path)
@@ -70,18 +74,21 @@ def load_selection(ws: Workspace, state: dict[str, Any]) -> dict[str, Any] | Non
         raise _unreadable() from exc
     if not _as_saved(selection):
         raise _unreadable()
+    if selection["work"] != work:
+        return None
     return describe(selection, state)
 
 
 def _as_saved(selection: Any) -> bool:
     """Whether a selection read back has the shape ``save_selection`` writes: track ids (at least one), bars from 1
-    with the first not after the last, and the revision, all whole numbers (``is_whole``). The song's last bar does not
-    bound it: a song shortened since is ``describe``'s to reconcile."""
+    with the first not after the last, and the revision, all whole numbers (``is_whole``), and the work it was made in.
+    The song's last bar does not bound it: a song shortened since is ``describe``'s to reconcile."""
     if not isinstance(selection, dict):
         return False
     tracks, first, last = selection.get("tracks"), selection.get("from_bar"), selection.get("to_bar")
     return (isinstance(tracks, list) and bool(tracks) and all(is_whole(track) for track in tracks)
-            and is_whole(first, 1) and is_whole(last, first) and is_whole(selection.get("revision")))
+            and is_whole(first, 1) and is_whole(last, first) and is_whole(selection.get("revision"))
+            and isinstance(selection.get("work"), str))
 
 
 def _unreadable() -> BandroomError:

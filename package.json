@@ -1,0 +1,25 @@
+{
+  "name": "bandroom-mcp",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A local MCP composing studio: AI apps write music through MCP tools into an append-only event log, exported as MIDI.",
+  "license": "MIT",
+  "bin": {
+    "bandroom": "dist/main.mjs"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "build": "tsc -p ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "pyodide": "314.0.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.14.0",
+    "typescript": "6.0.3"
+  }
+}

@@ -37,7 +37,9 @@ Give a sound's exact name as the instrument: `create_track(track="Keys", instrum
 
 ## Sounds from other soundfonts
 
-The person can put `.sf2` and `.sf3` files in `soundfonts/` or its subfolders. The first eligible file by name directly in `soundfonts/` is the default. If all files are in subfolders, name one explicitly, as in `get_sounds(soundfont="piano/Grand.sf2")`. The result lists the project’s soundfonts and describes the selected file. Studio playback also requires a readable default file.
+The person can put `.sf2` and `.sf3` files in `Resources/` or its subfolders. The first eligible file by name directly in `Resources/` is the default: a sound chosen without naming a soundfont is taken from it. If all files are in subfolders, name one explicitly, as in `get_sounds(soundfont="piano/Grand.sf2")`. The result lists the project’s soundfonts and describes the selected file.
+
+Every sound you choose keeps the soundfont it was taken from, the default one too: its path and content (`resource`, with its SHA-256). The song plays that file only. Adding files, renaming them or making another one the default never changes a sound chosen before. When that file is missing, cannot be read, or another file was put at its path, the track is not played and nothing plays in its place: the studio's Play and `listen` name the track and why, and play the rest once the person switches it off. A sound chosen while no soundfont could be read keeps none, so it plays nothing; choose it again once `Resources/` holds a soundfont. Choosing the sound again, from a file there now, is how a track takes another file. Writing, reading and the MIDI file never need a soundfont.
 
 Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. Use the returned reference when you need to identify a stored instrument. Read back changes when names repeat across banks.
 
@@ -51,9 +53,9 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 
 - General MIDI 2 devices choose variations with bank 121 and the bank LSB; Yamaha XG devices with bank 0 and the bank LSB. A drum kit takes `program` and `bank_lsb`, not `bank`.
 - Numbers at which the soundfont has a sound, with no bank LSB, are that sound: `{"program": 0, "bank": 8}` is the same as its name. Other numbers are kept as `sound.program_0_bank_121_bank_lsb_1`.
-- The standard MIDI export and studio playback send the stored numbers. Studio playback looks for them in the soundfont the instrument names, or in the default one when it names none. The performed read reports the sound the studio synthesizer selected (see `performed`). The RMIDI download can move sounds to different numbers.
+- The standard MIDI export and studio playback send the stored numbers. Studio playback looks for them in the soundfont the instrument keeps (`resource`). The performed read reports the sound the studio synthesizer selected (see `performed`), and lists a track that cannot be played under `lacking`. The RMIDI download can move sounds to different numbers.
 - The track's result shows `bank` and `bank_lsb` when they are not 0. Instrument changes take the same object.
-- `get_state` with `detail="track"` gives `instruments`: for each reference the track names (its instrument and each instrument change, kept ones included), the `instrument_name`, the `program`, `bank` and `bank_lsb` the file sends, `drums`, and the `soundfont` it names (`null` for the default one). Two choices with the same name have different references, such as `sound.b.strings_a@1` and `@2`; read their numbers there.
+- `get_state` with `detail="track"` gives `instruments`: for each reference the track names (its instrument and each instrument change, kept ones included), the `instrument_name`, the `program`, `bank` and `bank_lsb` the file sends, `drums`, the `soundfont` it names (`null` when it was taken from the default one), and `resource`, the soundfont it plays from as it was chosen (left out when none was kept). Two choices with the same name have different references, such as `sound.b.strings_a@1` and `@2`; read their numbers there.
 
 ## In the MIDI file
 
@@ -61,7 +63,7 @@ A track with a channel sends bank select (CC0 and CC32) followed by a program ch
 
 ## Preview and download
 
-The studio lets the person try a listed sound independently of the song. Use, Enter or double-click sets the track’s starting instrument by its numbers in the file currently at that path. Replacing the file between preview and application can change the result without warning. Later instrument changes remain in place. The song records the instrument definition. It does not keep a copy of the external file. Check the current selection in the performed read when a bar is available.
+The studio lets the person try a listed sound independently of the song. Use, Enter or double-click sets the track’s starting instrument by its numbers in the file as it was listed; when another file was put at that path since, nothing is changed and the person opens the list again. Later instrument changes remain in place. The song records the instrument definition and the file it plays from, by path and content. It does not keep a copy of the file. Check the current selection in the performed read when a bar is available.
 
 The studio checks RMIDI only when the person requests a download, even before the first bar. The result belongs to that request. Song detail does not check the file or report whether it was saved.
 

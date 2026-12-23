@@ -65,7 +65,7 @@ from bandroom.core.state import (
 )
 from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, VOCAL_MIX, fitted, written as lyrics_written
 from bandroom.core.sounds import is_soundfont_name
-from bandroom.export.smf import sending
+from bandroom.export.smf import Sending, sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.dsl.clip_fields import CURVE_FIELDS, CURVES
@@ -596,7 +596,7 @@ def check_patch(numbers: dict[str, Any], *, code: str, where: str, hint: str | N
 
 
 def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any]) -> None:
-    refuse_unknown(body, (*PATCH_FIELDS, "name", "range", "soundfont"), "BAD_PAYLOAD", "instrument fields", where="body")
+    refuse_unknown(body, (*PATCH_FIELDS, "name", "range", "soundfont", "resource"), "BAD_PAYLOAD", "instrument fields", where="body")
     check_patch(body, code="BAD_PAYLOAD", where="body")
     require(isinstance(body.get("name", ""), str), "BAD_PAYLOAD", "Instrument 'name' must be text", where="body.name")
     if "soundfont" in body:
@@ -604,9 +604,19 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
         require(
             isinstance(font, str) and is_soundfont_name(font),
             "BAD_PAYLOAD",
-            "Instrument 'soundfont' must be a soundfont's path inside soundfonts/, such as 'piano/Grand.sf2'",
+            "Instrument 'soundfont' must be a soundfont's path inside Resources/, such as 'piano/Grand.sf2'",
             where="body.soundfont",
         )
+    if "resource" in body:
+        # the soundfont the sound is played from, as it was when chosen: its path and content (``core.tracks``)
+        kept = body["resource"]
+        require(isinstance(kept, dict) and set(kept) == {"soundfont", "sha256"}, "BAD_PAYLOAD",
+                "Instrument 'resource' must be {soundfont, sha256}", where="body.resource")
+        require(isinstance(kept["soundfont"], str) and is_soundfont_name(kept["soundfont"]) and kept["soundfont"] == body.get("soundfont", kept["soundfont"]),
+                "BAD_PAYLOAD", "Instrument 'resource.soundfont' must be the path of the soundfont it is played from", where="body.resource.soundfont")
+        sha = kept["sha256"]
+        require(isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha), "BAD_PAYLOAD",
+                "Instrument 'resource.sha256' must be the SHA-256 of the soundfont's content, 64 lowercase hexadecimal digits", where="body.resource.sha256")
     if "range" in body:
         rng = body["range"]
         require(isinstance(rng, list) and len(rng) == 2, "BAD_PAYLOAD", "'range' must be [low, high]", where="body.range")
@@ -1640,14 +1650,27 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
         p = {**p, "mix": _mix(p["mix"], tuple(VOCAL_MIX), "A sung line's")}
     decided = sending(state)  # the melodies a fit is checked against, as the song sends them
     name, record = lyrics_written(state, decided, p)
-    singing = [lyrics.track for lyrics in fitted(state, decided) if lyrics.name == name and lyrics.state == CURRENT]
-    if record is not None and "fit" in record:
-        singing.append(track_names_by_id(state)[record["fit"]["track"]])
+    fit = [track_names_by_id(state)[record["fit"]["track"]]] if record is not None and "fit" in record else []
+    _require_sung_by(state, decided, author, name, fit, "write lyrics no track sings")
+    return name, {"lyrics": name, "record": record}
+
+
+def _require_sung_by(state: dict[str, Any], decided: Sending, author: str, name: str, also: list[str], doing: str) -> None:
+    """The one rule of who decides what a track sings: each track that sings the lyrics ``name`` now (``decided``), and
+    each of ``also`` (the track a write fits them to), must be ``author``'s; lyrics no track sings are the main agent's
+    (``doing`` says what is refused)."""
+    singing = [lyrics.track for lyrics in fitted(state, decided) if lyrics.name == name and lyrics.state == CURRENT] + also
     if not singing:
-        _require_role(state, author, (), "write lyrics no track sings")
+        _require_role(state, author, (), doing)
     for track_name in dict.fromkeys(singing):
         require_owner(author, str(track_name), state["tracks"][track_name], person_may=False)
-    return name, {"lyrics": name, "record": record}
+
+
+def require_sings(state: dict[str, Any], author: str, name: str) -> None:
+    """Whether ``author`` may have the lyrics ``name`` rendered (an agent's sing request): with the authority writing
+    them takes (``_require_sung_by``, as ``_lyrics_written``), so a sing request reaches no part its caller could not
+    change."""
+    _require_sung_by(state, sending(state), author, name, [], "have lyrics no track sings rendered")
 
 
 def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:

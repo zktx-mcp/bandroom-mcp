@@ -37,7 +37,10 @@ body { display: flex; flex-direction: column; }
 /* A name or label in a row: names are kept whole in the song and shortened only on screen (the whole text is its title). */
 .fits { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta, .revision, .hint, .sound { color: var(--dim); }
-.bar > .meta, .bar > .live, .bar > .revision { white-space: nowrap; flex: none; } /* the title gives way first */
+/* Nothing in the header is shortened: the song's title, its work (folder, work, where it came from, the backups'
+   numbers), key, tempo and revision stay whole. Where the row is too narrow the header grows a row: a part that does
+   not fit goes to the next row whole, and only a part wider than a whole row wraps inside itself. */
+header.bar { flex-wrap: wrap; row-gap: 4px; overflow-wrap: anywhere; }
 .spacer { flex: 1; }
 .live { color: #4cd07d; font-size: 12px; }
 .live.stale { color: var(--dim); }
@@ -56,16 +59,12 @@ button:hover, .button:hover { background: #333944; }
 /* a link styled as a button is off while it has no address: the MIDI download before the first song is read (app.js load) */
 button:disabled, a.button:not([href]) { opacity: .45; cursor: default; }
 
-/* AI listening: the permission, the outputs given and the one that plays (listening.js) */
+/* AI listening's permission (listening.js); the render and given dialogs (singing.js, vocals.js) take its look */
 dialog.listening { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
 dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
 .listening-about { margin: 10px 14px; color: var(--dim); }
 .listening-allow { display: block; margin: 0 14px 10px; }
 .listening-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
-.listening-row { flex: none; text-align: left; } /* each row keeps its height; the list scrolls instead */
-.listening-row[aria-pressed="true"] { border-color: var(--accent); }
-.listening-play { display: flex; flex-direction: column; gap: 6px; margin: 10px 14px; }
-.listening-play audio { width: 100%; }
 .position { font-variant-numeric: tabular-nums; min-width: 64px; }
 
 .error {

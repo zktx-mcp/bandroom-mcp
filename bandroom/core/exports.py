@@ -6,17 +6,15 @@ confirm it on this computer (``confirm_replace``), and stays as it was in every 
 from __future__ import annotations
 
 import logging
-import os
-import stat
-import subprocess
-from pathlib import Path
+from pathlib import PurePosixPath
 from time import monotonic
 from typing import Any
 
+from bandroom import host
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError, require_whole
 from bandroom.export.smf import ExportResult, export_bytes
-from bandroom.workspace import Workspace, discard, drop, folder_lock, staged_bytes
+from bandroom.workspace import Workspace, discard, drop, gate, resolved, staged_bytes
 
 CALL_SECONDS = 120  # no call takes longer, the person's answer included
 ASK_MARGIN = 10  # of those, what is kept for starting the dialog, putting the file in place and answering
@@ -44,10 +42,11 @@ DIALOG_SCRIPT = (
 )
 
 
-def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Path | None = None) -> dict[str, Any]:
+async def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Any = None) -> dict[str, Any]:
     """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
-    once, so the file, its revision and its counts are of that state whatever is recorded meanwhile. Without ``out``
-    the latest state goes to common.mid and an earlier one to exports/at-NNNNNN.mid."""
+    once, so the file, its revision and its counts are of that state whatever is recorded meanwhile; it is put in place
+    only while the work it was read from is still the active one (``install``). Without ``out`` the latest state goes
+    to common.mid and an earlier one to exports/at-NNNNNN.mid."""
     deadline = monotonic() + CALL_SECONDS
     if at_revision is not None:
         require_whole(
@@ -56,22 +55,28 @@ def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None 
             hint="Leave it out to export the latest state.",
         )
     built = export_bytes(store.state_at(at_revision))
+    work = store.work  # the work that state was read from
+    assert work is not None
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
-    entry, left = install(ws, store, Path(out), built, deadline)
+    entry, left = await install(ws, store, PurePosixPath(str(out)), built, deadline, work=work.id)
     return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes, "warnings": [*built.warnings, *left]}
 
 
-def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, deadline: float) -> tuple[Path, list[str]]:
+async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, built: ExportResult, deadline: float, *, work: str) -> tuple[PurePosixPath, list[str]]:
     """Put the file ``built`` at ``asked``: the file of that name in the folder the path actually leads to, which is
     inside the project. A new file is put there only if no other appeared meanwhile; a file already there is replaced
     only when the person confirms it before ``deadline``, and only if it is still the file they were asked about.
-    The project folder must hold the log ``store`` reads (``EventStore.project_at``) before anything is done in it, again
-    before the file is staged (after the person's answer, which can take long) and again when it is put in place, so
-    a song is never written into another project's folder.
+    The project folder must hold the project ``store`` reads (``EventStore.project_here``) before anything is done in
+    it, again before the file is staged (after the person's answer, which can take long) and again inside the project's
+    gate when it is put in place, so a song is never written into another project's folder. Inside that gate the work
+    ``built`` was made of (``work``: its id) must also still be the active work (``EventStore.require_work``,
+    WORK_REPLACED otherwise): a file of a song a restore or a new draft put away meanwhile is not put where the person
+    takes the song from; the same work's song moving on does not stop it. The folder is put to in the gate only while
+    it is still the folder found, at the same path.
     Gives the file's path, and what was left over after it was written."""
-    store.project_at(ws.db_path, where="output")
-    folder, name = asked.parent.resolve(), asked.name
+    store.project_here()
+    folder, name = PurePosixPath(resolved(asked.parent)), asked.name
     if not ws.contains(folder):
         raise BandroomError(
             "OUTSIDE_PROJECT",
@@ -81,14 +86,15 @@ def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, 
         )
     entry = folder / name
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        before = _found(entry)
+        host.make_dir(folder, parents=True)
+        place = host.stat(folder)
+        before = host.lstat(entry)
     except OSError as exc:
         raise _not_written(entry, exc) from exc
     if before is not None:
-        if stat.S_ISDIR(before.st_mode):
+        if before.kind == "dir":
             raise BandroomError("EXPORT_FAILED", f"{entry} could not be written: it is a folder", where=str(entry), hint="Give a file name.")
-        refused = confirm_replace(entry, built.revision, int(deadline - monotonic()) - ASK_MARGIN)
+        refused = await confirm_replace(entry, built.revision, int(deadline - monotonic()) - ASK_MARGIN)
         if refused is not None:
             raise BandroomError(
                 "EXPORT_FAILED",
@@ -96,19 +102,19 @@ def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, 
                 where=str(entry),
                 hint="Export again when the person can answer, or ask them to move the file first.",
             )
-    store.project_at(ws.db_path, where="output")  # after the person's answer: nothing of this song in another project's folder
+    store.project_here()  # after the person's answer: nothing of this song in another project's folder
     try:
         staged = staged_bytes(folder, name, built.data)
     except OSError as exc:
         raise _not_written(entry, exc) from exc
     try:
-        with folder_lock(folder) as held:
-            _same_folder(folder, held, entry)
-            store.project_at(ws.db_path, where="output")  # still this project's folder after the dialog or the wait
+        with gate(ws):  # still this project's folder, and still the work the file is of, after the dialog or the wait
+            store.require_work(work)
+            _same_folder(folder, place, entry)
             if before is None:
-                os.link(staged.name, name, src_dir_fd=held, dst_dir_fd=held)  # fails if a file appeared meanwhile
+                host.link(staged, entry)  # fails if a file appeared meanwhile
             else:
-                now = _found_in(held, name)
+                now = host.lstat(entry)
                 if now is None or _identity(now) != _identity(before):
                     raise BandroomError(
                         "EXPORT_FAILED",
@@ -116,7 +122,7 @@ def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, 
                         where=str(entry),
                         hint="Export again to be asked about the file as it is now.",
                     )
-                os.replace(staged.name, name, src_dir_fd=held, dst_dir_fd=held)
+                host.rename(staged, entry)
     except BaseException as exc:
         drop(staged)  # the temporary file of an export not put in place
         if isinstance(exc, FileExistsError):
@@ -139,69 +145,54 @@ def install(ws: Workspace, store: EventStore, asked: Path, built: ExportResult, 
     return entry, left
 
 
-def confirm_replace(entry: Path, revision: int, seconds: int) -> str | None:
+async def confirm_replace(entry: Any, revision: int, seconds: int) -> str | None:
     """Ask the person on this computer whether to replace the file at ``entry`` with the song at ``revision``, waiting
     ``seconds`` at most. None when they chose Replace; otherwise why the file is not replaced. No argument of a tool
     or a command answers for them."""
     if seconds < 1:
         return "no time was left to ask the person"
     try:
-        done = run_dialog(dialog_command(entry, revision, seconds), seconds + ASK_MARGIN / 2)
-    except subprocess.TimeoutExpired:
-        return "the person did not answer in time"
+        done = await run_dialog(dialog_command(entry, revision, seconds), seconds + ASK_MARGIN / 2)
     except OSError as exc:
         logging.getLogger(__name__).error("The replace dialog could not be shown", exc_info=exc)
         return "the person could not be asked on this computer"
-    answer = done.stdout.strip()
-    if done.returncode == 0 and answer == b"Replace":
-        return None
-    if done.returncode == 0 and answer == b"gave up":
+    if done.timed_out:
         return "the person did not answer in time"
-    if b"(-128)" in done.stderr:  # the Cancel button
+    answer = done.stdout.strip()
+    if done.status == 0 and answer == b"Replace":
+        return None
+    if done.status == 0 and answer == b"gave up":
+        return "the person did not answer in time"
+    if "(-128)" in done.stderr:  # the Cancel button
         return "the person chose Cancel"
-    logging.getLogger(__name__).error("The replace dialog failed (%s): %s", done.returncode, done.stderr.decode("utf-8", "replace").strip())
+    logging.getLogger(__name__).error("The replace dialog failed (%s): %s", done.status, done.stderr.strip())
     return "the person could not be asked on this computer"
 
 
-def dialog_command(entry: Path, revision: int, seconds: int) -> list[str]:
+def dialog_command(entry: Any, revision: int, seconds: int) -> list[str]:
     return [OSASCRIPT, *(part for line in DIALOG_SCRIPT for part in ("-e", line)), str(entry), str(revision), str(seconds)]
 
 
-def run_dialog(command: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
-    """Show the dialog and wait for it apart from this process: nothing reaches its input, its output is kept from
-    this process's own (an MCP server's is the protocol), and it is given none of this process's environment (an
-    agent's token is in it)."""
-    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, env={}, timeout=timeout, check=False)
+async def run_dialog(command: list[str], timeout: float) -> host.Ran:
+    """Show the dialog and await the person's answer apart from this process: nothing reaches its input, its output is
+    kept from this process's own (an MCP server's is the protocol), and it is given none of this process's environment
+    (an agent's token is in it)."""
+    return await host.run(command, input=b"", env={}, timeout=timeout)
 
 
-def _found(path: Path) -> os.stat_result | None:
-    """The entry at ``path`` itself (a link is not followed), or None when there is none."""
-    try:
-        return os.stat(path, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-
-
-def _found_in(folder: int, name: str) -> os.stat_result | None:
-    try:
-        return os.stat(name, dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-
-
-def _identity(found: os.stat_result) -> tuple[int, ...]:
+def _identity(found: host.Stat) -> tuple[Any, ...]:
     """What tells the file the person was asked about from any other: the entry, and its last change."""
-    return (found.st_dev, found.st_ino, found.st_mode, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+    return (found.dev, found.ino, found.mode, found.size, found.mtime_ns, found.ctime_ns)
 
 
-def _same_folder(folder: Path, held: int, entry: Path) -> None:
-    """The folder locked is still the one found inside the project, by the same path."""
-    locked, now = os.fstat(held), os.stat(folder)
-    if folder.resolve() != folder or (locked.st_dev, locked.st_ino) != (now.st_dev, now.st_ino):
+def _same_folder(folder: PurePosixPath, place: host.Stat | None, entry: PurePosixPath) -> None:
+    """The folder is still the one found inside the project, by the same path."""
+    now = host.stat(folder)
+    if resolved(folder) != str(folder) or place is None or now is None or now.identity != place.identity:
         raise BandroomError("EXPORT_FAILED", f"{entry} was not written: its folder changed meanwhile.", where=str(entry), hint="Export again.")
 
 
-def _not_written(entry: Path, exc: OSError) -> BandroomError:
+def _not_written(entry: Any, exc: OSError) -> BandroomError:
     return BandroomError(
         "EXPORT_FAILED",
         f"{entry} could not be written: {exc.strerror or exc}",

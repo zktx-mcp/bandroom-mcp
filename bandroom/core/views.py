@@ -26,11 +26,11 @@ from bandroom.export.mix import track_mix
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
 from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, event_order, lyric_events, sending
 from bandroom.core.lyrics import (
-    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_input_hash, sung_on, vocal_mix,
+    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_on, vocal_mix,
     with_line_ends,
 )
 from bandroom.core.resources import chosen
-from bandroom.core.vocals import UNREADABLE, Work, muted, vocals
+from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, vocals
 from bandroom.core.held import BEND_RANGE, LIMIT, Held, HeldSeries, Point, Stretch, owned, series
 from bandroom.spans import from_start, starts_in, value_at
 from bandroom.errors import BandroomError
@@ -392,28 +392,35 @@ def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,
-                work: Work | BandroomError | None = None) -> dict[str, Any]:
-    """Lyrics whole: their words, language, marks, voice and vocoder as written, their mix (``mix``, what is heard;
-    ``own_mix``, what the record sets), how their fit stands and its syllables. Only a current fit gives where each
-    syllable is sung, and what a singing synthesizer is given (``sung_input_hash``); a stale one gives its pieces of the
-    text, to fit again. With a voice or vocoder named and ``resources`` (what reads ``Resources/``, asked about those
-    folders, called only then), what is known of them (``core.resources.chosen``), or why ``Resources/`` could not be
-    read at all (``resources_unavailable``): the lyrics and their fit are told either way. With ``work`` (one read of
-    the work at this very state's revision, or why it could not be read), how their sung line stands (``line``:
-    ``core.vocals``), the line played when current, and what they need before they can be sung (``needs``)."""
+                work: Work | BandroomError | None = None, evidence: Callable[[int], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Lyrics whole: their words, language, marks, voice, vocoder and lexicons as written, their mix (``mix``, what is
+    heard; ``own_mix``, what the record sets), how their fit stands and its syllables. Only a current fit gives where
+    each syllable is sung, and the identity of what their render is made from (``input``,
+    ``core.phrases.line_input``); a stale one gives its pieces of the text, to fit again. With a voice or vocoder named
+    and ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
+    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the lyrics
+    and their fit are told either way. With ``work`` (one read of the work at this very state's revision, or why it
+    could not be read), how their sung line stands (``line``: ``core.vocals``), the render they play (``current``),
+    what they need before they can be rendered (``needs``), and their newest sing request with how it stands
+    (``request``); with ``evidence`` too (what reads a render's evidence by its id), what that render's models were
+    given (``current.given``), or why that could not be read (``current.given_unavailable``): ``core.vocals.told_given``."""
     name, _ = lyrics_named(state, lyrics)
     decided = sending(state)
     found = next(item for item in fitted(state, decided) if item.name == name)
     record = found.record
+    # the part as the song plays it (``core.vocals``), with what it is rendered from now (``input``) whether or not the
+    # work could be read, as the studio's song read has it (``timeline``)
+    part = next(part for part in vocals(state, decided, work if isinstance(work, Work) else None) if part.name == name)
     out: dict[str, Any] = {"lyrics": name, **{key: record[key] for key in WRITTEN if key in record}, "mix": vocal_mix(record),
                            "own_mix": sorted(record.get("mix", {})), "state": found.state, **_fit_track(found)}
     if isinstance(work, BandroomError):
         out.update({"line": UNREADABLE, "work_unavailable": work.to_dict()})
     elif work is not None:
-        part = next(part for part in vocals(state, decided, work) if part.name == name).summary()
-        out.update({key: part[key] for key in ("line", "needs", "current") if key in part})
+        out.update({key: value for key, value in part.summary().items() if key in ("line", "needs", "current", "request")})
+        if part.current is not None and evidence is not None:
+            out["current"].update(told_given(part.current, evidence))
     if found.state == CURRENT:
-        out.update({**lyrics_syllables(decided, found), "sung_input_hash": sung_input_hash(found, time_map(state, decided.layout))})
+        out.update({**lyrics_syllables(decided, found), "input": part.input})
     elif "fit" in record:
         out["pieces"] = [piece for piece, _ in pieces(record)]
         out["hint"] = "The melody it was fitted to changed or is gone: read get_state(detail='melody', track) and write the fit again with write_lyrics."
@@ -519,10 +526,18 @@ def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
 def instrument_written(state: dict[str, Any], ref: str) -> dict[str, Any]:
     """A library instrument as the song writes it, by the reference that pins its version (``library_body``): its name,
     the numbers the file sends for it (program, bank and bank LSB, each given: ``written_patch``), whether it is a drum
-    kit, and the soundfont it names (null: the default one). What a synthesizer selects for them is the performed
-    read's."""
+    kit, the soundfont it names (null: chosen from the default one), and the soundfont it plays from (``resource``: its
+    path and SHA-256 as it was chosen; left out for one chosen while no soundfont could be read, which plays nothing).
+    What a synthesizer selects for them is the performed read's."""
     body = library_body(state, ref)
-    return {"instrument_name": instrument_name(body), **patch_numbers(written_patch(body)), "drums": body_drums(body), "soundfont": body.get("soundfont")}
+    return {"instrument_name": instrument_name(body), **patch_numbers(written_patch(body)), "drums": body_drums(body), "soundfont": body.get("soundfont"),
+            **({"resource": body["resource"]} if "resource" in body else {})}
+
+
+def _kept_soundfont(state: dict[str, Any], ref: str) -> str | None:
+    """The soundfont an instrument plays from, as it keeps it (``resource``); None for one that keeps none."""
+    kept = library_body(state, ref).get("resource")
+    return None if kept is None else kept["soundfont"]
 
 
 def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
@@ -548,6 +563,8 @@ def describe_track(state: dict[str, Any], track_name: str) -> dict[str, Any]:
         "instrument": current["instrument"],
         "instrument_name": instrument_name(body),
         **({"soundfont": body["soundfont"]} if body.get("soundfont") else {}),
+        # the soundfont the instrument plays from, as it was chosen (path and SHA-256); none kept: it plays nothing
+        **({"resource": body["resource"]} if "resource" in body else {}),
         "drums": body_drums(body),
         "owner": current["owner"],
         "style": current["style"],
@@ -589,6 +606,17 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # the lyric events the file sends, in its order (``event_order``), which the page keeps: each source apart
         sung = singing.get(track_name, [])
         sent_lyrics = sorted(lyric_events(sent, sung), key=event_order)
+        # what the synthesizer holds for the track over the song (``track_held``): the parts that receive its channel,
+        # and on each, where it receives it, the values the performed read shows, each as a lane, and the sound it
+        # plays. A track whose sound cannot be played sends the synthesizer nothing: nothing held is its own, and it
+        # says why (``lacking``)
+        lacking = held.lacking_of(track["id"])
+        if lacking:
+            held_rows: dict[str, Any] = {"receivers": [], "lanes": [], "sounds": [], "lacking": lacking}
+        elif played is not None and sent.channel is not None:
+            held_rows = _track_rows(played, sent.channel, automatic=bool(sent.automation and sent.automation.pedalled_without_curve))
+        else:
+            held_rows = {"receivers": [], "lanes": [], "sounds": []}
         tracks.append(
             {
                 "id": track["id"],  # what the studio holds the track by, from the row to the edit
@@ -596,8 +624,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
                 # the written instrument's program, bank and bank LSB (``written_patch``), each given, a bank it leaves out
                 # as 0; the track's reads give the banks only when they are not 0
                 **patch_numbers(written_patch(body)),
-                # every soundfont the track's instrument uses name (none without a channel); null is the default one
-                "soundfonts": sorted({use.soundfont or None for _, use, _ in sent.instruments}, key=lambda f: f or ""),
+                # every soundfont the track's instrument uses play from, as each keeps it (``resource``: its path; none
+                # without a channel); null for a use that keeps none, which plays nothing
+                "soundfonts": sorted({_kept_soundfont(state, use.instrument) for _, use, _ in sent.instruments}, key=lambda f: f or ""),
                 "channel": sent.channel,
                 # whether it plays (notes or automation): without a channel, one that plays has none left, one that does not gave its channel up
                 "plays": sent.plays,
@@ -615,11 +644,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
                 "note_lyrics": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[0] == NOTE_LYRIC],
                 "lyrics": [{"lyrics": lyrics.name, **_sung_by(lyrics),
                             "syllables": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[:2] == (LYRICS, lyrics.name)]} for lyrics in sung],
-                # what the synthesizer holds for the track over the song (``track_held``): the parts that receive its
-                # channel, and on each, where it receives it, the values the performed read shows, each as a lane, and
-                # the sound it plays
-                **(_track_rows(played, sent.channel, automatic=bool(sent.automation and sent.automation.pedalled_without_curve))
-                   if played is not None and sent.channel is not None else {"receivers": [], "lanes": [], "sounds": []}),
+                **held_rows,
             }
         )
     heading = song_heading(state, layout)
@@ -664,8 +689,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # is no fit, or its track is gone)
         "lyrics": [{**_lyrics_row(lyrics), "text": with_line_ends(lyrics.record["text"]),
                     **({"track_id": lyrics.record["fit"]["track"]} if lyrics.track is not None else {})} for lyrics in every_lyrics],
-        # every lyrics part as the song plays it (``Vocal.summary``): its mix, what it needs before it can be sung, how
-        # its sung line stands ("unreadable" when the work could not be read) and the line played when current
+        # every lyrics part as the song plays it (``Vocal.summary``): its mix, what it needs before it can be rendered,
+        # how its sung line stands ("unreadable" when the work could not be read), the render it plays when one is kept
+        # of it as it is now, and its newest sing request
         "vocals": [part.summary() for part in vocals(state, decided, work if isinstance(work, Work) else None)],
         # the track ids and lyrics names switched off; null when the work could not be read: then no one is known to be on
         "muted": dict(zip(("tracks", "lyrics"), muted(state, work))) if isinstance(work, Work) else None,
@@ -815,7 +841,8 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
     at each change; a value a part no longer holds is null. The song's last bar also gives ``end``: what the song's last
     group (its End of Track) changes at the song's end, its tempo included, whether or not anything is held. Time, tempo
     and key are the time map's, tempo at each tick a tempo is sent at; held values are the engine's for the song as the
-    studio performs it, within ``held_limit``."""
+    studio performs it, within ``held_limit``. A track whose sound cannot be played sends the synthesizer nothing: it is
+    left out of the bars and listed with why (``lacking``)."""
     layout = song_layout(state)
     first, last = _bar_range(bars, layout.total_bars)
     times = time_map(state, layout)
@@ -858,8 +885,8 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
     if played is not None:
         song_shown = played.shown()
         for track_name, sent in decided.tracks.items():
-            if sent.channel is None:
-                continue
+            if sent.channel is None or held.lacking_of(state["tracks"][track_name]["id"]):
+                continue  # no part receives its channel messages, or none are sent (``lacking``)
             receivers, stretches = track_held(played, sent.channel)
             held_tracks.append((track_name, [(tick, list(p)) for tick, p in receivers],
                                 [(part, runs, {**played.sound_fields(part, runs), **played.shown(part, within=runs)})
@@ -937,6 +964,10 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
         # tracks without a channel: no part receives channel messages from them (their exclusive events are sent
         # with the song, when it can be sent)
         out["no_channel"] = silent
+    if held.lacking:
+        # tracks whose sound cannot be played now, and why, whether or not the engine ran: their channel messages are not
+        # sent, so nothing held is theirs
+        out["lacking"] = [{key: entry[key] for key in ("track", "soundfont", "code", "message")} for entry in held.lacking]
     return out
 
 

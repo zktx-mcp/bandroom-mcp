@@ -1,36 +1,42 @@
 // The files one line of lyrics is sung with, read from the project's Resources/ folder for the studio's page, which
-// sings it (bandroom/studio/static/singing.js). The server runs it as `node singing.mjs <job>`
-// (bandroom/engine/__init__.py: singing_inputs, singing_model), the job one JSON argument with the project folder
-// (`root`) and its log (`log`) as resources.mjs takes them, and `configs`: the configurations the lyrics' voice and
-// vocoder give, each as [folder inside Resources/, file name], by the role Python gives them (bandroom/core/singing.py).
-// The folders come from the lyrics as the song keeps them, never from a request.
+// sings it (bandroom/studio/static/singing.js). The host runs it in its own process (src/host.ts `singing`;
+// bandroom/engine/__init__.py: singing_inputs, singing_model), the job with the project folder (`root`) as
+// resources.mjs takes it, and `configs`: the configurations the lyrics' voice and vocoder give, each as [folder inside
+// Resources/, file name], by the role Python gives them (bandroom/core/singing.py). The folders and files come from
+// the lyrics as the song keeps them, never from a request. Python checks that the folder still holds its project
+// before and after (bandroom/engine/__init__.py `_project_read`).
 //
 // Two jobs:
 // - inputs (no `model`): each configuration with what it names that a model is given: its models, by SHA-256 and size;
 //   its phoneme and language tables (JSON objects); its speakers, each the `.emb` file of a name in its `speakers`
-//   list, as little-endian float32 numbers. One JSON object to stdout.
+//   list, as little-endian float32 numbers. With them, each of `dictionaries` ({language: [folder, file]}: a
+//   voicebank's phoneme dictionary, a YAML mapping whose `entries` are {grapheme, phonemes} and whose `symbols` are
+//   {symbol, type}), as {path, file, sha256, entries: {grapheme: [phoneme]}, symbols: {symbol: type}}, the first entry
+//   of a grapheme kept; and each of `lexicons` ({language: path inside Resources/}: a pronunciation lexicon the lyrics
+//   name, plain text in the common lexicon format: one word and its units per line, separated by white space, a
+//   word's further pronunciations written `word(2)`, and `#` beginning a comment), as {path, sha256, entries: {word:
+//   [unit]}}: of the words `words` gives for that language only, each word's first pronunciation as written. Either is
+//   {path, problem} when it cannot be read. One JSON object to stdout.
 // - a model (`model`: {config, key} and `sha256`): the bytes of the model the configuration of that role names under
-//   that key, as they were when the inputs were read: the bytes are written to stdout only when their SHA-256 is the
-//   one given; otherwise the exit status is CHANGED, with one JSON object saying why ({problem}).
+//   that key, as they were when the inputs were read: the bytes, only when their SHA-256 is the one given; otherwise
+//   one JSON object saying why ({problem}).
 //
-// The rules of resources.mjs hold for every file: only what is inside Resources/ is read, no link is followed, each
-// path is taken one part at a time (`reach`), and the folder must hold the log the server opened before anything is
-// read and again before anything is told (REPLACED otherwise). This file reads and parses only; what is sung, and with
-// which numbers, is decided in Python.
+// The rules of resources.mjs hold for every file: only what is inside Resources/ is read, no link is followed, and
+// each path is taken one part at a time (`reach`). This file reads and parses only; what is sung, and with which
+// numbers, is decided in Python.
 
 import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { REPLACED, parseConfig, parseTable, problem, reach, readBytes, resourcesOf, sameProject, standing } from "./resources.mjs";
+import { isMapping, parseConfig, parseTable, problem, reach, readBytes, resourcesOf, standing } from "./resources.mjs";
 
 // What a configuration names, by its file name: the keys that name a model, those that name a JSON table, and the key
 // of its list of speakers (each a name whose `.emb` file is in the configuration's own folder).
 const NAMED = new Map([
-  ["dsconfig.yaml", { models: ["acoustic", "linguistic", "variance"], tables: ["phonemes", "languages"], speakers: "speakers" }],
+  ["dsconfig.yaml", { models: ["acoustic", "linguistic", "variance", "dur", "pitch"], tables: ["phonemes", "languages"], speakers: "speakers" }],
   ["vocoder.yaml", { models: ["model"], tables: [], speakers: null }],
 ]);
 const SPEAKER = ".emb";
-const CHANGED = 4; // the exit status when a model is not there as it was read, or its bytes are not the ones asked for
 const CHUNK = 1 << 20;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -103,8 +109,65 @@ function files(root, config) {
   return out;
 }
 
+const isText = (value) => typeof value === "string";
+const invalid = () => Object.assign(new Error("invalid"), { invalid: true });
+
+// A phoneme dictionary as read: its entries by grapheme (the first of each) and its symbols' types; invalid when its
+// entries or symbols are not lists of what they hold.
+function dictionary(root, [folder, file]) {
+  const out = { path: folder, file };
+  const config = configuration(root, [folder, file]);
+  if (config.problem) return { ...out, problem: config.problem };
+  const { entries, symbols } = config.content;
+  try {
+    if (!Array.isArray(entries) || !Array.isArray(symbols)) throw invalid();
+    const graphemes = {};
+    for (const entry of entries) {
+      if (!isMapping(entry) || !isText(entry.grapheme) || !Array.isArray(entry.phonemes) || !entry.phonemes.every(isText)) throw invalid();
+      if (!Object.hasOwn(graphemes, entry.grapheme)) graphemes[entry.grapheme] = entry.phonemes;
+    }
+    const types = {};
+    for (const symbol of symbols) {
+      if (!isMapping(symbol) || !isText(symbol.symbol) || !isText(symbol.type)) throw invalid();
+      if (!Object.hasOwn(types, symbol.symbol)) types[symbol.symbol] = symbol.type;
+    }
+    return { ...out, sha256: config.sha256, entries: graphemes, symbols: types };
+  } catch (error) {
+    return { ...out, problem: error.invalid ? "invalid" : problem(error) };
+  }
+}
+
+const COMMENT = "#";
+const FURTHER = /\(\d+\)$/; // a word's further pronunciation: word(2)
+
+// The first pronunciation of each word of `words` a lexicon in the common format gives.
+function lexicon(root, path, words) {
+  const out = { path };
+  const found = reach(root, [], path, "file");
+  if (found.state !== "file") return { ...out, problem: found.state };
+  let bytes;
+  try {
+    bytes = readBytes(join(root, ...found.parts));
+  } catch (error) {
+    return { ...out, problem: problem(error) };
+  }
+  const wanted = new Set(words);
+  const entries = {};
+  for (const line of bytes.toString("utf8").split(/\r\n|\r|\n/)) {
+    const tokens = line.trim().split(/\s+/);
+    const comment = tokens.findIndex((token) => token.startsWith(COMMENT));
+    if (comment !== -1) tokens.length = comment;
+    if (tokens.length < 2 || FURTHER.test(tokens[0])) continue;
+    const [word, ...units] = tokens;
+    if (wanted.has(word) && !Object.hasOwn(entries, word)) entries[word] = units;
+  }
+  return { ...out, sha256: sha256(bytes), entries };
+}
+
 function inputs(job, root) {
   const configs = {};
+  const dictionaries = {};
+  const lexicons = {};
   const resources = standing(root);
   for (const [role, where] of Object.entries(job.configs)) {
     if (resources !== "folder") {
@@ -119,7 +182,13 @@ function inputs(job, root) {
     const { parts, ...told } = config;
     configs[role] = { ...told, files: files(root, config) };
   }
-  return { configs };
+  for (const [language, where] of Object.entries(job.dictionaries ?? {})) {
+    dictionaries[language] = resources === "folder" ? dictionary(root, where) : { path: where[0], file: where[1], problem: resources };
+  }
+  for (const [language, path] of Object.entries(job.lexicons ?? {})) {
+    lexicons[language] = resources === "folder" ? lexicon(root, path, job.words?.[language] ?? []) : { path, problem: resources };
+  }
+  return { configs, dictionaries, lexicons };
 }
 
 // The bytes of one model ({bytes}), or why they are not the ones asked for ({problem}).
@@ -143,12 +212,11 @@ function model(job, root) {
   return sha256(bytes) === job.sha256 ? { bytes } : { problem: "changed" };
 }
 
-const job = JSON.parse(process.argv[2]);
-const root = resourcesOf(job);
-if (!sameProject(job.log)) process.exit(REPLACED);
-const read = job.model ? model(job, root) : { text: JSON.stringify(inputs(job, root)) };
-if (!sameProject(job.log)) process.exit(REPLACED);
-if (read.problem) {
-  process.stdout.write(JSON.stringify({ problem: read.problem }));
-  process.exitCode = CHANGED;
-} else process.stdout.write(read.bytes ?? read.text);
+/** One job of this reader on the project folder `job.root`: the inputs, as one JSON object; or a model's bytes, or
+ * {problem} when they are not the ones asked for. */
+export function read(job) {
+  const root = resourcesOf(job);
+  if (!job.model) return inputs(job, root);
+  const found = model(job, root);
+  return found.problem ? { problem: found.problem } : found.bytes;
+}

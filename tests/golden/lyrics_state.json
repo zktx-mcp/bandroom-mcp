@@ -112,6 +112,9 @@
     "track": 5
    },
    "language": "en",
+   "lexicons": {
+    "en": "lexicons/en.dict"
+   },
    "marks": [
     {
      "from": 7,

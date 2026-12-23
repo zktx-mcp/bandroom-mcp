@@ -2,7 +2,7 @@ import pytest
 
 from bandroom.errors import BandroomError
 
-from .conftest import new_occurrences, build_song, payload
+from .conftest import build_song, fresh_log, new_occurrences, payload
 
 
 NOTE = {"position": "1:1:0", "pitch": "C4", "duration": "4n"}
@@ -75,14 +75,11 @@ def test_project_is_created_once(store):
     [("key", "H", "BAD_KEY"), ("bpm", 3.5, "BAD_TEMPO"), ("time_sig", "4/3", "BAD_TIME_SIG")],
 )
 def test_project_fields_are_validated(tmp_path, field, value, code):
-    from bandroom.core.events import EventStore
-
-    s = EventStore.create(tmp_path / "p.db")
+    s = fresh_log(tmp_path / "p.bandroom")
     payload = {"title": "x", "key": "C", "bpm": 100, "time_sig": "4/4", "template": None, field: value}
     with pytest.raises(BandroomError) as exc:
         s.append("human", "project_created", payload)
     assert exc.value.code == code
-    s.close()
 
 
 def test_every_declared_library_kind_is_accepted(store):
@@ -129,12 +126,9 @@ def test_every_declared_clip_kind_is_known_and_only_notes_is_written(store):
 
 
 def test_a_project_keeps_its_template_name(tmp_path):
-    from bandroom.core.events import EventStore
-
-    s = EventStore.create(tmp_path / "p.db")
+    s = fresh_log(tmp_path / "p.bandroom")
     s.append("human", "project_created", {"title": "x", "key": "C", "bpm": 100, "time_sig": "4/4", "template": "ballad"})
     assert s.state["song"]["template"] == "ballad"
-    s.close()
 
 
 def test_a_copy_takes_its_sources_chords_and_keeps_those_past_its_bars(store):

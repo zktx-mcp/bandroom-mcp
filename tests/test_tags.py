@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from bandroom.core import history, tagging, tags
@@ -191,6 +193,7 @@ def test_tag_names_and_memos_have_no_length_limit(studio) -> None:
     assert post(studio, "/api/tags/set", {"tag": made["created_at_revision"], "new_name": long_name})[1]["tag"] == long_name
 
 
+@pytest.mark.usefixtures("engine_not_run")  # the song's tags are what is written
 def test_the_studio_writes_tags_and_memos_as_the_person(studio) -> None:
     status, made = post(studio, "/api/tags/create", {"tracks": [studio.store.state["tracks"]["Piano"]["id"]], "from_bar": 1, "to_bar": 2, "text": "keep this"})
     assert status == 200 and made["tag"] == "Piano_A" and made["author"] == "human"
@@ -327,7 +330,7 @@ def test_an_agent_marks_moves_and_reads_tags_through_the_tools(song) -> None:
     missing = error(tool(song, "get_tags", {"tag": "nope"}))
     assert (missing["code"], missing["where"]) == ("TAG_MISSING", "tag") and "Piano_A" in missing["hint"]
     assert export_bytes(song["store"].state).data == before  # tags and memos are not in the music
-    assert not song["ws"].common_mid.exists()  # and no call wrote a file
+    assert not Path(str(song["ws"].common_mid)).exists()  # and no call wrote a file
 
 
 def test_a_memo_calling_the_agent_reaches_it_with_its_next_call(studio, song) -> None:

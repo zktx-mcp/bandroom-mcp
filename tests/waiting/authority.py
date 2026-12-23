@@ -1,0 +1,549 @@
+"""What the synthesizer engine held, the RMIDI file and the studio's playback, checked against the independent player
+(``tests/authority_engine.mjs``) and independent MIDI and RIFF readers: the authority checks that wait on the engine's
+run. Those that wait on nothing are the pytest tests of ``tests/test_authority_*.py``."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import struct
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from bandroom.core import rmidi
+from bandroom.engine import performance
+from bandroom.export.system_exclusive import gs_data
+
+from ..authority_reads import at, bar, bar_rows, check_sound, check_unavailable, lane, sound
+from ..authority_support import chunks, events, track_row, unpack_rmidi
+from ..midi_view import song_bytes
+from ..support import chunk, finished, new_occurrences, opened
+from .harness import (
+    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, install, performed, play, project, refusal, request, start, studio, studio_midi, write,
+)
+
+
+def _file(path) -> Path:
+    """A path of the project as this computer's file."""
+    return Path(str(path))
+
+
+# --- the engine (tests/test_authority_engine.py) ---------------------------------------------------------------------
+
+
+async def check_a_curve_without_notes_still_has_distinct_ticks_in_one_audio_block():
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 3, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        await write(empty, notes=[], controllers=[{"controller": "expression", "shape": "step", "points": [
+            ["1:1:0", 40], ["2:1:0", 100], ["2:1:1", 20], ["3:1:0", 105],
+        ]}])
+        states = await play(empty)
+        # At 48 kHz and 120 BPM these ticks are 50 frames apart.
+        assert [states[t]["cc"][11] for t in (0, BAR, BAR + 1)] == [40, 100, 20]
+        assert states[2 * BAR]["cc"][11] == 105
+        for reader in (studio, lambda s: bar(s, 2)):
+            view = await reader(empty)
+            line = lane(view, "expression")
+            for tick in (BAR, BAR + 1):
+                assert at(line, tick) == states[tick]["cc"][11]
+        assert at(lane(await bar(empty, 3), "expression"), 2 * BAR) == states[2 * BAR]["cc"][11]
+
+
+async def check_the_pedal_lift_and_the_silent_last_bar_are_observed():
+    async with project() as empty:
+        await install(empty)
+        await ask(empty, "set_structure", sections=[{"name": "A", "bars": 3}, {"name": "B", "bars": 1}],
+                  occurrences=new_occurrences("A", "B"))
+        await ask(empty, "create_track", track="Lead", instrument=0)
+        await write(empty, notes=[{"position": "3:1:0", "pitch": 60, "duration": "1n"}])
+        end = 3 * BAR  # the last note and its automatic pedal end here; bar 4 is the song's too, and silent
+        sent = events(song_bytes(empty), "Lead")
+        assert any(t == end and m.type == "control_change" and m.control == 64 and m.value == 0 for t, m in sent)
+        states = await play(empty)
+        # every message at the pedal's tick is held there, and the song goes on to its End of Track
+        assert max(states) == 4 * BAR and states[end]["cc"][64] == 0
+        for reader in ("studio", "performed"):
+            view = await studio(empty) if reader == "studio" else await bar(empty, 4)
+            assert at(lane(view, "sustain"), end) == states[end]["cc"][64], reader
+            if reader == "studio":  # the export added the pedal and no clip writes one: the lane says so
+                assert next(c for c in track_row(view)["lanes"] if c["name"] == "sustain").get("automatic") is True
+
+
+async def check_pressure_bend_pedal_reset_and_system_reads_are_what_the_engine_held():
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 3, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=0)  # a piano: the automatic pedal plays under its notes
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "message": "gm_on"}])
+        await ask(empty, "set_track", track="Lead", mode_messages=[{"bar": 3, "message": "reset_all_controllers"}])
+        await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60, "duration": "2n"} for n in (1, 2, 3)],
+                    pressure={"shape": "step", "points": [["1:1:0", 30], ["1:3:0", 90]]},
+                    bend={"shape": "step", "points": [["1:1:0", 0], ["2:1:0", 1.5]]})
+        states = await play(empty)
+        ticks = sorted(states)
+        view = await studio(empty)
+        bend = [(t, round((states[t]["pitch_wheel"] - 8192) / 8192 * states[t]["bend_range"], 3)) for t in ticks]
+        for name, expected in (("pressure", [(t, states[t]["pressure"]) for t in ticks]), ("bend", bend),
+                               ("sustain", [(t, states[t]["cc"][64]) for t in ticks])):
+            line = lane(view, name)
+            assert [at(line, t) for t in ticks] == [value for _, value in expected], name
+        assert {at(lane(view, "pressure"), t) for t in (0, 2 * Q)} == {30, 90}  # the reads move where the curve moves
+        assert at(lane(view, "bend"), 2 * BAR - 1) == 1.5 and at(lane(view, "bend"), 2 * BAR) == 0  # the reset returns it to rest
+        assert {value for _, value in lane(view, "sustain")} == {0, 127}  # the automatic pedal goes down and up
+        assert all(at(view["systems"], t) == states[t]["system"] for t in ticks)
+        assert [system for _, system in view["systems"]] == ["gs", "gm"]  # the engine starts in GS; the message moves it
+        assert (await bar(empty, 2))["synthesizer"]["system"] == states[BAR]["system"] == "gm"
+
+
+async def check_the_studio_shows_every_held_value_the_performed_read_gives():
+    # A drum's level set once and held all song, beside an expression that moves, and the master volume lowered in bar 3:
+    # the studio and the performed read show one set of values, of the track and of the song, each as a lane; one that
+    # never changes has its one point.
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 3, bpm=120)
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 3, "data": [127, 127, 4, 1, 0, 64]}])  # master volume
+        await ask(empty, "create_track", track="Drums", instrument="drums")
+        await write(empty, track="Drums", notes=[{"position": f"{n}:1:0", "pitch": 42, "duration": "8n"} for n in (1, 2, 3)],
+                    parameters=[{"nrpn": [26, 42], "points": [["1:1:0", 90]]}],
+                    controllers=[{"controller": "expression", "shape": "step", "points": [["1:1:0", 100], ["2:1:0", 60]]}])
+        view = await studio(empty)
+        lanes = {c["name"]: c["points"] for c in track_row(view, "Drums")["lanes"]}
+        assert lanes["drum 42 level"] == [[0, 90]] and len(lanes["expression"]) == 2
+        first = await bar(empty, 1)  # the first bar read gives every value
+        part, = first["tracks"]["Drums"]["parts"].values()  # of the one part that receives the track's channel
+        assert lanes.keys() == part.keys() - {"sound"}
+        song = {c["name"]: c["points"] for c in view["synthesizer"]["lanes"]}
+        assert len(song["master volume"]) == 2 and len(song["gsReverb level"]) == 1
+        assert song.keys() == first["synthesizer"].keys()
+
+
+# --- the routes (tests/test_authority_routes.py) ---------------------------------------------------------------------
+
+
+async def check_a_track_giving_up_its_channel_only_shows_what_can_still_be_sent():
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        await write(empty, notes=[], controllers=[{"controller": "expression", "points": [["2:1:0", 51]]}])
+        await ask(empty, "set_track", track="Lead", mode_messages=[{"bar": 1, "message": "mono_on"}],
+                  system_exclusive=[{"bar": 1, "data": [125, 7]}])
+        await ask(empty, "set_structure", sections=[{"name": "A", "bars": 1}])
+        for i in range(15):
+            name = f"Strings {i}"
+            await ask(empty, "create_track", track=name, instrument=40)
+            await write(empty, name)
+        messages = events(await studio_midi(empty), "Lead")
+        assert [(t, m.type) for t, m in messages if not m.is_meta] == [(0, "sysex")]
+        row = track_row(await studio(empty))
+        assert row["channel"] is None and not row["plays"]
+        assert row["exclusive_played"] == [[0, "system_exclusive"]]
+        assert not row["mode_messages_played"] and not row["lanes"]
+
+
+async def check_all_routes_share_the_file_for_a_single_bank_without_collisions():
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=40)
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "gm_on"}])
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 73}])
+        made = await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60 + n, "duration": 480} for n in (1, 2)])
+        latest = await ask(empty, "export_midi")
+        assert (latest["path"], latest["revision"]) == (str(empty["ws"].common_mid), made["revision"])
+        common = _file(empty["ws"].common_mid).read_bytes()
+        messages = events(common, "Lead")
+        assert [(t, m.program) for t, m in messages if m.type == "program_change"] == [(0, 40), (BAR, 73)]
+        assert [(t, m.note) for t, m in messages if m.type == "note_on"] == [(0, 61), (BAR, 62)]
+        assert await download(empty, "song.mid") == common
+        assert await studio_midi(empty) == common
+        midi, headers, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        assert midi == common and {headers[40, 0], headers[73, 0]} == {"Solo Bow", "Air Flute"}
+        await ask(empty, "set_track", track="Lead", instrument=73)
+        past = await ask(empty, "export_midi", at_revision=made["revision"])
+        assert past["revision"] == made["revision"] and Path(past["path"]).read_bytes() == common
+        assert await download(empty, "song.mid") != common  # the song moved on
+        assert _file(empty["ws"].common_mid).read_bytes() == common  # and the file stays as exported until asked again
+
+
+async def check_only_the_download_checks_setup_and_silent_changes():
+    async with project() as empty:
+        folder = await install(empty)
+        path = folder / "Second.sf2"
+        path.write_bytes(await bank((("Second", 40, 0),)))
+        await ask(empty, "create_track", track="First", instrument=40)
+        await ask(empty, "create_track", track="Other", instrument=40, soundfont=path.name)
+        before = await download(empty, "song.mid")
+        observe = Mock(wraps=rmidi.performance)
+        with patch.object(rmidi, "performance", observe):
+            song = await ask(empty, "get_state", detail="song")
+            assert song["bar_count"] == 0 and "rmidi" not in song
+            observe.assert_not_called()
+            assert await refusal(empty, "get_state", detail="performed", bars="1")
+            file = await studio(empty, "rmidi")
+            midi, headers, _ = unpack_rmidi(file)
+            observe.assert_called_once()
+            assert file["revision"] == song["revision"] and file["performance"]
+            move, = file["moves"]
+            assert (move["track"], move["tick"], move["from"]["bank"], move["to"]["bank"]) == ("Other", 0, 0, 1)
+            assert headers[40, 0] == "Solo Bow" and headers[40, 1] == "Second"
+            assert max(t for t, _ in events(midi)) == 0 and await download(empty, "song.mid") == before
+            await start(empty)
+            await ask(empty, "set_track", track="First", instrument_changes=[{"bar": 2, "instrument": 40, "soundfont": path.name}])
+            moves = (await studio(empty, "rmidi"))["moves"]
+            assert [m["tick"] for m in moves] == [0, BAR]
+            before = await download(empty, "song.mid")
+            path.unlink()
+            song = await ask(empty, "get_state", detail="song")
+            status, data, _ = await request(empty, "rmidi")
+            assert song["bar_count"] == 2 and "rmidi" not in song
+            assert status == 400 and json.loads(data)["error"]["code"] == "SOUNDFONT_MISSING"
+            assert await download(empty, "song.mid") == before
+
+
+async def check_the_download_keeps_the_source_low_bytes_and_does_not_trim_silent_zones():
+    async with project() as empty:
+        folder = await install(empty, generators=None)
+        path = folder / DEFAULT
+        source = path.read_bytes()
+        (_, file), = chunks(source)
+        lists = {block[:4]: block[4:] for kind, block in chunks(file[4:]) if kind == b"LIST"}
+        high = dict(chunks(lists[b"sdta"]))[b"smpl"]
+        # Set low bytes in a negative and a positive point of the technical fixture.
+        points = len(high) // 2
+        low = bytearray(points + points % 2)
+        low[3], low[97] = 91, 255
+        lists[b"sdta"] = chunk(b"smpl", high) + chunk(b"sm24", bytes(low))
+        lists[b"INFO"] = b"".join(chunk(k, v) for k, v in chunks(lists[b"INFO"]) if k != b"DMOD")
+        path.write_bytes(chunk(b"RIFF", b"sfbk" + b"".join(chunk(b"LIST", name + block) for name, block in lists.items())))
+        await ask(empty, "create_track", track="Lead", instrument={"program": 40, "bank_lsb": 7})
+        midi, headers, blocks = unpack_rmidi(await studio(empty, "rmidi"))
+        assert headers[40, 0] == "Solo Bow" and midi == await download(empty, "song.mid")
+        assert blocks[b"sdta"] == {b"smpl": high, b"sm24": bytes(low)}
+        assert blocks[b"pdta"][b"shdr"] == dict(chunks(lists[b"pdta"]))[b"shdr"]
+        assert b"DMOD" not in blocks[b"INFO"]
+        # A second source uses a different list. Standard defaults remain on the
+        # first instrument, while the second needs explicit overrides.
+        extra = folder / "Other.sf2"
+        extra.write_bytes(await bank((("Other", 73, 0),), generators=None))
+        await ask(empty, "create_track", track="Other", instrument=73, soundfont=extra.name)
+        _, _, mixed = unpack_rmidi(await studio(empty, "rmidi"))
+        assert b"DMOD" not in mixed[b"INFO"]
+        # Walk actual bag boundaries. A reader can hide an empty global by ignoring it.
+        pdta = mixed[b"pdta"]
+        for header, size, offset, bag in ((b"phdr", 38, 24, b"pbag"), (b"inst", 22, 20, b"ibag")):
+            indices = [struct.unpack_from("<H", pdta[header], i + offset)[0] for i in range(0, len(pdta[header]), size)]
+            bags = list(struct.iter_unpack("<HH", pdta[bag]))
+            assert indices[0] == 0 and indices[-1] == len(bags) - 1
+            assert all(a < b for a, b in zip(indices, indices[1:]))
+            assert all(g <= h and m <= n and (g, m) != (h, n) for (g, m), (h, n) in zip(bags, bags[1:]))
+            if bag == b"ibag":
+                # The second source needs global overrides but no global generators.
+                assert any(bags[i][0] == bags[i + 1][0] and bags[i][1] < bags[i + 1][1] for i in indices[:-1])
+        # SF2 §§8.4.2 and 8.4.3: note velocity to cutoff, pressure to vibrato.
+        mods = set(struct.iter_unpack("<HHhHH", mixed[b"pdta"][b"imod"][:-10]))
+        assert {(0x102, 8, 0, 0, 0), (13, 6, 0, 0, 0)} <= mods
+
+
+async def check_fixed_tone_numbers_keep_the_later_same_tick_selection():
+    async with project() as empty:
+        folder = await install(empty)
+        path = folder / "Wind.sf2"
+        path.write_bytes(await bank((("B73", 73, 0),)))
+        await start(empty)
+        await ask(empty, "create_track", track="First", instrument=40)
+        await ask(empty, "create_track", track="Other", instrument=73, soundfont=path.name)
+        # The second track addresses the first part after the first track sent its setup. The raw
+        # Tone Number needs the first bank's 73, despite there being no such written use.
+        tone = gs_data((0x40, 0x11, 0), [0, 73])
+        await ask(empty, "set_track", track="Other", system_exclusive=[{"bar": 1, "data": tone}])
+        midi, headers, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        assert {headers[40, 0], headers[73, 0], headers[73, 1]} == {"Solo Bow", "Air Flute", "B73"}
+        assert [tuple(m.data) for _, m in events(midi, "Other") if m.type == "sysex"] == [tuple(tone)]
+
+
+async def check_both_fixed_kit_requests_remain_fixed():
+    async with project() as empty:
+        folder = await install(empty, (*SOUNDS, ("Room A", 8, 128)))
+        path = folder / "Second.sf2"
+        path.write_bytes(await bank((("Kit B", 0, 128), ("Room B", 8, 128))))
+        await start(empty)
+        await ask(empty, "create_track", track="First", instrument="drums")
+        await ask(empty, "create_track", track="Other", instrument="drums", soundfont=path.name)
+        # At bar two each GS part has its own binding, which cannot travel with the two raw messages.
+        raw = [gs_data((0x40, block, 0), [0, 8]) for block in (0x10, 0x11)]
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "data": data} for data in raw])
+        original = await download(empty, "song.mid")
+        assert [tuple(m.data) for t, m in events(original) if t == BAR and m.type == "sysex"] == list(map(tuple, raw))
+        status, body, _ = await request(empty, "rmidi")
+        assert status == 400
+        refused = json.loads(body)["error"]
+        assert refused["code"] == "RMIDI_CONFLICT" and "program 8" in refused["message"]
+        assert {(s["sound"], s["tick"], s["from"]["program"]) for s in refused["affected"]} == {
+            ("Room A", BAR, 8), ("Room B", BAR, 8)}
+        assert all("fixed system exclusive" in s["cause"] for s in refused["affected"])
+        assert await download(empty, "song.mid") == original
+
+
+async def check_a_program_move_must_preserve_the_received_key_under_tuning():
+    async with project() as empty:
+        folder = await install(empty, (*SOUNDS, ("Room A", 8, 128)))
+        path = folder / "Second.sf2"
+        path.write_bytes(await bank((("Room B", 8, 128),)))
+        await start(empty)
+        for name, extra in (("First", {}), ("Other", {"soundfont": path.name})):
+            await ask(empty, "create_track", track=name, instrument={"drums": True, "program": 8}, **extra)
+            await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 60}])
+        # Only program 1 would turn received key 42 into key 43.
+        tuning = [127, 127, 8, 2, 1, 1, 42, 43, 0, 0]
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": tuning}])
+        file = await studio(empty, "rmidi")
+        midi, headers, _ = unpack_rmidi(file)
+        move, = file["moves"]
+        assert move["to"]["program"] == 2 and headers[2, 128] == move["sound"]
+        assert any(list(m.data) == tuning for _, m in events(midi) if m.type == "sysex")
+
+
+async def check_a_bank_move_must_not_change_the_assignable_controller():
+    async with project() as empty:
+        folder = await install(empty)
+        path = folder / "Other.sf2"
+        path.write_bytes(await bank((("Other", 40, 0),)))
+        await start(empty)
+        await ask(empty, "create_track", track="First", instrument=40)
+        await ask(empty, "create_track", track="Other", instrument=40, soundfont=path.name)
+        await ask(empty, "set_track", track="Other", gs={"cc1_controller": 0, "cc1_to_amplitude": -64})
+        await write(empty, "Other")
+        file = await studio(empty, "rmidi")
+        midi, headers, _ = unpack_rmidi(file)
+        move, = file["moves"]
+        assert move["track"] == "First" and headers[40, 0] == "Other"
+        assert [m.value for _, m in events(midi, "Other") if m.type == "control_change" and m.control == 0] == [0]
+
+
+async def check_the_download_bank_and_midi_belong_to_one_read():
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=40)
+        original = await write(empty)
+        decide = rmidi.performance
+
+        def decided_then_changed(ws, state):
+            # Another writer acts between choosing the source performance and opening the banks, once.
+            rmidi.performance = decide
+            played = decide(ws, state)
+            with opened(empty["ws"]) as writer:
+                finished(ask(writer, "set_track", track="Lead", instrument=73))
+            return played
+
+        with patch.object(rmidi, "performance", decided_then_changed):
+            result = await studio(empty, "rmidi")
+        data, headers, _ = unpack_rmidi(result)
+        chosen, = [m.program for _, m in events(data, "Lead") if m.type == "program_change"]
+        assert chosen == 40 and headers[chosen, 0] == "Solo Bow"
+        assert result["revision"] == original["revision"] < empty["store"].state["revision"]
+
+
+async def check_a_refused_build_leaves_writing_readable_without_reusing_the_old_performance():
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        for i in range(16):
+            name = f"Part {i}"
+            await ask(empty, "create_track", track=name, instrument=40)
+            if i == 0:  # what a track sends besides notes
+                await ask(empty, "set_track", track=name, mode_messages=[{"bar": 1, "message": "mono_on"}], system_exclusive=[{"bar": 1, "data": [125, 7]}])
+            if i == 15:
+                assert await play(empty)  # the preceding song really can be performed
+                sent = track_row(await studio(empty), "Part 0")
+                assert (sent["exclusive_played"], sent["mode_messages_played"]) == ([[0, "system_exclusive"]], [[0, ["mono_on"]]])
+            result = await write(empty, name)
+        assert "export_warning" not in result
+        assert (await refusal(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS" and not _file(empty["ws"].common_mid).exists()
+        assert (await ask(empty, "get_state", detail="clip", track="Part 15", section="A"))["clip"]["notes"]
+        view = await studio(empty)
+        assert view["revision"] == result["revision"] and len(view["tracks"]) == 16
+        assert view["sending_error"]["code"] == "TOO_MANY_TRACKS"
+        # a song that cannot be sent sends nothing: no track is shown sending its exclusive or mode messages
+        assert [(row["exclusive_played"], row["mode_messages_played"]) for row in view["tracks"]] == [([], [])] * 16
+        check_unavailable(view)
+        read = await performed(empty, 1)
+        check_unavailable(read)
+        # the bar asked for, and the refusal that stopped the build as the reason
+        assert list(bar_rows(read)) == [1] and read["held_unavailable"]["code"] == view["sending_error"]["code"] == "TOO_MANY_TRACKS"
+
+
+async def check_assigned_sound_and_source_bank_at_tick_zero_are_not_the_requested_numbers():
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument={"program": 73, "bank": 5})
+        await write(empty)
+        assigned = (await play(empty))[0]["sound"]
+        assert assigned == {"program": 73, "bank": 0, "bank_lsb": 0, "name": "Air Flute", "soundfont": DEFAULT}
+        assert (await ask(empty, "get_state", detail="track", track="Lead"))["bank"] == 5
+        check_sound(await bar(empty, 1), assigned)
+
+
+async def check_an_instrument_change_is_still_held_when_reading_only_a_later_bar():
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty, 3)
+        extra = "Winds.sf2"
+        (folder / extra).write_bytes(await bank((("Bamboo", 73, 0),)))
+        await ask(empty, "create_track", track="Lead", instrument=40)
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 73, "soundfont": extra}])
+        await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 64, "duration": 480} for n in (1, 2, 3)])
+        states = await play(empty)
+        assert states[0]["sound"]["soundfont"] == DEFAULT
+        assert states[BAR]["sound"]["soundfont"] == extra
+        assert states[BAR]["sound"] == states[2 * BAR]["sound"]
+        check_sound(await bar(empty, 3), states[2 * BAR]["sound"])
+
+
+def _lacking(read) -> list[tuple[str, str]]:
+    """The tracks a performance or a read says cannot be played, with why: (track, code)."""
+    return [(entry["track"], entry["code"]) for entry in (read.lacking if hasattr(read, "lacking") else read["lacking"])]
+
+
+async def check_replacement_with_the_same_size_and_timestamp_changes_the_bank_evidence():
+    # The sound is kept with the content it was chosen from: a file of the same size and time put in its place is found
+    # to be another content, in the listing and the bank's id, and the track that plays from it is told it cannot be
+    # played (SOUNDFONT_CHANGED) rather than played with what is there now.
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        made = await write(empty)
+        path = folder / DEFAULT
+        first = path.stat()
+        listed = (await studio(empty, "soundfonts"))["soundfonts"][0]
+        before = (await play(empty))[0]["sound"]
+        await studio(empty)
+        previous = hashlib.sha256(path.read_bytes()).hexdigest()
+        replacement = await bank(tuple(("Sea Flute" if p == 73 else name, p, b) for name, p, b in SOUNDS))
+        assert len(replacement) == first.st_size
+        path.write_bytes(replacement)
+        os.utime(path, ns=(first.st_atime_ns, first.st_mtime_ns))
+        again = (await studio(empty, "soundfonts"))["soundfonts"][0]
+        assert (await studio(empty, "status"))["revision"] == made["revision"]
+        assert previous != hashlib.sha256(replacement).hexdigest()
+        assert (before["soundfont"], before["name"]) == (DEFAULT, "Air Flute")
+        assert previous in str(listed) and hashlib.sha256(replacement).hexdigest() in str(again)
+        assert listed["bank_id"] != again["bank_id"]  # the bank is known by its content
+        played = performance(empty["ws"], empty["store"].state)
+        assert _lacking(played) == [("Lead", "SOUNDFONT_CHANGED")] and played.banks == ()
+        assert _lacking(await performed(empty, 1)) == [("Lead", "SOUNDFONT_CHANGED")]
+
+
+async def check_download_copies_the_preset_assigned_across_banks_and_refuses_after_replacement():
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty)
+        path = folder / "Wind.sf2"
+        path.write_bytes(await bank((("Red Flute", 73, 0),)))
+        await ask(empty, "create_track", track="Lead", instrument="Red Flute", soundfont=path.name)
+        made = await write(empty)
+        original = (await play(empty))[0]["sound"]
+        assert original["soundfont"] == path.name
+        _, before, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        assert before[73, 0] == "Red Flute"
+        path.write_bytes(await bank((("Soft Bow", 40, 0),)))
+        # Another file at the path: the track keeps its sound as chosen, and no other bank's preset at its numbers (the
+        # default's Air Flute) plays in its place. The RMIDI file embeds every track's soundfont, so it is refused.
+        assert (await ask(empty, "get_state"))["revision"] == made["revision"]
+        played = performance(empty["ws"], empty["store"].state)
+        assert _lacking(played) == [("Lead", "SOUNDFONT_CHANGED")] and played.banks == ()
+        assert played.withheld(()).code == played.withheld().code == "SOUNDFONT_CHANGED"
+        status, data, _ = await request(empty, "rmidi")
+        refused = json.loads(data)["error"]
+        assert (status, refused["code"]) == (400, "SOUNDFONT_CHANGED"), data[:300]
+        assert [entry["track"] for entry in refused["affected"]] == ["Lead"]
+        read = await performed(empty, 1)
+        assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")]
+        assert "Lead" not in bar_rows(read)[1].get("tracks", {})  # nothing held is the track's
+
+
+async def check_adding_a_bank_before_the_kit_leaves_the_performance_as_it_was():
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty)
+        kit = "Second.sf2"
+        (folder / kit).write_bytes(await bank((("Guest Kit", 0, 128),)))
+        await ask(empty, "create_track", track="Kit", instrument="drums", soundfont=kit)
+        made = await write(empty, "Kit", notes=[{"position": "1:2:0", "pitch": 38, "duration": 120}],
+                           parameters=[{"nrpn": [24, 38], "points": [["1:1:0", 66]]}])
+        observed = []
+        for added in (False, True):
+            if added:  # a soundfont no track names, before the kit's in the folder's order
+                (folder / "Other.sf2").write_bytes(await bank((("Other", 10, 0),)))
+            assert (await studio(empty, "status"))["revision"] == made["revision"]
+            expected = (await play(empty, channel=9))[0]
+            assert expected["sound"]["soundfont"] == kit and expected["sound"]["name"] == "Guest Kit"
+            pitch = expected["drums"]["38"]["pitch"]
+            # held from the start and never changed: the performed read gives it; the studio draws only what changes
+            assert at(lane(await bar(empty, 1), "drum 38 pitchCoarse", "Kit"), 0) == pitch
+            observed.append(((await studio(empty, "status"))["performance"], expected))
+        assert observed[0] == observed[1]  # the bank a use names is known by its content, not by its place in the folder
+
+
+async def check_the_listing_the_offer_and_the_performance_name_one_bank_for_one_content():
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        await write(empty)
+        listed = next(f for f in (await studio(empty, "soundfonts"))["soundfonts"] if f["soundfont"] == DEFAULT)
+        offered = await studio(empty, f"sounds?soundfont={DEFAULT}")
+        assert offered["sha256"] == hashlib.sha256((folder / DEFAULT).read_bytes()).hexdigest() == listed["sha256"]
+        assert offered["bank_id"] == listed["bank_id"] == sound(await bar(empty, 1))["bank_id"]
+        # the studio marks the sound the track plays as the picker marks the sound it offers; the AI's read has no mark
+        receiving, = track_row(await studio(empty))["sounds"][0][1]  # the one part that receives the track's channel
+        playing = receiving["sound"]
+        assert playing["mark"] == next(s["mark"] for s in offered["sounds"] if s["name"] == playing["name"] == "Air Flute")
+        assert "mark" not in sound(await bar(empty, 1))
+        (folder / DEFAULT).write_bytes(await bank(tuple(("Sea Flute" if p == 73 else name, p, b) for name, p, b in SOUNDS)))
+        # the list shown is of content that no longer plays: the listing names the new content, and the track, kept with
+        # the content it was chosen from, is told it cannot be played
+        relisted = next(f for f in (await studio(empty, "soundfonts"))["soundfonts"] if f["soundfont"] == DEFAULT)
+        assert relisted["bank_id"] != offered["bank_id"]
+        read = await performed(empty, 1)
+        assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")] and "Lead" not in bar_rows(read)[1].get("tracks", {})
+
+
+# --- time (tests/test_authority_time.py) -----------------------------------------------------------------------------
+
+
+async def check_last_moves_and_shared_clip_edits_reach_the_remaining_occurrence():
+    async with project() as empty:
+        await install(empty)
+        order = (await ask(empty, "set_structure", sections=[{"name": "Verse", "bars": 1}],
+                           occurrences=new_occurrences("Verse", "Verse")))["occurrences"]
+        await ask(empty, "set_structure", occurrence_settings=[{
+            "occurrence": {"last": "Verse"}, "tempo_map": [{"bar": 1, "bpm": 80}], "key_changes": [{"bar": 1, "key": "A"}],
+        }])
+        await ask(empty, "create_track", track="Lead", instrument=40)
+        await write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 45]]}])
+        await ask(empty, "set_song_info", bpm=112, key="F")
+        edit = await write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 83]]}])
+        states = await play(empty)
+        result = await performed(empty, 1, 2)
+        assert result["revision"] == edit["revision"]
+        rows = bar_rows(result)
+        assert list(rows) == [1, 2]
+        for number, bpm, key in [(1, 112, "F"), (2, 80, "A")]:
+            row = rows[number]
+            tick = (number - 1) * BAR
+            assert row["occurrence"] == order[number - 1]["id"]
+            assert (row["tempo"], row["key"]) == (bpm, key)
+            # a later bar of a read gives only what differs: the bar read alone gives every value
+            assert at(lane(await bar(empty, number), "expression"), tick) == states[tick]["cc"][11] == 83
+        await ask(empty, "set_structure", occurrences=order[:1])
+        remaining = await bar(empty, 1)
+        assert remaining["occurrence"] == order[0]["id"]
+        assert (remaining["tempo"], remaining["key"]) == (80, "A")

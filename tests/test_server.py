@@ -2,30 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 import shutil
-import subprocess
-import sys
+from pathlib import Path
 
 import pytest
-from mcp import Client
-from mcp.client.stdio import StdioServerParameters
 
 from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
 from bandroom.core.tracks import set_track
 from bandroom.errors import BandroomError
 from bandroom.mcp_tools import _answer
 from bandroom.server import create_server, resolve_workspace
-from bandroom.workspace import MAIN_AGENT_ID, read_json
+from bandroom.workspace import MAIN_AGENT_ID
 
 from .conftest import new_occurrences, REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, multibyte, payload, reference_name, reference_song, registered_tools, tool
-
-
-def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
-    """Read the command, arguments and environment from the project's .mcp.json."""
-    entry = read_json(ws.mcp_json)["mcpServers"]["bandroom"]
-    assert entry["type"] == "stdio"
-    return StdioServerParameters(command=entry["command"], args=entry["args"], env=entry["env"], cwd=cwd)
 
 
 # --- tools ---------------------------------------------------------------
@@ -33,7 +22,8 @@ def mcp_json_params(ws, *, cwd) -> StdioServerParameters:
 
 def test_join(song):
     data = payload(tool(song, "join"))
-    assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song"}, MAIN_AGENT_ID, "main")
+    assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song", "work"}, MAIN_AGENT_ID, "main")
+    assert data["work"]["id"] == song["store"].work.id and data["work"]["origin"] == {"kind": "new"}  # the work the song is of
     assert [(s["section"], s["bars"]) for s in data["song"]["occurrences"]] == [("A", 2), ("B", 1), ("A", 2)]
 
 
@@ -70,56 +60,27 @@ def test_a_server_started_with_a_foreign_token_refuses_calls(song):
     assert error(tool(song, "get_state", token="nope"))["code"] == "BAD_TOKEN"
 
 
-# --- the stdio process ---------------------------------------------------
+# The stdio process, started from .mcp.json, and which folder it serves from its working directory, are the Node
+# host's: test/boundaries.test.mjs.
 
 
-def test_stdio_server_started_from_mcp_json(song):
-    async def run():
-        async with Client(mcp_json_params(song["ws"], cwd=song["ws"].root)) as client:
-            names = sorted(t.name for t in (await client.list_tools()).tools)
-            return names, await client.call_tool("join", {}), await client.call_tool("get_state", {})
-
-    names, joined, summary = asyncio.run(run())
-    served_here = sorted(t.name for t in registered_tools(song))
-    assert names == served_here and "join" in names  # the process serves every tool
-    assert payload(joined)["agent_id"] == MAIN_AGENT_ID
-    assert [t["track"] for t in payload(summary)["tracks"]] == ["Piano", "Drums"]
-
-
-def test_stdio_server_started_outside_the_folder_uses_the_project_path(song, tmp_path):
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    summary = payload(call(mcp_json_params(song["ws"], cwd=elsewhere), "get_state"))
-    assert [t["track"] for t in summary["tracks"]] == ["Piano", "Drums"]
-
-
-def test_stdio_server_outside_any_project_fails_on_stderr_only(tmp_path):
-    proc = subprocess.run(
-        [sys.executable, "-m", "bandroom", "mcp"],
-        cwd=tmp_path,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        timeout=60,
-    )
-    assert proc.returncode == 1
-    assert proc.stdout == ""  # stdout belongs to the MCP protocol
-    assert "NOT_A_PROJECT" in proc.stderr
-
-
-def test_the_working_directory_wins_over_the_project_path(project, tmp_path, monkeypatch):
-    original = project.workspace.root
-    copy = tmp_path / "copy"
-    shutil.copytree(original, copy)
-
-    monkeypatch.chdir(copy)  # a copied folder must never write to the original
-    assert resolve_workspace(original).root == copy.resolve()
-
-    monkeypatch.chdir(tmp_path)  # not inside a project: fall back to the path from .mcp.json
-    assert resolve_workspace(original).root == original
-    with pytest.raises(BandroomError) as exc:
-        resolve_workspace(None)
-    assert exc.value.code == "NOT_A_PROJECT"
+def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
+    """Each server is one client's session of an agent: what another session of the same agent read decides nothing
+    in it, and a restore or a new draft is a change like any other."""
+    one = create_server(song["store"], song["ws"], song["token"])
+    other = create_server(song["store"], song["ws"], song["token"])
+    payload(call(one, "get_state"))  # this session reads the work
+    payload(call(other, "new_draft", {"title": "Next"}))  # the person asks the other session for a new draft
+    revision = song["store"].latest_revision()
+    assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
+    payload(call(other, "get_state"))  # the other session reads the new work: that unlocks nothing here
+    assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
+    assert error(call(one, "restore", {"number": 1}))["code"] == "WORK_REPLACED"
+    assert error(call(one, "backup"))["code"] == "WORK_REPLACED"
+    assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == "Next"
+    payload(call(one, "get_state"))  # read here, the work there now is the one this session changes
+    payload(call(one, "set_song_info", {"title": "New idea"}))
+    assert song["store"].state["song"]["title"] == "New idea"
 
 
 @pytest.mark.parametrize(
@@ -166,29 +127,23 @@ def test_calls_faster_than_the_server_takes_them_are_refused_before_anything_is_
     server = create_server(song["store"], song["ws"], song["token"])
     server.admission = mcp_tools.Admission(clock=lambda: now[0])
     monkeypatch.setattr(listening, "common_audio", lambda *args: pytest.fail("made for a refused call"))
-    store, seen = song["store"], song["ws"].cache_dir / "seen.json"
-
-    async def run():
-        async with Client(server) as client:
-            taken = [await client.call_tool("join", {})]
-            for volume in range(1, (mcp_tools.ADMITTED - 1) // 2 + 1):
-                taken.append(await client.call_tool("set_track", {"track": "Piano", "mix": {"volume": volume}}))
-                taken.append(await client.call_tool("get_state", {"detail": "track", "track": "Piano"}))
-            taken.append(await client.call_tool("get_history", {"limit": 1}))
-            assert len(taken) == mcp_tools.ADMITTED and not [answer for answer in taken if answer.is_error]
-            store.append("human", "track_updated", {"track": "Drums", "mix": {"volume": 30}})  # the person, meanwhile
-            revision, told = store.latest_revision(), seen.read_bytes()
-            refused = [await client.call_tool("set_track", {"track": "Piano", "mix": {"volume": 100}}),
-                       await client.call_tool("listen", {"bars": "1"})]
-            assert store.latest_revision() == revision and seen.read_bytes() == told
-            now[0] += 1 / mcp_tools.REFILL  # the time one call takes back
-            news = await client.call_tool("get_state", {})
-            unknown = await client.call_tool("no_such_tool", {})
-            return refused, news, unknown, await client.call_tool("join", {})
-
-    refused, news, unknown, again = asyncio.run(run())
+    store, seen = song["store"], Path(str(song["ws"].cache_dir / "seen.json"))
+    taken = [call(server, "join")]
+    for volume in range(1, (mcp_tools.ADMITTED - 1) // 2 + 1):
+        taken.append(call(server, "set_track", {"track": "Piano", "mix": {"volume": volume}}))
+        taken.append(call(server, "get_state", {"detail": "track", "track": "Piano"}))
+    taken.append(call(server, "get_history", {"limit": 1}))
+    assert len(taken) == mcp_tools.ADMITTED and not [answer for answer in taken if answer["isError"]]
+    store.append("human", "track_updated", {"track": "Drums", "mix": {"volume": 30}})  # the person, meanwhile
+    revision, told = store.latest_revision(), seen.read_bytes()
+    refused = [call(server, "set_track", {"track": "Piano", "mix": {"volume": 100}}), call(server, "listen", {"bars": "1"})]
+    assert store.latest_revision() == revision and seen.read_bytes() == told
+    now[0] += 1 / mcp_tools.REFILL  # the time one call takes back
+    news = call(server, "get_state")
+    unknown = call(server, "no_such_tool")
+    again = call(server, "join")
     for answer in refused:
-        assert [c.type for c in answer.content] == ["text"]  # no audio, and the usual error and nothing else
+        assert [c["type"] for c in answer["content"]] == ["text"]  # no audio, and the usual error and nothing else
         body = error(answer)
         assert set(body) == {"code", "message", "where", "hint"} and body["code"] == "TOO_MANY_CALLS"
         assert "Nothing was done" in body["hint"] and "Wait 1 second," in body["hint"]
@@ -201,10 +156,11 @@ def test_calls_faster_than_the_server_takes_them_are_refused_before_anything_is_
 
 
 def test_export_midi_says_when_the_file_cannot_be_written(song):
-    song["ws"].common_mid.mkdir()
+    taken = Path(str(song["ws"].common_mid))
+    taken.mkdir()
     refused = error(tool(song, "export_midi"))
     assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
-    assert song["ws"].common_mid.is_dir()
+    assert taken.is_dir()
 
 
 def test_an_argument_means_what_its_declared_type_takes(song):
@@ -229,7 +185,7 @@ def own_bytes(answer) -> int:
     many changes it shows (``CHANGES_SHOWN``): the text an agent would read, less that part."""
     body = payload(answer)
     body.pop("changes_by_others", None)
-    return len(_answer(body).content[0].text.encode())
+    return len(_answer(body)["content"][0]["text"].encode())
 
 
 def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
@@ -238,12 +194,12 @@ def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     read the rest."""
     reference_song(empty, in_multibyte=True)
     summary = tool(empty, "get_state")
-    assert [c.type for c in summary.content] == ["text"] and summary.structured_content is None  # given once, as text
-    assert len(summary.content[0].text.encode()) <= 2048
+    assert [c["type"] for c in summary["content"]] == ["text"] and set(summary) == {"content", "isError"}  # given once, as text
+    assert len(summary["content"][0]["text"].encode()) <= 2048
     assert all(f"'{level}'" in payload(summary)["read_more"] for level in ("song", "track", "section"))
-    assert all("output_schema" not in t.model_dump(exclude_none=True) for t in registered_tools(empty))
+    assert all("outputSchema" not in t for t in registered_tools(empty))
     history = tool(empty, "get_history")
-    assert len(history.content[0].text.encode()) <= 2048
+    assert len(history["content"][0]["text"].encode()) <= 2048
     first = payload(history)
     assert first["older"] > 0 and "limit=0" in first["read_more"]
     cursor = int(first["read_more"].split("before=")[1].split(",")[0])
@@ -257,12 +213,12 @@ def test_the_summary_and_the_history_fit_in_2_kb_on_the_reference_song(empty):
     # the agent), the whole answer fits too; at their largest, the changes shown may take it a little past (below).
     edits_in_the_studio(empty["store"], memos=1, volumes=3, tag=MULTIBYTE_TAG, in_multibyte=True)
     told = tool(empty, "get_state")
-    assert len(told.content[0].text.encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
+    assert len(told["content"][0]["text"].encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
     for volume in (70, 71, 72):  # and again before the history is read
         empty["store"].append("human", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": volume}})
     empty["store"].append("human", "tag_created", {"tag": f"{MULTIBYTE_TAG}_2", "location": None, "text": f"@ai.main {LONG_MEMO}"})
     told = tool(empty, "get_history")
-    assert len(told.content[0].text.encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
+    assert len(told["content"][0]["text"].encode()) <= 2048 and len(payload(told)["changes_by_others"]["changes"]) == CHANGES_SHOWN
 
 
 # A long memo in multibyte letters, and a tag name in multibyte letters as long as a person would give it; RENAMED is what a renamed tag's
