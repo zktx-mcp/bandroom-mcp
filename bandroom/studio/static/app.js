@@ -30,7 +30,7 @@ let focusedLyrics = null; // the name of the lyrics part focused, shown on that 
 // (``song.muted``, the mutes kept with the work); mutesKnown: whether it could say, and no write to the work has been
 // made since that no read has followed (``readAfterWrite``). Only a song read, or such a write, changes them
 // (``adoptMutes``); the person's mute is kept by the server first (``saveMute``) and read back. Play and the common audio
-// output an AI hears leave them out; the song and its MIDI export are untouched.
+// output (what an AI hears, the WAV file) leave them out; the song and its MIDI export are untouched.
 // The row of each of the current song's tracks by its id, made when the song is read (`load`).
 let trackRows = new Map();
 // The row of the current song's track with this id; -1 when the song has none.
@@ -151,6 +151,18 @@ export async function bankBytes(bank, progress = () => {}, signal) {
 // Bytes the server sent inside a JSON answer (base64), so that they belong to that answer's one read.
 export const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
 
+// A file the server made for the person (the RMIDI file, the WAV file), handed to the browser to save as `name`, of
+// MIME type `type`: where it goes is the person's and their browser's, and the page never learns it. The temporary
+// address goes once the browser has had time to take it.
+export function saveFile(data, type, name) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 // A response to the edit and a refresh of the picture are separate operations.
 // A lost reply gives no permission to repeat a write. A saved edit clears what its source reported before.
 // A change is of the song shown and names its project (``body.project``). What starts one is offered only while the song
@@ -247,12 +259,24 @@ studio.render = () => studio.song && render(); // the whole picture again: the h
 
 // The project the server named last, in its status or with the song: it can name another project before the song of
 // that one is read. When that changes, the selection goes with the project before (``forgetSelection``) and a
-// "project" event tells the memo pad, playback, the listening dialog and the RMIDI check. ``studio.projectsServed``
+// "project" event tells the memo pad, playback, the RMIDI check and the WAV download. ``studio.projectsServed``
 // counts these changes: what was asked before the count changed was asked of another project, also when the same
 // project is served again later.
 let served;
 let projectsServed = 0;
 studio.projectsServed = () => projectsServed;
+// What a request of the song shown, `what` ("RMIDI", "WAV"), is said to be of when its answer comes (rmidi.js,
+// wav.js): ``earlier()`` is null while no other project has been served since it was asked, else the title of the song
+// it was asked for; ``failed(err)`` is its failure as shown, named as that song's then, not taken for the song shown now.
+export function askedOf(what) {
+  const asked = projectsServed;
+  const title = studio.song?.info.title ?? "";
+  const earlier = () => (asked === projectsServed ? null : title);
+  return {
+    earlier,
+    failed: (err) => (earlier() == null ? err : { ...err, message: `${what} of "${title}", the song of a project served before: ${err.message ?? err}` }),
+  };
+}
 function serving(project) {
   const named = JSON.stringify(project ?? null);
   if (named !== served) {
@@ -342,7 +366,6 @@ function drawHistory() {
 
 // The status checks asked so far: what one says is known to be read after everything answered before it was asked.
 let statusAsked = 0;
-studio.statusAsked = () => statusAsked;
 
 // The newest status check whose answer, or the lack of one, set ``answering``: an earlier one coming later says nothing.
 let decided = 0;
@@ -383,7 +406,7 @@ async function poll() {
   const asked = ++statusAsked;
   let answered = false;
   try {
-    const { project, revision, can_undo, can_redo, performance, unavailable, listening, work, active_work, backups } = await api("/api/status");
+    const { project, revision, can_undo, can_redo, performance, unavailable, work, active_work, backups } = await api("/api/status");
     answered = true;
     if (asked > decided) {
       decided = asked;
@@ -392,9 +415,6 @@ async function poll() {
     serving(project); // announces
     showWork(project, active_work, backups); // beside the title once the song shown is of that work
     showHistory(project, can_undo, can_redo); // none while another project's song is shown, even if it is not read
-    // whether an AI may listen in the project the server has open: independent of the song's revision, and offered
-    // only for the song shown when that is this project's
-    studio.onListening?.(listening, project, asked);
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
     // change to the song changes too, and so does why there is none: a refusal that is no longer the one shown (a
@@ -652,8 +672,9 @@ function offerHeads() {
 // (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known, no mute is being saved
 // and no instance is being prepared to play (playback.js ``studio.playState``: whether it may play is decided by what
 // is switched on before it is asked for, and again while it is prepared); it names the tracks by id and the lyrics parts by name, as the song shown has them.
+// Every M, and the choice before Play to switch parts off (singing.js), is offered by this one rule.
 let muting = false;
-const muteWhy = () =>
+export const muteWhy = () =>
   studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved."
     : studio.playState?.() === "preparing" ? "The song is being prepared to play. Switch tracks and lyrics on or off once it plays, or press Stop." : null);
 

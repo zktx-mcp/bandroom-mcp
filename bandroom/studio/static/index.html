@@ -40,7 +40,7 @@
     </span>
     <a id="download" class="button">Download MIDI</a>
     <button id="download-rmidi" type="button" disabled title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
-    <button id="listening-open" type="button" disabled title="Whether an AI may listen in this project">AI listening: not known</button>
+    <button id="download-wav" type="button" disabled title="Download the whole song as Play plays it, with the tracks and lyrics parts switched off left out, as a WAV file (48 kHz, stereo, 16-bit). Every lyrics part switched on needs a render of it as it is now.">Download WAV</button>
   </div>
 
   <div id="error" class="error" hidden></div>
@@ -49,7 +49,7 @@
   <div id="lyrics" class="lyrics" hidden>
     <select id="lyrics-source" class="lyrics-source" title="What the caption shows: lyrics a track sings, a track's note lyrics, or lyrics no track sings now"></select>
     <span class="lyrics-sing">
-      <button id="lyrics-sing" type="button" hidden title="Render these lyrics whole with their voicebank and vocoder, here in this page, and keep the render with the song: Play and an AI's listening then have it, on its own lane below the tracks, until the lyrics, their notes or their voice change. The MIDI file does not.">Sing</button>
+      <button id="lyrics-sing" type="button" hidden title="Render these lyrics whole with their voicebank and vocoder, here in this page, and keep the render with the song: Play, an AI's listening and the WAV file then have it, on its own lane below the tracks, until the lyrics, their notes or their voice change. The MIDI file does not.">Sing</button>
     </span>
     <div id="lyrics-now" class="lyrics-now fits"></div>
     <div id="lyrics-next" class="lyrics-next fits"></div>
@@ -110,37 +110,13 @@
     </div>
   </dialog>
 
-  <dialog id="listening-dialog" class="listening">
-    <div class="sounds-bar"><strong>AI listening</strong></div>
-    <p class="listening-about">
-      If you let an AI listen, it can ask Bandroom for the common audio output of any bars whenever it needs it, with the
-      studio open or closed: the song as the studio plays it from its beginning, with the vocal renders that are current
-      (none is rendered for it), cut to those bars.
-      The tracks and lyrics parts you switch off (M) are left out of it as they are out of Play, and its answer says which.
-      Bandroom puts that audio in its answer to the connected AI app, which may pass it
-      on to an external model. Bandroom cannot tell whether the app received it or the AI heard it. Bandroom keeps no copy
-      of that audio: what the AI hears is what Play plays for the same bars. Stopping refuses the AI's next requests.
-    </p>
-    <fieldset id="listening-allowed" class="listening-allow">
-      <legend>Let an AI listen in this project (<span id="listening-song"></span>)</legend>
-      <label><input type="radio" name="listening-allowed" value="on"> On</label>
-      <label><input type="radio" name="listening-allowed" value="off"> Off</label>
-      <div id="listening-why" class="hint" role="status"></div>
-    </fieldset>
-    <div id="listening-status" class="sounds-status" role="status"></div>
-    <div class="sounds-foot">
-      <span class="spacer"></span>
-      <button id="listening-close" type="button">Close</button>
-    </div>
-  </dialog>
-
-  <dialog id="render-dialog" class="listening">
+  <dialog id="render-dialog" class="choice">
     <div class="sounds-bar"><strong>Before Play</strong></div>
-    <p class="listening-about">
+    <p class="choice-about">
       These lyrics parts are on, and none has a render of it as it is now, so Play cannot have them. Mute them and play,
       or render each of them whole and play once all are rendered. Close leaves everything as it is.
     </p>
-    <div id="render-parts" class="listening-list"></div>
+    <div id="render-parts" class="choice-list"></div>
     <div id="render-status" class="sounds-status" role="status"></div>
     <div class="sounds-foot">
       <button id="render-close" type="button">Close</button>
@@ -150,9 +126,9 @@
     </div>
   </dialog>
 
-  <dialog id="given-dialog" class="listening">
+  <dialog id="given-dialog" class="choice">
     <div class="sounds-bar"><strong id="given-title" class="fits">Render</strong></div>
-    <div id="given-text" class="listening-list"></div>
+    <div id="given-text" class="choice-list"></div>
     <div id="given-status" class="sounds-status" role="status"></div>
     <div class="sounds-foot">
       <span class="spacer"></span>
@@ -170,7 +146,7 @@
   <script type="module" src="/static/tags.js"></script>
   <script type="module" src="/static/sounds.js"></script>
   <script type="module" src="/static/rmidi.js"></script>
-  <script type="module" src="/static/listening.js"></script>
+  <script type="module" src="/static/wav.js"></script>
   <script type="module" src="/static/mix.js"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ from typing import Any
 from bandroom import host, works
 from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
-from bandroom.listening import STARTS_ON, start_allowed
+from bandroom.listening import NOTICE
 from bandroom.soundfont import Installed, install_default
 from bandroom.workspace import (
     BANDROOM_DIR,
@@ -34,7 +34,7 @@ class InitResult:
     workspace: Workspace
     main_agent: str
     soundfonts: Installed = Installed()  # what the download of the default soundfont did, once the song was made
-    listening: str = STARTS_ON  # what the project's listening permission starts as, for the person
+    listening: str = NOTICE  # where the audio an AI asks for goes, for the person
 
     @property
     def soundfont_error(self) -> BandroomError | None:
@@ -71,7 +71,7 @@ async def create_project(
     main_app: str = MAIN_APP,
 ) -> InitResult:
     """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder with the main
-    agent's settings and the listening permission, on (``listening.start_allowed``), ``Work/``, ``Library/`` (unless
+    agent's settings, ``Work/``, ``Library/`` (unless
     something is there by that name already), ``exports/``, ``.mcp.json``'s
     bandroom entry, the Bandroom section of ``AGENTS.md``, and, last, the active work with a new song in ``Work/``
     (``works.new_work``); then the default soundfont is downloaded into ``Resources/`` (``InitResult.soundfonts``). A
@@ -101,7 +101,6 @@ async def create_project(
     ws = ws.found()
     host.make_dir(ws.cache_dir, parents=True)
     token = give_main_agent_token(ws, {"agents": {}})
-    start_allowed(ws)
     host.make_dir(ws.exports_dir, parents=True)
     write_mcp_json(ws, token, servers)
     atomic_write_text(ws.agent_guide, guide)

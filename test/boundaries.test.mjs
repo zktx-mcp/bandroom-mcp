@@ -323,7 +323,7 @@ test("the host refuses a download its server cuts short, and leaves no file behi
 });
 
 test("listen answers over MCP with the bars' WAV audio after the text that names it, and keeps none of it", async () => {
-  const client = await connected(); // a new project lets an AI listen (bandroom init)
+  const client = await connected();
   try {
     const result = await client.callTool({ name: "listen", arguments: { bars: "1" } });
     const said = told(result);
@@ -332,7 +332,7 @@ test("listen answers over MCP with the bars' WAV audio after the text that names
     const { work } = told(await client.callTool({ name: "join" }));
     assert.deepEqual([audio.length, said.bars, said.work], [said.bytes, "1", work.id]);
     assert.deepEqual([audio.subarray(0, 4).toString("latin1"), audio.subarray(8, 12).toString("latin1")], ["RIFF", "WAVE"]);
-    assert.deepEqual(await fs.readdir(path.join(song, ".bandroom", "listening")), ["permission.json"]);
+    for (const kept of [path.join(song, ".bandroom", "listening"), path.join(song, "common.wav")]) await assert.rejects(fs.access(kept)); // nothing of it is kept
   } finally {
     await client.close();
   }

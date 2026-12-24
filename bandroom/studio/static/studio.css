@@ -59,12 +59,11 @@ button:hover, .button:hover { background: #333944; }
 /* a link styled as a button is off while it has no address: the MIDI download before the first song is read (app.js load) */
 button:disabled, a.button:not([href]) { opacity: .45; cursor: default; }
 
-/* AI listening's permission (listening.js); the render and given dialogs (singing.js, vocals.js) take its look */
-dialog.listening { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
-dialog.listening::backdrop { background: rgba(0, 0, 0, .5); }
-.listening-about { margin: 10px 14px; color: var(--dim); }
-.listening-allow { display: block; margin: 0 14px 10px; }
-.listening-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
+/* the dialogs of the choice before Play and of what a render was given (singing.js, vocals.js) */
+dialog.choice { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+dialog.choice::backdrop { background: rgba(0, 0, 0, .5); }
+.choice-about { margin: 10px 14px; color: var(--dim); }
+.choice-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
 .position { font-variant-numeric: tabular-nums; min-width: 64px; }
 
 .error {
@@ -313,11 +312,6 @@ body.mutes-unknown #mute-all::after {
 .sounds-status:not(:empty), .rmidi-result { padding: 6px 14px; overflow-wrap: anywhere; }
 .rmidi-result { overflow: auto; white-space: pre-line; max-height: 20vh; background: var(--panel); }
 .sounds-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
-/* AI listening's two choices, On and Off, under what they are for. */
-fieldset.listening-allow { border: 0; margin: 0; min-width: 0; }
-fieldset.listening-allow legend { padding: 0; }
-fieldset.listening-allow label { margin-right: 12px; }
-#listening-why:not(:empty) { margin-top: 4px; overflow-wrap: anywhere; } /* why the choices are as they are, at them */
 .head .lock {
   position: absolute;
   top: 8px;

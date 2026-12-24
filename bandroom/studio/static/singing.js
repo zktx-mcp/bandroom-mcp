@@ -1,7 +1,7 @@
 // Sing: the lyrics part focused, as the caption shows it (lyrics.js ``studio.lyricsShown``: it needs nothing more, core.vocals),
 // the lyrics parts the person chose to render before Play, or the lyrics of an agent's sing request this page claimed,
-// rendered whole by their voicebank here in this page and kept with the song's work. Nothing else renders: an edit or
-// an AI listening never does.
+// rendered whole by their voicebank here in this page and kept with the song's work. Nothing else renders: an edit, an
+// AI listening or a WAV export never does.
 //
 // The server gives the part's render request and whether the part's render is already that one (``/api/sing``,
 // decided in bandroom/core/singing.py: each phrase's phonemes by id, its groups and frames, its notes, the speakers,
@@ -17,8 +17,8 @@
 // the request has none of) is refused with its name. Each waveform is cut as the
 // server says (``crop``), and all of them are sent back together with what was predicted (``/api/sing/render``): the
 // server makes the request again from the song and the files as they are then and keeps the part's one waveform only
-// when it is that request. The render is the song's from then on: its lane shows it (vocals.js), Play and an AI's
-// listening mix it, and a change to what it is made from makes it stale, never played. A reply lost is not taken as
+// when it is that request. The render is the song's from then on: its lane shows it (vocals.js), Play, an AI's
+// listening and the WAV file mix it, and a change to what it is made from makes it stale, never played. A reply lost is not taken as
 // kept or as not kept. The line shows each step as it goes, how long rendering took (reading the models and running
 // them apart) and what was rendered.
 //
@@ -30,7 +30,7 @@
 // rendered are never confirmed for a request: the page says so, names the lyrics the person would show and Sing,
 // finishes the request with that, and waits for the person.
 
-import { api, offer, projectQuery, readAfterWrite, request, showError, studio } from "./app.js";
+import { api, muteWhy, offer, projectQuery, readAfterWrite, request, showError, studio } from "./app.js";
 import { NEEDS } from "./vocals.js";
 
 const $ = (id) => document.getElementById(id);
@@ -398,31 +398,45 @@ async function claim() {
 // anything is sent to start the song, and at every song read while an instance is prepared): nothing plays, and the
 // person chooses first, in a dialog naming them and what each still needs, to switch them off and play, or to render them,
 // whole, one after another, and play once each is rendered. Closing it (Close, Esc) changes nothing and plays nothing.
-// The dialog shows the decision the song read now makes (``decide``), drawn again with every song read, mute change
-// and change of whether the page can render while it is open and nothing renders for it: a part rendered or switched
+// The dialog shows the decision the song read now makes (``decide``), drawn again with every song read, mute change,
+// change of whether the page can render and start or end of a preparation to play while it is open and nothing renders
+// for it: a part rendered or switched
 // off meanwhile (by the person, or for an agent's request) leaves it, and when none is left it closes, playing nothing.
 // Each choice is of the parts it shows when pressed, as they were shown: a part rendered or switched off since is left
 // as it is, and one changed since is not rendered in its place (the server refuses it: SUNG_LINE_CHANGED). Play is then
 // asked again as the song is (``then``): a part that is still not rendered asks again, and nothing renders by itself.
 const dialog = $("render-dialog");
 let chosen = null; // the decision the dialog shows: {parts: [{lyrics, input, line, needs, track}], then, served}
-const unready = () => (studio.song?.vocals ?? []).filter((v) => v.line !== "current" && !studio.mutedLyrics.has(v.lyrics));
+// The parts Play waits for, as the song read last decides them (its ``unready``: switched on, with no render of them as
+// they are now, decided by the server, core.vocals ``unready``), each with the row the song reads it with; null while
+// that is not known: the read could not read the work, or a write may have changed it since (``studio.mutesKnown``).
+const unready = () => {
+  const names = studio.mutesKnown ? studio.song?.unready ?? null : null;
+  return names && (studio.song.vocals ?? []).filter((v) => names.includes(v.lyrics));
+};
 
 // The dialog as the song read now decides it, for Play asked again as `then`; false when no part is left to decide.
+// While that is not known nothing plays, and an open dialog keeps the parts it shows with only Close offered: switching
+// them off is offered as every M is (app.js ``muteWhy``, which says why not), rendering them as Sing is
+// (``notSingable``); the next read that says them decides again.
 function decide(then) {
-  const parts = unready().map(({ lyrics, input, line, needs, track }) => ({ lyrics, input, line, needs: needs ?? [], track }));
-  if (!parts.length) return false;
-  chosen = { parts, then, served: studio.projectsServed() };
-  $("render-parts").replaceChildren(...parts.map((v) => {
-    const row = document.createElement("div");
-    const needs = v.needs.map((n) => NEEDS[n] ?? n);
-    row.textContent = `${v.lyrics}${v.track ? ` on ${v.track}` : ""}: `
-      + (needs.length ? `cannot be rendered until it has ${needs.join(", ")}` : v.line === "stale" ? "its render is out of date" : "not rendered");
-    return row;
-  }));
-  const blocked = parts.filter((v) => v.needs.length).map((v) => v.lyrics);
+  const found = unready();
+  if (found?.length === 0) return false;
+  if (found) {
+    const parts = found.map(({ lyrics, input, line, needs, track }) => ({ lyrics, input, line, needs: needs ?? [], track }));
+    chosen = { parts, then, served: studio.projectsServed() };
+    $("render-parts").replaceChildren(...parts.map((v) => {
+      const row = document.createElement("div");
+      const needs = v.needs.map((n) => NEEDS[n] ?? n);
+      row.textContent = `${v.lyrics}${v.track ? ` on ${v.track}` : ""}: `
+        + (needs.length ? `cannot be rendered until it has ${needs.join(", ")}` : v.line === "stale" ? "its render is out of date" : "not rendered");
+      return row;
+    }));
+  }
+  if (!chosen) return true;
+  const blocked = chosen.parts.filter((v) => v.needs.length).map((v) => v.lyrics);
   offerChoice(null);
-  offer($("render-mute"), studio.readiness());
+  offer($("render-mute"), muteWhy());
   offer($("render-play"), blocked.length ? `${blocked.join(", ")} cannot be rendered yet: mute them, or give them what they need` : notSingable());
   return true;
 }
@@ -437,7 +451,7 @@ studio.beforePlay = (then) => {
   if (choosing) return true;
   if (!decide(then)) return false;
   $("render-status").textContent = "";
-  if (!dialog.open) dialog.showModal();
+  if (chosen && !dialog.open) dialog.showModal(); // none while what Play waits for is not known: nothing plays
   return true;
 };
 
@@ -465,8 +479,8 @@ $("render-play").addEventListener("click", async () => {
   try {
     for (const [i, part] of made.parts.entries()) {
       if (made.served !== studio.projectsServed()) return;
-      const v = (studio.song.vocals ?? []).find((x) => x.lyrics === part.lyrics);
-      if (!v || v.line === "current" || studio.mutedLyrics.has(part.lyrics)) continue; // gone, rendered or switched off meanwhile
+      const now = unready(); // null while not known: nothing renders, and notSingable says why
+      if (now && !now.some((v) => v.lyrics === part.lyrics)) continue; // gone, rendered or switched off meanwhile
       const why = notSingable(); // an agent's request being taken or rendered, or the work not known
       $("render-status").textContent = why ?? `Rendering ${part.lyrics} (${i + 1} of ${made.parts.length})…`;
       // the part as the dialog showed it (its input), and no other
@@ -498,6 +512,9 @@ document.addEventListener("lyrics-shown", draw);
 // whether the page can render: the readiness, and whether the work is known
 for (const event of ["readiness", "mutes"]) document.addEventListener(event, () => { draw(); claim(); });
 document.addEventListener("song", () => { redecide(); claim(); });
+// a preparation to play begins or ends: whether the choice may switch parts off (app.js ``muteWhy``); the choice opened
+// while one was prepared, which Play then stops, offers it once stopped
+document.addEventListener("transport", redecide);
 // Another project is served: what is being rendered, what the line says, what the person was told and the choice
 // before Play are the one before's.
 document.addEventListener("project", () => {

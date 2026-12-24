@@ -1,8 +1,9 @@
-"""Letting an AI listen, where the engine runs: the common audio output the tool ``listen`` gives is the song
-processor's own samples, the ones the studio's Play plays, given in the answer only, and an engine failure tells
-nothing of this computer. Technical signals only: silence, the one test tone of the engine's own fixture bank, and sung
-lines that are this check's own sines. The permission, and that nothing of an output is kept, are the pytest tests of
-``tests/test_listening.py``, which share the helpers here (none of them waits on the host)."""
+"""The common audio output, where the engine runs: what the tool ``listen`` gives, and the finished song's WAV file
+(the tool ``export_wav``, the studio's download), is the song processor's own samples, the ones the studio's Play plays,
+and an engine failure tells nothing of this computer. Technical signals only: silence, the one test tone of the
+engine's own fixture bank, and sung lines that are this check's own sines. What is refused, and that nothing of an
+output is kept, are the pytest tests of ``tests/test_listening.py``, which share the helpers here (none of them waits
+on the host)."""
 
 from __future__ import annotations
 
@@ -15,40 +16,23 @@ import os
 import struct
 import sys
 import wave
+from pathlib import Path
 from time import monotonic
 
 from bandroom import host
 from bandroom.core import singing, views
 from bandroom.engine import keep_mutes, keep_render
 
-from ..support import error, finished, resources, shown_project
+from ..support import error, finished, resources
 from ..voicebank import observed
 from . import harness
-from .harness import DEFAULT, ask, close, install, project, start, tool, write
+from .harness import DEFAULT, ask, close, download, install, project, start, tool, write
 from .song_processor import scene
 
 RATE = 48_000
 
 
-# --- what the person and the AI are given (shared with tests/test_listening.py) -------------------------------------
-
-
-def allow(session, value=True):
-    """The person chooses AI listening on or off in the studio, for the song it shows (of the project and work the
-    studio has open): the permission as the server read it back."""
-    status, data, _ = finished(harness.request(session, "listening", {"allowed": value, "project": shown_project(harness.studio_of(session))}))
-    assert status == 200, data[:300]
-    return json.loads(data)
-
-
-def refused_in_studio(session, body, code):
-    status, data, _ = finished(harness.request(session, "listening", {"project": shown_project(harness.studio_of(session)), **body}))
-    assert (status, json.loads(data)["error"]["code"]) == (400, code), data[:300]
-
-
-def shown(session):
-    """The permission as the studio's status check reads it."""
-    return json.loads(finished(harness.request(session, "status"))[1])["listening"]["allowed"]
+# --- what the AI is given (shared with tests/test_listening.py) -----------------------------------------------------
 
 
 def given(result):
@@ -64,11 +48,6 @@ def given(result):
 def refused(result, code):
     assert [c["type"] for c in result["content"]] == ["text"]  # no audio with a refusal
     assert error(result)["code"] == code
-
-
-def listening_files(session):
-    """What the project's listening folder holds: its permission only, whatever was given."""
-    return sorted(name for name, _ in host.list_dir(session["ws"].dot / "listening"))
 
 
 def pcm(data):
@@ -129,7 +108,6 @@ async def check_an_engine_failure_tells_no_details_of_this_computer():
         await start(empty, 1, bpm=120)
         await ask(empty, "create_track", track="Lead", instrument=73)
         await write(empty)
-        allow(empty)
         failed = await tool(empty, "listen", {"bars": "1"})
         refused(failed, "ENGINE_FAILED")
         performed = await tool(empty, "get_state", {"detail": "performed", "bars": "1"})
@@ -144,7 +122,8 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
     processor's own, as the page drives it from the song's start for Play, cut to each output's bars, and nothing of
     them is kept: the instrument Lead, the sung line the song plays where its fit places it, with its mix, read back
     from the work, and its guide track switched off, as the song read says them. What the line adds is also checked
-    against the line itself, apart from the processor: where it is, and its gain."""
+    against the line itself, apart from the processor: where it is, and its gain. The finished song's WAV file, put in
+    the project by ``export_wav`` and downloaded from the studio, is the same bytes as the whole song listened to."""
     async with project() as empty:
         await install(empty)
         await start(empty, 2, bpm=120)
@@ -170,8 +149,7 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
                     page.prepare(1, 0, lines), {"supply": True}, {"until": "ended", "limit": 2000}]
 
         song, _, played = await scene(empty, "common", page_plays, vocals={"1": values})
-        allow(empty)
-        outputs = [given(await tool(empty, "listen", {"bars": bars})) for bars in ("1", "2")]
+        outputs = [given(await tool(empty, "listen", {"bars": bars})) for bars in ("1", "2", "1-2")]
         frames = 2 * RATE  # a bar of 4/4 at 120 bpm; the song ends with bar 2
         onset = math.floor(asked["seconds"] * RATE)  # the frame the line starts in: Guide is off, so nothing sounds before it
         after = math.ceil((asked["seconds"] + len(values) / asked["rate"]) * RATE) + 1  # past the line's last frame
@@ -180,15 +158,23 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         assert not any(played[2 * after:2 * tone]) and any(played[2 * tone:2 * 2 * frames])
         assert outputs[0][1] != outputs[1][1]
         page = store.shown  # the song shown, the status and the outputs are all of this project and its work
-        for n, (said, audio) in enumerate(outputs):
+        for (said, audio), (bars, first, count) in zip(outputs, (("1", 0, 1), ("2", 1, 1), ("1-2", 0, 2))):
             assert said["work"] == page["work"]
             assert (said["muted"], said["vocals"], said["sung"]) == ({"tracks": ["Guide"], "lyrics": []}, [{"lyrics": "lead", "line": "current", "render": 1}], ["lead"])
             fields = {key: said[key] for key in ("bars", "seconds", "frames", "rate", "channels")}
-            assert fields == {"bars": str(n + 1), "seconds": [2 * n, 2 * n + 2], "frames": frames, "rate": RATE, "channels": 2}
+            assert fields == {"bars": bars, "seconds": [2 * first, 2 * (first + count)], "frames": count * frames, "rate": RATE, "channels": 2}
             heard = pcm(audio)
-            assert len(heard) == 2 * frames
-            cut = played[2 * n * frames:2 * (n + 1) * frames]  # from the bar's first frame on the song's time map
+            assert len(heard) == 2 * count * frames
+            cut = played[2 * first * frames:2 * (first + count) * frames]  # from the first bar's first frame on the song's time map
             assert all(abs(h - round(max(-1.0, min(1.0, x)) * 32767)) <= 1 for h, x in zip(heard, cut))
+
+        # the finished song: the whole song as the AI heard it above, put in the project and downloaded from the studio,
+        # one and the same file, which says what it was made of as the output does
+        whole, audio = outputs[2]
+        done = await ask(empty, "export_wav")
+        assert (done["path"], done["warnings"]) == (str(empty["ws"].common_wav), [])
+        assert all(done[key] == whole[key] for key in ("work", "revision", "bars", "seconds", "frames", "bytes", "performance", "muted", "vocals", "sung"))
+        assert Path(str(empty["ws"].common_wav)).read_bytes() == await download(empty, "song.wav") == audio
 
         # bar 2 as the AI is given it, against the line itself: where nothing else sounds, each channel is the line's
         # signal at that time in the song (the sine from the line's start, whatever the processor's rates and steps),
@@ -203,8 +189,7 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         assert all(abs(y - gain * x) < 2e-3 for channel, gain in zip((left, right), gains) for x, y in zip(line, channel))
 
         now = json.loads(finished(harness.request(empty, "status"))[1])
-        assert (song["project"], now["project"], now["listening"]) == (page, page, {"allowed": True})
-        assert listening_files(empty) == ["permission.json"]  # no output was kept
+        assert (song["project"], now["project"]) == (page, page) and "listening" not in now
 
         # the same line at volume 0 (written whole again, sung by the same): still the current line, but it gives these
         # bars nothing, and the output does not say it does; Lead still sounds
@@ -226,7 +211,6 @@ async def check_two_parts_with_one_vocoder_or_two_each_keep_and_mix_their_own_re
         for track, pitch in (("Guide", 60), ("Low", 48)):
             await ask(empty, "create_track", track=track, instrument=73)
             await write(empty, track, notes=[{"position": "2:1:0", "pitch": pitch, "duration": "4n"}])
-        allow(empty)
         store = empty["store"]
         lead, lead_values = await sung_line(empty, {"volume": 90, "pan": 20})
         # the tracks the parts are fitted to are off, as a person mutes them: in bar 2 only the parts sound

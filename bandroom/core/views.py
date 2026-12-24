@@ -30,10 +30,10 @@ from bandroom.core.lyrics import (
     with_line_ends,
 )
 from bandroom.core.resources import chosen
-from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, vocals
+from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, unready, vocals
 from bandroom.core.held import BEND_RANGE, LIMIT, Held, HeldSeries, Point, Stretch, owned, series
 from bandroom.spans import from_start, starts_in, value_at
-from bandroom.errors import BandroomError
+from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import key_spans, time_map
 from bandroom.jsonutil import same_value
 
@@ -649,6 +649,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         )
     heading = song_heading(state, layout)
     times = time_map(state, layout) if song else None
+    read = work if isinstance(work, Work) else None
+    parts = vocals(state, decided, read)
+    off = dict(zip(("tracks", "lyrics"), muted(state, read))) if read is not None else None
     return {
         "revision": state["revision"],
         # why the song cannot be sent, and so not played (a track that plays found no channel); null when it can be
@@ -692,9 +695,12 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # every lyrics part as the song plays it (``Vocal.summary``): its mix, what it needs before it can be rendered,
         # how its sung line stands ("unreadable" when the work could not be read), the render it plays when one is kept
         # of it as it is now, and its newest sing request
-        "vocals": [part.summary() for part in vocals(state, decided, work if isinstance(work, Work) else None)],
+        "vocals": [part.summary() for part in parts],
         # the track ids and lyrics names switched off; null when the work could not be read: then no one is known to be on
-        "muted": dict(zip(("tracks", "lyrics"), muted(state, work))) if isinstance(work, Work) else None,
+        "muted": off,
+        # the lyrics parts, by name, that Play waits for (``core.vocals.unready``: switched on, with no render of them as
+        # they are now); null when the work could not be read, which is not none
+        "unready": [part.name for part in unready(parts, off["lyrics"])] if off is not None else None,
         # what a poll compares (the newest row ids of the work), or why the work could not be read
         "work": (dict(work.changes) if isinstance(work, Work)
                  else {"unavailable": work.to_dict() if isinstance(work, BandroomError) else None}),
@@ -1003,11 +1009,15 @@ def _bar_range(bars: Any, total: int) -> tuple[int, int]:
 
 
 def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
-    """The song bars ``bars`` ("9" or "9-12", as a performed read takes them) as the common audio output plays them:
-    the first and last bar, and the time map's seconds where the first starts and the last ends, exact (a read shows
-    them rounded)."""
+    """The song bars ``bars`` ("9" or "9-12", as a performed read takes them; None: the whole song) as the common audio
+    output plays them: the first and last bar, and the time map's seconds where the first starts and the last ends,
+    exact (a read shows them rounded). A song with no bars has none to play (NO_STRUCTURE)."""
     layout = song_layout(state)
-    first, last = _bar_range(bars, layout.total_bars)
+    if bars is None:
+        require(layout.total_bars > 0, "NO_STRUCTURE", "The song has no bars yet", where="song", hint="Nothing was made. Call set_structure first.")
+        first, last = 1, layout.total_bars
+    else:
+        first, last = _bar_range(bars, layout.total_bars)
     times = time_map(state, layout)
     return {"from_bar": first, "to_bar": last,
             "start": times.seconds(layout.bars[shifted(first, 1, 0)].start), "end": times.seconds(layout.bars[shifted(last, 1, 0)].end)}

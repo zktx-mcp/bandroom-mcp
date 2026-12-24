@@ -6,8 +6,7 @@
     config.json      machine-local settings: agent tokens
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     cache/           the selection made in the studio, and what each agent last saw
-    listening/       the person's listening permission (bandroom/listening.py)
-  Library/           the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
+  Library/          the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
   Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom init downloads the
                      default soundfont and its license; bandroom connect what is missing of them)
@@ -15,7 +14,8 @@
     work.bandroom    the active work: the song, its history, the render of each lyrics part and the mutes (bandroom/works.py)
     001.work.bak     a backup of a work, numbered; the person may rename the part between the number and .bak
   common.mid         where an export of the latest state goes, written only when one is asked for
-  exports/           where an export of an earlier revision goes
+  common.wav         where the finished song's WAV export goes, written only when one is asked for (bandroom/listening.py)
+  exports/          where an export of an earlier revision goes
   AGENTS.md          project instructions for the assistant
   .mcp.json          tells the MCP client how to start the Bandroom MCP server
 ```
@@ -97,6 +97,10 @@ class Workspace:
     @property
     def common_mid(self) -> PurePosixPath:
         return self.root / "common.mid"
+
+    @property
+    def common_wav(self) -> PurePosixPath:
+        return self.root / "common.wav"
 
     @property
     def mcp_json(self) -> PurePosixPath:
@@ -185,7 +189,7 @@ def _replaced() -> BandroomError:
 
 def project_here(ws: Workspace) -> None:
     """PROJECT_REPLACED unless the folder's ``.bandroom`` is still the project ``ws`` was found with: what is kept in
-    the folder (the work, settings, the selection, Resources/, exports, listening) is then this project's. A lookup that
+    the folder (the work, settings, the selection, Resources/, exports) is then this project's. A lookup that
     fails otherwise is raised as it is."""
     if ws.project is None:
         return

@@ -56,6 +56,7 @@ from bandroom.errors import BandroomError, require
 from bandroom.export.effects import SETTINGS
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.jsonutil import base64_text, either, json_number
+from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
 from bandroom.workspace import (
@@ -156,9 +157,10 @@ class Calls:
         error output.
 
         An answer that gives a common audio output (``output``) is made only as the output is released
-        (``Output.release``): with the person's permission checked at that moment, on every path an answer can take, so
-        no answer with audio exists unless the permission was on then. An output refused raises, so the call is answered
-        as a failure, without audio. Nothing of the output is kept."""
+        (``Output.release``): with the project folder checked to hold the project it was made in at that moment, on every
+        path an answer can take, the one made when the news could not be read included, so no answer gives audio of one
+        project for a folder that holds another. An output refused raises, so the call is answered as a failure, without
+        audio. Nothing of the output is kept."""
 
         def made_of(told: dict[str, Any]) -> dict[str, Any]:
             if output is None:
@@ -659,6 +661,18 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         return await export_project(store, ws, at_revision=at_revision)
 
     @tool(
+        "Export the finished song as a WAV file when the person asks for one: the whole song as the studio plays it (the common audio output: "
+        "from its beginning to its end, with each lyrics' current render and without the tracks and lyrics switched off), 48 kHz stereo 16-bit "
+        "PCM, written to common.wav in the project folder. The file is not in the answer: the answer gives its path and what it was made of, as "
+        "listen says it (work, revision, seconds, muted, vocals, sung). Refused while lyrics switched on have no render of them as they are now "
+        "(VOCALS_NOT_CURRENT, naming them: have them rendered with sing or by the person's Sing, or ask the person whether to switch them off); "
+        "nothing is rendered or switched off here. A file already there is replaced only when the person chooses Replace in a dialog on this "
+        "computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
+    )
+    async def export_wav() -> dict[str, Any]:
+        return await listening.export_wav(ws, store)
+
+    @tool(
         "List the backups of the project's work, in Work/: each by its number (the file NNN.name.bak; the person may rename the part between "
         "the number and .bak), its file name and when it was saved; and the active work (work): when it was put in place and where it came from "
         "(origin: new, a new draft, or restored from a backup), or null when there is none. Changes nothing."
@@ -692,7 +706,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
     @tool(
         "Start a new draft, only when the person asks for one: a new song (title, default the project folder's name; key, bpm and time_sig, "
         f"default {NEW_SONG['key']}, {NEW_SONG['bpm']} and {NEW_SONG['time_sig']}) becomes the active work, with this project's soundfonts, "
-        "voicebanks, settings and listening permission. The work there now is backed up first (backup in the answer): nothing of it is "
+        "voicebanks and settings. The work there now is backed up first (backup in the answer): nothing of it is "
         "carried into the new song, and what the person wants to keep from it is yours to carry on in the conversation. Nothing is replaced "
         "when the work there cannot be backed up and read back as a song, or when it is not the active work you last read (WORK_REPLACED: "
         "read the song again). Once the new song is in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes "
@@ -709,8 +723,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         return works.new_work(ws, song, expect=calls.expected())
 
     @tool(
-        "Listen to song bars ('9' or '9-12') when the person lets an AI listen in this project (a new project starts with it on; they "
-        "turn it off or on in the studio; while it is off the answer is LISTENING_NOT_ALLOWED). The answer gives the common audio output: the song as the studio plays it "
+        "Listen to song bars ('9' or '9-12'). The answer gives the common audio output: the song as the studio plays it "
         "from its beginning, with each lyrics' render that is current and without the tracks and lyrics switched off, cut to those bars, "
         "as WAV audio after the JSON, which names the work it is of (work), its revision, bars and seconds, what was switched off (muted), how "
         "each lyrics' sung line stands (vocals: a line not current is left out and nothing is rendered for it here; ask the person to render it, "
@@ -719,7 +732,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "passed the audio on or whether you heard it: report only what you actually heard (get_guide('listening'))."
     )
     async def listen(bars: str) -> Output:
-        return await common_output(ws, store, bars, calls.deadline())
+        return await common_output(ws, store, bars)
 
     @tool(
         "Have the studio render lyrics (lyrics: their name) whole, as the person's Sing does: an open studio page of this project takes your request "
@@ -734,7 +747,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
         "says how your request stands (request: its last step, claimed or finished with its outcome, and since when; claimed says a page took it, not "
         "that it is still at it) and what the voicebank predicts (predict); later, get_state(detail='lyrics') gives the newest request of the lyrics "
         "(request, with its id): yours until another is asked for them. No audio is given: listen to "
-        "hear it, when the person lets you; lyrics not rendered as they are now are left out of what you hear, and listen says so "
+        "hear it; lyrics not rendered as they are now are left out of what you hear, and listen says so "
         "(get_guide('lyrics'))."
     )
     async def sing(lyrics: str) -> dict[str, Any]:
@@ -1116,7 +1129,7 @@ class _Tool:
 # is not reading it.
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "set_track", "delete_track",
-    "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "revert", "export_midi", "sing",
+    "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "revert", "export_midi", "export_wav", "sing",
     "backup", "restore", "new_draft",
 })
 

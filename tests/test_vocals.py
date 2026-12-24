@@ -12,11 +12,13 @@ from bandroom.core import history
 from bandroom.core.events import EventStore
 from bandroom.core.lyrics import VOCAL_MIX, fitted, vocal_mix
 from bandroom.core.phrases import line_input, phrases
-from bandroom.core.vocals import LINE_CURRENT, LINE_NONE, LINE_STALE, UNREADABLE, Work, mute_rows, muted, vocals
+from bandroom.core.views import timeline
+from bandroom.core.vocals import LINE_CURRENT, LINE_NONE, LINE_STALE, UNREADABLE, Work, mute_rows, muted, not_ready, unready, vocals
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
 from bandroom.export.tempo import time_map
 
+from .conftest import nothing_held
 from .test_singing import MARKS, SPLIT, rewrite_lead, write_lead
 
 
@@ -124,3 +126,17 @@ def test_mutes_are_of_what_the_song_has_now_and_are_checked_whole(store: EventSt
         with pytest.raises(BandroomError) as refused:
             mute_rows(store.state, tracks, lyrics, on)
         assert refused.value.code == code
+
+
+def test_the_song_is_not_ready_for_a_part_switched_on_without_its_current_render(store: EventStore) -> None:
+    """The one decision Play waits by and the WAV export refuses by (``unready``), told with the song read: null when
+    the work could not be read, which is not none."""
+    write_lead(store)
+    track = store.state["tracks"]["Vocal"]["id"]
+    stale = work_of(store, [row(1, "lead", track, "0" * 64)])
+    read = lambda work: timeline(store.state, nothing_held(store.state["revision"]), work)["unready"]  # noqa: E731
+    assert (read(work_of(store, [])), read(stale), read(work_of(store, [row(1, "lead", track, input_now(store))])), read(None)) == (["lead"], ["lead"], [], None)
+    assert read(work_of(store, [], {("lyrics", "lead"): True})) == []  # switched off: nothing to wait for
+    refused = not_ready(unready([part(store, stale)], []))
+    assert refused.code == "VOCALS_NOT_CURRENT" and "lead on Vocal: its render is out of date" in refused.message
+    assert refused.affected == [{"lyrics": "lead", "track": "Vocal", "line": LINE_STALE, "needs": []}]

@@ -23,7 +23,9 @@ another state:
   that the page is still at it: a page closed meanwhile never finishes it, and the next request for the part, once a
   later one was claimed, lets it go (``engine/work.mjs`` ask);
 - the mutes (``muted``): the setting of each key, of what the song has now: a track by its id (the revision that
-  created it, kept on a rename; a track made again is another), a lyrics part by its name.
+  created it, kept on a rename; a track made again is another), a lyrics part by its name;
+- the parts the song is not ready for (``unready``): each one switched on whose line is not current. The studio's Play
+  waits for them, and the finished song's WAV export is refused while there are any (``not_ready``).
 """
 
 from __future__ import annotations
@@ -201,6 +203,27 @@ def muted(state: dict[str, Any], work: Work) -> tuple[list[int], list[str]]:
     tracks = sorted(int(key) for (kind, key), on in work.mutes.items() if on and kind == TRACK and key.isdigit() and int(key) in ids)
     lyrics = sorted(key for (kind, key), on in work.mutes.items() if on and kind == LYRICS and key in state.get("lyrics", {}))
     return tracks, lyrics
+
+
+def unready(parts: list[Vocal], off: list[str]) -> list[Vocal]:
+    """The lyrics parts of ``parts`` (``vocals``) that are switched on (not in ``off``, the lyrics parts switched off:
+    ``muted``) and have no render of them as they are now (their line is not current). The one decision of which parts
+    the song is not ready for: the studio's Play waits for them (the song read's ``unready``), and a WAV export is
+    refused while there are any (``not_ready``)."""
+    return [part for part in parts if part.line != LINE_CURRENT and part.name not in off]
+
+
+def not_ready(parts: list[Vocal]) -> BandroomError:
+    """The refusal of a WAV export while lyrics parts switched on have no render of them as they are now (``unready``):
+    it names each one, what it lacks, and what makes the song ready. Nothing is rendered or switched off for it."""
+    lacks = "; ".join(f"{part.name}{f' on {part.track}' if part.track else ''}: "
+                      + (f"cannot be rendered until it has {', '.join(part.needs)}" if part.needs
+                         else "its render is out of date" if part.line == LINE_STALE else "not rendered") for part in parts)
+    return BandroomError(
+        "VOCALS_NOT_CURRENT", f"Lyrics parts switched on have no render of them as they are now. {lacks}", where="lyrics",
+        hint="Nothing was exported. Render each of them (Sing in the studio, or the tool sing) or switch it off (M in the studio), then export again.",
+        affected=[{"lyrics": part.name, "track": part.track, "line": part.line, "needs": list(part.needs)} for part in parts],
+    )
 
 
 def mute_rows(state: dict[str, Any], tracks: Any, lyrics: Any, on: Any, *, every: Any = False) -> list[dict[str, Any]]:

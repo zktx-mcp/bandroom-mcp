@@ -91,7 +91,7 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
             status, data, _ = request(other, path, {**body, "project": shown})
             assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
         query = "project=" + quote(json.dumps(shown))
-        for path in ("song.mid", "rmidi", "selection", "soundfonts", "sounds"):  # what the picker of the old page reads too
+        for path in ("song.mid", "song.wav", "rmidi", "selection", "soundfonts", "sounds"):  # what the picker of the old page reads too
             status, data, _ = request(other, f"{path}?{query}")
             assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
         assert other["store"].latest_revision() == before and not _file(selection_path(other["ws"])).exists()
@@ -101,7 +101,7 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
     for path, body in (("selection", made["selection"]), ("track", {"track": track_ref(row), "instrument": {"program": 0, "bank": 0, "drums": False}, "soundfont": DEFAULT})):
         status, data, _ = request(song, path, body)
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
-    for path in ("selection", "soundfonts", "sounds", "soundfont"):
+    for path in ("selection", "song.wav", "soundfonts", "sounds", "soundfont"):
         status, data, _ = request(song, path)
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED", path
     assert error(tool(song, "get_selection"))["code"] == "PROJECT_REPLACED"

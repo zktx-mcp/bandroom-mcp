@@ -10,7 +10,7 @@ The active work has its own event log. Each recorded edit gets a `revision`. Use
 
 A revert applies to the whole song, not to one track. To restore one clip without reverting the song, use a copy of its earlier contents and write that clip again. The tools only read the current clip.
 
-A studio `mix_set` is one undo step, even across instruments and vocals. Undo restores the written song, including the fit and mix. The work keeps one whole render per lyrics part. Undo reuses it only when the fit is current and the guide track and render input match again. If another render replaced it, an older waveform cannot be retrieved by undo. Mutes, render requests and listening permission are outside the song history.
+A studio `mix_set` is one undo step, even across instruments and vocals. Undo restores the written song, including the fit and mix. The work keeps one whole render per lyrics part. Undo reuses it only when the fit is current and the guide track and render input match again. If another render replaced it, an older waveform cannot be retrieved by undo. Mutes and render requests are outside the song history.
 
 ## The work and its backups
 
@@ -22,7 +22,7 @@ Use `join` for the active work ID, song and your role. `get_backups` lists backu
 
 A restore or new draft first backs up any active work. If that fails, nothing replaces the work. Once a file is put in place, it stays there even if a later step fails (`WORK_UNCONFIRMED`). Check `get_backups` and read the song before deciding what to do. Report the message to the person.
 
-Each replacement gives the active work a new ID. The project keeps its connections and AI listening setting. Previous bar selections do not carry over. After replacement or a `work_replaced` notice, read the current song with `join` or `get_state` before changing it. A call based on the previous work can fail with `WORK_REPLACED`. Other sessions of the same agent can receive a notice first. Check the work ID even if title and revision look familiar.
+Each replacement gives the active work a new ID. The project keeps its connections. Previous bar selections do not carry over. After replacement or a `work_replaced` notice, read the current song with `join` or `get_state` before changing it. A call based on the previous work can fail with `WORK_REPLACED`. Other sessions of the same agent can receive a notice first. Check the work ID even if title and revision look familiar.
 
 ## What the results say
 

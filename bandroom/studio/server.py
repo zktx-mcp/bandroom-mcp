@@ -21,9 +21,11 @@ same standard one. Both come from the one build (``export_bytes``) and name the
 revision they were built from; the browser saves the download where the person
 chooses. The server writes no MIDI file into the project.
 
-The person lets an AI listen, or stops it, here only (``POST /api/listening``; ``bandroom.listening``); the status the
-page polls says which it is. What an AI hears is the common audio output of the song as Play plays it: no listening
-audio is kept, so there is none to play here.
+The finished song's WAV file the person downloads (``/api/song.wav``) is the common audio output of the whole song,
+as Play plays it (``bandroom.listening.song_wav``), the same bytes an MCP export puts in the project; it is refused,
+naming them, while lyrics parts switched on have no render of them as they are now. The browser saves it where the
+person chooses, and the server writes nothing into the project for it. What an AI hears is the common audio output
+too: no listening audio is kept, so there is none to play here.
 
 The page renders a lyrics part whole in the browser when the person asks (Sing, or rendering before Play) or when an
 agent's sing request it claimed asks (``static/singing.js``): the server hands it the part's render request and whether
@@ -42,7 +44,7 @@ what is switched off, from one read of the work paired with the state of the rev
 MCP tool sing) is claimed by one page only, while it is fresh and the lyrics are still as asked and still the agent's
 to have rendered (``POST /api/sing/claim``); the page tells how it ended (``POST /api/sing/outcome``), or the kept
 render finishes it. The person switches tracks and lyrics parts off and on with ``/api/mute``; each setting is kept
-with the work as it is now, apart from the song's history and from the listening permission.
+with the work as it is now, apart from the song's history.
 
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
@@ -103,7 +105,7 @@ from bandroom.core.state import patch_numbers, written_patch
 from bandroom.export.smf import ExportResult, export_bytes, sending
 from bandroom.soundfont import request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace, resolved
-from bandroom import listening
+from bandroom.listening import song_wav
 from bandroom.studio import DEFAULT_PORT, HOST
 
 PORT_TRIES = 20
@@ -256,6 +258,11 @@ class Handling:
         if path == "/api/song.mid":
             self._made_in(_query_project(query))  # the download of the song the page shows
             return self._midi(export_bytes(self.store.state))
+        if path == "/api/song.wav":
+            self._made_in(_query_project(query))  # the finished song the page shows
+            self._folder()
+            said, wav = await song_wav(self.ws, self.store)
+            return self._bytes(wav, "audio/wav", headers={"X-Revision": str(said["revision"])})
         if path == "/api/rmidi":
             self._made_in(_query_project(query))
             self._folder()
@@ -356,14 +363,6 @@ class Handling:
                 return write_answer((history.undo if path == "/api/undo" else history.redo)(store, "human"))
 
             return step
-        if path == "/api/listening":
-
-            def allow() -> dict[str, Any]:
-                body = self._body()
-                check_argument_names(path, body, ("allowed", "project"))
-                return listening.set_allowed(ws, store, body.get("allowed"), body.get("project"))
-
-            return allow
         if path == "/api/mute":
 
             def mute() -> dict[str, Any]:
@@ -495,8 +494,7 @@ class Handling:
                 work: dict[str, Any] = dict(looked["changes"])
             except BandroomError as exc:  # a replaced folder or work included: nothing of it is read, and the rest is told as it is
                 work = {"unavailable": exc.to_dict()}
-            return {"project": shown, **history.position(log, state).status(), **played,
-                    "listening": listening.status(self.ws, self.store), "work": work, "active_work": active, "backups": backups}
+            return {"project": shown, **history.position(log, state).status(), **played, "work": work, "active_work": active, "backups": backups}
 
     def _project(self) -> dict[str, Any]:
         """The project this server reads and the work it read last (``EventStore.shown``). Every answer that belongs to

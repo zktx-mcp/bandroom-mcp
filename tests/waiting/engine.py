@@ -14,8 +14,8 @@ from bandroom import host
 from bandroom.core import exports, views
 
 from ..authority_reads import bar, bar_rows, sound
-from ..support import error, shown_project
-from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, request, start, studio, studio_of, tool, write
+from ..support import error
+from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, start, studio, tool, write
 
 
 @contextmanager
@@ -168,9 +168,12 @@ async def check_a_performed_read_gives_the_engine_the_time_left_in_its_call_and_
                 with replaced(exports, "CALL_SECONDS", exports.ASK_MARGIN):  # no time left in the call for the engine
                     read = await performed(empty, 1)
                     assert read["held_unavailable"]["code"] == "ENGINE_FAILED" and list(bar_rows(read)) == [1] and len(given) == 3  # none started
-                    status, _, _ = await request(empty, "listening", {"allowed": True, "project": shown_project(studio_of(empty))})
-                    assert status == 200
-                    assert error(await tool(empty, "listen", {"bars": "1"}))["code"] == "ENGINE_FAILED" and len(given) == 3  # nor for listen
+                    # the common audio output takes no call's time: its run is given its own bound, the studio's time and the
+                    # seconds it renders from the song's start (to the end of bar 2, not bar 2's own length); one that has not
+                    # ended by then is told as such
+                    assert error(await tool(empty, "listen", {"bars": "2"}))["code"] == "ENGINE_FAILED"
+                    heard = views.heard_bars(empty["store"].state, "2")
+                    assert heard["start"] > 0 and given[3] == engine.TIMEOUT_S + heard["end"]
 
 
 async def check_a_performed_read_decides_each_track_s_held_series_once_however_many_bars_it_gives():

@@ -8,7 +8,7 @@ Lyrics are sung only once they are rendered. A render is a whole lyrics part, ev
 - The person presses Play while a lyrics part is switched on and has no current render: a dialog names those parts and what each still needs, and the person mutes them and plays, or renders them and plays. Closing it changes nothing.
 - You call `sing` (below) and an open studio page takes your request.
 
-Nothing else renders: editing, reading and `listen` never do. The studio shows each step of a render as it goes.
+Nothing else renders: editing, reading, `listen` and `export_wav` never do. The studio shows each step of a render as it goes.
 
 ## What makes a render current
 
@@ -40,4 +40,4 @@ Onsets fall on the notes; several phonemes on a note, or before the first, need 
 
 `get_state(detail="lyrics")` gives the part's `line` (`current`, `stale`, `none` or `unreadable`), its `current` render (`id`, `seconds`, `end`, `made`, and `given`: for each phrase whether durations and pitch were predicted, and each phoneme kept as `[phoneme, start, end, lowest pitch, highest pitch]`: what the models were given, not what is heard; or `given_unavailable`: why that could not be read, such as another render of the part taking its place while it was read), `request` (the newest sing request: its `id`, `state` and `since`) and `needs` (`fit` while its fit is not current or sings no note, `voice`, `vocoder`).
 
-`listen` mixes the current renders at each part's `mix`, leaves out the rest and what is muted, and names in `sung` the parts that added to the mix, not what can be heard. When another render of a part takes the place of the one it read while `listen` reads it, it gives nothing (`NO_SUCH_RENDER`): ask again. For a part not rendered, ask the person to render it, ask with `sing`, or work without it, and say so. The guide instrument plays on its own track and does not control the voice; **M** mutes a track or lyrics for the studio and `listen` alike.
+`listen` mixes the current renders at each part's `mix`, leaves out the rest and what is muted, and names in `sung` the parts that added to the mix, not what can be heard. When another render of a part takes the place of the one it read while `listen` or `export_wav` reads it, it gives nothing (`NO_SUCH_RENDER`): ask again. For a part not rendered, ask the person to render it, ask with `sing`, or work without it, and say so. The guide instrument plays on its own track and does not control the voice; **M** mutes a track or lyrics for the studio, `listen` and `export_wav` alike.

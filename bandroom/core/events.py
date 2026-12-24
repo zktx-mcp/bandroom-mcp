@@ -111,7 +111,7 @@ class EventStore:
 
     @property
     def project(self) -> list[str] | None:
-        """The project this store reads, as a page or a permission names it: its ``.bandroom`` folder, [device, inode];
+        """The project this store reads, as a page names it: its ``.bandroom`` folder, [device, inode];
         None when not known."""
         return list(self.ws.project) if self.ws is not None and self.ws.project is not None else None
 

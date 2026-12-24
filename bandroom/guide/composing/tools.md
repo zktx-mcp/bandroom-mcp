@@ -24,7 +24,8 @@ Read `words` first if a term here is new to you.
 | `get_history` | The latest changes: who changed what, and whether each is still part of the song. |
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
 | `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
-| `listen` | The common audio output of song `bars`, as WAV audio after the JSON, while the person lets you listen; they can play it in the studio. See `listening`. |
+| `export_wav` | When the person asks for the finished song as audio: the whole common audio output written to `common.wav`. See `listening`. |
+| `listen` | The common audio output of song `bars`, as WAV audio after the JSON; the person can play the same in the studio. See `listening`. |
 | `get_backups`, `backup`, `restore`, `new_draft` | List backups. Main agent on request only for backup, restore or a new draft. See `history`. |
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.

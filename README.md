@@ -3,8 +3,8 @@
 Write a song with an AI assistant in plain words. Ask it to arrange the instruments, write or fit lyrics to a melody and revise a passage you mark. Open the studio inside your AI app to hear the instruments and rendered vocals together, change sounds and balance the mix.
 
 - **Your song** lives in one project folder on your computer. You and the assistant share the song and its undo history. The assistant uses a local MCP (Model Context Protocol) server started by your AI app.
-- **AI listening** starts on in a new project. Your assistant can request audio of song bars through MCP, and your app may send it to an external model. You can turn it off in the studio.
-- **Export** a standard MIDI file (`.mid`) with conductor and instrument tracks, or RMIDI (`.rmi`) with instrument sounds. Both carry lyric events. The rendered voice stays in Bandroom. You can work further on the MIDI in a digital audio workstation (DAW).
+- **AI listening**: your assistant can request audio of song bars through MCP, and your app may send it to an external model.
+- **Export** a standard MIDI file (`.mid`) with conductor and instrument tracks, or RMIDI (`.rmi`) with instrument sounds. Both carry lyric events; the rendered voice is not in them. You can work further on the MIDI in a digital audio workstation (DAW). The finished song, as the studio plays it with the rendered vocals, exports as a WAV file (`.wav`).
 
 ## Words used here
 
@@ -77,7 +77,7 @@ Ask for music, for example “Write an 8-bar piano intro in A minor, slow and qu
 
 The studio uses a pronunciation hint, then a lexicon named for the language, then the voicebank's dictionary. It reports words it cannot pronounce. It uses the voicebank’s duration and pitch models when available. Each vocal sings one note at a time. Use separate lyrics parts for a choir. A voicebank supports at most one speaker. Its optional variance model must take phoneme durations and predict only breathiness and tension. Without one, the acoustic model must require no variance parameters.
 
-An edit or listening request never starts synthesis. If an unmuted vocal lacks a current render, **Play** shows what it needs. Mute those parts and play, render them and play when ready, or close the dialog to leave things as they are. Changing the sung words, voice choices or timing can require another render. Mix and mute changes alone keep the current render.
+An edit, a listening request or a WAV export never starts synthesis. If an unmuted vocal lacks a current render, **Play** shows what it needs. Mute those parts and play, render them and play when ready, or close the dialog to leave things as they are. Changing the sung words, voice choices or timing can require another render. Mix and mute changes alone keep the current render.
 
 ### Balance the song
 
@@ -88,13 +88,13 @@ In **Mix**, click names to pick or drop instruments and vocals. Shift+click a na
 - These are whole-song base levels. Written instrument automation stays in place and can override them, even a base volume of zero. Listen as you adjust during playback. If the song sends system exclusive messages given as raw bytes, you hear the new instrument levels after releasing the control. Vocal levels still preview live.
 - Release to save the change in one undo step, or press Escape during the adjustment to cancel. **Undo** and **Redo** share the assistant's song history. Undo can reuse the last render of each part when its inputs and guide match again. If a newer render replaced it and no longer matches, render again.
 
-**M** switches an instrument or vocal off or on independently. The top **M** switches all parts together. Mutes are saved for this work across reopening, separately from undo. They apply to studio playback and AI listening. If a required soundfont is unavailable, restore the file, choose the sound again or mute the affected tracks to hear the rest.
+**M** switches an instrument or vocal off or on independently. The top **M** switches all parts together. Mutes are saved for this work across reopening, separately from undo. They apply to studio playback, AI listening and the WAV export. If a required soundfont is unavailable, restore the file, choose the sound again or mute the affected tracks to hear the rest.
 
-### Control AI listening
+### AI listening
 
-Only you can change **AI listening** in the studio. A new project starts with it on. While on, the assistant can request any bars as needed, even with the studio closed. Bandroom makes the audio locally with the saved mix, mutes and current vocals. It skips missing or outdated vocals and reports them. An unmuted instrument that needs an unavailable soundfont blocks the output.
+The assistant can request any bars as needed, even with the studio closed. Bandroom makes the audio locally with the saved mix, mutes and current vocals. It skips missing or outdated vocals and reports them. An unmuted instrument that needs an unavailable soundfont blocks the output.
 
-When a request succeeds, the audio goes only in that reply to your AI app. The app may pass it to an external model. Bandroom keeps no listening recordings or replay list and cannot tell whether the app received the audio or the assistant heard it. Playing the song or enabling listening sends no audio on its own. A copy of the project folder does not inherit permission. Restoring a work or starting a new draft keeps the project's setting.
+When a request succeeds, the audio goes only in that reply to your AI app. The app may pass it to an external model. Bandroom keeps no listening recordings or replay list and cannot tell whether the app received the audio or the assistant heard it. Playing the song sends no audio on its own.
 
 ### Keep a draft or export
 
@@ -102,6 +102,7 @@ When a request succeeds, the audio goes only in that reply to your AI app. The a
 - A restore uses a copy and brings back the saved song, history, tags, memos, ownership, locks, mutes and retained renders. A new draft starts an empty song. The new file does not automatically carry over your creative intent. Unless you direct otherwise, the assistant continues from the last intent available in the conversation. Both operations first back up any active work. The original resource files stay in the project.
 - Press **Download MIDI**, or ask for a MIDI file. The assistant exports to `common.mid` or a specific revision to `exports/`. Only **Replace** in the local dialog permits overwriting an existing file. A change of active work during confirmation stops that export.
 - **Download RMIDI** checks and packages MIDI with its sounds. It needs the soundfonts even for muted tracks. To resolve collisions, a pitched sound may move to another bank or a kit to another program in the file. Check the result in your player, especially with resets, several soundfonts or a final rest. Check soundfont licenses before sharing.
+- **Download WAV** for the whole song as **Play** plays it: the saved mix and mutes and the current vocal renders, 48 kHz stereo 16-bit. Your browser saves it; nothing is written in the project. Or ask the assistant for a WAV file: it writes the same audio to `common.wav` in the project, and only **Replace** in the local dialog permits overwriting an existing one. Either way, while an unmuted vocal lacks a current render nothing is made and its name is given: mute it (**M**) or render it (**Sing**) first.
 
 ## What is in a project folder
 
@@ -110,10 +111,10 @@ When a request succeeds, the audio goes only in that reply to your AI app. The a
 | `Work/work.bandroom` | The active song and its edit history, plus the last whole render kept for each vocal, the resource choices and the current mutes. Keep one file with this name directly in `Work/`. If multiple work files are there, resolve that before editing. |
 | `Work/NNN.name.bak` | A numbered backup of the work, made when you ask for one, and before a restore or a new draft replaces the work. You may rename the part between the number and `.bak`; a backup is found by its number. Sing requests are excluded. Folders in `Work/` are yours and are left alone. |
 | `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
-| `.bandroom/listening/` | Whether you let an AI listen in this project |
 | `Library/` | Reference material you bring in (songs, MIDI files), arranged as you like. Bandroom makes the folder and changes nothing in it. |
 | `Resources/` | Soundfonts, voicebanks, vocoders and pronunciation files, arranged as you like (names not starting with `.`). Bandroom tries to download MuseScore_General (MIT) and its license at setup, checks each download against a fixed size and hash, and never puts one over a file already there. A sound chosen without naming a soundfont comes from the first eligible `.sf2` or `.sf3` file by name directly in this folder; the song keeps the soundfont each sound came from, by path and content, so adding, renaming or replacing files never changes a sound chosen before. If the selected file becomes unavailable, mute the affected track to play the rest. A sound chosen without an available soundfont must be chosen again once a file is available. For voicebanks and vocoders Bandroom reads their configuration files and checks that the model files they name are there; for **Sing** the studio's server hands the files of the lyrics' voicebank and vocoder to the studio page, which runs the models. It follows no link and reads nothing outside this folder. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
+| `common.wav` | Where the assistant's WAV export of the finished song goes, written only when asked for. |
 | `exports/` | Where exports of earlier revisions go |
 | `AGENTS.md` | `bandroom init` writes the project instructions for the assistant. `bandroom connect` does not refresh them. Ask the assistant to read this file if your app does not load it automatically. |
 | `.mcp.json` | Local MCP server settings include the Node.js and Bandroom copy that run the server, this folder and the token. Keep it out of version control. If you move or copy the folder or reinstall Bandroom, run `bandroom connect` in the folder. It changes only the `bandroom` entry and leaves a file it cannot read as it is |
@@ -149,8 +150,9 @@ When a request succeeds, the audio goes only in that reply to your AI app. The a
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them |
 | `get_history`, `revert` | Who changed what; undo, redo, or revert to an earlier revision |
 | `export_midi` | Write MIDI for the latest or an earlier revision |
+| `export_wav` | Write the whole song as the studio plays it to `common.wav`, once every unmuted vocal has a current render |
 | `get_backups`, `backup`, `restore`, `new_draft` | List the numbered backups in `Work/` and the active work; and, only when you ask, back up the active work, restore a backup by its number or start a new draft. The work there is backed up first and must read back as the song, or nothing is replaced; once the new work is in place, a failure after that is reported with it, and the new work stays. The studio's header shows the same work and backups beside the song's title. |
-| `listen` | Only while AI listening is on (it is in a new project; you turn it off in the studio): the audio of some bars, as the studio plays the song (current renders in, what you switched off out), made by Bandroom's server (no open studio needed) and put in the answer to the AI app |
+| `listen` | The audio of some bars, as the studio plays the song (current renders in, what you switched off out), made by Bandroom's server (no open studio needed) and put in the answer to the AI app |
 
 Errors include `code`, `message`, `where` and `hint`. When present, `where` names the problem area, `hint` suggests a next step and `affected` identifies sections or tracks.
 

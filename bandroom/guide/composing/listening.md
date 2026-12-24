@@ -1,8 +1,6 @@
 # Listening: the common audio output
 
-The person decides, separately for each project, whether you may listen. A new project starts with AI listening on; they turn it off or on again in the studio. While it is off, `listen` answers `LISTENING_NOT_ALLOWED` and gives no audio. Do not ask again if they decline. You cannot turn it on yourself.
-
-A copied project folder does not inherit permission. Restoring a work or starting a draft keeps the project's setting. A missing or mismatched permission gives no audio. An unreadable one is an error. Bandroom checks permission before making the audio and again when preparing the reply. The connected app may send the audio to an external model.
+The connected app may send the audio `listen` gives to an external model. Bandroom gives it only when you ask, and only while the project folder still holds the project it was made from.
 
 ## What `listen` gives
 
@@ -23,7 +21,13 @@ The audio is the song as the studio's Play plays it from its beginning, cut to t
 
 The audio is in that answer only. Bandroom keeps no copy and no list of what it gave: to hear bars again, call `listen` again. The studio uses the same saved mix and mutes. It asks the person what to do before playing with missing or outdated vocals. An unmuted instrument that lacks a required soundfont blocks both Play and `listen`. Check the affected tracks with the person.
 
-Asking for many bars, or bars late in the song, takes longer: the whole song is played up to the last bar you ask for, within the call's time limit. A long answer may be more than your app accepts.
+Asking for many bars, or bars late in the song, takes longer: the whole song is played up to the last bar you ask for. Bandroom gives the engine a fixed time plus the song's length up to there, so the length of a song alone does not refuse it; an engine that has not ended by then gives `ENGINE_FAILED`. Your app may stop waiting sooner, or not accept a long answer.
+
+## The finished song as a file
+
+When the person asks for the finished song as audio, `export_wav` writes the whole song, as `listen` would give it, to `common.wav` in the project folder; the answer names the file and says what it was made of, with no audio in it. A `common.wav` already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays and the answer is `EXPORT_FAILED` (see `errors`). The person's **Download WAV** in the studio is theirs alone: the same audio, saved by their browser, with nothing written in the project and no Replace dialog.
+
+Unlike `listen`, both refuse while lyrics switched on have no current render, rather than leave them out: `VOCALS_NOT_CURRENT` names them until each is rendered (`sing`, or the person's **Sing**) or switched off by the person. A refusal or `EXPORT_FAILED` means no file was written. If no answer comes (your app stopped waiting), the export may still finish or still be asking the person: tell them, and check with them before exporting again; never repeat it on your own.
 
 ## What you may say
 

@@ -1,6 +1,6 @@
 // The file and the assessment belong to one request. The browser passes on
 // exactly the buffer the receiver checked. Only the person knows where it was saved.
-import { api, fromBase64, offer, projectQuery, showError, studio } from "./app.js";
+import { api, askedOf, fromBase64, offer, projectQuery, saveFile, showError, studio } from "./app.js";
 
 const button = document.getElementById("download-rmidi");
 const result = document.getElementById("rmidi-result");
@@ -15,8 +15,8 @@ function describe(entry) {
   return `${where}, tick ${entry.tick}, part ${entry.part + 1} (${entry.cause}) · ${entry.sound} in ${entry.soundfont} · ${numbers(entry.from)}${move}`;
 }
 
-// ``earlier``: the title of the song asked for when another project has been served since (app.js
-// ``studio.projectsServed``); the assessment is said to be that song's, not the one shown now.
+// ``earlier``: the title of the song asked for when another project has been served since (app.js ``askedOf``); the
+// assessment is said to be that song's, not the one shown now.
 function report(revision, lines, heading, earlier) {
   const of = earlier == null ? "" : ` · of "${earlier}", the song of a project served before`;
   result.hidden = !lines?.length;
@@ -45,23 +45,15 @@ button.addEventListener("click", async () => {
   asking = true;
   offerButton();
   button.textContent = "Checking RMIDI…";
-  const asked = studio.projectsServed();
-  const song = studio.song?.info.title ?? "";
-  const earlier = () => (asked === studio.projectsServed() ? null : song);
+  const asked = askedOf("RMIDI");
   try {
     const { data, title, moves, revision } = await api(`/api/rmidi?${projectQuery(studio.song?.project)}`); // the song shown
-    const url = URL.createObjectURL(new Blob([fromBase64(data)], { type: "audio/rmid" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${title.replace(/[\\/:*?"<>|]/g, "_") || "song"}.rmi`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    saveFile(fromBase64(data), "audio/rmid", `${title.replace(/[\\/:*?"<>|]/g, "_") || "song"}.rmi`);
     showError(null, "rmidi");
-    report(revision, moves, "Numbers changed in this file only", earlier());
+    report(revision, moves, "Numbers changed in this file only", asked.earlier());
   } catch (err) {
-    const from = earlier();
-    showError(from == null ? err : { ...err, message: `RMIDI of "${from}", the song of a project served before: ${err.message ?? err}` }, "rmidi");
-    report(err.revision, err.affected, "Affected sounds", from);
+    showError(asked.failed(err), "rmidi");
+    report(err.revision, err.affected, "Affected sounds", asked.earlier());
   } finally {
     button.textContent = label;
     asking = false;

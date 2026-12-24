@@ -67,8 +67,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
 | studio | The local page for playback, Track focus, Mix and editing. |
-| listening permission | Whether the person lets an AI listen in this project. Only the person turns it on or off, in the studio. |
 | common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns WAV audio with `work`, `revision` and `bars` in that reply only. See `listening`. |
+| WAV export | The whole common audio output as one file, on request only, refused while lyrics switched on lack a current render: `export_wav` writes `common.wav`; the studio's **Download WAV** goes to the person's browser. See `listening`. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | Instrument lanes and bars marked with Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |

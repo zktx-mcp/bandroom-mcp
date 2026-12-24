@@ -12,7 +12,7 @@ order and plays this schedule; the server's engine run does the same. A performa
 A use that keeps no soundfont (its sound was chosen while none could be read), or whose soundfont is not there, cannot
 be read, or is another file at that path now, binds none and is told with its track (``Performance.lacking``): nothing
 is played in its place, so that track's channel messages are not sent to the synthesizer at all (``Performance.rows``).
-The studio's Play and an AI's listening are refused while such a track is not switched off, and go on without it once
+The studio's Play and the common audio output are refused while such a track is not switched off, and go on without it once
 it is (``Performance.withheld``); what the synthesizer holds is read of the tracks that can be played, and says which
 cannot; the RMIDI file embeds every track's soundfont, so it waits for all of them. Editing and the MIDI file are not
 affected.
@@ -25,9 +25,9 @@ engine holds before the first group and after each one. Completed runs are kept 
 each schedule message makes is the performance's (``Held.uses``), read with the run. When there is no run of it (the
 engine failed) the answer says so and carries no held state.
 
-The common audio output (``common_audio``) is the one sound the server makes, for an AI the person lets listen
-(``bandroom.listening``): not another renderer, but the studio's own song processor (``worklet.js``) run in Node on the
-same performance, from the song's beginning, as the page runs it at Play.
+The common audio output (``common_audio``) is the one sound the server makes, for an AI that listens and for the
+finished song's WAV file (``bandroom.listening``): not another renderer, but the studio's own song processor
+(``worklet.js``) run in Node on the same performance, from the song's beginning, as the page runs it at Play.
 
 The host also reads the project's ``Resources/`` folder for the voicebanks and vocoders lyrics name
 (``observe_resources``: ``resources.mjs``), because their configurations are YAML and its YAML reader is a Node one.
@@ -129,7 +129,7 @@ class Performance:
         remedy = "putting the soundfont back as it was, or choosing the track's sound again (from a soundfont there now)"
         return BandroomError(
             affected[0]["code"], f"Tracks play sounds whose soundfont cannot be played now. {told}", where="tracks",
-            hint=(f"Nothing was played. Switching those tracks off plays the rest; {remedy}, plays them." if muted is not None
+            hint=(f"Nothing was played or exported. Switching those tracks off plays the rest; {remedy}, plays them." if muted is not None
                   else f"Nothing was exported: the file embeds every track's soundfont. {remedy[0].upper()}{remedy[1:]} makes it.")
                  + " get_sounds lists the soundfonts there are.",
             affected=affected,
@@ -401,7 +401,7 @@ def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[
     return out
 
 
-async def common_audio(ws: Workspace, played: Performance, start: float, end: float, deadline: float, *,
+async def common_audio(ws: Workspace, played: Performance, start: float, end: float, *,
                  sung: Iterable[tuple[dict[str, Any], bytes]] = (), mute: dict[str, list[Any]] | None = None) -> tuple[int, bytes, list[str]]:
     """The common audio output of ``played`` from ``start`` to ``end`` seconds on the song's time map: the stereo output
     of the studio's own song processor (``held.mjs audio``), playing the song from its beginning as the page does at
@@ -411,21 +411,23 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     the track ids ({origins}) and lyrics names ({lyrics}) switched off. Its frame count, its samples, interleaved 32-bit
     floats, and the lyrics parts whose line the processor's mix added something to in those frames (``audio.mjs``).
     Refused when a bank is no longer the one the performance names (SOUNDFONT_CHANGED), or when the engine cannot be
-    started, fails or does not finish before ``deadline``, or no time is left to start it (``_time_left``)
-    (ENGINE_FAILED)."""
+    started, fails or has not ended within its bound (ENGINE_FAILED). The bound is ``TIMEOUT_S`` for starting the run
+    and loading its banks, plus the seconds it renders, which start at the song's beginning whatever ``start`` is: it
+    grows with what is asked, so no song is refused for its length, and only keeps a run that does not end from holding
+    its caller for ever. Reaching it says that the run had not ended by then, not why."""
     loaded = _load(ws, played)
     lines = list(sung)
     header = {**_header(played, loaded), "performance": played.id, "start": start, "end": end,
               "vocals": [{**line, "size": len(data)} for line, data in lines], "mute": mute or {"origins": [], "lyrics": []}}
     stdin = b"".join([json_text(header).encode("utf-8"), b"\n", *(data for _, data in loaded), *(data for _, data in lines)])
-    seconds = _time_left(deadline)
+    seconds = TIMEOUT_S + end
     try:
         done = await host.run([host.node(), _engine_file("held.mjs"), "audio"], input=stdin, timeout=seconds)
     except OSError as exc:
         raise _launch_failed("The synthesizer engine", exc) from exc
     if done.timed_out:
-        raise BandroomError("ENGINE_FAILED", "The synthesizer engine did not finish the requested bars in time",
-                            hint="Ask for fewer bars, or bars nearer the song's start.")
+        raise BandroomError("ENGINE_FAILED", f"The synthesizer engine had not ended the song processor's output in the {seconds:.0f} seconds it had",
+                            hint="Nothing was made of it. Ask again; if it happens again, tell the person.")
     if done.status != 0:
         raise _engine_failed("The synthesizer engine could not play the requested bars", done)
     end_of_header = done.stdout.index(b"\n")

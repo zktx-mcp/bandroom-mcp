@@ -1,4 +1,6 @@
-"""Writing a project's MIDI file when someone asks for one: the latest state or the state after any past event.
+"""Writing a project's MIDI file when someone asks for one: the latest state or the state after any past event; and
+putting any export's file in the project (``install``: the MIDI file, and the finished song's WAV file,
+``bandroom.listening``).
 
 Nothing writes one otherwise. A file already at the destination is the person's: it is replaced only when they
 confirm it on this computer (``confirm_replace``), and stays as it was in every other case."""
@@ -13,17 +15,18 @@ from typing import Any
 from bandroom import host
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError, require_whole
-from bandroom.export.smf import ExportResult, export_bytes
+from bandroom.export.smf import export_bytes
 from bandroom.workspace import Workspace, discard, drop, gate, resolved, staged_bytes
 
-CALL_SECONDS = 120  # no call takes longer, the person's answer included
+CALL_SECONDS = 120  # what a call gives the engine's reads (``call_deadline``) and the person's answer to the replace dialog
 ASK_MARGIN = 10  # of those, what is kept for starting the dialog, putting the file in place and answering
 
 
 def call_deadline() -> float:
     """When the engine's work for a tool call that starts now must be done: the call's time less what is kept for
-    answering. An MCP call takes it once, as it is dispatched (``BandroomServer.call_tool``), for ``listen`` and the
-    performed read. It bounds that work only, not the whole call."""
+    answering. An MCP call takes it once, as it is dispatched (``BandroomServer.call_tool``), for the performed read
+    and the other reads of the engine and the work's store a tool makes with it. It bounds that work only, not the
+    whole call; the common audio output takes none (``bandroom.listening``), so no song is cut to it."""
     return monotonic() + CALL_SECONDS - ASK_MARGIN
 
 
@@ -59,18 +62,20 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
     assert work is not None
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
-    entry, left = await install(ws, store, PurePosixPath(str(out)), built, deadline, work=work.id)
+    entry, left = await install(ws, store, PurePosixPath(str(out)), built.data, built.revision, deadline, work=work.id)
     return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes, "warnings": [*built.warnings, *left]}
 
 
-async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, built: ExportResult, deadline: float, *, work: str) -> tuple[PurePosixPath, list[str]]:
-    """Put the file ``built`` at ``asked``: the file of that name in the folder the path actually leads to, which is
-    inside the project. A new file is put there only if no other appeared meanwhile; a file already there is replaced
-    only when the person confirms it before ``deadline``, and only if it is still the file they were asked about.
+async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: bytes, revision: int, deadline: float, *,
+                  work: str) -> tuple[PurePosixPath, list[str]]:
+    """Put the file ``data``, the song at ``revision``, at ``asked``: the file of that name in the folder the path
+    actually leads to, which is inside the project. A new file is put there only if no other appeared meanwhile; a file
+    already there is replaced only when the person confirms it before ``deadline``, and only if it is still the file
+    they were asked about.
     The project folder must hold the project ``store`` reads (``EventStore.project_here``) before anything is done in
     it, again before the file is staged (after the person's answer, which can take long) and again inside the project's
     gate when it is put in place, so a song is never written into another project's folder. Inside that gate the work
-    ``built`` was made of (``work``: its id) must also still be the active work (``EventStore.require_work``,
+    ``data`` was made of (``work``: its id) must also still be the active work (``EventStore.require_work``,
     WORK_REPLACED otherwise): a file of a song a restore or a new draft put away meanwhile is not put where the person
     takes the song from; the same work's song moving on does not stop it. The folder is put to in the gate only while
     it is still the folder found, at the same path.
@@ -94,7 +99,7 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, built:
     if before is not None:
         if before.kind == "dir":
             raise BandroomError("EXPORT_FAILED", f"{entry} could not be written: it is a folder", where=str(entry), hint="Give a file name.")
-        refused = await confirm_replace(entry, built.revision, int(deadline - monotonic()) - ASK_MARGIN)
+        refused = await confirm_replace(entry, revision, int(deadline - monotonic()) - ASK_MARGIN)
         if refused is not None:
             raise BandroomError(
                 "EXPORT_FAILED",
@@ -104,7 +109,7 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, built:
             )
     store.project_here()  # after the person's answer: nothing of this song in another project's folder
     try:
-        staged = staged_bytes(folder, name, built.data)
+        staged = staged_bytes(folder, name, data)
     except OSError as exc:
         raise _not_written(entry, exc) from exc
     try:

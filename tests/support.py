@@ -181,7 +181,7 @@ def error(result: dict[str, Any]) -> dict[str, Any]:
 
 # What the page sends for the song it shows: the project that song came with, which the server takes the request for.
 # A request naming its own project is sent as it is.
-SHOWN_READS = ("/api/song.mid", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
+SHOWN_READS = ("/api/song.mid", "/api/song.wav", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
 GESTURES = ("/api/selection", "/api/track", "/api/mix", "/api/undo", "/api/redo", "/api/tags/", "/api/memos/")
 
 
