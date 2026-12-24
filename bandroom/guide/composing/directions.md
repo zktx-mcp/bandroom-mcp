@@ -68,7 +68,7 @@ Tips:
 | Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`; it replaces the automatic piano pedal in that clip. |
 | Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |
 | Marcato, sforzando | Strong accent | +25–35 velocity, short, and the next notes a little softer. |
-| Fermata | Hold, pause | Dip the tempo around the note with `set_structure` (ramp down into it, back to tempo after it), so every track waits together. Lengthening one track's note alone leaves the others running on. |
+| Fermata | Hold, pause | Dip the tempo around the note with `set_structure` (ramp down into it, back to tempo after it), so the instruments wait together. A saved vocal keeps its original timing. Lengthening one instrument’s note alone leaves the others running on. |
 
 ## Feel and time
 
@@ -90,6 +90,6 @@ Tips:
 
 ## Whole-track changes, and what to report
 
-Directions about the whole track rather than its notes go to other tools: a different instrument, volume, pan or reverb with `set_track` (see `mix`); the room with `set_effects`; the tempo with `set_structure` (see `tempo`).
+Use `set_track` to change a track’s volume or pan, or an instrument track’s sound or reverb send (see `mix`). The song’s instrument effects use `set_effects`. For tempo changes use `set_structure` (see `tempo`).
 
 After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths). Say that you have not heard it, unless you listened to it with `listen` and actually heard the audio; then name the bars and the `revision` you heard (see `listening`). Ask the person to listen to that part.

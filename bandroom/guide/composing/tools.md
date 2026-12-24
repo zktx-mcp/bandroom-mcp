@@ -14,7 +14,7 @@ Read `words` first if a term here is new to you.
 | `set_song_info` | Change the title, the starting tempo, key and time signature, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
-| `create_track` | Add an instrument track with its instrument, or (`kind` `"vocal"`) a vocal track with its `voice`, `vocoder` and `lexicons`; either with its mix (see `lyrics`). |
+| `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `vocoder` and `lexicons`. Both take `mix` (see `lyrics`). |
 | `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `vocoder` and `lexicons`. Notes and kept audio stay. |
 | `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
@@ -29,7 +29,7 @@ Read `words` first if a term here is new to you.
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
 
-**Your role.** `join` returns `role`. Structure, song info, effects and track changes are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and so does `write_lyrics`, and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. A `player` can read and can write clips on tracks it owns. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`. Structure, song info, effects and track changes are the main agent's (`NOT_MAIN` for another role). You must own the track for `write_clips`, `write_lyrics`, `set_track` and `delete_track`. The last two also require the `main` role. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. A `player` can read and can write clips on tracks it owns. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 
@@ -38,13 +38,13 @@ See `errors` for refusals and next steps.
 | `get_state` with | Returns |
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`. Names are never shortened; `read_more` says where the rest is. |
-| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, each vocal track's fit (`track`, `state`, `guide`, `voice` and `vocoder`), and `not_played`. |
-| `detail="track"`, `track` | One track whole. An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
-| `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and, per track, its clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
+| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`) and any `not_played`. |
+| `detail="track"`, `track` | An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
+| `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
 | `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with note lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
-| `detail="lyrics"`, `track` | A vocal track whole: its lyrics, with how their fit stands, and its render. See `lyrics`. |
+| `detail="lyrics"`, `track` | A vocal track’s words, fit, render and latest request. See `lyrics`. |
 | `detail="melody"`, `track` | The notes an instrument track plays, numbered, and the `melody` a fit is written with. See `lyrics`. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
@@ -56,7 +56,7 @@ See `errors` for refusals and next steps.
 
 1. `set_structure`: the sections and the chords. Clips cannot be written before the structure exists.
 2. `create_track` for each instrument.
-3. `write_clips` for each track: `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip is wrong, nothing from that call is written; fix what the error points at and send it again.
+3. `write_clips` for each instrument track with notes or automation. Give `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip is wrong, nothing from that call is written; fix what the error points at and send it again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `note_lyrics` (how many) and `automation` should be what you meant.
 5. For a sung part, create a vocal track (`kind` `"vocal"`), write its words with `write_lyrics` and fit them to the melody (see `lyrics`).
 
@@ -95,7 +95,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 - **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. See `structure` and `tempo`.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
-- **15 tracks besides the first drum track** can play in the MIDI file. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).
+- **15 instrument tracks besides the first drum track** can play in MIDI. Vocals use no channels. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).
 
 ## What the export adds by itself
 

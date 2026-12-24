@@ -31,13 +31,13 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | time signature resolution | `time_sig_resolution` supplies choices after `TIME_SIG_RESOLUTION_REQUIRED`, which lists `affected` sections, items and `choices`. A deletion reports `deleted`. |
 | pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
 | track | A named part such as `Piano` or `Lead vocal`, named in tools as `track`; names are unique across kinds. Its `kind`, fixed when made, is `instrument` (the default) or `vocal`. |
-| clip | One track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
+| clip | One instrument track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
 | lyrics | A vocal track's words to sing, kept apart from the notes: `text`, `language`, `marks` and `fit`. `write_lyrics` writes them; a melody edit never changes them. |
 | vocal track | A track of kind `vocal`: its owner, `mix` (volume and pan), what sings it (`voice`, `vocoder`, `lexicons`), its lyrics and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
 | guide | The instrument track a vocal track's lyrics are fitted to (`fit.track`). Only read: its owner, lock and mute do not matter. |
 | render | A vocal track rendered whole, rests included, by the studio; the work keeps one per vocal track, played until it is rendered again (`singing`). |
 | muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and the WAV export, the song unchanged. A new vocal track starts muted, an instrument track on. |
-| fit | Which notes of one instrument track's melody sing which syllable of a vocal track's lyrics. It is `current` while that melody stays as read, `stale` once it changed or the guide is gone, `none` without a fit. It decides the caption, the MIDI file's lyric events and whether the track can be rendered, never what plays. |
+| fit | Which notes of one instrument track's melody sing which syllable of a vocal track's lyrics. It is `current` while that melody stays as read, `stale` once it changed or the guide is gone, `none` without a fit. It determines caption timing, MIDI lyric events and readiness to render. Saved audio plays independently. |
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
 | performed note number | A note of a track's melody, counted from 1 in the order the song plays it, each pass included (`detail="melody"`). Not a pitch. |
 | melody identity | The `melody` of a track as read: its notes' song ticks, lengths and pitches in order, and the track itself. A fit is written with it, and holds while it is the track's. |
@@ -48,15 +48,15 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
-| mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. A track's `mode_messages`. |
+| mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. An instrument track’s `mode_messages`. |
 | sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content) and plays only that file. |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
 | mix | A track's mix settings: volume, pan and, on an instrument track, the reverb, chorus and delay sends. See `mix`. |
 | effects | The reverb, chorus and delay the whole song uses, and its equalizer. |
-| GS part settings | Settings a Roland GS synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. A track's `gs`. |
-| system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or a track. |
+| GS part settings | Settings a Roland GS synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. An instrument track’s `gs`. |
+| system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or an instrument track. |
 | reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It can clear earlier settings. Put an initial reset first in the song. |
 | tick | The unit of time: 480 ticks per quarter note. |
 | revision | A recorded edit’s number within a work. |
@@ -66,7 +66,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the song was created). A memo's `author` wrote its current text and holds the right to change it. |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
-| style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
+| style | Text about how to play an instrument track. You and the person can read it. It has no effect on the sound. |
 | studio | The local page for playback, Track focus, Mix and editing. |
 | common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns it in its reply only (`listening`). |
 | WAV export | The whole common audio output as one file, on request only, refused while a vocal track switched on has no render: `export_wav` writes `common.wav`; the studio's **Download WAV** goes to the person's browser. |

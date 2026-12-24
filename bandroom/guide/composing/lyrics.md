@@ -2,7 +2,7 @@
 
 Words a voice sings live on a vocal track, kept apart from the notes. Melody edits keep the words. Refit on request.
 
-The studio's caption shows the words, and the MIDI file carries them as lyric events. A voice sings them only once the studio renders the vocal track whole (**Sing**, below); Play and `listen` mix that render at the track's `mix` until it is rendered again, whatever changed since. The guide track still plays its instrument; the MIDI file has no voice.
+The caption follows the written words. A current fit times the sung syllables in the caption and adds lyric events to the guide instrument’s MIDI track. The saved render may differ from the caption. Play, `listen` and WAV export use that render at the vocal track’s `mix` until a new render succeeds. The guide plays independently. MIDI carries no recorded voice.
 
 ## Vocal tracks
 
@@ -23,7 +23,7 @@ The studio's caption shows the words, and the MIDI file carries them as lyric ev
 `{"track": "Lead vocal", "text": "Sun is rising\n", "language": "en"}` with `write_lyrics`:
 
 - `track` is the vocal track. A call writes the words whole: what it leaves out (`language`, `marks`, `fit`) is taken away, so give them again with every write. Give only the track to clear the words: the track, its voice, mix and kept audio stay.
-- `text` is the words exactly as they are sung and shown. A space ends a word, a line ending (a newline, or a carriage return with or without one) ends a line of the studio's caption and is one carriage return in the MIDI file.
+- `text` holds the written words. A space ends a word, a line ending (a newline, or a carriage return with or without one) ends a line of the studio's caption and is one carriage return in the MIDI file.
 - `language` is a language tag (BCP 47, RFC 5646) for the whole text: `"en"`, `"ja"`, `"ko"`, `"pt-BR"`, `"zh-Hant-TW"`. Its syntax is checked, not whether its subtags are registered.
 - `marks` are ranges of the text with their own `language` or a pronunciation `hint` (kept as you give it), each `{"from": 0, "to": 3, "hint": "..."}`, in order and apart.
 
@@ -49,11 +49,13 @@ Bandroom never follows a link and reads nothing outside `Resources/`. `problems`
 
 `{"track": "Lead vocal", "text": "Sun is rising\n", "language": "en", "fit": {"track": "Lead", "melody": "<the melody you read>", "syllables": [[4, [1]], [7, [2]], [9, [3]], [14, [4, 5]]]}}`
 
-Each syllable is `[end, notes]`: the text from where the syllable before ended up to `end`, sung on those notes. The first note is its onset; the others hold it on (a melisma or a held vowel), so it lasts to the end of the last. `[]` is text not sung: it is neither sent nor shown. Notes no syllable lists are not sung. Above, `"Sun "` (0–4) is on note 1, `"is "` on note 2, `"ri"` on note 3 and `"sing\n"` on notes 4 and 5.
+Each syllable is `[end, notes]`: the text from where the syllable before ended up to `end`, sung on those notes. The first note is its onset; the others hold it on (a melisma or a held vowel), so it lasts to the end of the last. `[]` leaves that text out of MIDI lyric events and timed captions. The written text stays. Notes no syllable lists are not sung. Above, `"Sun "` (0–4) is on note 1, `"is "` on note 2, `"ri"` on note 3 and `"sing\n"` on notes 4 and 5.
 
-The syllables run in the text's order and end at its end. The notes are listed in the order they play, each starting after the one listed before it: one vocal track is one line, so of a chord only one note can be sung (`BAD_LYRICS` names the one that cannot). The guide is only read: its owner, lock and mute do not matter. `fit.track` must be an instrument track.
+The syllables run in the text's order and end at its end. List notes in the order they play. Each must start later than the previous one in that fit (`BAD_LYRICS` identifies the offending note). The guide is only read: its owner, lock and mute do not matter. `fit.track` must be an instrument track.
 
-**Verses on a repeated melody.** Fit `"Verse 1"` to notes 1–5 and `"Verse 2"` to notes 6–10 of the same guide, as two vocal tracks or one whose fit lists both passes. Several vocal tracks may follow one guide, each with its own voice (a harmony on the lead's notes); a choir of other parts is a guide per part, each followed by its vocal track.
+**Verses on a repeated melody.** Fit `"Verse 1"` to notes 1–5 and `"Verse 2"` to notes 6–10 of the same guide, as two vocal tracks or one whose fit lists both passes.
+
+**Harmony and choir.** Each vocal track sings one note at a time. Several can follow the same guide and sing the same notes with different voices or pick different notes of each chord. You can also write each part on a separate guide instrument and fit its vocal track to that guide.
 
 ## When the melody changes
 
@@ -63,7 +65,7 @@ A write with a `melody` that is not the guide's now is refused (`BAD_LYRICS`, `w
 
 ## Reading lyrics
 
-`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix`: the levels it sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, `vocoder`): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `detail="song"` lists each vocal track's fit `state`, `guide`, `voice` and `vocoder`, not its words; the melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
+`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix` lists the keys the track sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, `vocoder`): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `detail="song"` summarizes each vocal track’s fit `state`, with `guide` for a fit and `voice` and `vocoder` when chosen. Read the words in `detail="lyrics"`. The melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
 
 With a voice or vocoder, `detail="lyrics"` also reads `Resources/` and gives `resources`:
 
@@ -79,10 +81,10 @@ A note's own `lyric` (see `tools`) is a note lyric: MIDI text on that note, the 
 
 ## Who writes lyrics
 
-A vocal track is its owner's, like any track: writing its words, changing what sings it and singing it need its ownership (`NOT_OWNER` on a locked vocal track).
+You must own the vocal track to write its words or request a render (`NOT_OWNER` if locked). Changing its voice settings with `set_track` also requires the main role.
 
 ## The studio
 
-Every track has one head in track order, each with its mute and its lock; a vocal track's head says how its render stands, and its ⓘ shows what its render's models were given. In Track, the caption shows one source at a time, named in its selector: a vocal track's lyrics or a track's note lyrics. Focusing an instrument track shows the first vocal track following it, or its note lyrics. Clicking a vocal track's name, or choosing its lyrics in the selector, focuses that vocal track: its own words, on its guide's notes. Choosing note lyrics focuses their track. Vocal tracks not fitted now are listed too, with why and their words.
+Every track has a mute button. The person locks and unlocks tracks in Track. In Mix a padlock marks a locked name. A vocal track’s header shows render status. Pressing ⓘ reveals what its render’s models were given. In Track, the caption shows one source at a time, named in its selector: a vocal track's lyrics or a track's note lyrics. Focusing an instrument shows its first currently fitted vocal or its note lyrics. If it has neither, the caption can show another track. Clicking a vocal track's name, or choosing its lyrics in the selector, focuses that vocal track: its own words, on its guide's notes. Choosing note lyrics focuses their track. Vocal tracks not fitted now are listed too, with why and their words.
 
 **Sing** renders the focused vocal track whole when it is ready; Mix hides the caption and Sing. The tool `sing` asks an open studio page to render one. Renders, how words are said, and hearing them: `get_guide('singing')`.

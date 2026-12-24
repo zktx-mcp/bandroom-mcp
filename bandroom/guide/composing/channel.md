@@ -1,6 +1,6 @@
 # Channel settings: tuning, GS part settings and mode messages
 
-Each track that plays needs a MIDI channel. See `tools` for channel limits. Besides the instrument, the mix and the bend range (see `mix`), a track can tune its channel, change the GS settings of the part it plays on, and send channel mode messages. All are `set_track` settings. The tuning and GS settings can also be given to `create_track`.
+Only instrument tracks use MIDI channels. Vocal tracks do not count toward the channel limit (see `tools`). Besides the instrument, mix and bend range (see `mix`), an instrument track can set channel tuning, GS part settings and channel mode messages. All are `set_track` settings. The tuning and GS settings can also be given to `create_track`.
 
 ## Tuning
 

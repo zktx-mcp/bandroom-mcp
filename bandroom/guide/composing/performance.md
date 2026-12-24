@@ -94,7 +94,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 
 ## 6. What changes while a note sounds
 
-Velocity is set once, when the note starts. A singer, a bow or a breath keeps shaping the note afterwards. Write that as automation in the clip (format in `automation`):
+Velocity is set once, when the note starts. A bow or a breath keeps shaping an instrument’s note afterwards. Use automation in its clip (see `automation`). Vocal tracks have no clips. A guide instrument’s automation shapes the instrument alone.
 
 - **Dynamics inside a phrase:** `expression`. A sustained line with a flat expression sounds like an organ.
 - **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.

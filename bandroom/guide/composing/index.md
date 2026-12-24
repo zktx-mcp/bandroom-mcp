@@ -8,7 +8,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `tools` | Before you write anything: what each tool does, how to read and build a song, the structure, how notes are written, the limits. |
 | `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
 | `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone, pressure on one key, NRPN parameters. |
-| `channel` | You tune a track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
+| `channel` | You tune an instrument track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
 | `mix` | Balance instrument and vocal tracks, understand studio Mix picks and linked volume, or set instrument sends and song effects. |
 | `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
 | `structure` | Edit section grids, occurrence order and settings, chords, or rebar. |
@@ -37,6 +37,7 @@ You can write notes and measure them. You hear the result only if your app actua
 
 1. Read the song with `get_state` (see `tools`).
 2. Write the notes: chords, lines, accompaniment.
-3. Humanize every track (see `performance`): small changes to timing, loudness and length that make notes sound played. Keep it a separate step from writing the notes, so the feel can change without rewriting the music.
+3. Humanize the instrument tracks (see `performance`): small changes to timing, loudness and length that make notes sound played. Keep it a separate step from writing the notes, so the feel can change without rewriting the music.
 4. Add what the notes alone cannot say: automation, the mix, tempo changes (see `automation`, `mix`, `tempo`).
-5. Check the numbers and ask the person to listen after the studio shows the expected revision. Check any playback or export warning separately.
+5. For vocals, fit each track’s words to its guide melody (`lyrics`). To hear the result, render the track in the open studio and have the person switch it on (`singing`).
+6. Check the numbers and ask the person to listen after the studio shows the expected revision. Check any playback or export warning separately.

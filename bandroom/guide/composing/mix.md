@@ -4,7 +4,7 @@ Balance instrument tracks and rendered vocal tracks across the song. An instrume
 
 ## Mixing in the studio
 
-In **Track**, a name focuses a track. In **Mix**, the person clicks names to pick or drop tracks. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused track. Returning to Track with one track picked focuses it. These picks never specify bars. `get_selection` reads bars marked on track lanes. Ask which tracks the person means if only the Mix picks would tell you. The mute and lock buttons on a head never focus or pick its track.
+In **Track**, a name focuses a track. In **Mix**, the person clicks names to pick or drop tracks. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused track. Returning to Track with one track picked focuses it. These picks never specify bars. `get_selection` reads bars marked on track lanes. Ask which tracks the person means if only the Mix picks would tell you. Mute buttons in either view and lock buttons in Track leave the selection alone. In Mix, a padlock is part of the locked track’s name. Pressing it picks or drops that track.
 
 - One track offers volume and pan, plus reverb, chorus and delay sends for an instrument track only.
 - Several tracks of either kind in any combination offer **Linked volume**. The slider or a picked row's volume scales the levels from when the parts were picked. Changing the Mix picks or receiving a different volume from another edit resets those bases. Levels round to integers, with a minimum of 1 for positive results. A factor of zero takes the group to zero. Parts starting at zero stay there and cannot drive the group. Raising the group stops when its highest reaches 127.
@@ -37,6 +37,8 @@ Each instrument track has five mix settings: volume, pan, and the reverb, chorus
 - `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
 
 ## The song's effects
+
+These effects apply to the instruments. Vocal tracks have no sends and their saved audio is mixed separately.
 
 Every instrument track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer:
 

@@ -1,6 +1,6 @@
 # Automation: dynamics, vibrato, bends
 
-What changes while notes sound: loudness inside a phrase, vibrato, pitch slides, pedals, tone. Written in the same clip as the notes (see `tools` for notes).
+What changes while notes sound: loudness inside a phrase, vibrato, pitch slides, pedals, tone. Write automation in the instrument clip with its notes (see `tools`). A guide’s curves leave the vocal render unchanged.
 
 A note's velocity is fixed when it starts. Give a curve a few points and the export fills in between them.
 
