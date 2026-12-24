@@ -4,7 +4,7 @@ Lyrics are sung only once they are rendered. A render is a whole lyrics part, ev
 
 ## When a render is made
 
-- The person presses **Sing** in the studio for the lyrics its caption shows.
+- The person presses **Sing** in the studio for the lyrics part they selected, which its caption shows.
 - The person presses Play while a lyrics part is switched on and has no current render: a dialog names those parts and what each still needs, and the person mutes them and plays, or renders them and plays. Closing it changes nothing.
 - You call `sing` (below) and an open studio page takes your request.
 

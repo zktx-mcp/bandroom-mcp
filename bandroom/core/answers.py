@@ -19,10 +19,11 @@ from bandroom.core import tags
 from bandroom.core.events import Appended
 from bandroom.core.history import reverted
 from bandroom.core.layout import Layout, song_layout
+from bandroom.core.lyrics import vocal_mix
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED, TRACK_CREATED,
-    TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
     NotPlayed, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, stale_lyrics,
@@ -123,6 +124,18 @@ def _lyrics(appended: Appended, layout: Layout) -> dict[str, Any]:
     return lyrics_written(appended.after, name) if appended.payload["record"] is not None else {"deleted": name}
 
 
+def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
+    """Each part the change set, with its mix as the song holds it now: a track's as ``describe_track`` gives it, a sung
+    line's as the lyrics reads give it."""
+    after, out = appended.after, {}
+    if appended.payload.get("tracks"):
+        out["tracks"] = {name: {key: describe_track(after, name)[key] for key in ("mix", "own_mix")} for name in appended.payload["tracks"]}
+    if appended.payload.get("lyrics"):
+        out["lyrics"] = {name: {"mix": vocal_mix(after["lyrics"][name]), "own_mix": sorted(after["lyrics"][name].get("mix", {}))}
+                         for name in appended.payload["lyrics"]}
+    return out
+
+
 def _reverted(appended: Appended, layout: Layout) -> dict[str, Any]:
     return reverted(appended.log, appended.after)
 
@@ -143,6 +156,7 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips,
     LYRICS_WRITTEN: _lyrics,
+    MIX_SET: _mix,
     REVERTED: _reverted,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

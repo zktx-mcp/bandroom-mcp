@@ -46,8 +46,9 @@ with the work as it is now, apart from the song's history and from the listening
 
 The server makes no musical decisions: it reads the state through core and
 hands it to the studio as it is. The studio writes the person's selection
-(see ``core/selection.py``), track changes and undo/redo, which go through the
-same core functions and rules as the MCP tools, recorded as the author ``human``.
+(see ``core/selection.py``), track changes, the mix (``/api/mix``: any tracks and
+lyrics parts at once, one change) and undo/redo, which go through the same core
+functions and rules as the MCP tools, recorded as the author ``human``.
 
 A page shows the song of one project and one work (``EventStore.shown``: the project's ``.bandroom`` folder and the
 active work's id, ``bandroom.works``), and every answer that belongs to them names them (``project``), so the page knows
@@ -80,7 +81,7 @@ from bandroom.core.gm import FAMILIES, family
 from bandroom.core import history
 from bandroom.core.rmidi import rmidi
 from bandroom.core.selection import load_selection, save_selection
-from bandroom.core.tracks import set_track_in_studio
+from bandroom.core.tracks import set_mix_in_studio, set_track_in_studio
 from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
@@ -344,6 +345,8 @@ class Handling:
                 return call_as_person(store, path, change, body, takes=("track", "instrument", "soundfont", "sha256", "owner"))
 
             return track
+        if path == "/api/mix":
+            return lambda: call_as_person(store, path, set_mix_in_studio, self._gesture())
         if path in TAG_ACTIONS:
             return lambda: call_as_person(store, path, TAG_ACTIONS[path], self._gesture())
         if path in ("/api/undo", "/api/redo"):

@@ -47,6 +47,14 @@ Use one calculation of performed order and time for accompaniment and singing, i
 
 Plan §§2–8 and §§11–23 carry technical detail, reasons, risks and open questions under these principles. Keep the pipeline map (`.WORK/pipelines.md`) synchronized with code. The private naming table is plan §2, with public terminology in `bandroom/guide/composing/words.md`. Use the plan's English terms in the shipped product and its terms in the owner's language when discussing them in that language. The private plan (§§2 and 10) uses the terms in the owner's language for stage and work unit. The private policy archive preserves the exact spellings in `terms.md`. Detailed names and capabilities evolve with their definitions.
 
+## Track and Mix
+
+Use two views of the same arrangement. Keep track positions, playback position, mute controls, project identity and listening permission clear across views. Track focuses one part at a time. Show its instrument or the vocal’s guiding melody and words. Identify the target of each sound change, AI edit lock and Sing action. Preserve access to existing controls, evidence, warnings and memo selection.
+
+Mix lets the person balance the playing song. A single instrument or vocal has volume and pan. Use the existing instrument reverb, chorus and delay sends. Let the person select any combination of instruments and vocals and scale their base volumes together, preserving their proportions within the supported integer resolution. Keep zero levels silent on a linked change and stop the set together at the upper limit. Make the affected tracks and whole-song scope explicit. Keep this selection separate from marked bars, mute state and track ownership. Keep written automation and existing MIDI semantics intact.
+
+A completed mix gesture is one undoable song edit, including a linked adjustment. Preserve the settings across reopening, backup and restore. Use the shared writing rules, existing ownership boundaries and common playback and listening path. Changing mix alone must preserve words, fit, voice choices and current vocal renders.
+
 ## Development and acceptance here
 
 - Start with plan §§1, 9 and 10 and the current work agreement. Follow the relevant sections, stage objectives, later dependencies and glossary from there. Preserve first-use conditions below. The plan and implementation map are private documents in the owner's language. Keep research, scratch work and trial songs in the private workspace. Store each approved download in a separate folder under `.WORK/downloads/`. Catalogue it in the download manifest (`.WORK/downloads/MANIFEST.md`) with provenance, version, license and hashes. Only verified distributable vendor builds may enter `studio/static/vendor/`, subject to the general restrictions on specifications, manuals and samples.

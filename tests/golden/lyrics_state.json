@@ -122,6 +122,9 @@
      "to": 13
     }
    ],
+   "mix": {
+    "volume": 70
+   },
    "text": "Sun is rising\n",
    "vocoder": "choir/soprano/dsvocoder",
    "voice": "choir/soprano"
@@ -166,7 +169,7 @@
    "voice": "choir/alto"
   }
  },
- "revision": 11,
+ "revision": 12,
  "song": {
   "bpm": 100,
   "key": "C",
@@ -199,6 +202,9 @@
   "Vocal": {
    "id": 5,
    "instrument": "gm.choir_aahs@1",
+   "mix": {
+    "volume": 59
+   },
    "owner": "ai.main",
    "style": ""
   }

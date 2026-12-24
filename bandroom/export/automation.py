@@ -19,11 +19,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from bandroom.core.layout import Layout, curve_events
+from bandroom.core.layout import RETURN, Layout, curve_events
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of, controller_rest
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
-from bandroom.export.mix import pedal_changes, section_lifts, track_mix
+from bandroom.export.mix import MIX_LEVELS, pedal_changes, section_lifts, track_mix
+
+# The controllers that carry a track's mix levels (``MIX_LEVELS``).
+MIX_LEVEL_CONTROLLERS = frozenset(MIX_LEVELS.values())
 from bandroom.core.state import body_drums
 from bandroom.midi.numbers import PORTAMENTO_CONTROL, SUSTAIN
 
@@ -52,6 +55,20 @@ class Automation:
         curve (one turns the automatic pedal off in its clip, a point kept but not played included). One indication
         for the whole track: it does not tell which occurrence's pedal is the automatic one."""
         return self.pedalled and SUSTAIN not in self.written
+
+
+def holds_mix_level(controller: int, source: tuple[Any, ...] | None) -> bool:
+    """Whether a value a track sends for ``controller``, laid with ``source`` (``Automation.sources``), is the track's
+    mix level for it: the value that moves with the track's mix (``track_mix``) and with nothing else. So it is for a
+    mix level's controller (``MIX_LEVEL_CONTROLLERS``) where the mix is laid at the start, where a section's reset lays
+    the controller's rest (``rest_of``: its mix level), and where a curve's later pass returns to that rest before the
+    curve's first point (a return that reads no sample, ``Occurrence.lay``), also where that value is carried over
+    skipped bars, as it keeps its source there. A value a curve point, a fill or a hold lays is the curve's."""
+    if controller not in MIX_LEVEL_CONTROLLERS or source is None:
+        return False
+    if source[0] in ("mix", "reset"):
+        return True
+    return source[0] == "curve" and source[-1].by == RETURN and source[-1].tick is None
 
 
 def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: dict[str, Any], layout: Layout, compiled: dict[str, Compiled]) -> Automation:

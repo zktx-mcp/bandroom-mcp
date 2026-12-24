@@ -25,6 +25,7 @@ let tagMarks = []; // where each tag is drawn (by its revision), for picking it 
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
 let selected = null; // the id of the track shown in the piano roll
+let focusedLyrics = null; // the name of the lyrics part focused, shown on that track (``select``); null for the track itself
 // muted: ids of tracks switched off, and mutedLyrics: names of lyrics parts switched off, as the song read last says
 // (``song.muted``, the mutes kept with the work); mutesKnown: whether it could say, and no write to the work has been
 // made since that no read has followed (``readAfterWrite``). Only a song read, or such a write, changes them
@@ -43,6 +44,8 @@ export const studio = {
   // (the change that made it), which a rename keeps.
   focusTag: null, hoverTag: null,
   selectedTrack: () => selected, // the id of the track shown in the piano roll
+  focusedLyrics: () => focusedLyrics, // the name of the lyrics part focused, or null
+  mixView: false, // whether the heads pick parts to mix (mix.js) instead of focusing them
 };
 
 // --- time ------------------------------------------------------------------
@@ -213,7 +216,11 @@ async function load() {
   studio.song = song;
   trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
   const shownBefore = selected;
-  if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
+  // a lyrics part focused stays focused while this song has it, within one project, on the track this song fits it to
+  // (none when it fits it to none); a track focused stays while this song has it; otherwise the first track is focused
+  if (!sameProject || !song.lyrics.some((l) => l.lyrics === focusedLyrics)) focusedLyrics = null;
+  if (focusedLyrics !== null) selected = guideOf(focusedLyrics);
+  else if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
   // a read that says the work of the project a write left unread gives it back; one that cannot, or of another project, does not
   if (song.muted != null && unreadWork === JSON.stringify(song.project ?? null)) unreadWork = null;
   adoptMutes(song); // what is switched off is the song's answer, whichever project it is of
@@ -236,6 +243,7 @@ studio.reload = load;
 // Whether `project` (the open event log a server answer names) is the project of the song shown.
 studio.isShown = (project) => studio.song != null && JSON.stringify(studio.song.project ?? null) === JSON.stringify(project ?? null);
 studio.redraw = () => studio.song && drawArrange();
+studio.render = () => studio.song && render(); // the whole picture again: the heads, the lanes and the piano roll
 
 // The project the server named last, in its status or with the song: it can name another project before the song of
 // that one is read. When that changes, the selection goes with the project before (``forgetSelection``) and a
@@ -538,11 +546,12 @@ function renderHeads() {
   heads.replaceChildren(
     ...studio.song.tracks.map((t, i) => {
       const el = document.createElement("div");
-      el.className = "head" + (t.id === selected ? " selected" : "");
+      const key = `track:${t.id}`;
+      el.className = "head" + (t.id === selected && focusedLyrics === null ? " selected" : "");
       el.style.borderLeftColor = trackColor(i);
       const muted = studio.muted.has(t.id);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<button class="lock" type="button"></button><button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
+      el.innerHTML = `<button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
       const button = el.querySelector(".mute");
       button.textContent = "M";
       button.dataset.title = muted ? `Unmute ${t.track}` : `Mute ${t.track}: Play and what an AI hears leave it out (the song is not changed)`;
@@ -553,19 +562,42 @@ function renderHeads() {
         saveMute([t.id], [], !muted, project);
       };
       const locked = t.owner === "human";
-      const lock = el.querySelector(".lock");
-      lock.textContent = locked ? "Locked" : "Lock";
-      lock.title = locked ? `Unlock ${t.track}: the AI may change it again` : `Lock ${t.track}: the AI may no longer change it`;
-      lock.setAttribute("aria-pressed", String(locked));
-      lock.dataset.track = t.id;
-      lock.onclick = (e) => {
-        e.stopPropagation(); // do not select the track
-        setOwner(t.id, locked ? studio.song.main_agent : "human", project); // the track by its id: the row the person saw
-      };
+      if (studio.mixView) {
+        // the lock is changed in the Track view; the Mix view says it under the name, and its volume takes the place
+        if (locked) {
+          const mark = document.createElement("div");
+          mark.className = "ai-lock";
+          mark.textContent = "AI lock";
+          mark.title = `${t.track} is locked: the AI may not change it. Unlock it in the Track view.`;
+          el.querySelector(".name").after(mark);
+        }
+      } else {
+        const lock = document.createElement("button");
+        lock.type = "button";
+        lock.className = "lock";
+        lock.textContent = locked ? "Locked" : "Lock";
+        lock.title = locked ? `Unlock ${t.track}: the AI may change it again` : `Lock ${t.track}: the AI may no longer change it`;
+        lock.setAttribute("aria-pressed", String(locked));
+        lock.dataset.track = t.id;
+        lock.onclick = (e) => {
+          e.stopPropagation(); // do not select the track
+          setOwner(t.id, locked ? studio.song.main_agent : "human", project); // the track by its id: the row the person saw
+        };
+        el.prepend(lock);
+        if (t.mix.volume === 0) {
+          // the track's base volume (its mix) is 0, said here, where its level is not shown; a volume curve may set another
+          const zero = document.createElement("span");
+          zero.className = "vol-zero";
+          zero.textContent = "Vol 0";
+          zero.title = `${t.track}: sets base volume to zero; automation may override it. Change it in the Mix view.`;
+          el.append(zero);
+        }
+      }
       el.querySelector(".name").textContent = t.track;
       el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
       el.title = headTitle(t);
-      el.onclick = () => select(t.id);
+      el.onclick = (e) => studio.pressHead(key, e);
+      studio.mixHead?.(el, key); // its level and whether it is picked, in the Mix view (mix.js)
       return el;
     }),
   );
@@ -1265,13 +1297,34 @@ for (const panel of Object.values(PANELS)) {
 
 // --- interaction -------------------------------------------------------------
 
-function select(id) {
-  if (id === selected) return;
+// The part focused: a track (`id`), or a lyrics part (`lyrics`, by name) shown on the track the song shown fits it to
+// (`id`: ``guideOf``, null when it fits it to none, so no other track's roll is shown for it). The whole focus is
+// compared, so two lyrics parts on one track are two focuses.
+function select(id, lyrics = null) {
+  if (id === selected && lyrics === focusedLyrics) return;
   selected = id;
+  focusedLyrics = lyrics;
   render();
   centerRollVertically();
   document.dispatchEvent(new CustomEvent("track-selected", { detail: id }));
 }
+
+// The track the song shown fits a lyrics part to, by its id, or null for none.
+function guideOf(name) {
+  return studio.song.lyrics.find((l) => l.lyrics === name)?.track_id ?? null;
+}
+
+// Focus a lyrics part by its name: its head, its own lyrics in the caption (lyrics.js), and Sing's target (singing.js).
+studio.focusLyrics = (name) => select(guideOf(name), name);
+
+// The part focused as its head names it ("track:<id>" or "lyrics:<name>"), or null for none; and a part focused by
+// that key (mix.js carries it between the views).
+studio.focusKey = () => (focusedLyrics !== null ? `lyrics:${focusedLyrics}` : selected !== null ? `track:${selected}` : null);
+studio.focus = (key) => (key.startsWith("lyrics:") ? studio.focusLyrics(key.slice("lyrics:".length)) : select(Number(key.slice("track:".length))));
+
+// A press on a part's head: in the Mix view it picks the part to mix (mix.js ``studio.pickMix``), otherwise it focuses
+// it.
+studio.pressHead = (key, event) => (studio.mixView ? studio.pickMix(key, event) : studio.focus(key));
 
 function centerRollVertically() {
   const track = trackWithId(selected);
@@ -1511,7 +1564,8 @@ function clearUnlessInside(spot) {
 
 document.addEventListener("click", (e) => {
   if (!selection || studio.readiness()) return;
-  if (e.target.closest("button, input, select, textarea, label, a, #selection, .tag-draft, #arrange, #roll, .automation")) return;
+  // a part's head in the Mix view, and the mix controls, pick and move the mix, not the bars
+  if (e.target.closest("button, input, select, textarea, label, a, #selection, .tag-draft, #arrange, #roll, .automation, .mix-view .head, #mix")) return;
   saveSelection(null);
 });
 

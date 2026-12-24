@@ -106,6 +106,7 @@ PROJECT_CREATED, LIBRARY_ADDED = "project_created", "library_added"
 SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "effects_set"
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
 LYRICS_WRITTEN = "lyrics_written"
+MIX_SET = "mix_set"
 REVERTED = "reverted"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos). A revert leaves them as they are.
 ANNOTATION_KEYS = ("tags",)
@@ -265,6 +266,17 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
     hold(state, "lyrics", lyrics)
 
 
+def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """The person's mix of tracks and sung lines, in one change: each one's levels laid over the ones it has, as a
+    track update lays them. A sung line keeps everything else it holds (its words, fit and voice choices)."""
+    for name, levels in p.get("tracks", {}).items():
+        track = state["tracks"][name]
+        hold(track, "mix", merged_settings(track.get("mix", {}), levels))
+    for name, levels in p.get("lyrics", {}).items():
+        record = state["lyrics"][name]
+        hold(record, "mix", merged_settings(record.get("mix", {}), levels))
+
+
 # --- tags and memos: about the song, kept apart from what a revert changes ----
 
 
@@ -347,6 +359,7 @@ _HANDLERS = {
     MEMO_RESTORED: _deleted(False),
     CLIPS_WRITTEN: _clips_written,
     LYRICS_WRITTEN: _lyrics_written,
+    MIX_SET: _mix_set,
 }
 
 EVENT_TYPES = (*_HANDLERS, REVERTED)

@@ -37,6 +37,7 @@ from bandroom.core.state import (
     EFFECTS_SET,
     LIBRARY_ADDED,
     LYRICS_WRITTEN,
+    MIX_SET,
     PROJECT_CREATED,
     REVERTED,
     SONG_INFO_SET,
@@ -63,7 +64,7 @@ from bandroom.core.state import (
     track_names_by_id,
     written_entry,
 )
-from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, VOCAL_MIX, fitted, written as lyrics_written
+from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, VOCAL_MIX, fitted, lyrics_named, written as lyrics_written
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.export.smf import Sending, sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
@@ -165,7 +166,7 @@ Reach = Callable[[tuple[Any, ...]], bool]
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, REVERTED)
+_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, REVERTED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -1666,6 +1667,36 @@ def _require_sung_by(state: dict[str, Any], decided: Sending, author: str, name:
         require_owner(author, str(track_name), state["tracks"][track_name], person_may=False)
 
 
+# --- mix_set ----------------------------------------------------------------
+
+
+# What a mix change takes: the tracks' mixes and the sung lines' mixes, each by name, kept apart since a track and
+# lyrics may have the same name.
+MIX_SET_FIELDS = ("tracks", "lyrics")
+
+
+def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """The person's mix of any tracks and sung lines at once, as one change: each one's levels, checked as set_track
+    and write_lyrics check them, and only the ones that change. The person sets the mix of any track and of any sung
+    line, whatever track sings it (``require_owner`` lets the person change any track); a sung line keeps its words,
+    fit and voice choices. An agent sets a track's mix with set_track and a sung line's with write_lyrics, under their
+    own owner checks, so this change is the person's alone. The target names each changed part with its kind."""
+    require(author == "human", "FORBIDDEN", "Only the person sets the mix of several parts in one change", where="author",
+            hint="set_track sets a track's mix, write_lyrics a sung line's.")
+    check_argument_names("Mix", p, MIX_SET_FIELDS)
+    out: dict[str, dict[str, dict[str, int | None]]] = {}
+    for kind, keys, whose, named in (("tracks", MIX_KEYS, "A track's", track_of), ("lyrics", tuple(VOCAL_MIX), "A sung line's", lyrics_named)):
+        given = p.get(kind, {})
+        require(isinstance(given, dict), "BAD_MIX", f"'{kind}' must be an object: each mix by its part's name", where=kind)
+        for name, levels in given.items():
+            found, held = named(state, name)
+            changed = _changed_settings(_mix(levels, keys, whose), held.get("mix", {}))
+            if changed:
+                out.setdefault(kind, {}).setdefault(found, {}).update(changed)
+    target = "; ".join(f"{kind} {', '.join(out[kind])}" for kind in MIX_SET_FIELDS if kind in out)
+    return target or None, out
+
+
 def require_sings(state: dict[str, Any], author: str, name: str) -> None:
     """Whether ``author`` may have the lyrics ``name`` rendered (an agent's sing request): with the authority writing
     them takes (``_require_sung_by``, as ``_lyrics_written``), so a sing request reaches no part its caller could not
@@ -1770,6 +1801,7 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips_written,
     LYRICS_WRITTEN: _lyrics_written,
+    MIX_SET: _mix_set,
     REVERTED: _reverted,
 }
 _PREPARERS.update(TAG_PREPARERS)

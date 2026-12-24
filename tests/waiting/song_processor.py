@@ -271,6 +271,92 @@ async def check_sung_lines_are_mixed_by_frame_with_their_gains_and_their_mutes()
         assert not any(a["type"] == "failed" for a in out["answers"])
 
 
+def window(samples, first_quantum, last_quantum):
+    """The loudest sample of the quanta from ``first_quantum`` to before ``last_quantum``."""
+    return peak(samples, first_quantum * QUANTUM, last_quantum * QUANTUM)
+
+
+async def check_a_mix_saved_while_playing_is_heard_from_where_the_song_is_without_a_new_preparation():
+    # One held note. A saved volume change (an undo of it, as here, or the AI's) reaches the instance that plays only
+    # through its adoption of the new schedule: no preview was sent, and no later message carries the level. The same
+    # instance plays on from the frame it reached, at the new level, with no quantum silent; a preview then replaces the
+    # level where the song holds it, and its end gives back the level the schedule holds there.
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 1, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73, mix={"reverb": 0})  # no tail across the windows
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
+        await ask(empty, "set_track", track="Lead", mix={"volume": 40})
+        quiet = (await studio(empty))["playback"]
+        await ask(empty, "revert")  # the instrument's own volume again: the song the scene's page plays first
+        origin = track_row(await studio(empty))["id"]
+        song, out, samples = await scene(empty, "mix-adopted", lambda page: [
+            page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200},
+            {"send": {"type": "adopt", "generation": 2, "from": page.song["playback"]["performance"], "performance": quiet["performance"],
+                      "schedule": quiet["schedule"], "vocals": []}},
+            {"quanta": 100},
+            {"send": {"type": "mix", "tracks": {str(origin): {"7": 127}}, "lyrics": {}}}, {"quanta": 100},
+            {"send": {"type": "mix", "tracks": {}, "lyrics": {}}}, {"quanta": 100},
+        ])
+        assert quiet["performance"] != song["playback"]["performance"]
+        adopted = reply(out, 2, "playing")
+        played = [a for a in out["answers"] if a["type"] == "position" and a["generation"] == 1]
+        assert (adopted["performance"], adopted["frame"]) == (quiet["performance"], played[-1]["frame"])
+        assert not [a for a in out["answers"] if a["type"] in ("need", "failed") and a["generation"] == 2]
+        assert len(out["banks"]) == 1  # the one instance prepared: the adoption made none
+        at = adopted["quantum"]
+        loud, adopted_level = window(samples, at - 100, at), window(samples, at + 10, at + 100)
+        previewed, ended = window(samples, at + 110, at + 200), window(samples, at + 210, at + 300)
+        assert 0 < adopted_level < loud / 2, (loud, adopted_level)
+        assert previewed > loud, (loud, previewed)
+        assert close(ended, adopted_level, rel=0.05), (adopted_level, ended)
+        assert all(window(samples, q, q + 1) > 0 for q in range(at, at + 300))  # it played on, no quantum silent
+
+
+def apart(samples, control, first_quantum, last_quantum):
+    """The largest difference between two outputs over the quanta from ``first_quantum`` to before ``last_quantum``."""
+    first, last = 2 * first_quantum * QUANTUM, 2 * last_quantum * QUANTUM
+    return max((abs(a - b) for a, b in zip(samples[first:last], control[first:last])), default=0.0)
+
+
+async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_never_set():
+    # The note's volume is a curve's from the song's start (its point at 1:1:0 takes the place of the track's mix level
+    # there): a preview of the volume changes nothing heard, and its end leaves the curve's level as it is. The track
+    # sets no chorus send, so the engine holds its own: a preview of one is heard. Each against the same frames of the
+    # same song played with no preview; once with the track's pan and reverb its mix's, and once with them curves from
+    # the song's start too, so no level of the track's mix is left in the song.
+    starts = {"volume": 60, "pan": 64, "reverb": 0}
+    for curved in (("volume",), ("volume", "pan", "reverb")):
+        async with project() as empty:
+            await install(empty)
+            await start(empty, 1, bpm=120)
+            await ask(empty, "create_track", track="Lead", instrument=73, mix={"reverb": 0})
+            await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}],
+                        controllers=[{"controller": name, "shape": "step", "points": [["1:1:0", starts[name]]]} for name in curved])
+            song = await studio(empty)
+            origin = track_row(song)["id"]
+            sent = [m for m in song["playback"]["schedule"] if m["origin"] == origin and m["data"][0] & 0xF0 == 0xB0]
+            assert [(m["tick"], m["data"][1:], m.get("mix", False)) for m in sent if m["data"][1] in (7, 10, 91, 93)] == [
+                (0, [7, 60], False), (0, [10, 64], "pan" not in curved), (0, [91, 0], "reverb" not in curved)]
+
+            def steps(page, mix):
+                played = [page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200}]
+                for levels in ({"7": 127}, {}, {"93": 127}):  # the volume previewed, its end, then a chorus send
+                    if mix:
+                        played.append({"send": {"type": "mix", "tracks": {str(origin): levels} if levels else {}, "lyrics": {}}})
+                    played.append({"quanta": 100})
+                return played
+
+            name = f"mix-under-curves-{'-'.join(curved)}"
+            _, out, samples = await scene(empty, name, lambda page: steps(page, True))
+            _, unchanged, control = await scene(empty, f"{name}-control", lambda page: steps(page, False))
+            moved = reply(out, 1, "playing")["quantum"] + 201  # the first quantum after the 200 played on
+            assert reply(unchanged, 1, "playing")["quantum"] + 201 == moved and out["frames"] == unchanged["frames"]
+            assert window(control, moved, moved + 200) > 0
+            assert apart(samples, control, 0, moved + 200) == 0, curved  # the volume previewed, then its end: nothing heard changed
+            assert apart(samples, control, moved + 200, moved + 300) > 0, curved  # the chorus send previewed is heard
+
+
 async def check_legato_switched_on_over_one_sounding_note_takes_it_over_without_a_second_attack():
     # A note attacked in poly mode, the legato footswitch on in the middle of it, and a second key before the first is
     # released (MIDI 1.0, Legato Footswitch). The new key takes over the sounding voices: the engine decides a take-over

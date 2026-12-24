@@ -16,6 +16,8 @@
 // - origin: who sent it, as the schedule names it. binding: the bank of its use, on that use's CC0/CC32.
 // - lacking: a channel message of a track whose sound cannot be played (its soundfont is missing, unreadable, another
 //   file now, or none was kept): it stays in the schedule and is never delivered, so nothing is synthesized in its place.
+// - mix: a controller message whose value is its track's mix level there (engine/__init__.py ``holds_mix``); the
+//   dispatcher delivers it as any other, and the song processor reads where the mix is held from it (worklet.js).
 //
 // Host (given to the cursor):
 // - deliver(message, group, index): one message (never a meta event, never a lacking one) with its group number and
@@ -73,6 +75,25 @@ export class ScheduleCursor {
     /** The song has ended: its last group is delivered. Nothing moves further. */
     get finished() {
         return this.next === this.groupCount;
+    }
+
+    /** The messages delivered: every one before this index in the schedule (the next group's first). */
+    get delivered() {
+        return this.groupStart[this.next];
+    }
+
+    /**
+     * Takes the place another cursor has reached, for a schedule whose groups are the ones it moves through (another
+     * schedule of the same song, with the same ticks at the same frames): its frames serviced, its next group and the
+     * group its position is at. The instance plays on from there with this schedule's messages, with no cut.
+     */
+    continueFrom(other) {
+        const same = other.groupCount === this.groupCount
+            && other.groupTick.every((tick, g) => tick === this.groupTick[g] && other.groupFrame[g] === this.groupFrame[g]);
+        if (!same) throw new Error("The schedule's groups are not the ones the song plays through");
+        this.frame = other.frame;
+        this.next = other.next;
+        this.onset = other.onset;
     }
 
     /**

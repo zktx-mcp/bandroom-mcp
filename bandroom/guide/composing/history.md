@@ -42,6 +42,7 @@ A revert applies to the whole song, not to one track. To restore one clip withou
 | `track_deleted` | A track and its clips removed. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
 | `lyrics_written` | Lyrics written whole, or taken away (`write_lyrics`). A revert brings back the lyrics as they were, fit included. | the lyrics |
+| `mix_set` | The person's mix of tracks and lyrics parts in one change (the studio's Mix view): only their mix levels. | `tracks Bass, Drums; lyrics verse1` |
 | `library_added` | The main agent registered when the project was created. | the agent (`ai.main@1`) |
 | `tag_created`, `tag_updated`, `tag_deleted`, `tag_restored` | A tag made, renamed or moved, deleted, restored (see `tags`). A revert leaves tags and memos as they are, so these have no `in_effect`. | the tag (its name before a rename) |
 | `memo_written`, `memo_deleted`, `memo_restored` | A memo written or changed, deleted, restored. | the tag |

@@ -1,4 +1,4 @@
-// Sing: the lyrics the caption shows (lyrics.js ``studio.lyricsShown``: their part needs nothing more, core.vocals),
+// Sing: the lyrics part focused, as the caption shows it (lyrics.js ``studio.lyricsShown``: it needs nothing more, core.vocals),
 // the lyrics parts the person chose to render before Play, or the lyrics of an agent's sing request this page claimed,
 // rendered whole by their voicebank here in this page and kept with the song's work. Nothing else renders: an edit or
 // an AI listening never does.
@@ -75,6 +75,7 @@ const notSingable = () =>
 function draw() {
   const shown = studio.lyricsShown;
   singEl.hidden = !shown;
+  singEl.textContent = shown ? `Sing ${shown.lyrics}` : "Sing"; // the lyrics part it renders, which two on one track tell apart
   offer(singEl, notSingable());
   if (!singing && !told) say("");
   redecide();

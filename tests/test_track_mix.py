@@ -1,12 +1,16 @@
-"""A track's own mix settings and pitch-bend range, from the tools to the MIDI bytes."""
+"""A track's own mix settings and pitch-bend range, from the tools to the MIDI bytes; the person's mix of tracks and
+lyrics parts in the studio, and where the studio is told the song holds a track's mix level."""
 
 from __future__ import annotations
 
+import pytest
+
 from bandroom.core.state import state_hash
+from bandroom.errors import BandroomError
 from bandroom.export.mix import mix_for
 from bandroom.midi.numbers import CHORUS, PAN, REVERB, VOLUME
 
-from .conftest import new_occurrences, error, payload, tool
+from .conftest import new_occurrences, error, payload, post, serving, studio_song, tool
 from .midi_view import exported, track
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
@@ -94,6 +98,88 @@ def test_any_bend_range_a_midi_file_sets_is_sent(empty) -> None:
     payload(tool(empty, "create_track", {"track": "Flat", "instrument": "Flute", "bend_range": 0}))
     payload(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0]]}}]}))
     assert error(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0.5]]}}]}))["code"] == "BEND_TOO_WIDE"
+
+
+@pytest.mark.usefixtures("engine_not_run")
+def test_the_person_mixes_tracks_and_a_sung_line_in_one_change(song, studio) -> None:
+    # verse1 is sung on the Piano, the main agent's track: the person links its volume with both tracks' and moves them
+    # in one change, as the Mix view sends it: the Piano (the highest of the levels picked at, 100) moved to 40, so each
+    # part at 0.4 of its own (the Drums 96 → 38, verse1 100 → 40), its volume alone
+    melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Piano"}))["melody"]
+    payload(tool(song, "write_lyrics", {"lyrics": "verse1", "text": "La\n", "fit": {"track": "Piano", "melody": melody, "syllables": [[3, [1]]]}}))
+    shown = studio_song(studio)
+    piano, drums = shown["tracks"]
+    assert (piano["mix"]["volume"], drums["mix"]["volume"], {v["lyrics"]: v["mix"]["volume"] for v in shown["vocals"]}["verse1"]) == (100, 96, 100)
+    status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 40}, str(drums["id"]): {"volume": 38}},
+                                               "lyrics": {"verse1": {"volume": 40}}})
+    assert status == 200, answer
+    assert answer["tracks"]["Piano"]["mix"]["volume"] == 40 and answer["tracks"]["Drums"]["own_mix"] == ["volume"]
+    assert answer["lyrics"] == {"verse1": {"mix": {"volume": 40, "pan": 64}, "own_mix": ["volume"]}}
+    change, = [c for c in payload(tool(song, "get_history"))["changes"] if c["type"] == "mix_set"]
+    assert (change["author"], change["target"]) == ("human", "tracks Piano, Drums; lyrics verse1")
+    # what the AI reads: the mix heard, and the fit still current (the mix is not part of what is sung)
+    read = payload(tool(song, "get_state", {"detail": "lyrics", "lyrics": "verse1"}))
+    assert (read["mix"], read["own_mix"], read["state"]) == ({"volume": 40, "pan": 64}, ["volume"], "current")
+    again = studio_song(studio)
+    assert [t["mix"]["volume"] for t in again["tracks"]] == [40, 38]
+    assert {v["lyrics"]: v["mix"] for v in again["vocals"]}["verse1"] == {"volume": 40, "pan": 64}
+    # one undo takes the whole change back
+    assert post(studio, "/api/undo")[0] == 200
+    back = studio_song(studio)
+    assert [t["mix"] for t in back["tracks"]] == [t["mix"] for t in shown["tracks"]]
+    assert {v["lyrics"]: v["mix"] for v in back["vocals"]}["verse1"] == {"volume": 100, "pan": 64}
+
+
+def test_only_the_person_mixes_several_parts_in_one_change(song) -> None:
+    revision = song["store"].latest_revision()
+    with pytest.raises(BandroomError) as refused:
+        song["store"].append("ai.main", "mix_set", {"tracks": {"Piano": {"volume": 40}}})  # the main agent too
+    assert refused.value.code == "FORBIDDEN"
+    assert song["store"].latest_revision() == revision
+
+
+@pytest.mark.usefixtures("engine_not_run")
+def test_a_mix_finds_each_track_by_the_id_of_the_row_the_person_saw(song, studio) -> None:
+    piano = studio_song(studio)["tracks"][0]
+    payload(tool(song, "set_track", {"track": "Piano", "new_name": "Keys"}))  # renamed after the page read the song
+    status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 50}}})
+    assert status == 200 and answer["tracks"]["Keys"]["mix"]["volume"] == 50
+    revision = song["store"].latest_revision()
+    for body, code in (
+        ({"tracks": {str(piano["id"]): {"volume": 50}}}, "NO_CHANGE"),  # the level it has already
+        ({"tracks": {str(piano["id"]): {"volume": 128}}}, "BAD_MIX"),
+        ({"tracks": {"Keys": {"volume": 10}}}, "BAD_ARGUMENT"),  # a name, not the row's id
+    ):
+        status, refused = post(studio, "/api/mix", body)
+        assert (status, refused["error"]["code"]) == (400, code), body
+    assert song["store"].latest_revision() == revision
+
+
+@pytest.mark.usefixtures("engine_not_run")
+def test_the_studio_is_told_where_the_song_holds_a_tracks_mix_level(empty) -> None:
+    # A repeated bar whose volume curve starts on beat 2: its first pass starts at the track's mix, and its second pass
+    # returns to it (a return the curve lays, which is the mix level), as section B's reset does.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B"),
+                                          "occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}]}))
+    payload(tool(empty, "create_track", {"track": "Keys", "instrument": 0, "mix": {"volume": 60}}))
+    dip = {"controller": "volume", "shape": "step", "points": [["1:2:0", 30]]}
+
+    def volumes(studio, points):
+        payload(tool(empty, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{**dip, "points": points}]}]}))
+        song = studio_song(studio)
+        keys = song["tracks"][0]["id"]
+        held = {m["tick"]: (m["data"][2], m.get("mix", False)) for m in song["playback"]["schedule"]
+                if m["origin"] == keys and m["data"][0] & 0xF0 == 0xB0 and m["data"][1] == VOLUME}
+        return song["playback"], {tick: held.get(tick) for tick in (0, 480, 1920, 2400, 3840)}
+
+    with serving(empty["ws"], empty["store"]) as studio:
+        before, held = volumes(studio, dip["points"])
+        assert held == {0: (60, True), 480: (30, False), 1920: (60, True), 2400: (30, False), 3840: (60, True)}
+        # a point where the mix level was, at its value: the same bytes, but the curve's level there from now on, so
+        # another performance
+        after, held = volumes(studio, [["1:1:0", 60], *dip["points"]])
+        assert held == {0: (60, False), 480: (30, False), 1920: (60, False), 2400: (30, False), 3840: (60, True)}
+        assert after["midi"] == before["midi"] and after["performance"] != before["performance"]
 
 
 def test_wrong_settings_are_refused(empty) -> None:

@@ -14,7 +14,8 @@ a renamed section, a renamed track and an undo; `sounds` chooses a variation by 
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages, gives an instrument by
 its numbers and writes key pressure, NRPN values and a shape per point; `lyrics` writes lyrics before any track,
 fits two verses to the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint
-and with a language), makes them stale with a melody change, undoes it and takes the first lyrics away.
+and with a language), makes them stale with a melody change, undoes it and takes the first lyrics away; then the
+person moves the volumes of the track and a verse together in one change, as the Mix view's linked volume does.
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected
 files again with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py`` and inspect the diff.

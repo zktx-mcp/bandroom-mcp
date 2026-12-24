@@ -22,7 +22,7 @@ from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pi
 from bandroom.dsl.automation import Curve, bend_range_of, curve_name
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PRESSURE
 from bandroom.export.effects import EFFECTS
-from bandroom.export.mix import track_mix
+from bandroom.export.mix import MIX_LEVELS, track_mix
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
 from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, event_order, lyric_events, sending
 from bandroom.core.lyrics import (
@@ -699,6 +699,11 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         "work": (dict(work.changes) if isinstance(work, Work)
                  else {"unavailable": work.to_dict() if isinstance(work, BandroomError) else None}),
         "drum_names": {str(k): v for k, v in DRUM_NOTES.items()},
+        # the controller each of a track's mix levels is sent as, by the level's name; the studio hears a level it is
+        # moving by these and knows no controller number of its own
+        "mix_levels": dict(MIX_LEVELS),
+        # whether the song sends a system exclusive message given as its bytes (``_sends_exclusive_data``)
+        "exclusive_data": sent_at_all and _sends_exclusive_data(state, decided),
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
         # every tag, the deleted ones too, with whose it is as get_tags filters by author and whether get_tags shows it,
@@ -746,6 +751,16 @@ def _mode_spans(mode: list[tuple[int, dict[str, Any]]]) -> list[list[Any]]:
     for at, entry in mode:
         sent.setdefault(at, []).append(entry["message"])
     return [list(span) for span in from_start(sorted(sent.items()), None)]
+
+
+def _sends_exclusive_data(state: dict[str, Any], decided: Sending) -> bool:
+    """Whether the song sends a system exclusive message given as its bytes (a ``data`` entry of the song's or a
+    track's ``system_exclusive``, where it plays), not a reset message by name: bytes whose effect on the parts (which
+    channel each receives, its controllers) only the synthesizer decides, at the moment it takes them. Every other
+    message the build sends leaves each part receiving its own channel and sets a part's controllers only by channel
+    messages and resets (the studio's song processor follows those: playback.js ``studio.mixesLive``)."""
+    owners = [(state.get("song") or {}, decided.exclusive),*((track, decided.tracks[name].exclusive) for name, track in ordered_tracks(state))]
+    return any(not message.is_meta and "data" in owner["system_exclusive"][n] for owner, sent in owners for _, _, n, message in sent)
 
 
 def _track_rows(played: HeldSeries, channel: int, *, automatic: bool = False) -> dict[str, Any]:

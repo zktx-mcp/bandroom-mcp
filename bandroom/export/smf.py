@@ -101,8 +101,9 @@ class Scheduled:
     that use (None for every other message). ``source``: where a note's or a lane value's message comes from, as the
     build decided it, for comparing what is written with what is sent (written twins, repeats, returned and projected
     values): a note's ("note", occurrence id, pass, the authored note's index in the clip's 'notes', as the compiler
-    gives it: ``Note.index``), a lane value's ``Automation.sources`` entry; None for the rest. It changes no byte and is no part of the performance's identity
-    (``Performance.id``) or of what the page and the engine run are given (``Performance.rows``)."""
+    gives it: ``Note.index``), a lane value's ``Automation.sources`` entry; None for the rest. It changes no byte. Of it,
+    the performance's identity (``Performance.id``) and what the page and the engine run are given (``Performance.rows``)
+    carry only whether a controller value is its track's mix level (``engine.holds_mix``)."""
 
     tick: int
     seconds: float

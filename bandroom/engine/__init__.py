@@ -66,6 +66,7 @@ from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
 from bandroom.core.state import library_body, state_hash, track_names_by_id
 from bandroom.core.vocals import Work
 from bandroom.errors import BandroomError
+from bandroom.export.automation import holds_mix_level
 from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_bytes
 from bandroom.host import DbError, HostError, WorkExit
 from bandroom.jsonutil import base64_text, canonical_json, json_text
@@ -78,6 +79,13 @@ if TYPE_CHECKING:
 RATE = 48_000  # the run advances the clock only; the rate sets the frames the schedule maps to, not what is read
 TIMEOUT_S = 300
 KEPT = 8  # runs kept, by performance
+CONTROL_CHANGE = 0xB0  # a controller change's status, its channel in the low four bits
+
+
+def holds_mix(message: Scheduled) -> bool:
+    """Whether a schedule message is a controller change whose value is its track's mix level for that controller
+    (``export.automation.holds_mix_level``, from where the build laid it)."""
+    return message.data[0] & 0xF0 == CONTROL_CHANGE and holds_mix_level(message.data[1], message.source)
 
 
 def _engine_file(name: str) -> str:
@@ -137,19 +145,24 @@ class Performance:
         """The schedule as the dispatcher takes it: each message's tick, seconds, bytes, origin and, for a use's bank
         select and program change, its binding; a channel message of a track whose sound cannot be played
         (``lacking_tracks``) is marked ``lacking``, and the dispatcher does not send it, so nothing is synthesized in
-        its place, switched off or not. A standalone schedule has no bindings."""
+        its place, switched off or not; a controller value that is its track's mix level (``holds_mix``) is marked
+        ``mix``, which the studio's song processor reads to play a mix change where the song holds it. A standalone
+        schedule has no bindings."""
         off = self.lacking_tracks if standalone is None else frozenset()
         return [
             {"tick": m.tick, "seconds": m.seconds, "data": list(m.data), "origin": m.origin,
              **({"binding": binding} if standalone is None and (binding := self.binding(m)) is not None else {}),
-             **({"lacking": True} if m.origin in off and m.data[0] < 0xF0 else {})}
+             **({"lacking": True} if m.origin in off and m.data[0] < 0xF0 else {}),
+             **({"mix": True} if holds_mix(m) else {})}
             for m in (self.schedule if standalone is None else standalone)
         ]
 
     @property
     def id(self) -> str:
         digest = hashlib.sha256(self.midi)
-        digest.update(canonical_json([[m.tick, m.origin, self.binding(m)] for m in self.schedule]).encode("utf-8"))
+        # which values are mix levels is part of what is played: a curve point written where the mix level was, with the
+        # same value, sends the same bytes and is the curve's from then on
+        digest.update(canonical_json([[m.tick, m.origin, self.binding(m), holds_mix(m)] for m in self.schedule]).encode("utf-8"))
         for bank in self.banks:
             digest.update(b"\n" + canonical_json([bank.id, bank.role]).encode("utf-8"))
         # which tracks cannot be played and why: what the page plays and shows changes with it

@@ -30,9 +30,14 @@
 //   has a current render: decided before anything is sent to the processor for it and before the playhead moves for
 //   it, and again with every song read while an instance is prepared (``admitted``). Otherwise nothing starts, what
 //   played or was being prepared stops, and the person chooses first (singing.js ``studio.beforePlay``).
-//   Another set of lines or another mix is another request, as another performance is: playing, it prepares a fresh
-//   instance where the song is; paused, Play does not resume the instance prepared with the lines before. Switching a
-//   track or a lyrics part off or on is heard at once on every instance (``studio.onMute``), and is not offered while
+//   Another set of lines is another request, as another performance is: playing, it prepares a fresh instance where
+//   the song is; paused, Play does not resume the instance prepared with the lines before. A read that changes only the
+//   mix the instance playing or waiting holds (``mixOnly``: a track's levels where the song lays them, a send set or no
+//   longer set, a sung line's volume or pan) is taken on by that instance where it is, with no preparation (``adopt``),
+//   whoever changed it, unless the song sends system exclusive given as bytes (``studio.mixesLive``; then it is
+//   another preparation). The mix the person is moving is heard at once (``studio.previewMix``) until
+//   it ends, a track's level only while its mix can be set so; it is not moved while an instance is prepared (mix.js
+//   ``begin``). Switching a track or a lyrics part off or on is heard at once on every instance (``studio.onMute``), and is not offered while
 //   one is prepared (app.js ``muteWhy``); while the song shown cannot say what is switched off, Play waits. Another
 //   sound for a track is not applied while the song is asked to play (sounds.js).
 //
@@ -56,13 +61,14 @@ let frame = null; // the animation frame that redraws the playhead while the son
 // - playing: whether it asks for the song to play.
 // - state: "idle" (nothing waits at the playhead), "preparing" (an instance is being prepared, or asked to play on),
 //   "playing", "pausing" (asked to stop), "paused" (an instance waits at the playhead) or "ended".
-// - request: the playback data for an outstanding preparation, until activation, cancellation or failure.
+// - request: the playback data for an outstanding preparation or adoption, until activation, cancellation or failure.
 // - wanted: the performance asked to play, from the moment it is asked: what a new read of the song is compared with.
-// - active: the performance of the instance the processor last said plays or waits; null for none.
+// - active: the performance of the instance the processor last said plays or waits; null for none. activePlayback:
+//   its playback data, which a new read is compared with to be adopted (``mixOnly``).
 // - pausedAt: the unfinished cursor's acknowledged pause tick, before any clamp to the song on screen.
 // - sung: the sung lines of the outstanding preparation ({lines, key}); wantedSung and activeSung: the key of the lines
 //   asked to play, and of the lines of the instance that plays or waits, as wanted and active are of the performance.
-const transport = { generation: 0, playing: false, state: "idle", request: null, wanted: null, active: null, pausedAt: null, sung: null, wantedSung: null, activeSung: null };
+const transport = { generation: 0, playing: false, state: "idle", request: null, wanted: null, active: null, activePlayback: null, pausedAt: null, sung: null, wantedSung: null, activeSung: null };
 
 // The sung lines the song shown plays (each lyrics part's current render, whole: a stale one never), as a request names
 // them to the processor, and their key: what a new read of the song is compared with.
@@ -84,7 +90,7 @@ function keepSongs() {
 
 // No instance can answer for the visible position. Release the request, including its schedule and time map.
 function idle() {
-  Object.assign(transport, { playing: false, state: "idle", active: null, pausedAt: null, request: null, sung: null, activeSung: null });
+  Object.assign(transport, { playing: false, state: "idle", active: null, activePlayback: null, pausedAt: null, request: null, sung: null, activeSung: null });
   keepSongs();
 }
 
@@ -151,7 +157,8 @@ function heard({ type, generation, performance, frame: at, tick, finished, banks
   if (generation !== transport.generation) return; // another request followed: this answer changes nothing
   if (type === "failed") return failed(error);
   if (type === "need") return supply(generation, banks, schedule, vocals ?? []);
-  if (type === "paused" && transport.state !== "pausing") return; // a pause the page asked for with a failure shown
+  // a pause the page asked for with a failure shown; a paused instance's answer to its adoption is taken
+  if (type === "paused" && transport.state !== "pausing" && !transport.request) return;
   if (performance === undefined) {
     // stopped before a fresh instance played: the playhead stays where it was asked to be, and nothing waits there
     idle();
@@ -162,9 +169,11 @@ function heard({ type, generation, performance, frame: at, tick, finished, banks
   const position = tick ?? tickIn(songs.get(performance).timeMap, at / engine.ctx.sampleRate);
   studio.playhead = inSong(position);
   if (type === "position") return; // drawn with the next animation frame
-  // a preparation that took its place brings its lines; a resumed or paused instance keeps the ones it has
+  // a preparation that took its place, or an adoption, brings its playback and lines; a resumed or paused instance keeps
+  // the ones it has
   const activeSung = transport.request ? transport.sung?.key ?? null : transport.activeSung;
-  Object.assign(transport, { active: performance, pausedAt: type === "paused" && !finished ? position : null, request: null, sung: null, activeSung });
+  const activePlayback = transport.request ?? transport.activePlayback;
+  Object.assign(transport, { active: performance, activePlayback, pausedAt: type === "paused" && !finished ? position : null, request: null, sung: null, activeSung });
   if (type === "playing") showError(null, "sound");
   keepSongs();
   transport.state = { playing: "playing", paused: "paused", ended: "ended" }[type];
@@ -224,6 +233,57 @@ async function supply(generation, ids, schedule, vocalIds) {
   }
   engine.node.port.postMessage({ type: "supply", generation, add, vocals, ...(schedule ? { schedule: playback.schedule } : {}) }, Object.values(add));
 }
+
+// Whether a read of the song (its playback and the key of its sung lines) changes only the mix of what an instance holds:
+// the same banks, the same messages but the ones the build marks as mix levels (``mix``: their values, and a send
+// set or no longer set), at the same groups, and the same sung lines but their volume and pan.
+function mixOnly(held, heldSung, playback, sung) {
+  if (!held?.schedule || !playback.schedule || heldSung == null) return false;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const banks = (p) => p.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
+  const unmarked = (p) => p.schedule.filter((m) => !m.mix);
+  const groups = (p) => [...new Set(p.schedule.map((m) => m.tick))];
+  const lines = (key) => JSON.parse(key).map(({ volume, pan, ...line }) => line);
+  return same(banks(held), banks(playback)) && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback))
+    && same(lines(heldSung), lines(sung));
+}
+
+// Whether a track's mix can be set on the instance that plays or waits where it is, in the song shown: the song sends
+// no system exclusive message given as its bytes (song.exclusive_data). Then each part receives the channel of its own
+// number, the part the processor sets a track's level on, and only channel messages and resets decide a part's
+// controllers, which the processor follows (worklet.js ``mixPlaces``, ``levelOf``). Otherwise what those bytes did to
+// the parts, at the moment the synthesizer took them, is the synthesizer's alone: a track's level is heard only once
+// it is saved, from a fresh preparation where the song is (``adoptable``), and the levels moved are not previewed
+// (``studio.previewMix``); a sung line's are, as they reach no part.
+studio.mixesLive = () => studio.song != null && !studio.song.exclusive_data;
+
+// Whether the instance that plays or waits takes on the song shown where it is (``adopt``): no request is outstanding,
+// it plays, or waits paused before the song's end, the song shown changes only its mix (``mixOnly``), and a track's
+// mix can be set where it is (``studio.mixesLive``).
+const adoptable = () =>
+  !transport.request && (transport.state === "playing" || (transport.state === "paused" && transport.pausedAt !== null))
+  && mixOnly(transport.activePlayback, transport.activeSung, studio.song.playback, sungOf(studio.song).key) && studio.mixesLive();
+
+// The instance that plays or waits takes on the song shown, which changes only its mix, where it is: it plays on or
+// waits with every level as the new schedule holds it there and its lines' new gains, and answers as it plays or waits.
+function adopt() {
+  const generation = ++transport.generation;
+  const playback = studio.song.playback;
+  const sung = sungOf(studio.song);
+  Object.assign(transport, { wanted: playback.performance, wantedSung: sung.key, request: playback, sung: { ...sung, project: studio.song.project } });
+  songs.set(playback.performance, { timeMap: studio.song.time_map });
+  engine.node.port.postMessage({ type: "adopt", generation, from: transport.active, performance: playback.performance, schedule: playback.schedule, vocals: sung.lines });
+}
+
+// The mix the person is moving (mix.js), heard at once on the instance that plays or waits (none moves while one is
+// prepared, and one moving ends before a preparation is asked for: mix.js ``begin`` and its "transport" listener): {tracks: {track id: {controller: level}}, lyrics: {name: {volume?, pan?}}}, each time every level it
+// moves. Each level replaces its track's mix level where the song holds it (worklet.js ``levelOf``); what it no
+// longer names goes back to what the song holds there. Ended (``studio.endMix``) once the person lets go, after the
+// write and its read, so the saved song (``adopt``), or the song as it is when nothing was saved, takes over. A track's
+// levels are previewed only where its mix can be set where the song is (``studio.mixesLive``).
+studio.previewMix = ({ tracks = {}, lyrics = {} }) =>
+  engine?.node.port.postMessage({ type: "mix", tracks: studio.mixesLive() ? tracks : {}, lyrics });
+studio.endMix = () => studio.previewMix({});
 
 function play() {
   if (!admitted()) return; // nothing is sent, and the playhead stays where it is (at the song's end too)
@@ -298,11 +358,14 @@ studio.onSeek = (tick) => {
 // within the new song (app.js ``load``): where the old one reached; its mutes are taken before (``adoptMutes``). While
 // the song is asked to play, only another performance or other sung lines than the ones asked for are a request: the
 // same ones (a tag, a memo, a mute, or a change undone before the one it undid was ready) change nothing here, but a
-// preparation under way goes on only as the song is now (``admitted``).
+// preparation under way goes on only as the song is now (``admitted``). One that changes only the mix is taken on by
+// the instance that plays or waits (``adoptable``), playing or paused.
 document.addEventListener("song", () => {
   const other = (studio.song.playback.performance ?? null) !== transport.wanted || sungOf(studio.song).key !== transport.wantedSung;
   if (engine && transport.playing && !studio.mutesKnown) pause(); // nothing plays on, or starts, without its mutes
-  else if (engine && transport.playing && (other || transport.state === "preparing")) {
+  else if (engine && other && adoptable()) {
+    if (!transport.playing || admitted()) adopt();
+  } else if (engine && transport.playing && (other || transport.state === "preparing")) {
     if (admitted() && other) prepareAt(studio.playhead ?? 0);
   }
   setButton(transport.playing); // whether this song can be played: its tracks, and whether its mutes are known
@@ -316,6 +379,7 @@ document.addEventListener("readiness", () => setButton(transport.playing));
 // does nothing (``toggle``).
 document.addEventListener("project", () => {
   const generation = ++transport.generation;
+  studio.endMix(); // nothing the person moved on the one before stays heard
   engine?.node.port.postMessage({ type: "pause", generation });
   idle();
   showError(null, "sound"); // a failure said of the one before (its revision, its soundfont) is not this one's

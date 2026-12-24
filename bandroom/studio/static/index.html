@@ -19,6 +19,12 @@
 
   <div class="bar transport">
     <!-- Controls start off until the song is read and the script that runs them takes them over. -->
+    <span class="view-switch" role="group" aria-label="View">
+      <button id="view-track" type="button" aria-pressed="true" title="Track: a name shows its part's notes and lyrics, and what Sing renders">Track</button>
+      <button id="view-mix" type="button" aria-pressed="false" title="Mix: a name picks its part to mix; the volumes of the parts picked move together">Mix</button>
+    </span>
+    <button id="mix-all" class="mix-only" type="button" title="Pick every track and lyrics part">Select all</button>
+    <button id="mix-clear" class="mix-only" type="button" title="Pick none">Clear</button>
     <button id="play" disabled title="Play / Stop (Space)">▶ Play</button>
     <span id="position" class="position" title="Bar : beat">1 : 1</span>
     <span id="clock" class="clock">0:00 / 0:00</span>
@@ -83,6 +89,7 @@
       <canvas id="song-keys"></canvas>
       <div id="song-scroll" class="automation-scroll"><canvas id="song-lane"></canvas></div>
     </div>
+    <div id="mix" class="mix" aria-label="Mix"></div>
   </section>
 
   <dialog id="sounds-dialog" class="sounds">
@@ -164,5 +171,6 @@
   <script type="module" src="/static/sounds.js"></script>
   <script type="module" src="/static/rmidi.js"></script>
   <script type="module" src="/static/listening.js"></script>
+  <script type="module" src="/static/mix.js"></script>
 </body>
 </html>

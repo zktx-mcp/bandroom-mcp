@@ -11,7 +11,7 @@ from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
 from bandroom.core.inputs import track_named
 from bandroom.core.rules import check_patch
-from bandroom.core.state import PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, body_drums, ordered_tracks, patch_numbers, split_ref, written_patch
+from bandroom.core.state import MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, body_drums, ordered_tracks, patch_numbers, split_ref, written_patch
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
 from bandroom.errors import BandroomError
@@ -352,6 +352,23 @@ def set_track_in_studio(
     content of the soundfont the sound picker offered the sound from, so the sound is taken from that very file or not
     at all (``_instrument_item``)."""
     return set_track(store, author, track_id=track, instrument=instrument, soundfont=soundfont, owner=owner, sounds=sounds, offered=sha256)
+
+
+def set_mix_in_studio(store: EventStore, author: str, tracks: dict[str, Any] | None = None, lyrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The person's mix in the studio, of any tracks and sung lines at once, as one change (``rules._mix_set``): each
+    track by the id of the row they saw (the key, as text, of ``tracks``), found inside the write, so a rename or a new
+    track of that name meanwhile does not move the change to another track; each sung line by its name."""
+
+    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+        named: dict[str, Any] = {}
+        for key, levels in (tracks or {}).items():
+            track_id = decimal_whole(key)
+            if track_id is None:
+                raise BandroomError("BAD_ARGUMENT", f"{key!r} is not a track's id", where="tracks", hint="Each track is named by the id of its row.")
+            named[track_named(state, track_id, where="tracks")] = levels
+        return {"tracks": named, "lyrics": lyrics or {}}
+
+    return write_answer(store.append(author, MIX_SET, decide))
 
 
 def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:

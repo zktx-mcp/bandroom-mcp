@@ -29,7 +29,7 @@
 // studio file (/static/...) whose first fetch fails, as a file the server could not give: the worklet module is then
 // asked for once, as a Play whose sound cannot start, and again in the same page, as the next Play.
 // A step is one of:
-// - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute);
+// - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute, mix, adopt);
 // - {"supply": true}: the page's answer to the last "need": supply with its generation, the bytes of each bank it
 //   names, the samples of each sung line it names (job "vocals": {id: [sample]}), and the performance's schedule when
 //   it asks for it;

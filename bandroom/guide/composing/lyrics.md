@@ -16,7 +16,7 @@ The person sees the words in the studio's caption, and the MIDI file carries the
 - `marks` are ranges of the text with their own `language` or a pronunciation `hint` (kept as you give it), each `{"from": 0, "to": 3, "hint": "..."}`, in order and apart.
 - `lexicons`: a language's pronunciation lexicon, a file inside `Resources/`: `{"en": "lexicons/en.dict"}`. None is guessed.
 - `voice` is the voicebank that sings the lyrics and `vocoder` the vocoder they are sung with, each by its folder's path inside the project's `Resources/` folder: folder names with `/` between them, none empty or starting with `.` (`"choir/soprano"`, `"tenor"`). `get_voices` lists them. Bandroom keeps each as written, whether or not it is there. Leave out `vocoder` and none is chosen, not even the voicebank's own. Parts may share one vocoder or use different ones.
-- `mix`: how loud the sung line is and where, `{"volume": 90, "pan": 40}`, each 0–127 (default volume 100, pan 64 center; 0 left, 127 right; volume 0 silent). It is not part of what is rendered: changing it needs no new render.
+- `mix`: how loud the sung line is and where, `{"volume": 90, "pan": 40}`, each 0–127 (default volume 100, pan 64 center; 0 left, 127 right; volume 0 silent). It is not part of what is rendered: changing it needs no new render. The person can set it in the studio too, whoever's track sings the lyrics (`mix_set` in the history): when you write the lyrics, give again each level `own_mix` names, at its value in `mix`, or it is taken away.
 
 Lyrics can be written before there is any track, and stay when their track is deleted.
 
@@ -56,7 +56,7 @@ A write with a `melody` that is not the track's now is refused (`BAD_LYRICS`, `w
 
 ## Reading lyrics
 
-`get_state` with `detail="lyrics"` and `lyrics` gives the written fields, the `mix` heard (`own_mix`: the levels set), the fit's `state` (`current`, `stale` or `none`) and `track` (null when gone). The rendered `line` is `current` (rendered as it is now), `stale`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render, the newest sing `request` and `needs`, what is missing to render (`fit`, `voice`, `vocoder`): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung. A stale fit gives its `pieces`. The summary counts lyrics (`lyrics_count`), `detail="song"` lists each with `state`, `track`, `voice` and `vocoder`, and the melody read gives what current lyrics sing on its notes (`sung`) and the `stale` ones.
+`get_state` with `detail="lyrics"` and `lyrics` gives the written fields, the `mix` heard (`own_mix`: the names of the levels set), the fit's `state` (`current`, `stale` or `none`) and `track` (null when gone). The rendered `line` is `current` (rendered as it is now), `stale`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render, the newest sing `request` and `needs`, what is missing to render (`fit`, `voice`, `vocoder`): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung. A stale fit gives its `pieces`. The summary counts lyrics (`lyrics_count`), `detail="song"` lists each with `state`, `track`, `voice` and `vocoder`, and the melody read gives what current lyrics sing on its notes (`sung`) and the `stale` ones.
 
 With a voice or vocoder, `detail="lyrics"` also reads `Resources/` and gives `resources`:
 
@@ -76,6 +76,6 @@ What a track sings is its owner's: writing, changing or taking away lyrics that 
 
 ## The studio
 
-The caption above the tracks shows one source at a time, named in its selector: lyrics a track sings, or a track's note lyrics. Selecting a track shows its first lyrics, else its note lyrics. Lyrics not sung now are listed too, with why (not fitted, the melody changed, the track is gone) and their words. Each lyrics is named with its voice and vocoder as written.
+The caption above the tracks shows one source at a time, named in its selector: lyrics a track sings, or a track's note lyrics. Selecting a track shows its first lyrics, else its note lyrics. Selecting a lyrics part by its name below the tracks, or its lyrics in the selector, shows those lyrics and the notes of the track they are fitted to now (no notes when they are fitted to none), also when another lyrics part sings on the same track; choosing a track's note lyrics in the selector selects that track. Lyrics not sung now are listed too, with why (not fitted, the melody changed, the track is gone) and their words. Each lyrics is named with its voice and vocoder as written.
 
-**Sing** renders the lyrics shown, whole, on this computer, and the tool `sing` asks an open studio page to render lyrics your track sings. When renders are made, how words are said, and how a render is read and heard: `get_guide('singing')`.
+**Sing** (named with the lyrics) renders the lyrics part selected, whole, on this computer (the Track view shows it with the caption; the Mix view shows neither), and the tool `sing` asks an open studio page to render lyrics your track sings. When renders are made, how words are said, and how a render is read and heard: `get_guide('singing')`.

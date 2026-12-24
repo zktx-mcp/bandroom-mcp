@@ -4,10 +4,12 @@
 // fitted to a melody that changed or a track that is gone: `song.lyrics`) are listed with how they stand and their
 // words, so lyrics written before any track are seen too. A syllable ending in a space ends a word, one ending in a
 // newline ends a line (the server gives every line ending as one newline). Selecting a track shows what it sings: its
-// first lyrics, else its note lyrics. Choosing a source only changes what this page shows, so it is open whenever a
-// song is shown, also while the studio is not ready to change the song (``studio.readiness``). The lyrics it shows, when
-// their part needs nothing more before it can be rendered (its ``needs``, decided in core.vocals: a fit current to its
-// track's melody that sings a note, a voice and a vocoder), are the ones Sing sings (``studio.lyricsShown``, singing.js).
+// first lyrics, else its note lyrics; a lyrics part focused (its head, or its lyrics chosen here) shows its lyrics,
+// whatever was chosen before. Choosing a source focuses what it is of (lyrics: their part; note lyrics: their track)
+// and changes nothing else but what this page shows, so it is open whenever a song is shown, also while the studio is
+// not ready to change the song (``studio.readiness``). The lyrics part focused, when the caption shows it and it needs
+// nothing more before it can be rendered (its ``needs``, decided in core.vocals: a fit current to its track's melody
+// that sings a note, a voice and a vocoder), is the one Sing sings (``studio.lyricsShown``, singing.js).
 
 import { studio, trackWithId } from "./app.js";
 
@@ -66,11 +68,15 @@ function build({ fromTrack = false } = {}) {
   sources = listSources(song);
   const selected = trackWithId(studio.selectedTrack());
   const kept = chosenKey();
-  const source = (!fromTrack && sources.find((s) => s.key === kept)) || defaultFor(selected?.id, kept);
+  // a lyrics part focused shows its own lyrics, whichever other lyrics its track sings (app.js ``studio.focusLyrics``)
+  const focused = studio.focusedLyrics();
+  const source = (focused != null && sources.find((s) => s.key === `lyrics:${focused}`))
+    || (!fromTrack && sources.find((s) => s.key === kept))
+    || defaultFor(selected?.id, kept);
   chosen = source ? { project: song.project, key: source.key } : null;
-  // the lyrics shown that Sing can render (their part needs nothing more), of this song's project, with the input their
-  // render is made from as shown (what Sing asks for and no other: /api/sing), or none (singing.js)
-  const part = source?.lyrics != null ? (song.vocals ?? []).find((v) => v.lyrics === source.lyrics) : null;
+  // the lyrics part focused, shown, that Sing can render (it needs nothing more), of this song's project, with the input
+  // its render is made from as shown (what Sing asks for and no other: /api/sing), or none (singing.js)
+  const part = source?.lyrics != null && source.lyrics === focused ? (song.vocals ?? []).find((v) => v.lyrics === source.lyrics) : null;
   studio.lyricsShown = part && !part.needs?.length ? { project: song.project, lyrics: part.lyrics, input: part.input } : null;
   document.dispatchEvent(new CustomEvent("lyrics-shown"));
   sourceEl.replaceChildren(...sources.map((s) => new Option(s.label, s.key, false, s.key === source.key)));
@@ -129,7 +135,12 @@ function update(tick) {
 }
 
 sourceEl.addEventListener("change", () => {
-  chosen = { project: studio.song?.project, key: sourceEl.value }; // of the song shown, which the list was made from
+  const key = sourceEl.value;
+  // lyrics chosen here are the part focused (its head, its track's roll, Sing's target); note lyrics, their track
+  const source = sources.find((s) => s.key === key);
+  if (source?.lyrics != null) studio.focusLyrics(source.lyrics);
+  else if (source?.track != null) studio.focus(`track:${source.track}`);
+  chosen = { project: studio.song?.project, key }; // of the song shown, which the list was made from
   build();
 });
 document.addEventListener("song", () => build());

@@ -1,6 +1,8 @@
 // The sung lines: each lyrics part of the song shown on a lane of its own below the tracks' (song.vocals: its track, its
 // mix, how its line stands and its current render), with that render's waveform where it is in the song, and its mute.
-// The lanes and heads are apart from the tracks': no track row, lock, tag, selection or piano roll counts them.
+// The lanes and heads are apart from the tracks': no track row, lock, tag or bar selection counts them. A part's head
+// focuses it (its lyrics in the caption, its track's piano roll, Sing's target: app.js ``studio.pressHead``), or in the
+// Mix view picks it to mix (mix.js).
 //
 // The samples of a render are read by its id, checked against the SHA-256 the song names for it, kept by that content
 // (as the song processor holds them), and shared by the waveform and playback (``studio.vocalSamples``, which
@@ -91,6 +93,8 @@ function adopt() {
   renderHeads();
 }
 document.addEventListener("song", adopt);
+document.addEventListener("track-selected", () => renderHeads()); // the part focused may be one of these
+studio.renderVocalHeads = () => studio.song && renderHeads(); // as the view draws them (mix.js)
 document.addEventListener("project", () => {
   samples.clear();
   ready.clear();
@@ -106,15 +110,22 @@ function renderHeads() {
   heads.replaceChildren(
     ...(song.vocals ?? []).map((v) => {
       const el = document.createElement("div");
+      const key = `lyrics:${v.lyrics}`;
       const muted = studio.mutedLyrics.has(v.lyrics);
       el.className = "head vocal-head";
       el.classList.toggle("muted", muted);
+      el.classList.toggle("selected", studio.focusedLyrics() === v.lyrics);
       el.innerHTML = `<button class="mute" type="button">M</button><div class="name fits"></div><div class="detail fits"></div>`;
       const button = el.querySelector(".mute");
       button.dataset.title = muted ? `Unmute ${v.lyrics}` : `Mute ${v.lyrics}: Play and what an AI hears leave its sung line out (the song is not changed)`;
       button.title = button.dataset.title;
       button.setAttribute("aria-pressed", String(muted));
-      button.onclick = () => studio.saveMute([], [v.lyrics], !muted, project);
+      button.onclick = (e) => {
+        e.stopPropagation(); // do not focus or pick the part
+        studio.saveMute([], [v.lyrics], !muted, project);
+      };
+      el.onclick = (e) => studio.pressHead(key, e); // focus it (its lyrics, its track's roll, Sing), or pick it to mix
+      studio.mixHead?.(el, key);
       el.querySelector(".name").textContent = v.lyrics;
       const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
       const failed = v.current && unread.get(v.current.sha256)?.err;
@@ -129,7 +140,10 @@ function renderHeads() {
         const open = () => showGiven(project, v);
         detail.setAttribute("role", "button");
         detail.tabIndex = 0;
-        detail.onclick = open;
+        detail.onclick = (e) => {
+          e.stopPropagation(); // its own action: the part is not focused or picked by it
+          open();
+        };
         detail.onkeydown = (e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();

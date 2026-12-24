@@ -203,7 +203,11 @@ def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:
     assert sysex(named(midi, "Keys")) == [(1920 + 480, GS_RESET)]
     assert empty["store"].state["tracks"]["Keys"]["system_exclusive"] == [{"bar": 2, "beat": 2, "message": "gs_reset"}]
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 2, "data": gs_data((0x50, 0x00, 0x7F), 0x00)}]}))
-    # A track's events are counted where the file sends them: one kept past the end is not.
-    assert timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]]
+    # A track's events are counted where the file sends them: one kept past the end is not. The studio is told the song
+    # sends bytes only the synthesizer applies, so it sets no track's mix as the song plays (playback.js mixesLive),
+    # until only the resets by name are played.
+    view = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
+    assert view["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]] and view["exclusive_data"]
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
-    assert timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"][0]["exclusive_played"] == []
+    view = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
+    assert view["tracks"][0]["exclusive_played"] == [] and not view["exclusive_data"]
