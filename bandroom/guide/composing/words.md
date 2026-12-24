@@ -4,8 +4,9 @@ Use these definitions to match the terms in tool inputs, results and error messa
 
 | Word | Meaning |
 |---|---|
-| project | The folder that holds one song and everything about it. |
-| song | The music in a project. |
+| project | A folder for one active work, backups and resources. |
+| work file | The active song, history, mutes and renders in `Work/work.bandroom`. |
+| song | The instruments, lyrics and vocals in a work. |
 | the person | The human you work with. They listen and select in the studio. |
 | song info | Song-wide metadata and starting values. |
 | starting values | The stored `starting_values` of `time_sig`, `bpm` and `key`. |
@@ -32,7 +33,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | track | A named part such as `Piano`. Tools use its name as `track`. A track can change instruments as the song plays. |
 | clip | One track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
 | lyrics | Words to sing, kept apart from the notes under a name (`"verse1"`): their `text`, `language`, `marks`, `voice`, `vocoder`, `lexicons`, `fit` and `mix`. A melody edit never changes them. `write_lyrics` writes them, `get_state` with `detail="lyrics"` reads them. |
-| render | A whole lyrics part sung by its voicebank in the studio (Sing, or `sing`), rests silent, kept with the project and never edited. Play and `listen` mix it while it is `current`; once what is sung changes (words, marks, voice, vocoder, lexicon, notes or tempo) the part's `line` is `stale` and it is rendered again whole. See `singing`. |
+| vocal track | A named lyrics part with its own mute and mix. Its guide instrument supplies the melody. |
+| render | A whole vocal track rendered with rests by the studio. The work keeps one per part and plays it when current and unmuted. See `singing`. |
 | muted | A track or lyrics the person switched off in the studio: left out of Play and `listen` alike, with the song unchanged. |
 | fit | Which notes of one track's melody sing which syllable of lyrics. It holds while that melody stays as it was read: its state is `current`; `stale` once the melody changed or its track is gone; `none` without a fit. |
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
@@ -50,26 +52,26 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
-| mix | A track's five mix settings: volume, pan, and the reverb, chorus and delay sends. Lyrics have volume and pan for their sung line. |
+| mix | A track's five mix settings: volume, pan, and the reverb, chorus and delay sends. Vocals have volume and pan. See `mix` for Mix picks and linked volume in the studio. |
 | effects | The reverb, chorus and delay the whole song uses, and its equalizer. |
 | GS part settings | Settings a Roland GS synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. A track's `gs`. |
 | system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or a track. |
 | reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It can clear earlier settings. Put an initial reset first in the song. |
 | tick | The unit of time: 480 ticks per quarter note. |
-| revision | The number of a change. Every change gets the next number. |
+| revision | A recorded edit’s number within a work. |
 | agent | An AI app connected to the project. Its id is like `ai.main`. |
 | main agent | The agent the person talks to. It can edit the song, subject to track ownership. The person can also make changes in the studio. |
-| role | What an agent may do: `main` changes the song, a track's content only as its owner; `player` reads it. |
+| role | An agent’s permissions. See `tools` for roles and ownership. |
 | owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
-| author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the project was created). A memo's `author` wrote its current text; who started it keeps the right to change it. |
+| author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the song was created). A memo's `author` wrote its current text; who started it keeps the right to change it. |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
 | style | Free text kept with a track on how it should be played. It is for you and the person to read; it does not change the sound. |
-| studio | The local web page where the person sees and hears the song, selects tracks and bars, sings lyrics and mutes parts. |
+| studio | The local page for playback, Track focus, Mix and editing. |
 | listening permission | Whether the person lets an AI listen in this project. Only the person turns it on or off, in the studio. |
-| common audio output | The sound of song bars as the studio plays the song from its beginning, which `listen` puts in its answer as WAV audio, with the `work`, `revision` and `bars` it was made from. It is in that answer only; the person hears the same by playing those bars in the studio with the same mutes. Bandroom knows it put it in the answer, not whether you heard it. |
+| common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns WAV audio with `work`, `revision` and `bars` in that reply only. See `listening`. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file; a revert does not touch it. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
-| selection | The tracks and bars the person selected in the studio. Its `labels` (`Piano@9-16`) name it in chat. It describes each performed span. |
+| selection | Instrument lanes and bars marked with Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |
 | position | Song metadata uses song `bar`, `beat` and `tick`. Notes and curves use section `position` (`bar:beat:tick`). Occurrence marks use section bars with optional pass or appended bars. |
 | location | A tag’s tracks and section identities, numeric occurrence and performed bar range. |
 | warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |

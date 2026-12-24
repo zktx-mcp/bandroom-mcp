@@ -1,6 +1,6 @@
 # Lyrics: words to sing, fitted to a melody
 
-Lyrics are kept apart from the notes. A melody can be moved, copied or cut and the words stay as written; you fit them to the melody as it is now. A verse sung twice on the same notes is two lyrics on the same melody.
+Lyrics are kept apart from the notes. Melody edits keep the words. Refit on request. A verse sung twice on the same notes is two lyrics on the same melody.
 
 The person sees the words in the studio's caption, and the MIDI file carries them as lyric events. A voice sings them only once the studio renders them whole (**Sing**, below): the render is kept with the project, and Play and `listen` mix it at the lyrics' `mix` while it is current. The track still plays its instrument; the MIDI file has no voice.
 
@@ -42,7 +42,7 @@ Bandroom never follows a link, and reads nothing outside `Resources/`. `problems
 
 Each syllable is `[end, notes]`: the text from where the syllable before ended up to `end`, sung on those notes. The first note is its onset; the others hold it on (a melisma or a held vowel), so it lasts to the end of the last. `[]` is text not sung (a word for a later verse, a breath mark): it is neither sent nor shown. Notes no syllable lists are not sung. Above, `"Sun "` (0–4) is on note 1, `"is "` on note 2, `"ri"` on note 3 and `"sing\n"` on notes 4 and 5.
 
-3. When the melody changes, read it again and write the same call with the new `melody` and the syllables on its notes now.
+3. When asked to refit after a melody change, read it again and write the same call with the new `melody` and the syllables on its notes now.
 
 The syllables run in the text's order and end at its end. The notes are listed in the order they play, each starting after the one listed before it: one lyrics is one line, so of a chord only one note can be sung (`BAD_LYRICS` names the one that cannot).
 
@@ -50,7 +50,7 @@ The syllables run in the text's order and end at its end. The notes are listed i
 
 ## When the melody changes
 
-A fit holds while the melody it was made on is the track's: the same notes in the same order, at the same ticks, lengths and pitches. An edit that changes those makes it `stale` (notes added, removed, moved, lengthened or repitched, a transposition, a section moved, repeated or left out where the track plays, the track deleted); one that leaves them keeps it (velocity, automation, a note lyric, an order that plays the same notes at the same ticks). Every write's answer lists the lyrics it left stale in `lyrics_stale` (a `count` when the answer has much else to list). Stale lyrics keep all they hold but are not sung, sent or shown in time until you write the fit again. A rename, a tempo change or an edit to another track keeps the fit; a tempo change still makes the render out of date. A track made again under the same name is another track. An undo that brings the melody back makes the fit current again.
+A fit holds while the melody it was made on is the track's: the same notes in the same order, at the same ticks, lengths and pitches. An edit that changes those makes it `stale` (notes added, removed, moved, lengthened or repitched, a transposition, a section moved, repeated or left out where the track plays, the track deleted); one that leaves them keeps it (velocity, automation, a note lyric, an order that plays the same notes at the same ticks). An edit reports newly stale fits in `lyrics_stale` (a `count` when the answer has much else to list). Stale lyrics keep all they hold but are not sung, sent or shown in time until you write the fit again. A rename or tempo change keeps the fit. Changed sung times require a matching render. A track made again under the same name is another track. An undo that brings the melody back makes the fit current again.
 
 A write with a `melody` that is not the track's now is refused (`BAD_LYRICS`, `where` is `fit.melody`): read it again.
 
@@ -64,7 +64,7 @@ With a voice or vocoder, `detail="lyrics"` also reads `Resources/` and gives `re
 - `vocoder`: its `model`, or its `problem`; with the voice there too, how the two compare: `settings_matched`, `settings_differ` (each `[voicebank's, vocoder's]`), `settings_unknown` (those the voicebank or the vocoder has no value for), `settings_defaulted` (as `get_voices` gives it, however they compare), and `agrees` when all eight match and both models are there;
 - `languages`: for each language tag of the lyrics, the whole text's and each mark's, whether it is among the voicebank's `language_ids` and its `dictionaries`, as written, letter for letter (`true` or `false`, `null` when that list is not known).
 
-When `Resources/` cannot be read at all (no Node.js, the reader failed, the project's log not at its path), `resources_unavailable` says why, and the rest of the read is as usual.
+If the resource reader fails, `resources_unavailable` says why, and the rest of the read is as usual.
 
 ## Lyrics and note lyrics
 
@@ -76,6 +76,6 @@ What a track sings is its owner's: writing, changing or taking away lyrics that 
 
 ## The studio
 
-The caption above the tracks shows one source at a time, named in its selector: lyrics a track sings, or a track's note lyrics. Selecting a track shows its first lyrics, else its note lyrics. Selecting a lyrics part by its name below the tracks, or its lyrics in the selector, shows those lyrics and the notes of the track they are fitted to now (no notes when they are fitted to none), also when another lyrics part sings on the same track; choosing a track's note lyrics in the selector selects that track. Lyrics not sung now are listed too, with why (not fitted, the melody changed, the track is gone) and their words. Each lyrics is named with its voice and vocoder as written.
+In Track, the caption above the tracks shows one source at a time, named in its selector: lyrics a track sings, or a track's note lyrics. An instrument can show its first lyrics or its note lyrics. Clicking a vocal’s name or choosing its lyrics in the caption selector focuses that vocal. The studio shows its own words even when several parts share a guide instrument. It shows the guide’s notes, or no notes if the vocal has no guide. Choosing an instrument’s note lyrics focuses that instrument. Lyrics not sung now are listed too, with why (not fitted, the melody changed, the track is gone) and their words. Each lyrics is named with its voice and vocoder as written.
 
-**Sing** (named with the lyrics) renders the lyrics part selected, whole, on this computer (the Track view shows it with the caption; the Mix view shows neither), and the tool `sing` asks an open studio page to render lyrics your track sings. When renders are made, how words are said, and how a render is read and heard: `get_guide('singing')`.
+**Sing** names the focused vocal when ready and renders it whole. Mix hides the caption and Sing. The tool `sing` asks an open studio page to render lyrics your track sings. When renders are made, how words are said, and how a render is read and heard: `get_guide('singing')`.

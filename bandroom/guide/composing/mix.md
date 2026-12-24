@@ -1,10 +1,23 @@
 # The mix: volume, pan and effects
 
-Where each instrument sits and what room the song is in. Two layers: each track's own settings, and the effects the whole song shares (reverb, chorus, delay, equalizer).
+Balance instruments and rendered vocals across the song. An instrument's starting levels and its automation can both affect the result. A vocal has its own volume and pan, independent of the instrument that guides it.
+
+## Mixing in the studio
+
+In **Track**, a name focuses a part. In **Mix**, the person clicks names to pick or drop parts. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused part. Returning to Track with one part picked focuses it. These picks never specify bars. `get_selection` reads bars marked on instrument lanes. Ask which parts the person means if only the Mix picks would tell you.
+
+- One part offers volume and pan, plus reverb, chorus and delay sends for an instrument only.
+- Several instruments or vocals in any combination offer **Linked volume**. The slider or a picked row's volume scales the levels from when the parts were picked. Changing the Mix picks or receiving a different volume from another edit resets those bases. Levels round to integers, with a minimum of 1 for positive results. A factor of zero takes the group to zero. Parts starting at zero stay there and cannot drive the group. Raising the group stops when its highest reaches 127.
+- Base levels apply across the song. Moving them leaves written curves intact. During playback a track's level previews where its base controls the result. If the song sends raw `system_exclusive` bytes (`data`), instrument levels are heard after release. Vocal levels still preview. A named reset alone does not impose that limit.
+- A change saved on release is one `mix_set` edit for all affected parts, including locked tracks. Escape during the adjustment cancels. Only the person has this operation. Read the relevant levels again before editing. Mutes are saved separately and never change the mix.
+
+## Editing through MCP
+
+For an instrument, only the main agent can change an existing track's mix with `set_track`, and only on a track it owns. For a vocal, use `write_lyrics` under the ownership rules in `lyrics`. Read `get_state` with `detail="lyrics"` first. Write the whole part back, including its voice choices and current fit. For a current fit, use the melody identity from `detail="melody"` and convert the returned syllable pieces to the `[end, notes]` input in `lyrics`. If a fit is stale, do not drop or refit it just to change the mix. The person can adjust the level in Mix without rewriting the lyrics. Preserve each explicit level named in `own_mix` at its value in `mix` unless changing it. An omitted level returns to its default. Mix changes alone preserve the fit and current render. Check the saved balance with `listen` when permitted.
 
 ## Track settings
 
-Each track has five mix settings: volume, pan, and the reverb, chorus and delay sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
+Each instrument track has five mix settings: volume, pan, and the reverb, chorus and delay sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
 
 ```json set_track
 {"track": "Strings", "mix": {"volume": 78, "pan": 40, "reverb": 85, "chorus": 20}}
@@ -16,17 +29,16 @@ Each track has five mix settings: volume, pan, and the reverb, chorus and delay 
 | `pan` | 0–127 | 0 far left, 64 center, 127 far right. Keep bass, kick and the lead near the center; spread the rest so instruments in the same register do not sit on top of each other. |
 | `reverb` | 0–127 | How much of the track goes to the reverb: more for strings, pads and choirs, little for bass and kick. A drier track sounds closer. |
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
-| `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a vocal line. 0 unless you set it. |
+| `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a synth line. 0 unless you set it. |
 
 - A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself. An omitted chorus or delay send reads as 0 in `mix`. Setting it explicitly to 0 also writes the controller message.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
-- The person mixes in the studio too (its Mix view): the levels of several tracks and lyrics parts in one change, `mix_set` in the history, locked or not and whoever plays them. Read the track's `mix` (its levels) and `own_mix` (which of them it sets itself) again before you change a mix they may have set.
-- These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; at the next section the track returns to its mix.
+- These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; the next occurrence starts from the mix unless a curve takes over at its start.
 - `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
 
 ## The song's effects
 
-Every track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer:
+Every instrument track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer:
 
 ```json set_effects
 {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2", "level": 50}}

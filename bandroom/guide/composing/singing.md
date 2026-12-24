@@ -4,7 +4,7 @@ Lyrics are sung only once they are rendered. A render is a whole lyrics part, ev
 
 ## When a render is made
 
-- The person presses **Sing** in the studio for the lyrics part they selected, which its caption shows.
+- In **Track** the person focuses a vocal by name or chooses its lyrics in the caption selector. When it has a current fit with a sung note, a voice and a vocoder, the person presses **Sing** with that part’s name. An instrument’s caption alone does not target a vocal. Mix picks never choose a render.
 - The person presses Play while a lyrics part is switched on and has no current render: a dialog names those parts and what each still needs, and the person mutes them and plays, or renders them and plays. Closing it changes nothing.
 - You call `sing` (below) and an open studio page takes your request.
 
@@ -12,7 +12,7 @@ Nothing else renders: editing, reading and `listen` never do. The studio shows e
 
 ## What makes a render current
 
-Each lyrics part keeps one render: the last one kept for it. A new render takes its place only once it is made and kept whole; an edit or a failed render leaves it as it is. It is current while the lyrics part is as it was rendered: its words where they are sung, marks, language, `voice`, `vocoder`, the lexicons it was said with, its fit's notes and their seconds on the song's time map (a tempo change too). Only a current render is played or heard; an out-of-date one is never played. The `mix` and the mutes are not part of it. An undo that brings the part back as its render was made makes that render current again; otherwise the part is rendered again.
+The active work keeps the last successful whole render of each lyrics part. Its fit must be current and on the same guide track for that render to play. A new render takes its place only once it is made and kept whole; an edit or a failed render leaves it as it is. It is current while the lyrics part is as it was rendered: its words where they are sung, marks, language, `voice`, `vocoder`, the lexicons it was said with, the notes it sings and their times in seconds, including any changes from tempo. Only a current render can play. Its original synthesis files are needed for a new render, and playback can use the saved waveform without them. The `mix` and the mutes are not part of it. An undo that brings the part back as its render was made makes that render current again; otherwise the part is rendered again.
 
 A voicebank, vocoder or lexicon file replaced later leaves the render playing as it was made. Rendering again with a voice, vocoder or lexicon the part was rendered with before, but other files than it was rendered with, without a model it had or with one it lacked, is named first and waits for the person's confirmation in the studio: new files never silently change the sound chosen. This holds whichever render the part keeps now, so an undo back to an earlier voice is compared with that voice's files too; a voice, vocoder or lexicon the part was never rendered with is a new choice and is not named.
 

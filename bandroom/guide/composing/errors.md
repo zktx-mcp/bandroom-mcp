@@ -1,10 +1,10 @@
 # Errors
 
-Errors give `{code, message, where, hint}`; signature resolution can also give `affected`. `where` points to the input, such as `occurrences[1].id`; follow `hint` when given. A validation refusal records nothing. After an unexpected failure, check `get_history` before retrying a write.
+Errors include `code`, `message`, `where` and `hint`. Follow the hint when given. `affected` can name sections or tracks. A validation refusal records nothing. Check `get_history` before retrying an edit after an unexpected failure.
 
 | Code | Means | Do |
 |---|---|---|
-| `NOT_MAIN` | Your role is not `main`; structure, song info, effects, track changes and `revert` are the main agent's. | Read, and tell the person what you would change. |
+| `NOT_MAIN` | The action requires the main agent, including `backup`, `restore` and `new_draft`. | See `tools` and `history`. |
 | `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
 | `TRACK_MISSING`, `TRACK_EXISTS` | No track has that name; a track has it already. | Check capitalization (see `words`); `set_track` changes a track, another name makes a second one. |
@@ -21,7 +21,7 @@ Errors give `{code, message, where, hint}`; signature resolution can also give `
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | Use the program number or exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `LIBRARY_MISSING` | The instrument or version is not in the song library. | Read `get_state` with `detail="song"` for the references, or give a program number. |
 | `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry lacks a position or an instrument, is out of time order, shares a position, or sits at the start or past the song's end. | One per position, in time order, after the start (the track's `instrument` plays from the start). |
-| `BAD_MIX` | A mix setting is unknown or not a whole number 0–127. | `volume`, `pan`, `reverb`, `chorus`, `delay`. |
+| `BAD_MIX` | Unknown setting or invalid level. | Whole numbers 0–127 for `volume`, `pan` and, for instruments only, `reverb`, `chorus`, `delay`. |
 | `BAD_BEND_RANGE` | `bend_range` is not semitones from 0 to 127.99 in whole cents (at most two decimals). | |
 | `BAD_TUNING`, `BAD_GS`, `BAD_MODE_MESSAGE` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range, or `coarse_tuning` is not whole; a GS part setting is unknown or out of range; a mode message is unknown, out of time order, past the song, or gives `channels` where it does not belong. | See `channel` for the ranges. |
 | `BEND_TOO_WIDE` | A bend in a clip, or one already written when the range is narrowed, is wider than its track's `bend_range`. | Keep bends within it, or widen `bend_range` first; to narrow it, rewrite the clip first. A kept bend that does not play counts too: `unset` the whole `bend`, or edit it where it plays again. |
@@ -47,8 +47,8 @@ Errors give `{code, message, where, hint}`; signature resolution can also give `
 | `LISTENING_FAILED`, `LISTENING_LINKED` | `listen` gave no audio: the listening permission could not be looked up or read, or is a link under `.bandroom/listening`. Nothing there is changed. | Tell the person what the message and hint say; ask again once it is put right. |
 | `OUTSIDE_PROJECT` | `exports/` leads outside the project (a link), so `export_midi` with `at_revision` wrote no file. | Ask the person to make `exports/` a folder inside the project. |
 | `PROJECT_REPLACED` | The folder no longer holds the project opened there (moved or swapped). Nothing in it was read or changed; a waiting `export_midi` wrote no file. | Tell the person; restarting Bandroom in that folder opens it. |
-| `WORK_REPLACED` | The active work is not the one you last read: a restore or a new draft put another in its place. Nothing was read from or changed in it; a waiting `export_midi` wrote no file. | Read the song (`get_state`), then decide from it. |
-| `NO_WORK`, `WORK_AMBIGUOUS`, `WORK_MISNAMED`, `BAD_EVENT_LOG`, `NO_SUCH_BACKUP`, `BACKUP_AMBIGUOUS`, `BACKUP_FAILED`, `RESTORE_FAILED` | `Work/` has no usable active work (none, several, misnamed, not a plain file, or not a song); no single plain backup has that number; or a backup could not be made and read back. Nothing was replaced. | Tell the person what the message says; only they sort out `Work/`. `get_backups` lists the numbers. |
+| `WORK_REPLACED` | The active work is not the one you last read: a restore or a new draft put another in its place. The action did not apply to the new work. A pending MIDI export wrote no file. | Read the song (`get_state`), then decide from it. |
+| `NO_WORK`, `WORK_AMBIGUOUS`, `WORK_MISNAMED`, `BAD_EVENT_LOG`, `NO_SUCH_BACKUP`, `BACKUP_AMBIGUOUS`, `BACKUP_FAILED`, `RESTORE_FAILED` | `Work/` has no usable active work (none, several, misnamed, not a plain file, or not a song); no single plain backup has that number; or a backup could not be made and read back. Nothing was replaced. | Ask the person to resolve ambiguous or unreadable files. With no work, use `get_backups` and ask whether to restore or start a draft. |
 | `WORK_UNCONFIRMED` | After `backup`, `restore` or `new_draft`: what it put in `Work/` stays, but a step after it failed. | Read the song (`get_state`) and `get_backups`; tell the person what the message says. |
 | `WORK_BUSY` | A write to the work was cut off: `restore` or `new_draft` replaced nothing. | Read the song (`get_state`), which finishes or undoes it, then ask again. |
 | `RMIDI_CONFLICT`, `TOO_MANY_SOUNDS`, `NOT_AVAILABLE` | The studio's RMIDI download only: colliding sound numbers, more kits or banks than an embedded soundfont holds, or missing evidence it needs. | Ask the person before changing instruments, or keep regular MIDI. |

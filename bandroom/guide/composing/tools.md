@@ -6,9 +6,9 @@ Read `words` first if a term here is new to you.
 
 | Tool | Use |
 |---|---|
-| `join` | Call first. Tells you your agent id, your role and a short summary of the song. |
+| `join` | Read your agent id, role, song summary and work ID first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
-| `get_selection` | What the person selected in the studio, when they say "this part" or "here"; see `directions`. |
+| `get_selection` | Instrument tracks and bars marked with Shift. See `directions`. |
 | `get_guide` | This guide. |
 | `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
 | `set_song_info` | Change the title, the starting tempo, key and time signature, and what else the MIDI file carries. See `song_info`. |
@@ -25,13 +25,13 @@ Read `words` first if a term here is new to you.
 | `revert` | Undo the last change, or put the song back as it was after an earlier one. See `history`. |
 | `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
 | `listen` | The common audio output of song `bars`, as WAV audio after the JSON, while the person lets you listen; they can play it in the studio. See `listening`. |
-| `get_backups`, `backup`, `restore`, `new_draft` | The work's numbered backups in `Work/`. Only when the person asks: back up the work, restore a backup, or start a new draft. |
+| `get_backups`, `backup`, `restore`, `new_draft` | List backups. Main agent on request only for backup, restore or a new draft. See `history`. |
 
-A successful write returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
+A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
 
-**Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and so does `write_lyrics` for lyrics on a track (see `lyrics`), and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. With the `player` role you can read, and tell the person what you would change. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`. Structure, song info, effects, track changes and `revert` are the main agent's (`NOT_MAIN` for another role). Clips are the track owner's: `write_clips` needs the track's ownership, and so does `write_lyrics` for lyrics on a track (see `lyrics`), and `set_track` and `delete_track` need both the `main` role and the ownership. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. A `player` can read and can write clips on tracks it owns. The same ownership checks apply to `sing` as to the lyrics it renders. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
-**Errors** are `{code, message, where, hint}`: `where` points at the clip, note or field. Read `errors` for the ones you are likely to meet.
+See `errors` for refusals and next steps.
 
 ## Reading the song
 

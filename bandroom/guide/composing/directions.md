@@ -4,7 +4,9 @@ The person makes a selection (see `get_selection`) and gives a direction, often 
 
 ## What they selected
 
-The person can select tracks and bars in the studio (Shift+drag, or Shift+click for one bar) and then say "make this part …". `get_selection` returns:
+Shift+drag on the studio’s instrument lanes marks tracks and whole bars. Shift+click there marks one bar. `get_selection` reads those marks. It cannot read Track focus or Mix picks, including a range picked with Shift on names. If the person means a vocal or a group in Mix, check which names they mean before acting (see `mix`).
+
+`get_selection` returns
 
 - `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
 - `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
@@ -18,7 +20,7 @@ The person can select tracks and bars in the studio (Shift+drag, or Shift+click 
 
 The tables below give the usual musical terms and a few plain ways of saying them. The person may say it their own way, in any language. When what they mean by an expression is settled (they explain it, or you ask and they answer), write it as a tag (see `tags`) on the tracks and bars it is meant for, or on the whole song, for example "'lift it' means a crescendo with a fuller texture". From then on, in this conversation and in later ones, read that expression by the memos of the tags on the part you are changing and on the whole song: `get_tags` with no arguments lists them all with their memos. A memo counts by where its tag is, not by when it was written. When the person changes what it means, change that memo (`write_memo` with `memo`); if it is not yours, ask them to change it in the studio. If memos that apply to the part you are changing (on it, or on the whole song) give the expression different meanings, do not choose by their order: ask the person.
 
-## Before changing anything
+## Before changing notes or automation
 
 1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
 2. If the selected bars play more than once (another occurrence, or another pass of a repeat), their clip is shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
