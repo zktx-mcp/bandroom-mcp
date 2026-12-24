@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from bandroom.core.layout import Layout, Span, among, bar_labels, bars_text, song_layout
-from bandroom.core.state import ordered_tracks
+from bandroom.core.state import is_vocal, ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.inputs import song_bars, track_named
 from bandroom.core.events import utc_now
@@ -111,8 +111,9 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     layout = decided.layout
     chosen = set(selection.get("tracks", []))
     # in song order (the order the tracks were created); a track deleted since is gone from it
-    picked = [(track["id"], name) for name, track in ordered_tracks(state) if track["id"] in chosen]
-    ids, tracks = [id_ for id_, _ in picked], [name for _, name in picked]
+    picked = [(name, track) for name, track in ordered_tracks(state) if track["id"] in chosen]
+    ids, tracks = [track["id"] for _, track in picked], [name for name, _ in picked]
+    clipped = [name for name, track in picked if not is_vocal(track)]  # a vocal track has no clips to share
     first, last = selection.get("from_bar"), selection.get("to_bar")
     if not tracks or not isinstance(first, int) or not isinstance(last, int) or not among(layout.total_bars, first):
         return None
@@ -129,7 +130,7 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
         }
         for span in spans
     ]
-    shared = sorted({span.occurrence.section for span in spans if _played_again(layout, span)})
+    shared = sorted({span.occurrence.section for span in spans if _played_again(layout, span)}) if clipped else []
     out: dict[str, Any] = {
         "tracks": tracks,
         "track_ids": ids,  # what the studio holds them by
@@ -141,12 +142,12 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
         "selected_at_revision": selection.get("revision"),
         "song_changed_since": selection.get("revision") != state["revision"],
     }
-    crossing = _written_into(decided, tracks, layout.tick(first))
+    crossing = _written_into(decided, clipped, layout.tick(first))
     if crossing:
         out["written_into"] = crossing
     if shared:
         out["warning"] = (
-            f"Section {', '.join(shared)} plays the selected bars more than once (another occurrence or another pass of a repeat), and its clips are shared. "
+            f"Section {', '.join(shared)} plays the selected bars more than once (another occurrence or another pass of a repeat), and the clips of {', '.join(clipped)} there are shared. "
             "Ask whether the person wants to change every one or only the selected one."
         )
     return out
@@ -167,7 +168,7 @@ def _written_into(decided: Sending, tracks: list[str], start: int) -> list[dict[
     cut it, a pedal hold it) is not known from it."""
     layout = decided.layout
     out: list[dict[str, Any]] = []
-    for track_name in tracks:
+    for track_name in tracks:  # instrument tracks: a vocal track places no notes
         counts: dict[int, int] = {}
         for note in decided.tracks[track_name].placed:
             if note.start < start < note.end:

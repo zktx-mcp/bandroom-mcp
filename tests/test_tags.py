@@ -1,4 +1,4 @@
-"""Tags and memos: written by the person and by agents, kept apart from what a revert changes."""
+"""Tags and memos: written by the person and by agents, about the song and kept out of its music."""
 
 from __future__ import annotations
 
@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bandroom.core import history, tagging, tags
-from bandroom.core.answers import write_answer
+from bandroom.core import tagging, tags
 from bandroom.core.events import EventStore
 from bandroom.core.layout import song_layout
 from bandroom.core.tracks import create_track, delete_track, set_track
@@ -44,18 +43,10 @@ def test_a_tag_on_selected_bars_is_kept_by_section(two_agents: EventStore) -> No
     assert tagging.create_tag(two_agents, "ai.main", tracks=["Piano"], from_bar=1)["tag"] == "Piano_A_2"
 
 
-def test_tags_are_not_in_the_midi_and_a_revert_leaves_them(two_agents: EventStore) -> None:
+def test_tags_are_not_in_the_midi(two_agents: EventStore) -> None:
     before = export_bytes(two_agents.state).data
     tagging.create_tag(two_agents, "human", tag="hook", text="this", tracks=["Piano"], from_bar=1, to_bar=2)
     assert export_bytes(two_agents.state).data == before
-    at = two_agents.latest_revision()
-    set_track(two_agents, "ai.main", "Piano", style="soft")
-    tagging.write_memo(two_agents, "ai.second", "hook", "agreed")
-    history.revert_to(two_agents, "ai.main", at - 1)  # back to before the tag was even made
-    assert two_agents.state["tracks"]["Piano"]["style"] == "sparse"  # the song is back
-    assert [m["text"] for m in tags.view(two_agents.state, "hook")["memos"]] == ["this", "agreed"]
-    history.undo(two_agents, "human")  # and undoing the revert leaves them too
-    assert len(tags.view(two_agents.state, "hook")["memos"]) == 2
 
 
 def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(two_agents: EventStore) -> None:
@@ -74,31 +65,36 @@ def test_agents_change_only_what_they_wrote_and_reply_to_the_rest(two_agents: Ev
     assert tags.mentions_agent("ask @ai.main.x.", "ai.main.x")
 
 
-def test_a_memo_is_credited_to_who_wrote_its_text_and_stays_with_who_started_it(two_agents: EventStore) -> None:
+def test_a_memo_is_for_who_wrote_its_text_to_change_and_the_person_takes_it_over_by_rewriting(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "human", tag="hook", text="the person's idea", tracks=["Piano"], from_bar=1)
     tagging.write_memo(two_agents, "ai.second", "hook", "an answer")
     memo = lambda: tags.view(two_agents.state, "hook")["memos"][1]  # noqa: E731
     by = lambda author: [t["tag"] for t in tags.listing(two_agents.state, song_layout(two_agents.state), author=author)]  # noqa: E731
     tagging.write_memo(two_agents, "human", "hook", "an answer", memo=2, status="open")  # a status alone writes no text
     assert memo()["author"] == "ai.second" and by("ai.second") == ["hook"]
+    tagging.write_memo(two_agents, "ai.second", "hook", "an answer, still mine", memo=2)  # so the memo is still its writer's
+    assert code(tagging.write_memo, two_agents, "ai.main", "hook", "mine now", memo=2) == "NOT_AUTHOR"
     tagging.write_memo(two_agents, "human", "hook", "the person's answer", memo=2)
     assert memo() == {"memo": 2, "text": "the person's answer", "author": "human", "revision": memo()["revision"], "status": "open"}
     assert by("ai.second") == []  # the text it holds is the person's
-    replayed = two_agents.state_at(two_agents.latest_revision())["tags"]["hook"]["memos"][1]  # the log read again from the start
-    assert (replayed["author"], replayed["started_by"]) == ("human", "ai.second") and "started_by" not in memo()
-    # who started it may still change, delete and restore it; another agent may not
-    assert code(tagging.write_memo, two_agents, "ai.main", "hook", "mine now", memo=2) == "NOT_AUTHOR"
-    assert code(tagging.delete_memo, two_agents, "ai.main", "hook", 2) == "NOT_AUTHOR"
-    tagging.delete_memo(two_agents, "ai.second", "hook", 2)
-    tagging.restore_memo(two_agents, "ai.second", "hook", 2)
-    assert tagging.write_memo(two_agents, "ai.second", "hook", "agreed", memo=2)["memos"][1]["author"] == "ai.second"
+    # the person's now, also after replaying the log: the agent that wrote it first may not change, delete or restore it
+    assert two_agents.state_at(two_agents.latest_revision())["tags"]["hook"]["memos"][1]["author"] == "human"
+    assert code(tagging.write_memo, two_agents, "ai.second", "hook", "mine again", memo=2) == "NOT_AUTHOR"
+    assert code(tagging.write_memo, two_agents, "ai.second", "hook", "the person's answer", memo=2, status="done") == "NOT_AUTHOR"
+    assert code(tagging.delete_memo, two_agents, "ai.second", "hook", 2) == "NOT_AUTHOR"
+    tagging.delete_memo(two_agents, "human", "hook", 2)
+    assert code(tagging.restore_memo, two_agents, "ai.second", "hook", 2) == "NOT_AUTHOR"
+    tagging.restore_memo(two_agents, "human", "hook", 2)
+    # it replies instead
+    assert tagging.write_memo(two_agents, "ai.second", "hook", "agreed")["memos"][2]["author"] == "ai.second"
 
 
 def test_deleting_keeps_the_name_and_restoring_brings_memos_back(two_agents: EventStore) -> None:
     tagging.create_tag(two_agents, "ai.main", tag="hook", text="one", tracks=["Piano"], from_bar=1)
     tagging.write_memo(two_agents, "human", "hook", "two")
     tagging.create_tag(two_agents, "human", tag="other", text="🎵 see #hook, not #hooked, then #hook")
-    tagging.delete_tag(two_agents, "ai.main", "hook")
+    assert code(tagging.delete_tag, two_agents, "ai.main", "hook") == "NOT_AUTHOR"  # its own tag, holding the person's memo
+    tagging.delete_tag(two_agents, "human", "hook")
     assert tags.listing(two_agents.state, song_layout(two_agents.state)) == [tags.view(two_agents.state, "other")]
     # where each #hook starts, counted in characters (the studio links them there); shown dimmed
     assert tags.view(two_agents.state, "other")["memos"][0]["mentions"] == [{"tag": "hook", "at": [6, 31], "deleted": True}]
@@ -108,6 +104,8 @@ def test_deleting_keeps_the_name_and_restoring_brings_memos_back(two_agents: Eve
     assert [m["text"] for m in tags.view(two_agents.state, "hook")["memos"]] == ["one", "two"]
     tagging.delete_memo(two_agents, "human", "hook", 2)
     assert [m["memo"] for m in tags.view(two_agents.state, "hook")["memos"]] == [1]
+    # a deleted memo comes back only under its tag: the person's to delete with it still
+    assert code(tagging.delete_tag, two_agents, "ai.main", "hook") == "NOT_AUTHOR"
     tagging.restore_memo(two_agents, "human", "hook", 2)
     assert [m["memo"] for m in tags.view(two_agents.state, "hook")["memos"]] == [1, 2]
 
@@ -168,20 +166,6 @@ def test_bad_input_is_refused_with_where_it_is(two_agents: EventStore) -> None:
     assert code(tagging.write_memo, two_agents, "human", "t", "x", status="maybe") == "BAD_MEMO"
     assert code(tagging.delete_memo, two_agents, "human", "t", 7) == "MEMO_MISSING"
     assert code(tagging.set_tag, two_agents, "human", "t") == "NO_CHANGE"
-
-
-def test_undo_steps_over_tags_and_takes_them_along_with_a_track_renamed_back(two_agents: EventStore) -> None:
-    tagging.create_tag(two_agents, "human", tag="hook", text="x", tracks=["Piano"], from_bar=1)
-    set_track(two_agents, "ai.main", "Piano", new_name="Keys")
-    tagging.write_memo(two_agents, "ai.second", "hook", "reply after the rename")
-    undone = write_answer(history.undo(two_agents, "human"))  # the last change to the song is the rename, not the memo
-    assert [c["type"] for c in undone["undone"]] == ["track_updated"] and "Piano" in two_agents.state["tracks"]
-    assert tags.view(two_agents.state, "hook")["location"]["labels"] == ["Piano@1"]
-    assert len(tags.view(two_agents.state, "hook")["memos"]) == 2
-    rows = history.history(two_agents)["changes"]
-    assert "in_effect" not in rows[1] and rows[1]["type"] == "memo_written"  # a memo is never undone
-    history.redo(two_agents, "human")
-    assert tags.view(two_agents.state, "hook")["location"]["labels"] == ["Keys@1"]
 
 
 def test_tag_names_and_memos_have_no_length_limit(studio) -> None:
@@ -275,16 +259,6 @@ def test_a_section_respelled_beside_another_copy_of_it_is_the_one_renamed(two_ag
         assert ids["B "] == b and ids[copy] != b and "B" not in ids
         assert tags.view(two_agents.state, "on_b")["location"]["sections"][0]["section"] == "B "
         two_agents.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1, "copy_of": "B "}], "occurrences": new_occurrences("A", "B")})
-
-
-def test_a_revert_across_a_section_rename_finds_the_tag_under_each_name(two_agents: EventStore) -> None:
-    tagging.create_tag(two_agents, "human", tag="second_a", text="x", from_bar=4, to_bar=5)
-    two_agents.append("ai.main", "structure_set", {"sections": [{"name": "Verse", "bars": 2, "copy_of": "A"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("Verse", "B", "Verse")})
-    history.undo(two_agents, "human")
-    location = tags.view(two_agents.state, "second_a")["location"]
-    assert location["sections"][0]["section"] == "A" and location["bars"] == "4-5"
-    history.redo(two_agents, "human")
-    assert tags.view(two_agents.state, "second_a")["location"]["sections"][0]["section"] == "Verse"
 
 
 def test_every_tag_tool_returns_the_change_it_recorded(two_agents: EventStore) -> None:

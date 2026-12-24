@@ -121,14 +121,15 @@ def sound(session) -> list[list[tuple[int, str]]]:
 # --- the tools ---------------------------------------------------------------------------------------------------------
 
 
-def test_thirty_two_tools_with_tempo_written_where_it_belongs(empty) -> None:
+def test_thirty_one_tools_with_tempo_written_where_it_belongs(empty) -> None:
     tools = {t["name"]: set(t["inputSchema"]["properties"]) for t in registered_tools(empty)}
     assert sorted(tools) == sorted([
         "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "export_midi", "export_wav", "listen",
-        "sing", "set_structure", "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "write_lyrics", "revert",
+        "sing", "set_structure", "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "write_lyrics",
         "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "get_backups", "backup", "restore", "new_draft",
     ])  # fmt: skip
-    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars"}, {"lyrics"}, set())
+    assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars"}, {"track"}, set())
+    assert {"kind", "voice", "vocoder", "lexicons"} <= tools["create_track"] and tools["write_lyrics"] == {"track", "text", "language", "marks", "fit"}
     assert tools["set_structure"] == {"sections", "occurrences", "occurrence_settings", "time_sig_resolution"}
     assert tools["set_song_info"] == {
         "title", "bpm", "key", "time_sig", "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts",
@@ -505,11 +506,6 @@ def test_delete_takes_away_what_the_new_signature_has_no_beat_for(empty) -> None
     assert first[0] == (0, 60) and next(value for tick, value in reversed(first) if tick <= WALTZ) == 80
     assert [value for _, value in first] == sorted(value for _, value in first)
 
-    # One undo brings back the 4/4 bars and everything on them.
-    payload(tool(empty, "revert"))
-    assert time_sigs(midi(empty)) == [(0, 4, 4), (2 * BAR, 4, 4)] and positions(empty, "Lead", "A") == ["1:1:0", "2:4:0"]
-    assert note_ons(empty, "Lead") == [(0, 60), (BAR + 3 * QUARTER, 64), (2 * BAR, 60), (3 * BAR + 3 * QUARTER, 64)]
-
 
 def test_rebar_redraws_the_barlines_and_the_song_sounds_the_same(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3, "chords": "C | G | Am"}], "occurrences": new("A", "A")}))
@@ -532,10 +528,6 @@ def test_rebar_redraws_the_barlines_and_the_song_sounds_the_same(empty) -> None:
     assert a["chords"] == "C | C:1 G:2 | G:2 Am:1 | Am"
     # The tag stays on song bar 2, which is other music now.
     assert done["warnings"] == ["Review tag turn after rebar."]
-
-    payload(tool(empty, "revert"))
-    assert time_sigs(midi(empty)) == [(0, 4, 4), (3 * BAR, 4, 4)] and sound(empty) == before
-    assert positions(empty, "Lead", "A") == ["1:1:0", "2:4:0", "3:4:240"] and section(empty, "A")["chords"] == "C | G | Am"
 
 
 def test_rebar_ends_the_section_where_it_ended_with_a_shorter_last_bar(empty) -> None:
@@ -563,8 +555,10 @@ def test_with_nothing_lost_an_edit_keeps_positions_and_rebar_keeps_time(empty) -
     assert time_sigs(midi(empty)) == [(0, 6, 8)] and positions(empty, "Lead", "A") == ["1:2:0", "2:3:0"]
     assert note_ons(empty, "Lead") == [(eighth, 60), (WALTZ + 2 * eighth, 64)]
 
+    # 3/4 written back, the notes are on the same beats again, quarters now.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig": "3/4"}]}))
+    assert positions(empty, "Lead", "A") == ["1:2:0", "2:3:0"] and note_ons(empty, "Lead") == [(QUARTER, 60), (WALTZ + 2 * QUARTER, 64)]
     # Rebar instead: the notes stay in time, and are written on the eighths they fall on.
-    payload(tool(empty, "revert"))
     payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": [{"section": "A", "choice": "rebar"}]}))
     assert time_sigs(midi(empty)) == [(0, 6, 8)] and positions(empty, "Lead", "A") == ["1:3:0", "2:5:0"]
     assert note_ons(empty, "Lead") == [(QUARTER, 60), (WALTZ + 2 * QUARTER, 64)]
@@ -593,7 +587,8 @@ def test_a_wrong_or_mixed_resolution_is_refused(empty, case) -> None:
     assert empty["store"].latest_revision() == revision
 
 
-def test_each_choice_names_its_own_sections_and_a_retry_built_from_the_offer_runs(empty) -> None:
+@pytest.mark.parametrize("choice", ["rebar", "delete"])
+def test_each_choice_names_its_own_sections_and_a_retry_built_from_the_offer_runs(empty, choice) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new("A", "B")}))
     payload(tool(empty, "set_song_info", {"markers": [{"bar": 1, "beat": 4, "text": "four"}]}))
     edit = {"sections": [{"name": "A", "time_sig": "3/4"}, {"name": "B", "time_sig": "2/4"}]}
@@ -601,57 +596,66 @@ def test_each_choice_names_its_own_sections_and_a_retry_built_from_the_offer_run
     # Delete names the section that loses something; rebar names every section the request edits.
     assert [(found["section"], found["choices"], len(found["items"])) for found in asked["affected"]] == [("A", ["delete", "rebar"], 1), ("B", ["rebar"], 0)]
 
-    def offered(choice: str) -> list[dict]:
-        return [{"section": found["section"], "choice": choice} for found in asked["affected"] if choice in found["choices"]]
-
-    assert "deleted" not in payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered("rebar")}))
-    payload(tool(empty, "revert"))
-    deleted = payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered("delete")}))
-    assert deleted["deleted"] == asked["affected"][0]["items"] and time_sigs(midi(empty)) == [(0, 3, 4), (WALTZ, 2, 4)]
+    done = payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered(asked, choice)}))
+    if choice == "rebar":
+        assert "deleted" not in done
+    else:
+        assert done["deleted"] == asked["affected"][0]["items"] and time_sigs(midi(empty)) == [(0, 3, 4), (WALTZ, 2, 4)]
 
 
-def test_a_delete_that_leaves_out_a_section_losing_something_after_another_edit_is_asked_again(empty) -> None:
+EDIT_ABC = {"sections": [{"name": "A", "time_sig": "3/4"}, {"name": "B", "time_sig": "2/4"}, {"name": "C", "time_sig": "3/4"}]}
+
+
+def offered(refusal: dict, choice: str) -> list[dict]:
+    return [{"section": found["section"], "choice": choice} for found in refusal["affected"] if choice in found["choices"]]
+
+
+def affected(refusal: dict) -> list[tuple]:
+    return [(found["section"], found["choices"], len(found["items"])) for found in refusal["affected"]]
+
+
+def asked_again_after_another_edit(empty) -> tuple[list[dict], dict]:
+    """The delete offered for A, then asked again: a marker went on beat 3 of B, which 2/4 does not have, so B now loses
+    something the delete does not name. The delete first offered, and the refusal that asks again."""
     payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": 1} for name in "ABC"], "occurrences": new("A", "B", "C")}))
     payload(tool(empty, "create_track", {"track": "Locked", "instrument": "Cello"}))
     payload(tool(empty, "set_song_info", {"markers": [{"bar": 1, "beat": 4, "text": "four"}]}))
-    edit = {"sections": [{"name": "A", "time_sig": "3/4"}, {"name": "B", "time_sig": "2/4"}, {"name": "C", "time_sig": "3/4"}]}
-
-    def offered(refusal: dict, choice: str) -> list[dict]:
-        return [{"section": found["section"], "choice": choice} for found in refusal["affected"] if choice in found["choices"]]
-
-    def listed(refusal: dict) -> list[tuple]:
-        return [(found["section"], found["choices"], len(found["items"])) for found in refusal["affected"]]
-
-    first = offered(error(tool(empty, "set_structure", edit)), "delete")
+    first = offered(error(tool(empty, "set_structure", EDIT_ABC)), "delete")
     assert first == [{"section": "A", "choice": "delete"}]
-    # Then a marker goes on beat 3 of B, which 2/4 does not have: B now loses something the delete does not name.
     markers = [{"bar": 1, "beat": 4, "text": "four"}, {"bar": 2, "beat": 3, "text": "three"}]
     payload(tool(empty, "set_song_info", {"markers": markers}))
     revision = empty["store"].latest_revision()
-    asked = error(tool(empty, "set_structure", {**edit, "time_sig_resolution": first}))
+    asked = error(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": first}))
     assert asked["code"] == "TIME_SIG_RESOLUTION_REQUIRED"
-    assert listed(asked) == [("A", ["delete", "rebar"], 1), ("B", ["delete", "rebar"], 1), ("C", ["rebar"], 0)]
+    assert affected(asked) == [("A", ["delete", "rebar"], 1), ("B", ["delete", "rebar"], 1), ("C", ["rebar"], 0)]
     assert empty["store"].latest_revision() == revision and payload(tool(empty, "get_state", {"detail": "song"}))["markers"] == markers
+    return first, asked
+
+
+def test_a_delete_that_leaves_out_a_section_losing_something_after_another_edit_is_asked_again(empty) -> None:
+    _, asked = asked_again_after_another_edit(empty)
     # The whole request sent again from the current offer runs.
-    done = payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered(asked, "delete")}))
+    done = payload(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": offered(asked, "delete")}))
     assert sorted(done["deleted"]) == sorted(item for found in asked["affected"] for item in found["items"])
     assert time_sigs(midi(empty)) == [(0, 3, 4), (WALTZ, 2, 4), (WALTZ + 2 * QUARTER, 3, 4)]
 
-    # Back before that, B also gets a text on a track the person then locks.
-    payload(tool(empty, "revert"))
+
+def test_a_delete_naming_a_locked_tracks_text_is_refused_and_rebar_is_offered(empty) -> None:
+    first, asked = asked_again_after_another_edit(empty)
+    # B also gets a text on a track the person then locks.
     payload(tool(empty, "set_track", {"track": "Locked", "texts": [{"bar": 2, "beat": 3, "text": "three"}]}))
     set_track(empty["store"], "human", "Locked", owner="human")
     revision = empty["store"].latest_revision()
     # Naming B would delete that text: refused. Naming a section that loses nothing stays wrong.
-    refused = error(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered(asked, "delete")}))
+    refused = error(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": offered(asked, "delete")}))
     assert refused["code"] == "NOT_OWNER" and "Locked" in refused["message"]
-    assert error(tool(empty, "set_structure", {**edit, "time_sig_resolution": [*first, {"section": "C", "choice": "delete"}]}))["code"] == "BAD_TIME_SIG"
+    assert error(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": [*first, {"section": "C", "choice": "delete"}]}))["code"] == "BAD_TIME_SIG"
     # Leaving B out does not try to delete it: asked again, with B's items listed and only rebar offered.
-    again = error(tool(empty, "set_structure", {**edit, "time_sig_resolution": first}))
+    again = error(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": first}))
     assert again["code"] == "TIME_SIG_RESOLUTION_REQUIRED" and "Locked" in again["hint"]
-    assert listed(again) == [("A", ["rebar"], 1), ("B", ["rebar"], 2), ("C", ["rebar"], 0)]
+    assert affected(again) == [("A", ["rebar"], 1), ("B", ["rebar"], 2), ("C", ["rebar"], 0)]
     assert empty["store"].latest_revision() == revision
-    assert "deleted" not in payload(tool(empty, "set_structure", {**edit, "time_sig_resolution": offered(again, "rebar")}))
+    assert "deleted" not in payload(tool(empty, "set_structure", {**EDIT_ABC, "time_sig_resolution": offered(again, "rebar")}))
 
 
 def test_rebar_keeps_where_the_automatic_pedal_lifts(empty) -> None:

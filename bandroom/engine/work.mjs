@@ -1,7 +1,8 @@
-// The work kept with the song beside its events, as it is now and with no history of it: the render each lyrics part
-// keeps (`renders`, one whole part each), what each part was rendered with (`rendered_with`, one row per fact of a
-// choice's files, kept when its render is replaced), whether each track and lyrics part is switched off (`mutes`, one
-// row per key) and the agents' sing requests while they are of use, with what became of them (`sing_requests`, `sing_steps`),
+// The work kept with the song beside its events, as it is now and with no history of it, each row of a track by its
+// id: the render each vocal track keeps (`renders`, one whole track each), what each vocal track was rendered with
+// (`rendered_with`, one row per fact of a choice's files, kept when its render is replaced), whether each track the
+// person switched is off (`mutes`, one row per track) and the agents' sing requests while they are of use, with what
+// became of them (`sing_requests`, `sing_steps`); a deleted track's rows go with its event (core/events.py),
 // in the work file (bandroom/db/schema.sql), read and written here only, with Node's own SQLite (node:sqlite). The host
 // runs one action at a time on the work file Python opened for it (src/host.ts `work`; bandroom/engine/__init__.py:
 // work_look, work_read, render_samples, render_evidence, keep_render, keep_mutes, ask_sing, sing_step, sing_steps),
@@ -9,34 +10,33 @@
 // else changes the file meanwhile. The job names the `action`:
 //
 // - look: {revision, changes: {renders, mutes, requests, steps}}, the newest events revision and the newest row id of
-//   those tables (an id is never used again, so a row put in place of another changes it; what a part was rendered
+//   those tables (an id is never used again, so a row put in place of another changes it; what a track was rendered
 //   with changes only with its render): what a poll compares, nothing more;
-// - read: in one read transaction, the newest events revision with what is kept at it: the render of each lyrics part
-//   ({id, lyrics, track, input, identity, rate, hop, start, frames, sha256, made}: no provenance, evidence or samples,
-//   which no read of the song uses); what each part was rendered with ({lyrics, fact, value}, both JSON text, as kept); each
-//   mute setting ({kind, key, muted}); of the sing requests, the newest of each lyrics part with its steps ({id, lyrics,
+// - read: in one read transaction, the newest events revision with what is kept at it: the render of each vocal track
+//   ({id, track, input, identity, rate, hop, start, frames, sha256, made}: no provenance, evidence or samples, which no
+//   read of the song uses); what each track was rendered with ({track, fact, value}, both JSON text, as kept); each
+//   mute setting ({track, muted}); of the sing requests, the newest of each vocal track with its steps ({id, track,
 //   input, agent, made, revision, steps: {step: {detail (JSON text), made}}}); and the changes as `look` gives them.
-//   Whether a part plays its render, and which mutes apply, is decided in Python from the state at that revision
-//   (core/vocals.py);
+//   What the rows mean, and which mutes apply, is decided in Python from the state at that revision (core/vocals.py);
 // - samples {renders: [id]}: {renders: [{id, sha256, size}]}, then each render's samples in that order; MISSING when
 //   one is not kept (a render another took the place of included);
 // - evidence {renders: [id]}: {renders: [{id, evidence (its JSON text)}]}; MISSING when one is not kept;
 // - store, with everything in the input (a render's row and evidence grow with the song): one line of JSON
 //   {revision, render: row, finished?: {request, detail, made}}, then the render's samples, as many as the row names.
-//   Kept in place of the part's render, with each fact of what it was rendered with (the row's `known`: {fact: value})
-//   in place of the part's fact of that name, only when the newest events revision is still the one it was decided at
-//   (CONFLICT otherwise); with `finished`, the request's finished step is kept in the same write, only when it was
-//   claimed and not yet finished (TAKEN otherwise); {render: id};
-// - mute {revision, mutes: [{kind, key, muted}]}: each key's setting, kept the same way, all or none; {mutes: the
-//   newest row id};
-// - ask {revision, before, request: {lyrics, input, agent, made}}: kept the same way, and with it the other requests of
-//   that lyrics part are let go, but those made at `before` or later (the call that asked one may still wait for how
-//   it ends) and the part's newest claimed one while it is not finished (a page may still be rendering it); {request:
+//   Kept in place of the track's render, with each fact of what it was rendered with (the row's `known`: {fact: value})
+//   in place of the track's fact of that name, only when the newest events revision is still the one it was decided at
+//   (CONFLICT otherwise: a track deleted meanwhile never gets its render back); with `finished`, the request's finished
+//   step is kept in the same write, only when it was claimed and not yet finished (TAKEN otherwise); {render: id};
+// - mute {revision, mutes: [{track, muted}]}: each track's setting, kept the same way, all or none; {mutes: the newest
+//   row id};
+// - ask {revision, before, request: {track, input, agent, made}}: kept the same way, and with it the other requests of
+//   that vocal track are let go, but those made at `before` or later (the call that asked one may still wait for how
+//   it ends) and the track's newest claimed one while it is not finished (a page may still be rendering it); {request:
 //   id};
 // - step {request, step, detail, made, needs: [step], unless: [step]}: the step is kept only when the request has every
 //   step of `needs` and none of `unless` (TAKEN otherwise; MISSING when there is no such request), decided in the same
 //   write transaction as the insert, so of two steps that exclude each other one is kept; {step: id};
-// - steps {request}: {request: {id, lyrics, input, agent, made, revision}, steps: {step: {detail, made}}}; MISSING
+// - steps {request}: {request: {id, track, input, agent, made, revision}, steps: {step: {detail, made}}}; MISSING
 //   when there is no such request;
 // - unasked: every sing request let go, of a copy of the work made to be a backup (bandroom/works.py), so no request is
 //   in a backup, or taken up again in a work put in place from one; {}.
@@ -114,15 +114,15 @@ function look(db) {
 function read(db) {
   return reading(db, () => {
     const revision = revisionOf(db);
-    const renders = db.prepare("SELECT id, lyrics, track, input, identity, rate, hop, start, frames, sha256, made FROM renders ORDER BY id").all();
-    const known = db.prepare("SELECT lyrics, fact, value FROM rendered_with ORDER BY id").all();
-    const mutes = db.prepare("SELECT kind, key, muted FROM mutes ORDER BY id").all();
+    const renders = db.prepare("SELECT id, track, input, identity, rate, hop, start, frames, sha256, made FROM renders ORDER BY id").all();
+    const known = db.prepare("SELECT track, fact, value FROM rendered_with ORDER BY id").all();
+    const mutes = db.prepare("SELECT track, muted FROM mutes ORDER BY id").all();
     const requests = db.prepare(
-      "SELECT id, lyrics, input, agent, made, revision FROM sing_requests " +
-      "WHERE id IN (SELECT MAX(id) FROM sing_requests GROUP BY lyrics) ORDER BY id",
+      "SELECT id, track, input, agent, made, revision FROM sing_requests " +
+      "WHERE id IN (SELECT MAX(id) FROM sing_requests GROUP BY track) ORDER BY id",
     ).all().map((request) => ({ ...request, steps: stepsOf(db, request.id) }));
     return {
-      revision, renders, known, mutes: mutes.map(({ kind, key, muted }) => ({ kind, key, muted: muted === 1 })), requests,
+      revision, renders, known, mutes: mutes.map(({ track, muted }) => ({ track, muted: muted === 1 })), requests,
       changes: changesOf(db),
     };
   });
@@ -174,13 +174,13 @@ function store(db, job, input) {
   return writing(db, revision, () => {
     if (finished) open(db, finished.request, ["claimed"], ["finished"]);
     const render = Number(db.prepare(
-      "INSERT OR REPLACE INTO renders (lyrics, track, input, identity, rate, hop, start, frames, sha256, provenance, evidence, made, revision, samples) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO renders (track, input, identity, rate, hop, start, frames, sha256, provenance, evidence, made, revision, samples) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
-      r.lyrics, r.track, r.input, r.identity, r.rate, r.hop, r.start, r.frames, r.sha256, r.provenance, r.evidence, r.made, revision, samples,
+      r.track, r.input, r.identity, r.rate, r.hop, r.start, r.frames, r.sha256, r.provenance, r.evidence, r.made, revision, samples,
     ).lastInsertRowid);
-    const fact = db.prepare("INSERT OR REPLACE INTO rendered_with (lyrics, fact, value) VALUES (?, ?, ?)");
-    for (const [name, value] of Object.entries(r.known)) fact.run(r.lyrics, name, value);
+    const fact = db.prepare("INSERT OR REPLACE INTO rendered_with (track, fact, value) VALUES (?, ?, ?)");
+    for (const [name, value] of Object.entries(r.known)) fact.run(r.track, name, value);
     if (finished) insertStep(db, finished.request, "finished", finished.detail, finished.made);
     return { render };
   });
@@ -191,10 +191,10 @@ function ask(db, job) {
   return writing(db, job.revision, () => {
     // `made` is UTC to the millisecond in one width (bandroom/core/events.py utc_now): as text, in the order of time
     const gone = db.prepare(
-      "SELECT id FROM sing_requests r WHERE lyrics = ? AND made < ? AND NOT (" +
-      "r.id IS (SELECT MAX(s.request) FROM sing_steps s JOIN sing_requests c ON c.id = s.request WHERE c.lyrics = r.lyrics AND s.step = 'claimed') " +
+      "SELECT id FROM sing_requests r WHERE track = ? AND made < ? AND NOT (" +
+      "r.id IS (SELECT MAX(s.request) FROM sing_steps s JOIN sing_requests c ON c.id = s.request WHERE c.track = r.track AND s.step = 'claimed') " +
       "AND NOT EXISTS (SELECT 1 FROM sing_steps WHERE request = r.id AND step = 'finished'))",
-    ).all(r.lyrics, job.before);
+    ).all(r.track, job.before);
     const steps = db.prepare("DELETE FROM sing_steps WHERE request = ?");
     const asked = db.prepare("DELETE FROM sing_requests WHERE id = ?");
     for (const { id } of gone) {
@@ -202,8 +202,8 @@ function ask(db, job) {
       asked.run(id);
     }
     return {
-      request: Number(db.prepare("INSERT INTO sing_requests (lyrics, input, agent, made, revision) VALUES (?, ?, ?, ?, ?)")
-        .run(r.lyrics, r.input, r.agent, r.made, job.revision).lastInsertRowid),
+      request: Number(db.prepare("INSERT INTO sing_requests (track, input, agent, made, revision) VALUES (?, ?, ?, ?, ?)")
+        .run(r.track, r.input, r.agent, r.made, job.revision).lastInsertRowid),
     };
   });
 }
@@ -217,7 +217,7 @@ function step(db, job) {
 
 function steps(db, job) {
   return reading(db, () => {
-    const request = db.prepare("SELECT id, lyrics, input, agent, made, revision FROM sing_requests WHERE id = ?").get(job.request);
+    const request = db.prepare("SELECT id, track, input, agent, made, revision FROM sing_requests WHERE id = ?").get(job.request);
     if (!request) throw new WorkExit(MISSING);
     return { request, steps: stepsOf(db, job.request) };
   });
@@ -225,9 +225,9 @@ function steps(db, job) {
 
 function mute(db, job) {
   return writing(db, job.revision, () => {
-    const set = db.prepare("INSERT OR REPLACE INTO mutes (kind, key, muted, revision) VALUES (?, ?, ?, ?)");
+    const set = db.prepare("INSERT OR REPLACE INTO mutes (track, muted, revision) VALUES (?, ?, ?)");
     let last = 0;
-    for (const { kind, key, muted } of job.mutes) last = Number(set.run(kind, key, muted ? 1 : 0, job.revision).lastInsertRowid);
+    for (const { track, muted } of job.mutes) last = Number(set.run(track, muted ? 1 : 0, job.revision).lastInsertRowid);
     return { mutes: last };
   });
 }

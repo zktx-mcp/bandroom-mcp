@@ -3,10 +3,12 @@
 A tag marks some tracks over some bars, or the whole song when it has no
 location. It holds memos: the first one says what the tag is about, the rest
 are replies. The person and every agent may write them; an agent changes or
-deletes only the tags it made and the memos it started, the person anything.
-A memo's ``author`` is who wrote its current text; the right to change it
-stays with who started it (``started_by``, kept in state, never shown). They are about the song, not
-in it: a revert leaves them as they are, and the MIDI file does not carry them.
+deletes only the tags it made and the memos whose text it wrote, the person
+anything. A memo's ``author`` is who wrote its current text: once the person
+rewrites an agent's memo, it is the person's to change. An agent does not
+delete a tag that holds a memo of the person's, deleted or not, since a memo
+comes back only with its tag. They are about the song, not in it: each is
+deleted and restored on its own, and the MIDI file does not carry them.
 
 A location names tracks and sections by id, so a tag stays on the same music
 when tracks are renamed and sections are added, moved or renamed:
@@ -108,12 +110,13 @@ def _tag_hint(state: dict[str, Any]) -> str:
 
 def _may_change(author: str, holder: str, what: str) -> None:
     """Whether ``author`` may change, delete or restore a tag or memo: the person may, and whoever made the tag or
-    started the memo (``holder``: a tag's ``author``, a memo's ``started_by``), however its text was changed since."""
+    wrote the memo's text (``holder``: the ``author`` of either). A change of a memo's status alone leaves it with
+    whoever wrote its text."""
     if author != "human" and author != holder:
         raise BandroomError(
             "NOT_AUTHOR",
-            f"This {what} was {'started' if what == 'memo' else 'made'} by {holder}",
-            hint="An agent changes only what it made or started. Reply with write_memo instead, or ask the person.",
+            f"This {what} was {'written' if what == 'memo' else 'made'} by {holder}",
+            hint="An agent changes only the tags it made and the memos whose text it wrote. Reply with write_memo instead, or ask the person.",
         )
 
 
@@ -286,7 +289,8 @@ def tag_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, 
 
 def _deletion(deleting: bool, *, of_memo: bool) -> Callable[[dict[str, Any], int, str, dict[str, Any]], tuple[str | None, dict[str, Any]]]:
     """The rule that deletes (``deleting``) or restores a tag, or one of its memos (``of_memo``): whoever may change it
-    may (``_may_change``), and only a deleted one is restored. Only a live tag's memos are deleted or restored."""
+    may (``_may_change``), and only a deleted one is restored. Only a live tag's memos are deleted or restored, so an
+    agent does not delete a tag holding a memo of the person's, even a deleted one the person could restore."""
     def prepare(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
         name, tag = tag_of(state, p.get("tag"), deleted_ok=not deleting and not of_memo)
         target = _memo(tag, name, p.get("memo"), deleted_ok=not deleting) if of_memo else tag
@@ -294,7 +298,13 @@ def _deletion(deleting: bool, *, of_memo: bool) -> Callable[[dict[str, Any], int
         if not deleting:
             called = f"Memo {target['memo']} of {name!r}" if of_memo else f"Tag {name!r}"
             require(target["deleted"], "NO_CHANGE", f"{called} is not deleted", where=what)
-        _may_change(author, target["started_by"] if of_memo else target["author"], what)
+        _may_change(author, target["author"], what)
+        if deleting and not of_memo and author != "human":
+            held = [m["memo"] for m in tag["memos"] if m["author"] == "human"]
+            require(
+                not held, "NOT_AUTHOR", f"Tag {name!r} holds the person's memo {', '.join(map(str, held))}", where="tag",
+                hint="Only the person deletes a tag holding their memo. Ask the person, or reply with write_memo.",
+            )
         return name, {**_recorded(name, tag), **({"memo": target["memo"]} if of_memo else {})}
     return prepare
 
@@ -315,7 +325,7 @@ def memo_written(state: dict[str, Any], revision: int, author: str, p: dict[str,
     out: dict[str, Any] = {**_recorded(name, tag), "text": text}
     if p.get("memo") is not None:
         memo = _memo(tag, name, p["memo"])
-        _may_change(author, memo["started_by"], "memo")
+        _may_change(author, memo["author"], "memo")
         out["memo"] = memo["memo"]
         if "status" in p and status != memo["status"]:
             out["status"] = status

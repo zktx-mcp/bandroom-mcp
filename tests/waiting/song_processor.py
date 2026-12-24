@@ -212,12 +212,14 @@ async def check_the_song_only_output_of_one_interval_follows_the_mute():
         assert heard[0] > 0 and heard[1] == 0
 
 
-# Two sung lines sharing nothing but the song: "a" from 0.01 s at the instance's rate, all left; "b" from 1.99 s at half
-# that rate, all right, its end past the song's, which ends inside a render quantum (2 s at 44.1 kHz: 88200 frames).
+# Two sung lines sharing nothing but the song, of two vocal tracks (by id): the track 91's from 0.01 s at the instance's
+# rate, all left; the track 92's from 1.99 s at half that rate, all right, its end past the song's, which ends inside a
+# render quantum (2 s at 44.1 kHz: 88200 frames).
 RATE_44K = 44_100
+VOCAL_A, VOCAL_B = 91, 92
 LINES = [
-    {"id": 1, "sha256": "a" * 64, "lyrics": "a", "seconds": 0.01, "rate": RATE_44K, "samples": 1000, "volume": 127, "pan": 0},
-    {"id": 2, "sha256": "b" * 64, "lyrics": "b", "seconds": 1.99, "rate": RATE_44K // 2, "samples": 441, "volume": 127, "pan": 127},
+    {"id": 1, "sha256": "a" * 64, "track": VOCAL_A, "seconds": 0.01, "rate": RATE_44K, "samples": 1000, "volume": 127, "pan": 0},
+    {"id": 2, "sha256": "b" * 64, "track": VOCAL_B, "seconds": 1.99, "rate": RATE_44K // 2, "samples": 441, "volume": 127, "pan": 127},
 ]
 # another project's line 1: the same id, other content
 OTHER = [{**LINES[0], "sha256": "c" * 64}]
@@ -236,7 +238,7 @@ async def check_sung_lines_are_mixed_by_frame_with_their_gains_and_their_mutes()
         await write(empty)
         origin = track_row(await studio(empty))["id"]  # the track switched off: what sounds is the lines alone
         _, out, samples = await scene(empty, "vocals", lambda page: [
-            {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, page.prepare(1, 0, LINES), {"supply": True},
+            {"send": {"type": "mute", "origins": [origin]}}, page.prepare(1, 0, LINES), {"supply": True},
             {"until": "ended", "limit": 800},
         ], rate=RATE_44K, vocals=SAMPLES)
         need = reply(out, 1, "need")
@@ -253,12 +255,13 @@ async def check_sung_lines_are_mixed_by_frame_with_their_gains_and_their_mutes()
         assert set(channel(samples, 1, start_b, ended)) == {0.25} and set(channel(samples, 1, ended, out["frames"])) == {0.0}
         assert max(abs(x) for x in channel(samples, 0, start_b, ended)) < 1e-6
 
-        # a lyrics part switched off and on while it plays; a pause and resume; a seek with the same lines needs nothing
+        # a vocal track switched off and on while it plays, by its id as any track is; a pause and resume; a seek with the
+        # same lines needs nothing
         _, out, samples = await scene(empty, "vocals-mute", lambda page: [
-            {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, page.prepare(1, 0, LINES), {"supply": True}, {"quanta": 5},
-            {"send": {"type": "mute", "origins": [origin], "lyrics": ["a"]}}, {"quanta": 2},
+            {"send": {"type": "mute", "origins": [origin]}}, page.prepare(1, 0, LINES), {"supply": True}, {"quanta": 5},
+            {"send": {"type": "mute", "origins": [origin, VOCAL_A]}}, {"quanta": 2},
             {"send": {"type": "pause", "generation": 2}}, {"send": {"type": "resume", "generation": 3}},
-            {"send": {"type": "mute", "origins": [origin], "lyrics": []}}, {"quanta": 2},
+            {"send": {"type": "mute", "origins": [origin]}}, {"quanta": 2},
             page.prepare(4, 960, LINES), {"until": "playing", "limit": 400}, {"quanta": 2},
             {"send": {"type": "pause", "generation": 5}}, page.prepare(6, 0, OTHER),
         ], rate=RATE_44K, vocals=SAMPLES)
@@ -277,7 +280,7 @@ def window(samples, first_quantum, last_quantum):
 
 
 async def check_a_mix_saved_while_playing_is_heard_from_where_the_song_is_without_a_new_preparation():
-    # One held note. A saved volume change (an undo of it, as here, or the AI's) reaches the instance that plays only
+    # One held note. A saved volume change (the AI's, as here, or the person's) reaches the instance that plays only
     # through its adoption of the new schedule: no preview was sent, and no later message carries the level. The same
     # instance plays on from the frame it reached, at the new level, with no quantum silent; a preview then replaces the
     # level where the song holds it, and its end gives back the level the schedule holds there.
@@ -288,15 +291,15 @@ async def check_a_mix_saved_while_playing_is_heard_from_where_the_song_is_withou
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
         await ask(empty, "set_track", track="Lead", mix={"volume": 40})
         quiet = (await studio(empty))["playback"]
-        await ask(empty, "revert")  # the instrument's own volume again: the song the scene's page plays first
+        await ask(empty, "set_track", track="Lead", mix={"volume": None})  # the instrument's own volume again: the song the scene's page plays first
         origin = track_row(await studio(empty))["id"]
         song, out, samples = await scene(empty, "mix-adopted", lambda page: [
             page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200},
             {"send": {"type": "adopt", "generation": 2, "from": page.song["playback"]["performance"], "performance": quiet["performance"],
                       "schedule": quiet["schedule"], "vocals": []}},
             {"quanta": 100},
-            {"send": {"type": "mix", "tracks": {str(origin): {"7": 127}}, "lyrics": {}}}, {"quanta": 100},
-            {"send": {"type": "mix", "tracks": {}, "lyrics": {}}}, {"quanta": 100},
+            {"send": {"type": "mix", "tracks": {str(origin): {"7": 127}}, "vocals": {}}}, {"quanta": 100},
+            {"send": {"type": "mix", "tracks": {}, "vocals": {}}}, {"quanta": 100},
         ])
         assert quiet["performance"] != song["playback"]["performance"]
         adopted = reply(out, 2, "playing")
@@ -343,7 +346,7 @@ async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_nev
                 played = [page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200}]
                 for levels in ({"7": 127}, {}, {"93": 127}):  # the volume previewed, its end, then a chorus send
                     if mix:
-                        played.append({"send": {"type": "mix", "tracks": {str(origin): levels} if levels else {}, "lyrics": {}}})
+                        played.append({"send": {"type": "mix", "tracks": {str(origin): levels} if levels else {}, "vocals": {}}})
                     played.append({"quanta": 100})
                 return played
 

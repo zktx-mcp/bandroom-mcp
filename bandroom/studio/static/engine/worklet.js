@@ -114,7 +114,7 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 // The song processor plays one performance (the server's: its schedule and its banks) on an instance of the engine of
 // its own. It owns what it holds: the banks it has parsed and the schedule it was given. The page (playback.js) sends
 // requests, each with its generation, and this answers each with it:
-// - prepare {generation, performance, banks: [{id, role, sha256}], vocals: [{id, sha256, lyrics, seconds, rate,
+// - prepare {generation, performance, banks: [{id, role, sha256}], vocals: [{id, sha256, track, seconds, rate,
 //   samples, volume, pan}], target: {tick, seconds}}: the instance playing stops being serviced at once (its voices end
 //   with no output; it stays, parked, until another instance takes its place), and from then on its position is no
 //   longer the transport's. When this holds the performance's schedule, every bank it names and the samples of every
@@ -136,9 +136,9 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   playing, paused or ended, and no preparation has parked it since); otherwise "paused" with none: the page keeps
 //   the position it asked for, and nothing waits there.
 // - resume {generation}: the paused instance plays on from its position, with the one cut at an audio start.
-// - mute {origins, lyrics}: the origins (track ids) whose voices sound with no output, and the lyrics parts (by name)
-//   whose sung lines are not mixed, on every instance, from the next render quantum.
-// - mix {tracks: {origin: {controller: level}}, lyrics: {name: {volume?, pan?}}}: the mix the person is moving, heard
+// - mute {origins}: the tracks switched off, by id: an instrument track's voices sound with no output, and a vocal
+//   track's sung line (its `track`) is not mixed, on every instance, from the next render quantum.
+// - mix {tracks: {origin: {controller: level}}, vocals: {track: {volume?, pan?}}}: the mix the person is moving, heard
 //   at once on the instance that plays or waits, until the next mix message; one with nothing in it ends it, and the
 //   page sends none but that while an instance is prepared (mix.js), so an instance takes its place with none. Each level
 //   replaces its track's mix level where the song holds it: on the part where the engine's last decision for that
@@ -190,7 +190,7 @@ export function vocalGains(volume, pan) {
 }
 
 /** A sung line as an instance plays it: where and at what rate its samples are, its own mix, and its gains from it. */
-const sungLine = (v, data) => ({ lyrics: v.lyrics, seconds: v.seconds, rate: v.rate, data, volume: v.volume, pan: v.pan, gains: vocalGains(v.volume, v.pan) });
+const sungLine = (v, data) => ({ track: v.track, seconds: v.seconds, rate: v.rate, data, volume: v.volume, pan: v.pan, gains: vocalGains(v.volume, v.pan) });
 
 /**
  * Where a schedule holds its tracks' mix levels: the messages the build marks `mix`, by channel and controller
@@ -229,14 +229,15 @@ function mixPlaces(messages) {
  * Mixes sung lines into frames an instance has played: `count` frames from its frame `from` (counted from the song's
  * start), written from index 0 of `left` and `right`. Each line starts at the instance's frame for its seconds (the
  * cursor's one conversion, `frameOf`) and is read at its own rate, each output frame at the source position its frame
- * gives (linear between two samples), only while that position is inside the line. A muted line (`muted`, by lyrics
- * name) adds nothing. Shared by the page and the common audio output (engine/audio.mjs), which run this processor.
- * `heard` ({since, until, lyrics: Set}, or null): the lyrics parts whose line adds something other than zero to a frame
- * from `since` to before `until` are put in `lyrics` (the frames the common audio output keeps).
+ * gives (linear between two samples), only while that position is inside the line. A muted line (`muted`: the ids of
+ * the tracks switched off, its vocal track's among them) adds nothing. Shared by the page and the common audio output
+ * (engine/audio.mjs), which run this processor.
+ * `heard` ({since, until, tracks: Set}, or null): the vocal tracks whose line adds something other than zero to a frame
+ * from `since` to before `until` are put in `tracks` (the frames the common audio output keeps).
  */
 export function mixVocals(vocals, muted, cursor, rate, from, count, left, right, heard = null) {
     for (const v of vocals) {
-        if (muted.has(v.lyrics)) continue;
+        if (muted.has(v.track)) continue;
         const samples = v.data;
         const start = cursor.frameOf(v.seconds);
         const step = v.rate / rate;
@@ -253,7 +254,7 @@ export function mixVocals(vocals, muted, cursor, rate, from, count, left, right,
             const r = x * v.gains[1];
             left[frame - from] += l;
             right[frame - from] += r;
-            if (heard && (l !== 0 || r !== 0) && frame >= heard.since && frame < heard.until) heard.lyrics.add(v.lyrics);
+            if (heard && (l !== 0 || r !== 0) && frame >= heard.since && frame < heard.until) heard.tracks.add(v.track);
         }
     }
 }
@@ -299,9 +300,10 @@ class SongProcessor extends AudioWorkletProcessor {
     // decidedLevel, resetAt } (``decideAll``)
     candidate = null;
     muted = [];
-    mutedLyrics = new Set();
-    // the mix previewed (``take`` "mix"): each track's levels by origin, then controller; each lyrics part's by name
-    mix = { tracks: new Map(), lyrics: new Map() };
+    mutedTracks = new Set(); // the same ids, as the sung lines are looked up in (``mixVocals``)
+    // the mix previewed (``take`` "mix"): each instrument track's levels by origin, then controller; each vocal track's
+    // by its id
+    mix = { tracks: new Map(), vocals: new Map() };
     heard = null; // set by the common audio output's host only: what its mix records (``mixVocals``)
 
     constructor() {
@@ -315,7 +317,7 @@ class SongProcessor extends AudioWorkletProcessor {
     take(m) {
         if (m.type === "mute") {
             this.muted = m.origins;
-            this.mutedLyrics = new Set(m.lyrics ?? []);
+            this.mutedTracks = new Set(m.origins);
             for (const instance of [this.live, this.candidate]) instance?.synth.setMutedOrigins(m.origins);
             return;
         }
@@ -324,7 +326,7 @@ class SongProcessor extends AudioWorkletProcessor {
             this.mix = {
                 tracks: new Map(Object.entries(m.tracks ?? {}).map(([origin, levels]) =>
                     [Number(origin), new Map(Object.entries(levels).map(([controller, level]) => [Number(controller), level]))])),
-                lyrics: new Map(Object.entries(m.lyrics ?? {})),
+                vocals: new Map(Object.entries(m.vocals ?? {}).map(([track, levels]) => [Number(track), levels])),
             };
             // what it names now, and what it named before and no longer does
             if (this.live) this.reconcile(this.live, previewedOn(this.live, this.mix, previewedOn(this.live, before)));
@@ -494,7 +496,7 @@ class SongProcessor extends AudioWorkletProcessor {
             if (part && part.midiControllers[key & 127] >> 7 !== level) instance.synth.controllerChange(key >> 7, key & 127, level);
         }
         for (const v of instance.sung) {
-            const previewed = this.mix.lyrics.get(v.lyrics);
+            const previewed = this.mix.vocals.get(v.track);
             v.gains = vocalGains(previewed?.volume ?? v.volume, previewed?.pan ?? v.pan);
         }
     }
@@ -587,7 +589,7 @@ class SongProcessor extends AudioWorkletProcessor {
             try {
                 const from = live.cursor.frame; // the frames this quantum plays, as the cursor counts them
                 const done = live.cursor.service(left.length, (offset, frames) => live.engine.render(left, right, offset, frames));
-                mixVocals(live.sung, this.mutedLyrics, live.cursor, sampleRate, from, done, left, right, this.heard);
+                mixVocals(live.sung, this.mutedTracks, live.cursor, sampleRate, from, done, left, right, this.heard);
                 if (live.cursor.finished) {
                     live.playing = false;
                     this.answer("ended", live);

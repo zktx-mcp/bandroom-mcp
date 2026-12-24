@@ -523,17 +523,18 @@ function render() {
   $("memos-count").textContent = count;
   const all = (song.tags || []).length && song.tags.every((t) => expanded.has(t.created_at_revision));
   $("memos-collapse").textContent = all ? "Collapse all" : "Expand all";
-  const groups = new Map(song.tracks.map((t) => [t.id, []])); // a tag joins its first track by id, whatever its name
+  // a tag joins its first track by id, whatever its name, instrument or vocal, in track order
+  const groups = new Map(studio.lanes().map((t) => [t.id, []]));
   const rest = [];
   for (const tag of tags) {
     const first = tag.location?.track_ids?.[0];
     (first != null && groups.has(first) ? groups.get(first) : rest).push(tag);
   }
   const blocks = creating ? [draftCard(creating)] : [];
-  for (const t of song.tracks) {
+  for (const t of studio.lanes()) {
     const members = groups.get(t.id);
     if (!members.length) continue;
-    blocks.push(group(t.track, trackColorOf(t.id), members));
+    blocks.push(group(t.name, trackColorOf(t.id), members));
   }
   if (rest.length) blocks.push(group("Every track and the whole song", trackColorOf(null), rest));
   list.replaceChildren(...blocks);

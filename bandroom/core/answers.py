@@ -17,12 +17,10 @@ from typing import Any
 
 from bandroom.core import tags
 from bandroom.core.events import Appended
-from bandroom.core.history import reverted
 from bandroom.core.layout import Layout, song_layout
-from bandroom.core.lyrics import vocal_mix
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, REVERTED, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -70,7 +68,7 @@ def _size(answer: dict[str, Any]) -> int:
 _READ = {
     "not_played": "get_state lists what is kept: detail='song' the song's (not_played), detail='track' a track's, detail='clip' a clip's.",
     "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
-    "lyrics_stale": "get_state detail='song' lists every lyrics with how its fit stands; stale ones need a new fit.",
+    "lyrics_stale": "get_state detail='song' lists every vocal track's lyrics with how its fit stands; stale ones need a new fit.",
 }
 
 
@@ -120,24 +118,14 @@ def _clips(appended: Appended, layout: Layout) -> dict[str, Any]:
 
 
 def _lyrics(appended: Appended, layout: Layout) -> dict[str, Any]:
-    name = appended.payload["lyrics"]
-    return lyrics_written(appended.after, name) if appended.payload["record"] is not None else {"deleted": name}
+    """The vocal track's lyrics as the write left them (``lyrics_written``); cleared words stand as no fit."""
+    return lyrics_written(appended.after, appended.payload["track"])
 
 
 def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
-    """Each part the change set, with its mix as the song holds it now: a track's as ``describe_track`` gives it, a sung
-    line's as the lyrics reads give it."""
-    after, out = appended.after, {}
-    if appended.payload.get("tracks"):
-        out["tracks"] = {name: {key: describe_track(after, name)[key] for key in ("mix", "own_mix")} for name in appended.payload["tracks"]}
-    if appended.payload.get("lyrics"):
-        out["lyrics"] = {name: {"mix": vocal_mix(after["lyrics"][name]), "own_mix": sorted(after["lyrics"][name].get("mix", {}))}
-                         for name in appended.payload["lyrics"]}
-    return out
-
-
-def _reverted(appended: Appended, layout: Layout) -> dict[str, Any]:
-    return reverted(appended.log, appended.after)
+    """Each track the change set, instrument or vocal, with its mix as the song holds it now (``describe_track``)."""
+    after = appended.after
+    return {"tracks": {name: {key: describe_track(after, name)[key] for key in ("mix", "own_mix")} for name in appended.payload.get("tracks", {})}}
 
 
 def _tag(appended: Appended, layout: Layout) -> dict[str, Any]:
@@ -157,6 +145,5 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     CLIPS_WRITTEN: _clips,
     LYRICS_WRITTEN: _lyrics,
     MIX_SET: _mix,
-    REVERTED: _reverted,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

@@ -26,7 +26,7 @@ INSTRUCTIONS = (
     "what a song can express, and how to make notes sound played rather than mechanical. "
     "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the studio. "
     "`listen` gives the audio of song bars; say you heard it only if you actually did. "
-    "Every change is recorded. The main agent can undo changes to the song with `revert`; tags and memos stay as they are. Errors say where the problem is and, when there is a next step, give it as a `hint`."
+    "Every change is recorded and listed by `get_history`; the song is changed only by new writes. Errors say where the problem is and, when there is a next step, give it as a `hint`."
 )
 
 _served: BandroomServer | None = None  # the tools this process serves, once ``start`` set them up

@@ -1,19 +1,20 @@
-// The Mix view: the person picks tracks and lyrics parts by their heads and moves their mix, heard at once while it
-// moves (playback.js ``studio.previewMix``; a track's level only where its mix can be set so, ``studio.mixesLive``,
-// which the panel says otherwise) and saved when it is let go as one change of the song (/api/mix, one undo step). The levels shown are the song's (each part's effective mix as the song read gives it: song.tracks ``mix``,
-// song.vocals ``mix``), except while a gesture moves them. The Track view is the heads as they focus a part (app.js
+// The Mix view: the person picks tracks, instrument and vocal, by their heads and moves their mix, heard at once while
+// it moves (playback.js ``studio.previewMix``; an instrument track's level only where its mix can be set so,
+// ``studio.mixesLive``, which the panel says otherwise) and saved when it is let go as one change of the song (/api/mix).
+// The levels shown are the song's (each track's effective mix as the song read gives it: song.tracks ``mix``,
+// song.vocals ``mix``), except while a gesture moves them. The Track view is the heads as they focus a track (app.js
 // ``studio.pressHead``), and the piano roll.
 //
-// Picking: a head picks its part, or lets it go; Shift picks the parts from the one pressed last to this one, and
-// Cmd/Ctrl+Shift adds them to the parts picked. Select all and Clear. The parts picked are kept in head order, by key
-// ("track:<id>", "lyrics:<name>"), while the song shown is of the project they were picked in and has them.
+// Picking: a head picks its track, or lets it go; Shift picks the tracks from the one pressed last to this one, and
+// Cmd/Ctrl+Shift adds them to the tracks picked. Select all and Clear. The tracks picked are kept in head order, by key
+// ("track:<id>"), while the song shown is of the project they were picked in and has them.
 //
 // The volumes of several parts move together, by one calculation made here for every move: each part's level is its
 // base times one factor, the factor that brings the part moved to the level it is moved to, held so that the highest
 // base comes to 127 at most; a level at 0 stays 0, and any other is at least 1, rounded. The bases are the levels the
 // parts had when they were picked, kept through this page's own saves, so their ratios hold over many moves; they are
 // taken again when other parts are picked, or when a read gives a level other than the one this page wrote or read last
-// (an undo, the AI). A part moved alone moves its volume, its pan, and for a track its reverb, chorus and delay sends.
+// (another change, the AI's). A part moved alone moves its volume, its pan, and for an instrument track its reverb, chorus and delay sends.
 //
 // A gesture is of the project, the parts picked, the level and the control (pointer or keys) it starts on, whatever
 // song reads and redraws come while it lasts: no other starts until it ends, and it ends on the window, wherever the
@@ -49,14 +50,11 @@ const HEARD_SAVED = "A track's level is heard once you let it go: this song send
 const unmovable = () => studio.readiness() ?? (studio.playState?.() === "preparing" ? PREPARING : null);
 const cells = new Map(); // each head's level cell, by key, as the heads were drawn last
 
-// Every part the song shown has, in head order: its key, name and effective mix, and its track id or lyrics name.
+// Every track the song shown has, in head order (track order): its key, its id, whether it is a vocal track, its name
+// and effective mix.
 function parts() {
-  const song = studio.song;
-  if (!song) return [];
-  return [
-    ...song.tracks.map((t) => ({ key: `track:${t.id}`, track: t.id, name: t.track, mix: t.mix })),
-    ...(song.vocals ?? []).map((v) => ({ key: `lyrics:${v.lyrics}`, lyrics: v.lyrics, name: v.lyrics, mix: v.mix })),
-  ];
+  if (!studio.song) return [];
+  return studio.lanes().map(({ id, name, vocal, row }) => ({ key: `track:${id}`, track: id, vocal, name, mix: row.mix }));
 }
 const partOf = (key) => parts().find((p) => p.key === key);
 const pickedKeys = () => (studio.isShown(picked.project) ? picked.keys : []);
@@ -164,18 +162,21 @@ function move(value) {
   draw();
 }
 
-// Levels by key as the processor (``studio.previewMix``) or the song (/api/mix) takes them: each track's by its id, by
-// controller for the processor (song.mix_levels) or by name for the song; each lyrics part's by its name.
+// Levels by key as the song (/api/mix: every track's by its id, each level by name) or the processor
+// (``studio.previewMix``: an instrument track's by its id and controller, song.mix_levels; a vocal track's by its id and
+// name) takes them.
 function mixOf(g, values, { saved = false } = {}) {
   const tracks = {};
-  const lyrics = {};
+  const vocals = {};
   for (const [key, value] of values) {
     const part = partOf(key);
     if (!part) continue;
-    if (part.track != null) tracks[String(part.track)] = { [saved ? g.level : studio.song.mix_levels[g.level]]: value };
-    else lyrics[part.lyrics] = { [g.level]: value };
+    const id = String(part.track);
+    if (saved) tracks[id] = { [g.level]: value };
+    else if (part.vocal) vocals[id] = { [g.level]: value };
+    else tracks[id] = { [studio.song.mix_levels[g.level]]: value };
   }
-  return { tracks, lyrics };
+  return saved ? { tracks } : { tracks, vocals };
 }
 
 // The gesture let go: the levels that differ from the song's saved, shown as they are saved until the song read after,
@@ -193,8 +194,8 @@ async function end() {
   g.saving = true;
   if (g.level === "volume") for (const [key, value] of values) if (expected.has(key)) expected.set(key, value);
   if (g.keys.length === 1 && g.level === "volume") base.set(g.ref, values.get(g.ref));
-  const { tracks, lyrics } = mixOf(g, values, { saved: true });
-  const failed = await change("/api/mix", { project: g.project, tracks, lyrics }, "mix", null, "Mix");
+  const { tracks } = mixOf(g, values, { saved: true });
+  const failed = await change("/api/mix", { project: g.project, tracks }, "mix", null, "Mix");
   if (failed) {
     // refused, or not confirmed: the song as it is now
     try {
@@ -349,7 +350,7 @@ function drawPanel() {
   title.className = "mix-title";
   const rows = [];
   if (!keys.length) {
-    title.textContent = "Pick tracks or lyrics parts by name to mix them; their volumes move together.";
+    title.textContent = "Pick tracks by name to mix them; their volumes move together.";
     title.classList.add("hint");
   } else {
     const name = document.createElement("span");
@@ -367,11 +368,11 @@ function drawPanel() {
       factor.textContent = `×${gesture.factor.toFixed(2)}`;
       title.append(factor);
     }
-    if (one?.track != null) {
+    if (one && !one.vocal) { // a vocal track sends to no effect
       title.append(sends ? button("Back to levels", "Volume and pan", () => { sends = false; draw(); })
         : button("FX sends ›", `${one.name}'s reverb, chorus and delay sends`, () => { sends = true; draw(); }));
     }
-    if (one && sends && one.track != null) {
+    if (one && sends && !one.vocal) {
       for (const level of SENDS) rows.push(slider(LABELS[level], one.key, level, levelOf(one.key, level), String(levelOf(one.key, level))));
     } else if (one) {
       const volume = levelOf(one.key, "volume");
@@ -385,9 +386,9 @@ function drawPanel() {
       rows.push(slider("Linked volume", ref, "volume", peak, "0–127", levels.filter((v) => v < peak)));
     }
   }
-  // why a move moved nothing; else, with a track picked, when its level is heard only once let go (playback.js
-  // ``studio.mixesLive``)
-  const note = info || (keys.some((k) => partOf(k)?.track != null) && studio.mixesLive && !studio.mixesLive() ? HEARD_SAVED : "");
+  // why a move moved nothing; else, with an instrument track picked, when its level is heard only once let go
+  // (playback.js ``studio.mixesLive``)
+  const note = info || (keys.some((k) => partOf(k) && !partOf(k).vocal) && studio.mixesLive && !studio.mixesLive() ? HEARD_SAVED : "");
   const told = document.createElement("div");
   told.className = "mix-info";
   told.hidden = !note;
@@ -427,7 +428,6 @@ function view(mix) {
   if (mix && !pickedKeys().length) pickFocused();
   if (!mix && one) studio.focus(one);
   studio.render(); // the heads as this view draws them, and the piano roll at its size again
-  studio.renderVocalHeads();
   draw();
 }
 
@@ -453,6 +453,9 @@ document.addEventListener("project", () => {
   draw();
 });
 document.addEventListener("readiness", () => draw());
+// A render now holds the page (singing.js): a gesture under way ends with nothing saved, and its preview with it, as
+// Escape ends it; one being saved goes on.
+document.addEventListener("rendering", cancel);
 // A part focused in the Track view is the one picked.
 document.addEventListener("track-selected", () => {
   if (!studio.mixView) pickFocused();

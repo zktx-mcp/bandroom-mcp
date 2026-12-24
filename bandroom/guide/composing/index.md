@@ -9,17 +9,17 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
 | `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone, pressure on one key, NRPN parameters. |
 | `channel` | You tune a track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
-| `mix` | Balance instruments and vocals, understand studio Mix picks and linked volume, or set instrument sends and song effects. |
+| `mix` | Balance instrument and vocal tracks, understand studio Mix picks and linked volume, or set instrument sends and song effects. |
 | `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
 | `structure` | Edit section grids, occurrence order and settings, chords, or rebar. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performed` | After a change, you check what plays where you did not write: shared clips, moved `last` settings, starting values that reach later bars, transitions, kept points. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
-| `lyrics` | The song has words to sing: write them apart from the notes, with their language and voice, and fit them to a melody, verse by verse, again on request when the melody changes. |
-| `singing` | Lyrics are to be heard: when a whole part is rendered and played, how its words are said, asking with `sing`, and reading what was rendered. |
+| `lyrics` | The song has words to sing: make a vocal track with its voice, write its words apart from the notes with their language, and fit them to a melody, verse by verse, again on request when the melody changes. |
+| `singing` | A vocal track is to be heard: when it is rendered whole and played, how its words are said, asking with `sing`, and reading what was rendered. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person or another agent wrote there, or answer them. |
-| `history` | Check edits, undo or redo, revert, back up the work, restore a numbered backup or start a new draft. |
+| `history` | Check who changed what, back up the work, restore a numbered backup or start a new draft. |
 | `listening` | You want to listen, or the person asks for the finished song as a WAV file: what `listen` and `export_wav` give, what the person hears, and what you may say you heard. |
 | `errors` | A call was refused: what each error code means and what to do. |
 

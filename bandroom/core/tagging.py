@@ -39,7 +39,7 @@ def create_tag(
     status: str | None = None,
 ) -> dict[str, Any]:
     """Make a tag on tracks by their names (``tracks``) or, from the studio's selection, their ids (``track_ids``)."""
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         named = tracks if track_ids is None else [track_named(state, track, where="tracks") for track in track_ids]
         return {"location": _location(named, from_bar, to_bar), **supplied({"tag": tag, "text": text, "status": status})}
 
@@ -64,7 +64,7 @@ def set_tag(
     to_bar: int | None = None,
     whole_song: bool = False,
 ) -> dict[str, Any]:
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         payload: dict[str, Any] = {"tag": _named(tag, tag_id)(state)}
         if whole_song:
             payload["location"] = None
@@ -80,7 +80,7 @@ def set_tag(
 
 def _named_change(store: EventStore, author: str, type_: str, tag: str | None, tag_id: int | None, **fields: Any) -> dict[str, Any]:
     """A change to the tag a call names (by name, or by ``tag_id``) and the fields it gives: a deletion or restore."""
-    return write_answer(store.append(author, type_, lambda _log, state: {"tag": _named(tag, tag_id)(state), **fields}))
+    return write_answer(store.append(author, type_, lambda state: {"tag": _named(tag, tag_id)(state), **fields}))
 
 
 def delete_tag(store: EventStore, author: str, tag: str | None, *, tag_id: int | None = None) -> dict[str, Any]:
@@ -93,7 +93,7 @@ def restore_tag(store: EventStore, author: str, tag: str | None, *, tag_id: int 
 
 def write_memo(store: EventStore, author: str, tag: str | None, text: str, *, tag_id: int | None = None,
                memo: int | None = None, status: str | None = None) -> dict[str, Any]:
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         return {"tag": _named(tag, tag_id)(state), "text": text, **supplied({"memo": memo, "status": status})}
 
     appended = store.append(author, MEMO_WRITTEN, decide)

@@ -97,15 +97,16 @@ def _sing_rows(conn) -> list[int]:
 
 
 def test_sing_requests_belong_to_their_work_alone(ws):
-    """A request is of use only in the work it was asked in, and only while it is: the next request for its lyrics part
+    """A request is of use only in the work it was asked in, and only while it is: the next request for its vocal track
     lets go of the others but those a call may still wait for (made at ``before`` or later: ended or not, the call that
-    asked may still read how it stands) and the part's newest claimed one while it is not finished (a page may still be
+    asked may still read how it stands) and the track's newest claimed one while it is not finished (a page may still be
     rendering it). None is in a backup, so a work put in place from one takes none up."""
     works.new_work(ws, SONG)
     later = "2026-01-01T00:05:00.000Z"  # when no call that asked at MADE waits any more
+    track_ids = {"A": 3, "B": 4}  # two vocal tracks, by id
 
     def ask(conn, part, made=MADE):
-        job = {"action": "ask", "revision": 2, "before": made, "request": {"lyrics": part, "input": "x", "agent": "ai.main", "made": made}}
+        job = {"action": "ask", "revision": 2, "before": made, "request": {"track": track_ids[part], "input": "x", "agent": "ai.main", "made": made}}
         return conn.work(job)["request"]
 
     def step(conn, request, *names):
@@ -126,7 +127,7 @@ def test_sing_requests_belong_to_their_work_alone(ws):
         recent = ask(conn, "A")  # every one may still be waited for: none is let go
         assert kept(conn) == [withdrawn, ended, taken_over, claimed, pending, other, recent]
         newest = ask(conn, "A", later)
-        assert kept(conn) == [claimed, other, newest]  # A's newest claimed one, not finished, and B's stay
+        assert kept(conn) == [claimed, other, newest]  # track A's newest claimed one, not finished, and track B's stay
         assert [(row["request"], row["step"]) for row in conn.execute("SELECT request, step FROM sing_steps ORDER BY id")] == [(claimed, "claimed"), (other, "claimed")]
         assert newest > recent > other  # an id is never used again
     works.backup(ws)
@@ -140,16 +141,16 @@ def test_sing_requests_belong_to_their_work_alone(ws):
 
 
 def test_the_work_keeps_each_mute_as_it_is_now(ws):
-    """One setting per key, with no history of it: a setting put in place of another is a new row, so the newest id a
+    """One setting per track, with no history of it: a setting put in place of another is a new row, so the newest id a
     poll compares changes with it."""
     works.new_work(ws, SONG)
     with works.opened(ws) as (conn, _):
-        mute = lambda *rows: conn.work({"action": "mute", "revision": 2, "mutes": [dict(zip(("kind", "key", "muted"), row)) for row in rows]})["mutes"]  # noqa: E731
-        first = mute(("track", "3", True), ("lyrics", "lead", True))
-        again = mute(("track", "3", False))
+        mute = lambda *rows: conn.work({"action": "mute", "revision": 2, "mutes": [dict(zip(("track", "muted"), row)) for row in rows]})["mutes"]  # noqa: E731
+        first = mute((3, True), (4, True))
+        again = mute((3, False))
         read = conn.work({"action": "read"})
     assert again > first and read["changes"]["mutes"] == again
-    assert read["mutes"] == [{"kind": "lyrics", "key": "lead", "muted": True}, {"kind": "track", "key": "3", "muted": False}]
+    assert read["mutes"] == [{"track": 4, "muted": True}, {"track": 3, "muted": False}]
 
 
 def test_a_new_draft_backs_up_the_work_and_starts_over(ws):

@@ -59,10 +59,14 @@ button:hover, .button:hover { background: #333944; }
 /* a link styled as a button is off while it has no address: the MIDI download before the first song is read (app.js load) */
 button:disabled, a.button:not([href]) { opacity: .45; cursor: default; }
 
-/* the dialogs of the choice before Play and of what a render was given (singing.js, vocals.js) */
+/* the dialogs of the choice before Play, of a render going on and of what a render was given (singing.js, vocals.js) */
 dialog.choice { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
 dialog.choice::backdrop { background: rgba(0, 0, 0, .5); }
 .choice-about { margin: 10px 14px; color: var(--dim); }
+#sing-progress progress { display: block; width: calc(100% - 28px); margin: 6px 14px 0; }
+#sing-progress-elapsed { font-variant-numeric: tabular-nums; }
+/* while a render holds the page, only its dialog is seen: one open under it stays as it was, out of sight */
+body:has(#sing-progress[open]) dialog[open]:not(#sing-progress) { visibility: hidden; }
 .choice-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
 .position { font-variant-numeric: tabular-nums; min-width: 64px; }
 
@@ -173,8 +177,8 @@ dialog.choice::backdrop { background: rgba(0, 0, 0, .5); }
   position: absolute;
   top: 8px;
   right: 8px;
-  padding: 1px 7px;
-  font-size: 11px;
+  padding: 2px 4px;
+  line-height: 0;
   border-radius: 4px;
   background: #23402e;
   border-color: #2f6b45;
@@ -182,22 +186,23 @@ dialog.choice::backdrop { background: rgba(0, 0, 0, .5); }
 }
 .head.muted .mute { background: #2a2f38; border-color: #3a404b; color: var(--dim); }
 .head.muted .name, .head.muted .detail { opacity: .45; }
-/* Every track and lyrics part at once (app.js drawMuteAll): pressed when all are off, mixed when some are. */
-#mute-all { margin-right: 8px; padding: 1px 7px; font-size: 11px; border-radius: 4px; background: #23402e; border-color: #2f6b45; color: #7ee2a0; }
+/* Every track at once (app.js drawMuteAll): pressed when all are off, mixed when some are. */
+#mute-all { margin-right: 8px; padding: 2px 4px; line-height: 0; border-radius: 4px; background: #23402e; border-color: #2f6b45; color: #7ee2a0; }
 #mute-all[aria-pressed="true"] { background: #2a2f38; border-color: #3a404b; color: var(--dim); }
 #mute-all[aria-pressed="mixed"] { background: linear-gradient(90deg, #23402e 50%, #2a2f38 50%); }
 
-/* The lyrics parts' sung lines, on lanes of their own below the tracks' (vocals.js), at its row height. */
-/* what is switched off cannot be read now: every M says it is not known */
-body.mutes-unknown .mute::after,
-body.mutes-unknown #mute-all::after {
-  content: "?";
-}
+/* Every mute's speaker (app.js SPEAKER) draws its state: sounding when on, crossed when off, one wave when some tracks
+   are off, and a question while what is switched off cannot be read now. */
+.mute svg { display: inline-block; }
+.mute .off, .mute .some, .mute .unknown { display: none; }
+.mute[aria-pressed="true"] .on, .mute[aria-pressed="mixed"] .on { display: none; }
+.mute[aria-pressed="true"] .off, .mute[aria-pressed="mixed"] .some { display: inline; }
+body.mutes-unknown .mute .on, body.mutes-unknown .mute .off, body.mutes-unknown .mute .some { display: none; }
+body.mutes-unknown .mute .unknown { display: inline; }
 
-.vocal-heads:empty { display: none; }
-.vocal-head { height: 36px; padding: 3px 44px 3px 12px; border-left-color: #7bd88f; }
-.vocal-head .name, .vocal-head .detail { line-height: 15px; }
-.arrange-body canvas.vocal-lanes { cursor: default; }
+/* A vocal track's head: how its render stands, with the ⓘ for what its render was given (vocals.js). */
+.head .info { margin-right: 4px; padding: 0 3px; font-size: 11px; line-height: 14px; border-radius: 4px; color: var(--dim); }
+.head .info:hover, .head .info:focus-visible { color: var(--text); }
 
 /* The part the person selected to talk about. */
 /* It keeps room for its label, some of its place and its buttons: where the transport has less, it wraps to a line
@@ -238,10 +243,10 @@ body.mutes-unknown #mute-all::after {
 .head .instrument:hover, .head .instrument:focus { border-color: #3a404b; background: #22262d; color: var(--text); }
 .head .instrument-font { margin-left: 4px; opacity: .7; }
 
-/* The Track and Mix views (mix.js). In the Mix view a part's head picks it and shows its volume, which drags sideways,
-   and whether the AI is locked off its track (app.js renderHeads); the mix of the parts picked takes the piano roll's
-   place, and of the caption only what a render says stays (the caption and Sing are of the part focused, in the Track
-   view). A lyrics part's head keeps how its render stands. */
+/* The Track and Mix views (mix.js). In the Mix view a track's head picks it and shows its volume, which drags sideways,
+   and whether the AI is locked off it (app.js renderHeads); the mix of the tracks picked takes the piano roll's place,
+   and of the caption only what a render says stays (the caption and Sing are of the track focused, in the Track
+   view). A vocal track's head keeps how its render stands. */
 .view-switch { display: inline-flex; flex: none; }
 .view-switch button { border-radius: 0; }
 .view-switch button:first-child { border-radius: 6px 0 0 6px; }
@@ -251,7 +256,8 @@ body.mutes-unknown #mute-all::after {
 .mix-view .mix-only { display: inline-block; }
 .mix-view .head { padding-right: 104px; }
 .mix-view .head:not(.vocal-head) .detail { display: none; }
-.head .ai-lock { font-size: 11px; font-weight: 500; color: #f2c46d; }
+.head .ai-lock { margin-right: 5px; color: #f2c46d; }
+.head .ai-lock svg { vertical-align: -1px; }
 .mix-view .lyrics > :not(.lyrics-sung), .mix-view .lyrics:has(> .lyrics-sung[hidden]) { display: none; }
 .mix-view .head.selected { background: transparent; }
 .mix-view .head.picked { background: #20364d; box-shadow: inset 0 0 0 1px #4f7fb1; }
@@ -272,7 +278,6 @@ body.mutes-unknown #mute-all::after {
   cursor: ew-resize;
   touch-action: none;
 }
-.mix-view .vocal-head .mix-level { top: 6px; }
 .mix-level[aria-disabled="true"], .mix-slider[aria-disabled="true"] { opacity: .45; cursor: default; }
 .mix-view .editor > :not(#mix) { display: none !important; }
 .mix-view .mix { display: flex; flex: 1; flex-direction: column; background: #171c24; min-height: 120px; }
@@ -317,10 +322,11 @@ body.mutes-unknown #mute-all::after {
   top: 8px;
   right: 36px;
   padding: 1px 6px;
-  font-size: 11px;
+  line-height: 0;
   border-radius: 4px;
   color: var(--dim);
 }
+.head .lock svg { display: inline-block; }
 .head .lock[aria-pressed="true"] { background: #4a3a1c; border-color: #8a6a2a; color: #f2c46d; }
 /* A track at volume 0, under its lock in the Track view. */
 .head .vol-zero { position: absolute; top: 28px; right: 36px; font-size: 10.5px; font-weight: 600; color: #f2c46d; }

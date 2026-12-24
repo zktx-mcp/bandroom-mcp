@@ -1,24 +1,20 @@
-// The sung lines: each lyrics part of the song shown on a lane of its own below the tracks' (song.vocals: its track, its
-// mix, how its line stands and its current render), with that render's waveform where it is in the song, and its mute.
-// The lanes and heads are apart from the tracks': no track row, lock, tag or bar selection counts them. A part's head
-// focuses it (its lyrics in the caption, its track's piano roll, Sing's target: app.js ``studio.pressHead``), or in the
-// Mix view picks it to mix (mix.js).
+// What a vocal track's head and lane show of its render (song.vocals: its guide, its mix, how its render stands and
+// the render it keeps). Its head and lane are among the tracks', in track order (app.js ``renderHeads``,
+// ``drawArrange``): its name, mute and lock are drawn there with every track's; here its head says how its render
+// stands, with an ⓘ button for what its render's models were given (``studio.vocalHead``), and its lane shows that
+// render's waveform where it is in the song (``studio.drawVocalLane``).
 //
 // The samples of a render are read by its id, checked against the SHA-256 the song names for it, kept by that content
 // (as the song processor holds them), and shared by the waveform and playback (``studio.vocalSamples``, which
-// playback.js copies to the song processor). The page keeps only the renders the song shown plays (a stale one never),
-// and none of a project no longer served. A render whose samples cannot be read says so on its part's head, with what
-// to do.
+// playback.js copies to the song processor). The page keeps only the renders the song shown plays, and none of a
+// project no longer served. A render whose samples cannot be read says so on its track's head, with what to do.
 
-import { api, projectQuery, request, showError, studio } from "./app.js";
+import { api, projectQuery, request, showError, studio, vocalWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
-const ROW_H = 36;
-const WAVE = "#7bd88f";
 const STATES = {
-  current: "rendered as it is now",
-  stale: "its render is out of date, and not played: render it again (its words, voice, vocoder, lexicon, notes or tempo changed)",
-  none: "not rendered yet",
+  rendered: "rendered: it plays this render, whatever changed since (Sing renders it again)",
+  none: "not rendered yet: switched on, Play and the WAV file wait for a render",
   unreadable: "whether it is rendered cannot be read now",
 };
 const REQUESTS = {
@@ -28,20 +24,21 @@ const REQUESTS = {
   finished: "finished",
 };
 
-// The render a lyrics part plays is its current one (song.vocals ``current``), whole, or none.
-// What a lyrics part needs before it can be rendered at all (song.vocals ``needs``), as the heads and the choice before
+// What a vocal track needs before it can be rendered at all (song.vocals ``needs``), as the heads and the choice before
 // Play (singing.js) name it.
-export const NEEDS = { fit: "a fit to its track's melody as it is that sings a note", voice: "a voice", vocoder: "a vocoder" };
+export const NEEDS = { fit: "lyrics fitted to its guide's melody as it is that sing a note", voice: "a voice", vocoder: "a vocoder" };
 
 const samples = new Map(); // a line's content (its SHA-256) -> a promise of its samples (Float32Array)
 const ready = new Map(); // the same key -> the samples, once read
 const unread = new Map(); // the same key -> why its samples could not be read, until a read of them succeeds
-const peaks = new Map(); // a kept line (by its id: its own place in the song) -> what it is drawn as at a width and song length
+// a song read's time map -> its kept lines (by id: each its own place in the song) -> what each is drawn as at a width
+// and song length; a song read draws on its own time map, which may be another
+const peaks = new WeakMap();
 
-// A kept line's samples ({id, lyrics, sha256, samples} as the song names it), read once and kept while the song plays
-// it, for the waveform and for Play alike. Every read's outcome is told here, whichever asked for it: a failure on the
-// line's head and in the error line, a success clears both and draws the waveform. A failed read is tried again when
-// asked again (Play, or the next song read).
+// A kept line's samples ({id, track, sha256, samples} as the song names it, with its vocal track's id), read once and
+// kept while the song plays it, for the waveform and for Play alike. Every read's outcome is told here, whichever asked
+// for it: a failure on its track's head and in the error line, a success clears both and draws the waveform. A failed
+// read is tried again when asked again (Play, or the next song read).
 studio.vocalSamples = (project, line) => {
   const key = line.sha256;
   if (!samples.has(key)) {
@@ -55,7 +52,7 @@ studio.vocalSamples = (project, line) => {
     }, (err) => {
       if (samples.get(key) !== read) return;
       samples.delete(key);
-      unread.set(key, { err, lyrics: line.lyrics });
+      unread.set(key, { err, track: line.track });
       told();
     });
   }
@@ -66,9 +63,10 @@ studio.vocalSamples = (project, line) => {
 function told() {
   const [failed] = unread.values();
   const err = failed?.err;
-  showError(failed ? { code: err?.code ?? "RENDER_UNREADABLE", message: `The sung line of ${failed.lyrics} cannot be read. ${err?.message ?? err}`,
+  const name = failed && vocalWithId(failed.track)?.track;
+  showError(failed ? { code: err?.code ?? "RENDER_UNREADABLE", message: `The render of ${name ?? "a vocal track"} cannot be read. ${err?.message ?? err}`,
                        hint: err?.hint ?? "The studio reads it again with the next song read; Play needs it." } : null, "vocal");
-  renderHeads();
+  studio.render?.();
 }
 
 async function readSamples(project, line) {
@@ -80,115 +78,89 @@ async function readSamples(project, line) {
   return Float32Array.from({ length: line.samples }, (_, i) => view.getFloat32(i * 4, true)); // little-endian, as kept
 }
 
-// Each song read, the first one included (read before this module runs): only the lines the song shown plays are kept,
-// of the project it is of, and the heads and lanes are drawn from it.
+// What could not be read, no longer evidence (read again with a song read, or of a project no longer served), is
+// retired with what was said of it: the error line and the heads (``told``), drawn again only when something was.
+function forgetUnread() {
+  if (!unread.size) return;
+  unread.clear();
+  told();
+}
+
+// Each song read: only the lines the song shown plays are kept, of the project it is of. Its heads and lanes are drawn
+// with every track's before it is told (app.js ``load``); they are drawn again only when they said a render that could
+// not be read, which this song read reads again.
 function adopt() {
   const song = studio.song;
   const wanted = new Set((song.vocals ?? []).filter((v) => v.current).map((v) => v.current.sha256));
   for (const key of [...samples.keys()]) if (!wanted.has(key)) samples.delete(key);
   for (const key of [...ready.keys()]) if (!wanted.has(key)) ready.delete(key);
-  unread.clear(); // read again for this song read
-  showError(null, "vocal");
-  peaks.clear(); // the time map may be another
-  renderHeads();
+  forgetUnread();
 }
 document.addEventListener("song", adopt);
-document.addEventListener("track-selected", () => renderHeads()); // the part focused may be one of these
-studio.renderVocalHeads = () => studio.song && renderHeads(); // as the view draws them (mix.js)
 document.addEventListener("project", () => {
   samples.clear();
   ready.clear();
-  unread.clear();
-  peaks.clear();
+  forgetUnread();
 });
-document.addEventListener("readiness", () => studio.offerMutes?.());
 
-function renderHeads() {
-  const heads = $("vocal-heads");
-  const song = studio.song;
-  const project = song.project;
-  heads.replaceChildren(
-    ...(song.vocals ?? []).map((v) => {
-      const el = document.createElement("div");
-      const key = `lyrics:${v.lyrics}`;
-      const muted = studio.mutedLyrics.has(v.lyrics);
-      el.className = "head vocal-head";
-      el.classList.toggle("muted", muted);
-      el.classList.toggle("selected", studio.focusedLyrics() === v.lyrics);
-      el.innerHTML = `<button class="mute" type="button">M</button><div class="name fits"></div><div class="detail fits"></div>`;
-      const button = el.querySelector(".mute");
-      button.dataset.title = muted ? `Unmute ${v.lyrics}` : `Mute ${v.lyrics}: Play and what an AI hears leave its sung line out (the song is not changed)`;
-      button.title = button.dataset.title;
-      button.setAttribute("aria-pressed", String(muted));
-      button.onclick = (e) => {
-        e.stopPropagation(); // do not focus or pick the part
-        studio.saveMute([], [v.lyrics], !muted, project);
-      };
-      el.onclick = (e) => studio.pressHead(key, e); // focus it (its lyrics, its track's roll, Sing), or pick it to mix
-      studio.mixHead?.(el, key);
-      el.querySelector(".name").textContent = v.lyrics;
-      const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
-      const failed = v.current && unread.get(v.current.sha256)?.err;
-      const asked = v.request;
-      el.classList.toggle("unread", !!failed);
-      const detail = el.querySelector(".detail");
-      detail.textContent = failed ? "render cannot be read"
-        : needs.length ? `needs ${needs.join(", ")}` : v.line === "current" ? `on ${v.track}`
-        : v.line === "stale" ? "render out of date" : v.line === "none" ? "not rendered" : v.line;
-      if (v.current) {
-        // what the models of the render it plays were given, when the person asks for it here
-        const open = () => showGiven(project, v);
-        detail.setAttribute("role", "button");
-        detail.tabIndex = 0;
-        detail.onclick = (e) => {
-          e.stopPropagation(); // its own action: the part is not focused or picked by it
-          open();
-        };
-        detail.onkeydown = (e) => {
-          if (e.key !== "Enter" && e.key !== " ") return;
-          e.preventDefault();
-          open();
-        };
-      }
-      el.title = [
-        `${v.lyrics}${v.track ? `, sung on ${v.track}` : ""}`,
-        needs.length ? `Before it can be rendered it needs ${needs.join(", ")}.` : null,
-        failed ? `Its render cannot be read: ${failed.message ?? failed}. ${failed.hint ?? "The studio reads it again with the next song read."}`
-          : STATES[v.line] ?? v.line,
-        // which render plays, after a render or a save not confirmed
-        v.current ? `Render ${v.current.id}, kept ${v.current.made}. Click "${detail.textContent}" for what its models were given.` : null,
-        asked ? `Sing request ${asked.id} by ${asked.agent}: ${REQUESTS[asked.state] ?? asked.state}${asked.since ? ` since ${asked.since}` : ""}`
-          + `${asked.outcome ? ` (${asked.outcome.outcome}${asked.outcome.message ? `: ${asked.outcome.message}` : ""})` : ""}` : null,
-        `Mix: volume ${v.mix.volume}, pan ${v.mix.pan}${v.own_mix.length ? "" : " (the default)"}`,
-      ].filter(Boolean).join("\n");
-      return el;
-    }),
-  );
-  studio.offerMutes?.();
-  studio.redraw?.();
-}
+// A vocal track's head (app.js ``renderHeads`` calls this as it draws it): how its render stands, or what it needs
+// before it can be rendered, its hover text, and an ⓘ button for what the models of the render it plays were given.
+studio.vocalHead = (el, v, project) => {
+  const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
+  const failed = v.current && unread.get(v.current.sha256)?.err;
+  const asked = v.request;
+  el.classList.toggle("unread", !!failed);
+  const detail = el.querySelector(".detail");
+  detail.textContent = failed ? "render cannot be read"
+    : v.line === "rendered" ? (v.guide ? `on ${v.guide}` : "rendered")
+    : needs.length ? `needs ${needs.join(", ")}` : v.line === "none" ? "not rendered" : v.line;
+  if (v.current) {
+    const info = document.createElement("button");
+    info.type = "button";
+    info.className = "info";
+    info.textContent = "ⓘ";
+    info.setAttribute("aria-label", `Render details of ${v.track}`);
+    info.title = `Render ${v.current.id} of ${v.track}: what its models were given`;
+    info.onclick = (e) => {
+      e.stopPropagation(); // its own action: the track is not focused or picked by it
+      showGiven(project, v);
+    };
+    detail.prepend(info);
+  }
+  el.title = [
+    `${v.track}${v.guide ? `, fitted to ${v.guide}` : ""}`,
+    needs.length ? `Before it can be rendered it needs ${needs.join(", ")}.` : null,
+    failed ? `Its render cannot be read: ${failed.message ?? failed}. ${failed.hint ?? "The studio reads it again with the next song read."}`
+      : STATES[v.line] ?? v.line,
+    v.current ? `Render ${v.current.id}, kept ${v.current.made}.` : null,
+    asked ? `Sing request ${asked.id} by ${asked.agent}: ${REQUESTS[asked.state] ?? asked.state}${asked.since ? ` since ${asked.since}` : ""}`
+      + `${asked.outcome ? ` (${asked.outcome.outcome}${asked.outcome.message ? `: ${asked.outcome.message}` : ""})` : ""}` : null,
+    v.owner === "human" ? "locked: the AI may not change it or sing it" : null,
+    `Mix: volume ${v.mix.volume}, pan ${v.mix.pan}${v.own_mix.length ? "" : " (the default)"}`,
+  ].filter(Boolean).join("\n");
+};
 
-// What the models of the render a lyrics part plays were given (``/api/sing/given``: core.vocals ``told_given``, the
-// same as an AI's lyrics read gives it), read only when the person asks on the part's head, never with a song read:
+// What the models of the render a vocal track plays were given (``/api/sing/given``: core.vocals ``told_given``, the
+// same as an AI's lyrics read gives it), read only when the person asks on the track's head, never with a song read:
 // each phrase's phonemes as they sound in the render, with their times on the song and the pitch they were given, and
 // whether durations and pitch were predicted. What the models were given, not what is heard.
 const givenDialog = $("given-dialog");
 let givenAsked = 0; // the newest ask: an answer to an older one, or of a project no longer served, says nothing
 async function showGiven(project, v) {
   const asked = ++givenAsked;
-  $("given-title").textContent = `${v.lyrics}: render ${v.current.id}`;
+  $("given-title").textContent = `${v.track}: render ${v.current.id}`;
   $("given-text").replaceChildren();
   $("given-status").textContent = "Reading…";
   if (!givenDialog.open) givenDialog.showModal();
   let told;
   try {
-    told = await api(`/api/sing/given?${projectQuery(project)}&lyrics=${encodeURIComponent(v.lyrics)}`);
+    told = await api(`/api/sing/given?${projectQuery(project)}&track=${v.id}`);
   } catch (err) {
     if (asked === givenAsked) $("given-status").textContent = `${err?.code ?? "FAILED"}: ${err?.message ?? err}`;
     return;
   }
   if (asked !== givenAsked) return;
-  $("given-title").textContent = `${told.lyrics}: render ${told.render}`;
+  $("given-title").textContent = `${told.name}: render ${told.render}`;
   if (told.given_unavailable) {
     $("given-status").textContent = `What its models were given cannot be read now: ${told.given_unavailable.message}`;
     return;
@@ -207,45 +179,26 @@ document.addEventListener("project", () => {
   if (givenDialog.open) givenDialog.close();
 });
 
-// The lanes, at the arrangement's width and song length (app.js drawArrange calls this), with the playhead.
-studio.drawVocals = (w, total) => {
-  const canvas = $("vocal-lanes");
-  const vocals = studio.song.vocals ?? [];
-  canvas.hidden = !vocals.length;
-  const ctx = canvas.getContext("2d");
-  const dpr = window.devicePixelRatio || 1;
-  const h = vocals.length * ROW_H;
-  canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#16191d";
-  ctx.fillRect(0, 0, w, h);
-  vocals.forEach((v, row) => {
-    const y = row * ROW_H;
-    ctx.fillStyle = "#2c3038";
-    ctx.fillRect(0, y + ROW_H - 1, w, 1);
-    const render = v.current;
-    if (!render) return;
-    const data = ready.get(render.sha256);
-    if (data) drawLine(ctx, v, render, data, w, total, y);
-    // read once for this song read (``studio.vocalSamples`` draws it when it is here, and says a failure, which is not
-    // asked again here until the next song read)
-    else if (!samples.has(render.sha256) && !unread.has(render.sha256))
-      studio.vocalSamples(studio.song.project, { id: render.id, lyrics: v.lyrics, sha256: render.sha256, samples: render.samples }).catch(() => {});
-  });
-  if (studio.playhead != null) {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect((studio.playhead / total) * w - 0.75, 0, 1.5, h);
-  }
+// A vocal track's lane (app.js ``drawArrange`` calls this as it draws it, at the arrangement's width and song length,
+// with its alpha as the track is switched on or off): the waveform of the render it keeps, in its color.
+studio.drawVocalLane = (ctx, v, color, y, h, w, total) => {
+  const render = v.current;
+  if (!render) return;
+  const data = ready.get(render.sha256);
+  if (data) drawLine(ctx, render, data, color, y, h, w, total);
+  // read once for this song read (``studio.vocalSamples`` draws it when it is here, and says a failure, which is not
+  // asked again here until the next song read)
+  else if (!samples.has(render.sha256) && !unread.has(render.sha256))
+    studio.vocalSamples(studio.song.project, { id: render.id, track: v.id, sha256: render.sha256, samples: render.samples }).catch(() => {});
 };
 
 // A render's waveform: each pixel column's lowest and highest sample, over the seconds the time map gives that column.
 // The samples are shared by content; where they are drawn is the render's own (its id: its start and rate).
-function drawLine(ctx, v, row, data, w, total, y) {
+function drawLine(ctx, row, data, color, y, h, w, total) {
   const id = `${row.id}|${w}|${total}`;
-  if (!peaks.has(id)) {
+  if (!peaks.has(studio.song.time_map)) peaks.set(studio.song.time_map, new Map());
+  const drawn = peaks.get(studio.song.time_map);
+  if (!drawn.has(id)) {
     const { seconds, rate } = row;
     const column = [];
     const first = Math.max(0, Math.floor((studio.toTick(seconds) / total) * w));
@@ -261,15 +214,14 @@ function drawLine(ctx, v, row, data, w, total, y) {
       }
       if (to > from) column.push([px, lo, hi]);
     }
-    peaks.set(id, column);
+    drawn.set(id, column);
   }
-  const mid = y + ROW_H / 2;
-  const half = ROW_H / 2 - 3;
-  ctx.globalAlpha = studio.mutedLyrics.has(v.lyrics) ? 0.3 : 1;
-  ctx.fillStyle = WAVE;
-  for (const [px, lo, hi] of peaks.get(id)) ctx.fillRect(px, mid - Math.min(1, hi) * half, 1, Math.max(1, (Math.min(1, hi) - Math.max(-1, lo)) * half));
-  ctx.globalAlpha = 1;
+  const mid = y + h / 2;
+  const half = h / 2 - 4;
+  ctx.fillStyle = color;
+  for (const [px, lo, hi] of drawn.get(id)) ctx.fillRect(px, mid - Math.min(1, hi) * half, 1, Math.max(1, (Math.min(1, hi) - Math.max(-1, lo)) * half));
 }
 
-// The song app.js read before this module ran: its heads and lanes now, not at the next change.
-if (studio.song) adopt();
+// The song app.js read before this module ran, drawn without what this module says: its heads and lanes now, not at
+// the next change.
+if (studio.song) studio.render?.();

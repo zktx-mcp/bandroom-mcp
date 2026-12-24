@@ -1,4 +1,4 @@
-"""Edges of the tools: reverting several steps, chords text, songs with many tracks, effects, reading."""
+"""Edges of the tools: history, chords text, songs with many tracks, effects, reading."""
 
 from __future__ import annotations
 
@@ -27,43 +27,7 @@ def history_rows(song, limit=20) -> list[dict]:
     return payload(tool(song, "get_history", {"limit": limit}))["changes"]
 
 
-# --- reverting -------------------------------------------------------------
-
-
-def test_several_undos_can_be_redone_one_by_one(empty) -> None:
-    build(empty)
-    for pan in (10, 20, 30):
-        payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": pan}}))
-    top = empty["store"].latest_revision()
-    for _ in range(3):
-        payload(tool(empty, "revert"))
-    pans = []
-    for _ in range(3):
-        redo_to = payload(tool(empty, "get_history"))["redo_to"]
-        back = payload(tool(empty, "revert", {"to_revision": redo_to}))
-        assert len(back["redone"]) == 1
-        pans.append(payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"])
-    assert pans == [10, 20, 30]
-    after = payload(tool(empty, "get_history", {"limit": 0}))
-    assert after["can_redo"] is False and "redo_to" not in after
-    assert {c["revision"] for c in after["changes"] if c.get("in_effect")} >= {top - 2, top - 1, top}
-
-
-def test_any_revert_can_be_undone_with_was_at(empty) -> None:
-    build(empty)
-    before = empty["store"].latest_revision()
-    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "B"}, "tempo_map": [{"bar": 1, "bpm": 80}]}]}))
-    payload(tool(empty, "set_track", {"track": "Lead", "mix": {"pan": 20}}))
-    gone = payload(tool(empty, "revert", {"to_revision": before}))
-    assert [c["type"] for c in gone["undone"]] == ["structure_set", "track_updated"]
-    assert payload(tool(empty, "get_state", {"detail": "section", "section": "B"}))["occurrence_settings"] == []
-    back = payload(tool(empty, "revert", {"to_revision": gone["was_at"]}))
-    assert [c["type"] for c in back["redone"]] == ["structure_set", "track_updated"]
-    assert payload(tool(empty, "get_state", {"detail": "section", "section": "B"}))["occurrence_settings"] == [{"occurrence": {"last": "B"}, "tempo_map": [{"bar": 1, "bpm": 80}]}] and payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mix"]["pan"] == 20
-    # An undone change can be named directly as well.
-    payload(tool(empty, "revert"))
-    undone_revision = next(c["revision"] for c in history_rows(empty) if c.get("in_effect") is False)
-    assert payload(tool(empty, "revert", {"to_revision": undone_revision}))["redone"]
+# --- history ---------------------------------------------------------------
 
 
 def test_history_tells_song_info_from_structure(empty) -> None:
@@ -76,23 +40,13 @@ def test_history_tells_song_info_from_structure(empty) -> None:
 
 
 
-def test_one_undo_takes_back_an_instrument_change_whole(empty) -> None:
+def test_an_instrument_change_is_one_change(empty) -> None:
     build(empty)
     payload(tool(empty, "set_track", {"track": "Lead", "instrument": "Oboe"}))  # the oboe joins the library with the change
     assert [c["type"] for c in history_rows(empty, 2)] == ["track_updated", "clips_written"]
-    undone = payload(tool(empty, "revert"))
-    assert [c["type"] for c in undone["undone"]] == ["track_updated"]
-    assert payload(tool(empty, "get_state"))["tracks"][0]["instrument"] == "gm.flute@1"
-    assert "gm.oboe@1" not in payload(tool(empty, "get_state", {"detail": "song"}))["library"]["instrument"]
-    # The next undo is the write before it, not a leftover.
-    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["clips_written"]
-    # A new track with a new instrument is one step too.
+    # A new track with a new instrument is one change too.
     payload(tool(empty, "create_track", {"track": "Horn", "instrument": "French Horn"}))
-    assert [c["type"] for c in payload(tool(empty, "revert"))["undone"]] == ["track_created"]
-
-
-def test_nothing_earlier_reads_plainly_on_a_new_song(empty) -> None:
-    assert error(tool(empty, "revert", {"to_revision": 1}))["code"] == "NOTHING_TO_UNDO"
+    assert [c["type"] for c in history_rows(empty, 2)] == ["track_created", "track_updated"]
 
 
 # --- structure --------------------------------------------------------------

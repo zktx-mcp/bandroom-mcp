@@ -6,15 +6,15 @@ Each is made only when someone asks, from one read of the work and one run of th
 
 - the song bars an AI asks for with the MCP tool ``listen``, given in that call's answer only (``Output``), with the
   work it was made from (``bandroom.works``: its id) and what it was made of, so an answer about another work is told
-  apart. A lyrics part with no render of it as it is now is not sung there, and its line says so. Bandroom keeps no
+  apart. A vocal track switched on with no render is not sung there, and its line says so. Bandroom keeps no
   listening audio and no record of the outputs it gave: there is nothing to list or play again, and a passage is heard
   again by asking for it again. Bandroom knows only what it put in an answer: whether the AI's app received it, passed
   it on, and whether the AI heard it are not known here.
 - the finished song (``song_wav``): the whole song as one WAV file, which the person downloads in the studio
   (``/api/song.wav``: the browser saves it where they choose) or an MCP call puts in the project (``export_wav``:
-  ``common.wav``, put in place as the MIDI file is, ``core.exports.install``). It is refused while a lyrics part
-  switched on has no render of it as it is now, naming each one (``core.vocals.unready``: the parts the studio's Play
-  waits for); nothing is rendered or switched off for it.
+  ``common.wav``, put in place as the MIDI file is, ``core.exports.install``). It is refused while a vocal track
+  switched on has no render, naming each one (``core.vocals.unready``: the tracks the studio's Play waits for);
+  nothing is rendered or switched off for it.
 
 No call's time limit cuts either: the processor's run has a bound that grows with what it renders
 (``engine.common_audio``), and the work's reads take the studio's (``engine.TIMEOUT_S``).
@@ -94,21 +94,20 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
     of the song of the work ``store`` reads: from the first bar's start to the last bar's end on the song's time map, as
     the studio's song processor plays the song from its beginning. What it says of it, and its WAV bytes.
 
-    It is the song as the person hears it at Play: with the render each lyrics part plays now (``core.vocals``: of the
-    part as it is now, none for a part not rendered as it is now: a stale render is never played, and none is made
-    here), mixed in the song processor with that part's mix, and without the tracks and lyrics parts the person
-    switched off (a part switched off gives nothing, so its samples are not read). Both are of one read of the work
-    (``engine.work_read``) and of the state of that work at the revision it was read at; a work that cannot be read
-    refuses the output, so a mute not known is never taken as none. The samples of each render it plays are read after,
-    by the render's id: one another render of its part took the place of meanwhile refuses the output
-    (NO_SUCH_RENDER), never mixed as another's. What it says of them is what was applied: the work,
-    the mutes by kind, every part's line as the song has it with the render it plays and what it needs, and apart from
-    those, the parts whose render added something to these frames (``sung``, as the processor's own mix recorded it:
-    not switched off, a gain above zero, samples there that are not silent). That says what the output was given, not
-    what anyone hears of it. A track not switched off whose sound's soundfont cannot be played refuses the output,
-    naming it (``Performance.withheld``); switched off, it needs nothing. The whole song is also refused while a lyrics
-    part switched on has no render of it as it is now (``core.vocals.not_ready``), as Play waits for it; the bars an AI
-    asks for leave such a part out, and say its line."""
+    It is the song as the person hears it at Play: with the render each vocal track keeps (``core.vocals``: whatever
+    changed since it was made; none is made here), mixed in the song processor with that track's mix, and without the
+    tracks the person switched off, instrument and vocal (a vocal track switched off gives nothing, so its samples are
+    not read). Both are of one read of the work (``engine.work_read``) and of the state of that work at the revision it
+    was read at; a work that cannot be read refuses the output, so a mute not known is never taken as none. The samples
+    of each render it plays are read after, by the render's id: one another render of its track took the place of
+    meanwhile refuses the output (NO_SUCH_RENDER), never mixed as another's. What it says of them is what was applied:
+    the work, the tracks switched off, every vocal track's line as the song has it with the render it plays and what it
+    needs, and apart from those, the vocal tracks whose render added something to these frames (``sung``, as the
+    processor's own mix recorded it: not switched off, a gain above zero, samples there that are not silent). That says
+    what the output was given, not what anyone hears of it. A track not switched off whose sound's soundfont cannot be
+    played refuses the output, naming it (``Performance.withheld``); switched off, it needs nothing. The whole song is
+    also refused while a vocal track switched on has no render (``core.vocals.not_ready``), as Play waits for it; the
+    bars an AI asks for leave such a track out, and say its line."""
     deadline = monotonic() + TIMEOUT_S  # for the work's reads, as the studio's
     work = work_read(ws, store, deadline)
     with store.expecting(work.work):  # every read of it of that one work, or WORK_REPLACED
@@ -116,16 +115,16 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
         heard = heard_bars(state, bars)
         played = performance(ws, state)
         parts = vocals(state, sending(state), work)
-        tracks, lyrics = muted(state, work)
-        if (why := played.withheld(tracks)) is not None:  # a track switched on whose soundfont cannot be played
+        off = muted(state, work)
+        if (why := played.withheld(off)) is not None:  # a track switched on whose soundfont cannot be played
             raise why
-        if bars is None and (waiting := unready(parts, lyrics)):
+        if bars is None and (waiting := unready(parts, off)):
             raise not_ready(waiting)
-        rows = [(part, part.current) for part in parts if part.current is not None and part.name not in lyrics]
+        rows = [(part, part.current) for part in parts if part.current is not None and part.id not in off]
         data = render_samples(ws, store, deadline, [row["id"] for _, row in rows])
-    sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "lyrics": part.name, "volume": part.mix["volume"],
+    sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "track": part.id, "volume": part.mix["volume"],
               "pan": part.mix["pan"]}, data[row["id"]][1]) for part, row in rows for at in [placed(row)]]
-    frames, samples, mixed = await common_audio(ws, played, heard["start"], heard["end"], sung=sung, mute={"origins": tracks, "lyrics": lyrics})
+    frames, samples, mixed = await common_audio(ws, played, heard["start"], heard["end"], sung=sung, mute={"origins": off})
     wav = wav_bytes(samples, RATE)
     names = track_names_by_id(state)
     said = {
@@ -139,10 +138,10 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
         "format": "audio/wav, 16-bit PCM",
         "bytes": len(wav),
         "performance": played.id,
-        "muted": {"tracks": [names[track] for track in tracks], "lyrics": lyrics},
-        "vocals": [{"lyrics": part.name, "line": part.line, **({"render": part.current["id"]} if part.current else {}),
+        "muted": [names[track] for track in off],  # every track switched off, instrument and vocal, in track order
+        "vocals": [{"track": part.name, "line": part.line, **({"render": part.current["id"]} if part.current else {}),
                     **({"needs": list(part.needs)} if part.needs else {})} for part in parts],
-        "sung": [part.name for part in parts if part.current and part.name in mixed],  # in the song's order, as the mix recorded them
+        "sung": [part.name for part in parts if part.current and part.id in mixed],  # in the song's order, as the mix recorded them
     }
     return said, wav
 

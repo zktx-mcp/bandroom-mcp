@@ -2,7 +2,7 @@
 
 A tag names a part of the song: some tracks over some bars, or the whole song. Under it are memos: free text of any length. The person writes them in the studio, and you write them with the tools. Use them to say what a part is for, what to keep, what to try, and to answer each other.
 
-Tags and memos are about the song, not in it. They are not in the MIDI file, and a `revert` does not touch them.
+Tags and memos are about the song, not in it. They are not in the MIDI file, and each is deleted and restored with its own tools.
 
 ## Making a tag
 
@@ -30,7 +30,7 @@ A successful tag or memo write returns its `revision` and the tag, with `created
 - `#name` in a memo points at another tag. The studio highlights it; `mentions` in the result lists them, with where each `#name` starts in the text (`at`, in characters), `written_as` when the memo composes the name's letters otherwise, and `deleted: true` for a tag that was deleted.
 - To mention an agent, write its ID, such as `@ai.main`. A space, the end of the memo, punctuation such as a comma, or periods ending a sentence end the ID. A letter, a digit, an underscore or a hyphen directly after it, or a period followed by one of them, makes it another name. A recognized mention by someone else is marked `mentions_you` for that agent.
 - `status` is `open` for a memo that asks for something, `done` when it is answered.
-- `write_memo(tag, text, memo=N)` changes memo N. You change or delete only memos you started, even after the person changed their text (`NOT_AUTHOR`); reply instead. The person may change anything.
+- `write_memo(tag, text, memo=N)` changes memo N. You change, delete or restore only memos whose text you wrote: once the person rewrites your memo, it is theirs (`NOT_AUTHOR`); reply instead. Changing only the `status` leaves the memo with who wrote its text. The person may change anything.
 
 ## Reading them
 
@@ -43,6 +43,7 @@ A successful tag or memo write returns its `revision` and the tag, with `created
 
 - `set_tag(tag, new_name)` renames it; `set_tag(tag, tracks, from_bar, to_bar)` moves it; `set_tag(tag, whole_song=true)` takes it off the bars.
 - `delete_tag(tag)` and `delete_memo(tag, memo)` delete; `restore_tag` and `restore_memo` bring them back. A deleted tag keeps its name, so a new tag cannot take it.
+- You do not delete a tag holding a memo the person wrote, even your own tag or a deleted memo, since a memo comes back only under a live tag (`NOT_AUTHOR`). Ask the person.
 - A call that would change nothing is refused with `NO_CHANGE`.
 
 ## Using them while composing

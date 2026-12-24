@@ -12,14 +12,14 @@ The answer is JSON text followed by one WAV audio item: 48 kHz, stereo, 16-bit. 
 - `revision`: the song revision it was made from.
 - `bars` and `seconds`: the bars, and where they start and end on the song's time map.
 - `frames`, `rate`, `channels`, `format` and `bytes`: what the audio is.
-- `muted`: the `tracks` and `lyrics` the person switched off, left out of the audio.
-- `vocals`: how each lyrics' render stands (`line`: `current`, with its `render` id; `stale`; `none`), and what it `needs` before it can be rendered.
-- `sung`: the lyrics whose render added something to this audio's mix (current, not switched off, a volume above 0, not silent there). It says what the audio was given, not what you hear of it.
+- `muted`: the tracks the person switched off, instrument and vocal, by name, left out of the audio. A new vocal track is switched off until the person switches it on.
+- `vocals`: each vocal `track` and how its render stands (`line`: `rendered`, with its `render` id, or `none`), and what it `needs` before it can be rendered.
+- `sung`: the vocal tracks whose render added something to this audio's mix (rendered, not switched off, a volume above 0, not silent there). It says what the audio was given, not what you hear of it.
 - `given`: the reminder of what Bandroom does and does not know.
 
-The audio is the song as the studio's Play plays it from its beginning, cut to those bars: with each lyrics' current render at its mix, and without the tracks and lyrics the person switched off. Notes and pedals held from earlier bars carry into the first bar as they would in playback. The audio stops at the song's end. A stale or missing render is left out, and listening never renders: ask the person to render it, ask with `sing`, or work without it (see `singing`).
+The audio is the song as the studio's Play plays it from its beginning, cut to those bars: with each vocal track's render at its mix, whatever changed since it was rendered, and without the tracks the person switched off. Notes and pedals held from earlier bars carry into the first bar as they would in playback. The audio stops at the song's end. A vocal track switched on with no render is left out (`vocals` says so), and listening never renders: ask the person to render it, ask with `sing`, or work without it (see `singing`).
 
-The audio is in that answer only. Bandroom keeps no copy and no list of what it gave: to hear bars again, call `listen` again. The studio uses the same saved mix and mutes. It asks the person what to do before playing with missing or outdated vocals. An unmuted instrument that lacks a required soundfont blocks both Play and `listen`. Check the affected tracks with the person.
+The audio is in that answer only. Bandroom keeps no copy and no list of what it gave: to hear bars again, call `listen` again. The studio uses the same saved mix and mutes. It asks the person what to do before playing with vocal tracks switched on that have no render. An unmuted instrument that lacks a required soundfont blocks both Play and `listen`. Check the affected tracks with the person.
 
 Asking for many bars, or bars late in the song, takes longer: the whole song is played up to the last bar you ask for. Bandroom gives the engine a fixed time plus the song's length up to there, so the length of a song alone does not refuse it; an engine that has not ended by then gives `ENGINE_FAILED`. Your app may stop waiting sooner, or not accept a long answer.
 
@@ -27,7 +27,7 @@ Asking for many bars, or bars late in the song, takes longer: the whole song is 
 
 When the person asks for the finished song as audio, `export_wav` writes the whole song, as `listen` would give it, to `common.wav` in the project folder; the answer names the file and says what it was made of, with no audio in it. A `common.wav` already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays and the answer is `EXPORT_FAILED` (see `errors`). The person's **Download WAV** in the studio is theirs alone: the same audio, saved by their browser, with nothing written in the project and no Replace dialog.
 
-Unlike `listen`, both refuse while lyrics switched on have no current render, rather than leave them out: `VOCALS_NOT_CURRENT` names them until each is rendered (`sing`, or the person's **Sing**) or switched off by the person. A refusal or `EXPORT_FAILED` means no file was written. If no answer comes (your app stopped waiting), the export may still finish or still be asking the person: tell them, and check with them before exporting again; never repeat it on your own.
+Unlike `listen`, both refuse while vocal tracks switched on have no render, rather than leave them out: `VOCALS_NOT_RENDERED` names them until each is rendered (`sing`, or the person's **Sing**) or switched off by the person. A refusal or `EXPORT_FAILED` means no file was written. If no answer comes (your app stopped waiting), the export may still finish or still be asking the person: tell them, and check with them before exporting again; never repeat it on your own.
 
 ## What you may say
 

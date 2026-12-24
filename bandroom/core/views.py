@@ -10,11 +10,11 @@ from typing import Any
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import OCCURRENCE_FORM, OCCURRENCE_POSITIONED, OCCURRENCE_WHOLE, beyond_bars, clip_label, Layout, Occurrence, entry_identity, governed, places_entry, repeat_fits, selector_identity, selector_text, setting_rows, settings_occurrence, song_layout
-from bandroom.core.inputs import find_name, in_song, track_of
+from bandroom.core.inputs import find_name, in_song, require_kind, track_of
 from bandroom.core.matching import OneForOne
 from bandroom.core.state import (
-    SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, agents, body_drums, is_drums, latest_version, library_body, library_ref,
-    main_agent, ordered_tracks, patch_numbers, written_entry, written_patch,
+    SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
+    latest_version, library_body, library_ref, main_agent, ordered_tracks, patch_numbers, vocal_tracks, written_entry, written_patch,
 )
 from bandroom.dsl.compile import clip_positions, curve_at, part_of
 from bandroom.dsl.compile_notes import Place
@@ -26,8 +26,7 @@ from bandroom.export.mix import MIX_LEVELS, track_mix
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
 from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, event_order, lyric_events, sending
 from bandroom.core.lyrics import (
-    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, lyrics_named, melody_identity, pieces, sung_on, vocal_mix,
-    with_line_ends,
+    CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, melody_identity, pieces, sung_on, vocal_mix, vocal_named, with_line_ends,
 )
 from bandroom.core.resources import chosen
 from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, unready, vocals
@@ -166,7 +165,7 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
             carry = section in lengths and beyond_bars(data, n)
             out.extend(_Entry(NotPlayed(None, line, what, ("chord", ids[section], n, start, name), ("chord", ids[section])), layout.holds_bar(section, n), carried=carry)
                        for name, start in chord_marks(chords, beats))
-    for track_name, track in ordered_tracks(state):
+    for track_name, track in instrument_tracks(state):  # a vocal track places nothing on the song's bars
         for field in TRACK_PLACED:
             listed(track_name, ("track", track["id"]), field, track.get(field) or [])
         clips = state["clips"].get(track_name, {}) if layout.bars else {}
@@ -351,7 +350,6 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
         "occurrences": occurrence_list(layout.occurrences),
         "seconds": song_seconds(state, layout),
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
-        **({"lyrics_count": len(state["lyrics"])} if state.get("lyrics") else {}),
         "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
         "tag_count": len(live_tags(state)),
         **({"not_played_count": len(off)} if (off := not_played_items(state, layout)) else {}),
@@ -360,59 +358,61 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sung_by(lyrics: Fitted) -> dict[str, Any]:
-    """The voice and vocoder lyrics name, as written; each only when chosen, whether or not it is there."""
+    """The voice and vocoder a vocal track names, as written; each only when chosen, whether or not it is there."""
     return {key: lyrics.record[key] for key, _ in SUNG_BY if key in lyrics.record}
 
 
 def _fit_track(lyrics: Fitted) -> dict[str, Any]:
-    """The track lyrics are fitted to, by its name now, or null when it is gone (no track name is null); nothing
-    without a fit."""
-    return {"track": lyrics.track} if "fit" in lyrics.record else {}
+    """The instrument track a vocal track's lyrics are fitted to (its guide), by its name now, or null when it is gone
+    (no track name is null); nothing without a fit."""
+    return {"guide": lyrics.track} if "fit" in lyrics.record else {}
 
 
 def _lyrics_row(lyrics: Fitted) -> dict[str, Any]:
-    """Lyrics in a line: their name, how their fit stands (``lyrics.fitted``), its track, and their voice and vocoder."""
-    return {"lyrics": lyrics.name, "state": lyrics.state, **_fit_track(lyrics), **_sung_by(lyrics)}
+    """A vocal track's lyrics in a line: the track, how its fit stands (``lyrics.fitted``), its guide, and its voice
+    and vocoder."""
+    return {"track": lyrics.name, "state": lyrics.state, **_fit_track(lyrics), **_sung_by(lyrics)}
 
 
 def lyrics_written(state: dict[str, Any], name: str) -> dict[str, Any]:
-    """What a write of lyrics answers: the lyrics in a line (``_lyrics_row``) and, fitted, how many syllables the fit
-    has and how many of them are sung."""
+    """What a write of a vocal track's words answers: its lyrics in a line (``_lyrics_row``) and, fitted, how many
+    syllables the fit has and how many of them are sung. Words cleared stand as no fit."""
     found = next(item for item in fitted(state, sending(state)) if item.name == name)
     counts = {"syllable_count": len(found.syllables), "sung_count": len(found.sung)} if found.state == CURRENT else {}
     return {**_lyrics_row(found), **counts}
 
 
 def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
-    """The lyrics a change left stale that were sung before it: their track's melody changed, or the track is gone."""
-    if not any("fit" in record for record in (after.get("lyrics") or {}).values()):
+    """The vocal tracks a change left stale that were sung before it: their guide's melody changed, or the guide is
+    gone."""
+    if not any("fit" in record for _, record in vocal_tracks(after)):
         return []
     sung_before = {lyrics.name for lyrics in fitted(before, sending(before)) if lyrics.state == CURRENT}
     return [lyrics.name for lyrics in fitted(after, sending(after)) if lyrics.name in sung_before and lyrics.state == STALE]
 
 
-def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,
+def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,
                 work: Work | BandroomError | None = None, evidence: Callable[[int], dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Lyrics whole: their words, language, marks, voice, vocoder and lexicons as written, their mix (``mix``, what is
-    heard; ``own_mix``, what the record sets), how their fit stands and its syllables. Only a current fit gives where
-    each syllable is sung, and the identity of what their render is made from (``input``,
+    """A vocal track whole: its words, language, marks, voice, vocoder and lexicons as written, its owner and mix
+    (``mix``, what is heard; ``own_mix``, what the track sets), how its fit stands and its syllables. Only a current fit
+    gives where each syllable is sung, and the identity of what a render is made from (``input``,
     ``core.phrases.line_input``); a stale one gives its pieces of the text, to fit again. With a voice or vocoder named
     and ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
-    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the lyrics
+    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the words
     and their fit are told either way. With ``work`` (one read of the work at this very state's revision, or why it
-    could not be read), how their sung line stands (``line``: ``core.vocals``), the render they play (``current``),
-    what they need before they can be rendered (``needs``), and their newest sing request with how it stands
-    (``request``); with ``evidence`` too (what reads a render's evidence by its id), what that render's models were
-    given (``current.given``), or why that could not be read (``current.given_unavailable``): ``core.vocals.told_given``."""
-    name, _ = lyrics_named(state, lyrics)
+    could not be read), how its line stands (``line``: ``core.vocals``), the render it plays (``current``), what it
+    needs before it can be rendered (``needs``), and its newest sing request with how it stands (``request``); with
+    ``evidence`` too (what reads a render's evidence by its id), what that render's models were given
+    (``current.given``), or why that could not be read (``current.given_unavailable``): ``core.vocals.told_given``."""
+    name, _ = vocal_named(state, track)
     decided = sending(state)
     found = next(item for item in fitted(state, decided) if item.name == name)
     record = found.record
-    # the part as the song plays it (``core.vocals``), with what it is rendered from now (``input``) whether or not the
-    # work could be read, as the studio's song read has it (``timeline``)
+    # the track as the song plays it (``core.vocals``), with what it is rendered from now (``input``) whether or not
+    # the work could be read, as the studio's song read has it (``timeline``)
     part = next(part for part in vocals(state, decided, work if isinstance(work, Work) else None) if part.name == name)
-    out: dict[str, Any] = {"lyrics": name, **{key: record[key] for key in WRITTEN if key in record}, "mix": vocal_mix(record),
-                           "own_mix": sorted(record.get("mix", {})), "state": found.state, **_fit_track(found)}
+    out: dict[str, Any] = {"track": name, "kind": VOCAL, "owner": record["owner"], **{key: record[key] for key in WRITTEN if key in record},
+                           "mix": vocal_mix(record), "own_mix": sorted(record.get("mix", {})), "state": found.state, **_fit_track(found)}
     if isinstance(work, BandroomError):
         out.update({"line": UNREADABLE, "work_unavailable": work.to_dict()})
     elif work is not None:
@@ -423,7 +423,9 @@ def lyrics_view(state: dict[str, Any], lyrics: str, resources: Callable[[list[st
         out.update({**lyrics_syllables(decided, found), "input": part.input})
     elif "fit" in record:
         out["pieces"] = [piece for piece, _ in pieces(record)]
-        out["hint"] = "The melody it was fitted to changed or is gone: read get_state(detail='melody', track) and write the fit again with write_lyrics."
+        out["hint"] = (f"The melody it was fitted to changed: read get_state(detail='melody', track='{found.track}') and write the fit again with write_lyrics."
+                       if found.track is not None else
+                       "The track it was fitted to is gone: read the melody of an instrument track (get_state(detail='melody', track)) and fit it there with write_lyrics.")
     if resources is not None and (named := _sung_by(found)):
         try:
             out["resources"] = chosen(record, resources(list(named.values())))
@@ -442,10 +444,11 @@ def lyrics_syllables(decided: Sending, lyrics: Fitted) -> dict[str, Any]:
 
 
 def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
-    """A track's melody as lyrics are fitted to it: every note it plays, numbered in the order it plays them (each
-    pass of each occurrence), with the identity of that melody a fit is written with, and what the lyrics it sings
-    now sing on those notes."""
+    """An instrument track's melody as lyrics are fitted to it: every note it plays, numbered in the order it plays
+    them (each pass of each occurrence), with the identity of that melody a fit is written with, and what the vocal
+    tracks that follow it now sing on those notes."""
     track, current = track_of(state, track)
+    require_kind(track, current, vocal=False, doing="has a melody to fit lyrics to")
     decided = sending(state)
     placed = decided.tracks[track].placed
     grid = decided.layout.song_grid
@@ -466,9 +469,9 @@ def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
 
 
 def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dict[str, Any]:
-    """A track in the summary: its instrument, and its owner when that is not the main agent (every track is the
-    main agent's until the person locks it, or it is given to another agent)."""
-    out: dict[str, Any] = {"track": name, "instrument": track["instrument"]}
+    """A track in the summary: its instrument (a vocal track: its kind), and its owner when that is not the main agent
+    (every track is the main agent's until the person locks it, or it is given to another agent)."""
+    out: dict[str, Any] = {"track": name, **({"kind": VOCAL} if is_vocal(track) else {"instrument": track["instrument"]})}
     if track["owner"] != main_agent(state):
         out["owner"] = track["owner"]
     return out
@@ -476,11 +479,11 @@ def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dic
 
 def song_view(state: dict[str, Any]) -> dict[str, Any]:
     """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library
-    (``song_written``), every lyrics in a line (``_lyrics_row``), and what it keeps but does not play."""
+    (``song_written``), every vocal track's lyrics in a line (``_lyrics_row``), and what it keeps but does not play."""
     layout = song_layout(state)
     return {
         **song_written(state, layout),
-        **({"lyrics": [_lyrics_row(lyrics) for lyrics in fitted(state, sending(state))]} if state.get("lyrics") else {}),
+        **({"lyrics": [_lyrics_row(lyrics) for lyrics in fitted(state, sending(state))]} if vocal_tracks(state) else {}),
         **({"not_played": off} if (off := not_played(state, layout, owner=None)) else {}),
     }
 
@@ -508,8 +511,11 @@ def song_written(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
 
 def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     """One track whole: its instrument, its mix settings, its other settings, each instrument it names as written
-    (``instruments``), the sections it plays and what it keeps but does not play."""
-    track, _ = track_of(state, track)
+    (``instruments``), the sections it plays and what it keeps but does not play. A vocal track: as written
+    (``describe_track``), its words and render read apart (``lyrics_view``)."""
+    track, held = track_of(state, track)
+    if is_vocal(held):
+        return {**describe_track(state, track), "read_more": "get_state(detail='lyrics', track) gives its words, fit, render and sing request."}
     decided = sending(state)
     layout = decided.layout
     off = not_played(state, layout, owner=track)
@@ -555,8 +561,11 @@ def effects_view(state: dict[str, Any]) -> dict[str, Any]:
 def describe_track(state: dict[str, Any], track_name: str) -> dict[str, Any]:
     """A track as written: its instrument, its mix settings (``track_mix``: its own where set, the instrument's defaults
     otherwise), its bend range, tuning and the rest of its settings. The messages the song sends are the build's, and
-    what the synthesizer holds at a bar is the performed read's."""
+    what the synthesizer holds at a bar is the performed read's. A vocal track: its kind, owner, mix and what sings it."""
     current = state["tracks"][track_name]
+    if is_vocal(current):
+        return {"track": track_name, "kind": VOCAL, "owner": current["owner"], "mix": vocal_mix(current), "own_mix": sorted(current.get("mix", {})),
+                **{key: current[key] for key in VOCAL_SETTINGS if key in current}}
     body = library_body(state, current["instrument"])
     return {
         "track": track_name,
@@ -587,7 +596,10 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
     The studio only draws this; every musical decision (layout, compiling clips) happens here, and what the
     synthesizer holds (each track's values and the sound it plays, the system it plays in) is the engine's, from
     ``held`` for the song as the studio performs it. What the work keeps (``work``: one read of it at this very state's
-    revision, or why it could not be read) gives each lyrics part's sung line and the mutes (``core.vocals``).
+    revision, or why it could not be read) gives each vocal track's line and the mutes (``core.vocals``). The song's
+    tracks, instrument and vocal, are ``order`` (their ids in track order, ``state.ordered_tracks``): what the studio
+    lays out, Play asks of and mutes all; the instrument tracks' rows (``tracks``) and the vocal tracks' (``vocals``)
+    are each in that order.
     """
     decided = sending(state)  # what the song sends: the rows read it and decide none of it again
     layout = decided.layout
@@ -595,10 +607,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
     song = state["song"] or {}
     played = held_series(held)
     sent_at_all = decided.refused is None  # a song that cannot be sent sends nothing, a track's exclusive events included
-    every_lyrics = fitted(state, decided)
     singing = sung_on(state, decided)
     tracks = []
-    for track_name, track in ordered_tracks(state):
+    for track_name, track in instrument_tracks(state):
         body = library_body(state, track["instrument"])
         sent = decided.tracks[track_name]
         clips = state["clips"].get(track_name, {})
@@ -640,9 +651,10 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
                                     if sent_at_all else [],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
-                # its note lyrics, and the syllables of each lyrics it sings, each as [tick, ticks, text]
+                # its note lyrics, and the syllables of each vocal track it guides (by its name and id), each as
+                # [tick, ticks, text]
                 "note_lyrics": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[0] == NOTE_LYRIC],
-                "lyrics": [{"lyrics": lyrics.name, **_sung_by(lyrics),
+                "lyrics": [{"track": lyrics.name, "id": lyrics.record["id"], **_sung_by(lyrics),
                             "syllables": [[e.tick, e.length, e.text] for e in sent_lyrics if e.source[:2] == (LYRICS, lyrics.name)]} for lyrics in sung],
                 **held_rows,
             }
@@ -651,7 +663,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
     times = time_map(state, layout) if song else None
     read = work if isinstance(work, Work) else None
     parts = vocals(state, decided, read)
-    off = dict(zip(("tracks", "lyrics"), muted(state, read))) if read is not None else None
+    off = muted(state, read) if read is not None else None
     return {
         "revision": state["revision"],
         # why the song cannot be sent, and so not played (a track that plays found no channel); null when it can be
@@ -686,21 +698,20 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         ],
         "total_ticks": layout.end,
         "chords": _chord_charts(structure),
+        "order": [track["id"] for _, track in ordered_tracks(state)],
         "tracks": tracks,
-        # every lyrics of the song, sung or not, with or without tracks: its words (each line ending one LF), how its
-        # fit stands, and the track it is fitted to by its name now (null when it is gone) and its id (none when there
-        # is no fit, or its track is gone)
-        "lyrics": [{**_lyrics_row(lyrics), "text": with_line_ends(lyrics.record["text"]),
-                    **({"track_id": lyrics.record["fit"]["track"]} if lyrics.track is not None else {})} for lyrics in every_lyrics],
-        # every lyrics part as the song plays it (``Vocal.summary``): its mix, what it needs before it can be rendered,
-        # how its sung line stands ("unreadable" when the work could not be read), the render it plays when one is kept
-        # of it as it is now, and its newest sing request
-        "vocals": [part.summary() for part in parts],
-        # the track ids and lyrics names switched off; null when the work could not be read: then no one is known to be on
+        # every vocal track as the song plays it (``Vocal.summary``): its owner, its words (each line ending one LF;
+        # none when it has none), how its fit stands and its guide, its mix, what it needs before it can be rendered,
+        # how its line stands ("unreadable" when the work could not be read), the render it plays when it keeps one,
+        # and its newest sing request
+        "vocals": [{**part.summary(), "owner": record["owner"], **({"text": with_line_ends(record["text"])} if "text" in record else {})}
+                   for part in parts for record in [state["tracks"][part.name]]],
+        # the ids of the tracks switched off, instrument and vocal; null when the work could not be read: then no one
+        # is known to be on
         "muted": off,
-        # the lyrics parts, by name, that Play waits for (``core.vocals.unready``: switched on, with no render of them as
-        # they are now); null when the work could not be read, which is not none
-        "unready": [part.name for part in unready(parts, off["lyrics"])] if off is not None else None,
+        # the vocal tracks, by id, that Play waits for (``core.vocals.unready``: switched on, with no render); null when
+        # the work could not be read, which is not none
+        "unready": [part.id for part in unready(parts, off)] if off is not None else None,
         # what a poll compares (the newest row ids of the work), or why the work could not be read
         "work": (dict(work.changes) if isinstance(work, Work)
                  else {"unavailable": work.to_dict() if isinstance(work, BandroomError) else None}),
@@ -765,7 +776,7 @@ def _sends_exclusive_data(state: dict[str, Any], decided: Sending) -> bool:
     channel each receives, its controllers) only the synthesizer decides, at the moment it takes them. Every other
     message the build sends leaves each part receiving its own channel and sets a part's controllers only by channel
     messages and resets (the studio's song processor follows those: playback.js ``studio.mixesLive``)."""
-    owners = [(state.get("song") or {}, decided.exclusive),*((track, decided.tracks[name].exclusive) for name, track in ordered_tracks(state))]
+    owners = [(state.get("song") or {}, decided.exclusive),*((track, decided.tracks[name].exclusive) for name, track in instrument_tracks(state))]
     return any(not message.is_meta and "data" in owner["system_exclusive"][n] for owner, sent in owners for _, _, n, message in sent)
 
 
@@ -1077,7 +1088,8 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
     """The clip exactly as it was written: the thing to edit and send back to rewrite it, with what it keeps but does not
     play, which a rewrite leaves as it is. A section taken out of the song keeps its clips, and they can be read too."""
     layout = song_layout(state)
-    track, _ = track_of(state, track)
+    track, held = track_of(state, track)
+    require_kind(track, held, vocal=False, doing="plays clips")
     section = layout.section(section, where="section", retained=True)
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
@@ -1090,7 +1102,8 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
 def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
     layout = song_layout(state)
     section = layout.section(section, where="section")
-    track, _ = track_of(state, track)
+    track, held = track_of(state, track)
+    require_kind(track, held, vocal=False, doing="plays clips")
     entry = state["clips"].get(track, {}).get(section)
     grid = layout.grids[section]
     notes: list[list[Any]] = []

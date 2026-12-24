@@ -1,19 +1,19 @@
 # The mix: volume, pan and effects
 
-Balance instruments and rendered vocals across the song. An instrument's starting levels and its automation can both affect the result. A vocal has its own volume and pan, independent of the instrument that guides it.
+Balance instrument tracks and rendered vocal tracks across the song. An instrument's starting levels and its automation can both affect the result. A vocal track has its own volume and pan, independent of the instrument track that guides it.
 
 ## Mixing in the studio
 
-In **Track**, a name focuses a part. In **Mix**, the person clicks names to pick or drop parts. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused part. Returning to Track with one part picked focuses it. These picks never specify bars. `get_selection` reads bars marked on instrument lanes. Ask which parts the person means if only the Mix picks would tell you.
+In **Track**, a name focuses a track. In **Mix**, the person clicks names to pick or drop tracks. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused track. Returning to Track with one track picked focuses it. These picks never specify bars. `get_selection` reads bars marked on track lanes. Ask which tracks the person means if only the Mix picks would tell you. The mute and lock buttons on a head never focus or pick its track.
 
-- One part offers volume and pan, plus reverb, chorus and delay sends for an instrument only.
-- Several instruments or vocals in any combination offer **Linked volume**. The slider or a picked row's volume scales the levels from when the parts were picked. Changing the Mix picks or receiving a different volume from another edit resets those bases. Levels round to integers, with a minimum of 1 for positive results. A factor of zero takes the group to zero. Parts starting at zero stay there and cannot drive the group. Raising the group stops when its highest reaches 127.
+- One track offers volume and pan, plus reverb, chorus and delay sends for an instrument track only.
+- Several tracks of either kind in any combination offer **Linked volume**. The slider or a picked row's volume scales the levels from when the parts were picked. Changing the Mix picks or receiving a different volume from another edit resets those bases. Levels round to integers, with a minimum of 1 for positive results. A factor of zero takes the group to zero. Parts starting at zero stay there and cannot drive the group. Raising the group stops when its highest reaches 127.
 - Base levels apply across the song. Moving them leaves written curves intact. During playback a track's level previews where its base controls the result. If the song sends raw `system_exclusive` bytes (`data`), instrument levels are heard after release. Vocal levels still preview. A named reset alone does not impose that limit.
 - A change saved on release is one `mix_set` edit for all affected parts, including locked tracks. Escape during the adjustment cancels. Only the person has this operation. Read the relevant levels again before editing. Mutes are saved separately and never change the mix.
 
 ## Editing through MCP
 
-For an instrument, only the main agent can change an existing track's mix with `set_track`, and only on a track it owns. For a vocal, use `write_lyrics` under the ownership rules in `lyrics`. Read `get_state` with `detail="lyrics"` first. Write the whole part back, including its voice choices and current fit. For a current fit, use the melody identity from `detail="melody"` and convert the returned syllable pieces to the `[end, notes]` input in `lyrics`. If a fit is stale, do not drop or refit it just to change the mix. The person can adjust the level in Mix without rewriting the lyrics. Preserve each explicit level named in `own_mix` at its value in `mix` unless changing it. An omitted level returns to its default. Mix changes alone preserve the fit and current render. Check the saved balance with `listen`.
+Only the main agent can change an existing track's mix with `set_track`, and only on a track it owns, instrument or vocal. A vocal track takes `volume` and `pan` only; give only the levels to change, `null` returns one to its default (volume 100, pan 64). Its words, fit, voice choices and kept render stay as they are. Check the saved balance with `listen`.
 
 ## Track settings
 

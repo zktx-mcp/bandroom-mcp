@@ -47,7 +47,7 @@ from bandroom.core.gm import instrument_name
 from bandroom.core.layout import Layout, clip_label, song_layout
 from bandroom.core.lyrics import FIRST_NOTE, LINE_END, Fitted, sung_on, with_line_ends
 from bandroom.core.placed import PlacedNote, placed_notes
-from bandroom.core.state import body_drums, ordered_tracks, library_body, require_project, written_patch
+from bandroom.core.state import body_drums, instrument_tracks, library_body, require_project, written_patch
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
 from bandroom.dsl.compile import Compiled
@@ -193,9 +193,10 @@ class Sending:
 
 def sending(state: dict[str, Any]) -> Sending:
     """Decide what the song sends: each track's channel, whether it plays, the instruments, mode and exclusive
-    messages and lane values it sends, and whether the song can be sent at all."""
+    messages and lane values it sends, and whether the song can be sent at all. Only instrument tracks send: a vocal
+    track has no channel, and its words are sent as lyric events on the instrument track its fit follows."""
     layout = song_layout(state)
-    tracks = ordered_tracks(state)
+    tracks = instrument_tracks(state)
     bodies = {name: library_body(state, track["instrument"]) for name, track in tracks}
     drums = {name for name, _ in tracks if body_drums(bodies[name])}
     compiled = {name: layout.compile_track(name, state["clips"].get(name, {})) for name, _ in tracks}
@@ -340,7 +341,7 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
     singing = sung_on(state, decided)  # the lyrics each track sings, fitted to its melody as it is sent
 
     note_count = 0
-    for track_name, track in ordered_tracks(state):
+    for track_name, track in instrument_tracks(state):
         sent = decided.tracks[track_name]
         channel = sent.channel
         clips = state["clips"].get(track_name, {})
@@ -475,7 +476,7 @@ class LyricEvent(NamedTuple):
     """A lyric event a track sends: its tick, ``_LYRIC`` and its index among the track's lyric events (the place in
     ``TrackSending.placed`` of the note it starts on), as ``event_order`` reads them; its text, how long what it names
     lasts, in ticks, and where it comes from: a note lyric, ("note lyric", occurrence id, pass, the note's index in its
-    clip), or a syllable of lyrics the track sings, ("lyrics", their name, the syllable's number). Its text is as
+    clip), or a syllable of lyrics the track guides, ("lyrics", the vocal track's name, the syllable's number). Its text is as
     written, each line ending one ``LINE_END`` (``with_line_ends``)."""
 
     tick: int

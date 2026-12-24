@@ -3,7 +3,8 @@
 The log is the active work's (``bandroom.works``): every read and write opens the active work file inside the
 project's gate and closes it before the gate is left, so a work put in place by another process is the one read next.
 Appending validates the event against the current state, records it in a ``BEGIN IMMEDIATE`` transaction with
-``revision = max + 1`` and applies it to the cached state. Rejected events are never recorded.
+``revision = max + 1`` and applies it to the cached state. Rejected events are never recorded. A track's deletion takes
+the work's rows of that track with it, in the same transaction (``_TRACK_ROWS``).
 
 The cached state is of one work (``WorkFile``: its id and file): another work found there is read from its start. An
 action decided for one work is kept to it (``expecting``), and a call's reads to the first work they open (``reads``):
@@ -22,13 +23,10 @@ from bandroom import db, works
 from bandroom.core import replay
 from bandroom.core.replay import EventRow
 from bandroom.core.rules import prepare
-from bandroom.core.state import REVERTED, clone, main_agent, state_hash
+from bandroom.core.state import TRACK_DELETED, clone, main_agent, state_hash
 from bandroom.errors import BandroomError
 from bandroom.host import Db, DbError
 from bandroom.workspace import Workspace, project_here
-
-# The log as ``outline`` gives it keeps only these events' payloads: a revert's says which revision it went to.
-OUTLINE_PAYLOADS = (REVERTED,)
 
 
 @dataclass(frozen=True)
@@ -39,11 +37,10 @@ class Appended:
     payload: dict[str, Any]
     before: dict[str, Any]  # the state the event was applied to, and the state it made: an answer about the change
     after: dict[str, Any]  # reads these, since another process may record more right after it
-    log: list[EventRow]  # the log (``outline``) the event was decided on, with the event itself last
     reached: Callable[[tuple[Any, ...]], bool] | None  # which kept things the call reached, as the rules decided it from what it gave
 
 
-Decide = Callable[[list[EventRow], dict[str, Any]], dict[str, Any]]
+Decide = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 class EventStore:
@@ -55,8 +52,8 @@ class EventStore:
         self._path = path
         self._name = name or str(path)  # how a refusal names a private work file: the file it is a copy of, when it is one
         self._song = song  # whether the log must hold a song made by bandroom init (not one being made)
-        # The latest state of the work last read, caught up with what other processes record: replaying the whole log
-        # on every read costs a deep copy per revert in it, which grows with the log. A past state is replayed.
+        # The latest state of the work last read, caught up with what other processes record, so a read does not
+        # replay the whole log. A past state is replayed.
         self._state: dict[str, Any] | None = None
         self._work: works.WorkFile | None = None
         self._expect: str | None = None
@@ -245,18 +242,17 @@ class EventStore:
         with self._opened() as conn:
             return replay.read_rows(conn, after=after, until=until)
 
-    def outline(self, *, after: int = 0, until: int | None = None) -> list[EventRow]:
-        """The events after revision ``after`` (up to and including ``until`` when given) without what they wrote, but
-        for ``OUTLINE_PAYLOADS``."""
-        with self._opened() as conn:
-            return _outline(conn, after=after, until=until)
-
-    def read(self) -> tuple[list[EventRow], dict[str, Any]]:
-        """The log (``outline``) and a copy of the state after it, from one read: an answer made of both reads them
-        here, so another process recording in between cannot set them apart."""
+    def read(self, *, before: int | None = None, limit: int = 0) -> tuple[list[EventRow], dict[str, Any]]:
+        """A copy of the latest state and its last ``limit`` events (all when 0) before revision ``before`` (through
+        the latest when None), from one read: an answer made of both reads them here, so another process recording in
+        between cannot set them apart. Revisions run 1, 2, 3 ... without gaps, so the state's revision gives the range
+        and only those events are read."""
         with self._opened() as conn:
             self._catch_up(conn)
-            return _outline(conn, until=self._cached()["revision"]), clone(self._cached())
+            state = clone(self._cached())
+            until = state["revision"] if before is None else min(before - 1, state["revision"])
+            after = max(until - limit, 0) if limit > 0 else 0
+            return replay.read_rows(conn, after=after, until=until), state
 
     def state_hash(self) -> str:
         return state_hash(self.state)
@@ -264,25 +260,27 @@ class EventStore:
     # --- writing ---
 
     def append(self, author: str, type_: str, payload: dict[str, Any] | Decide, *, ts: str | None = None) -> Appended:
-        """Record an event. ``payload`` may be a function that decides it from the log (``outline``) and the state as
-        they are inside the transaction, for an event whose content depends on what was recorded before it (a step
-        through the history): nothing recorded meanwhile by another process can make it stale. What is handed back
-        (``Appended``) is of that one read: the log, the state before and the state after."""
+        """Record an event. ``payload`` may be a function that decides it from the state as it is inside the
+        transaction, for an event whose content depends on what is there (a track or tag named by its id): nothing
+        recorded meanwhile by another process can make it stale. What is handed back (``Appended``) is of that one read:
+        the state before and the state after."""
         with self._opened() as conn:
             conn.script("BEGIN IMMEDIATE")
             try:
                 self._catch_up(conn)
-                log = _outline(conn)
                 current = self._cached()
                 if callable(payload):
-                    payload = payload(log, current)
-                state_at = lambda at: replay.replay(conn, upto=at)  # noqa: E731
-                prepared = prepare(current, author, type_, payload, state_at=state_at)
+                    payload = payload(current)
+                prepared = prepare(current, author, type_, payload)
                 revision = prepared.after["revision"]
                 conn.run(
                     "INSERT INTO events (revision, ts, author, type, target, payload) VALUES (?, ?, ?, ?, ?, ?)",
                     (revision, ts or utc_now(), author, type_, prepared.target, prepared.recorded),
                 )
+                if type_ == TRACK_DELETED:  # what the work keeps of the track goes with it, in this transaction
+                    gone = current["tracks"][prepared.payload["track"]]["id"]
+                    for statement in _TRACK_ROWS:
+                        conn.run(statement, (gone,))
                 conn.script("COMMIT")
             except BaseException:
                 try:
@@ -292,8 +290,7 @@ class EventStore:
                 raise
             # ``prepare`` made the new state from its own copy, so the one replaced belongs to no one else now
             before, self._state = current, prepared.after
-            recorded = _outline(conn, after=revision - 1, until=revision)  # the event as the log gives it
-            return Appended(revision, type_, prepared.target, prepared.payload, before, clone(prepared.after), [*log, *recorded], prepared.reached)
+            return Appended(revision, type_, prepared.target, prepared.payload, before, clone(prepared.after), prepared.reached)
 
     def _catch_up(self, conn: Db) -> None:
         """Apply events another process recorded since our cached state."""
@@ -302,12 +299,20 @@ class EventStore:
             replay.apply_from(conn, state)
 
 
+# The rows the work keeps beside the events of one track, by its id (``db/schema.sql``): deleted in the transaction that
+# records the track's deletion, so no render, mute or sing request outlives its track. A render the studio keeps later
+# for it is refused there (``engine/work.mjs`` store: decided at a revision before the deletion).
+_TRACK_ROWS = (
+    "DELETE FROM sing_steps WHERE request IN (SELECT id FROM sing_requests WHERE track = ?)",
+    "DELETE FROM sing_requests WHERE track = ?",
+    "DELETE FROM renders WHERE track = ?",
+    "DELETE FROM rendered_with WHERE track = ?",
+    "DELETE FROM mutes WHERE track = ?",
+)
+
+
 def _latest(conn: Db) -> int:
     return conn.execute("SELECT COALESCE(MAX(revision), 0) FROM events").fetchone()[0]
-
-
-def _outline(conn: Db, *, after: int = 0, until: int | None = None) -> list[EventRow]:
-    return replay.read_rows(conn, after=after, until=until, payload_of=OUTLINE_PAYLOADS)
 
 
 def utc_now(*, before: float = 0) -> str:

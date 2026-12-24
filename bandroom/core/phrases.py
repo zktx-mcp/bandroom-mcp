@@ -13,7 +13,7 @@ sung and ``set`` not says ``sun``). A span is said as one word, shared out among
 a syllable with no notes says nothing, and nothing of it is said by another. A hint says its whole word, so a span that
 is not the whole word is not said by it.
 
-Phrases (``phrases``): a lyrics part is rendered whole (``core.vocals``), and its voicebank's models are run on it phrase
+Phrases (``phrases``): a vocal track is rendered whole (``core.vocals``), and its voicebank's models are run on it phrase
 by phrase. A phrase is the sung notes, in the fit's order, from one performed gap to the next: wherever a sung note
 ends before the next one starts, a phrase ends, inside a syllable held over several notes too. A syllable split so is
 sung in each of its phrases: its first part with its onset, the parts after it on its vowel only, its last part with
@@ -27,8 +27,9 @@ with its language and hint (and whether the hint says it: the span is its whole 
 sung syllables (its pieces, and which is this one), the
 voice and vocoder the lyrics name, and the lexicon named for each language of the spans said without a hint. Not
 where its words are in the text, not which syllable or phrase a part is by number, not the mix or the mutes: a change
-that leaves all of these as they are leaves the part's render current (an unsung word added before it, say), and any
-other change makes it stale, to render whole again.
+that leaves all of these as they are asks for the same render (an unsung word added before it, say), and any other
+change asks for another, rendered whole. No change touches the render kept: it plays as kept until the track is
+rendered again (``core.vocals``).
 """
 
 from __future__ import annotations
@@ -140,7 +141,7 @@ class Segment:
 
 @dataclass(frozen=True)
 class Phrase:
-    """One phrase of a lyrics part: its number (from 1) and its syllables' parts."""
+    """One phrase of a vocal track: its number (from 1) and its syllables' parts."""
 
     number: int
     segments: tuple[Segment, ...]
@@ -208,7 +209,7 @@ def phrases(lyrics: Fitted, times: TimeMap) -> list[Phrase]:
 
 
 def line_content(record: dict[str, Any], found: list[Phrase]) -> dict[str, Any]:
-    """What a lyrics part (``record``, with its phrases ``found``) is rendered from (the module's rules)."""
+    """What a vocal track (``record``, with its phrases ``found``) is rendered from (the module's rules)."""
     lexicons = record.get("lexicons", {})
     looked = dict.fromkeys(s.span.language for phrase in found for segment in phrase.segments for s in segment.said if s.span.hint is None)
     return {
@@ -220,6 +221,6 @@ def line_content(record: dict[str, Any], found: list[Phrase]) -> dict[str, Any]:
 
 
 def line_input(record: dict[str, Any], found: list[Phrase]) -> str:
-    """The identity of what a lyrics part is rendered from (``line_content``): what its render and a render request are
+    """The identity of what a vocal track is rendered from (``line_content``): what its render and a render request are
     made for."""
     return sha256_hex(line_content(record, found))

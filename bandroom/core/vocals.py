@@ -1,31 +1,30 @@
-"""What the song plays of the vocal renders the work keeps, and which tracks and lyrics parts the person switched off.
+"""What the song plays of the vocal renders the work keeps, and which tracks the person switched off.
 
 The work kept beside the events (``engine/work.mjs``) holds, as they are now and with no history of them, the one
-render each lyrics part keeps (the last one the studio kept of the whole part, named by the input it was rendered from
-and the track it was fitted to, ``core.singing.kept``), what each part was rendered with, each mute setting of the
-person and the agents' sing requests while they are of use. None is part of the song's history: undo and redo do not change them. What they mean is decided
-here, from the state at the very revision the work was read at (``Work.revision``), so a read never pairs rows with
-another state:
+render each vocal track keeps (the last one the studio kept of the whole track, ``core.singing.kept``), what each
+vocal track was rendered with, each track's mute setting and the agents' sing requests while they are of use, each by
+the track's id (the revision that created it: kept on a rename, never another track's; a track made again under the
+same name is another, and deleting a track takes its rows away, ``EventStore.append``). None is part of the song's
+history. What they mean is decided here, from the state at the very revision the work was read at (``Work.revision``),
+so a read never pairs rows with another state:
 
-- the render a lyrics part plays (``vocals``): while its fit is current, the render the part keeps when it was made
-  from the part's input as it is now (``core.phrases.line_input``), on the track the part is fitted to. Never another
-  part's, never by voice, never one made from another input, and never a part of one. The part's line is current when
-  its render is that one (a step back to the state it was made of makes it current again), stale when its render is of
-  another input (words, voice, vocoder, lexicon, notes or tempo changed where they are sung: the whole part is rendered
-  again), none with no render; when the work could not be read, whether it has one is unknown (``UNREADABLE``), not
-  none. What the part was rendered with (``Vocal.known``: each fact of the files of each voice, vocoder and lexicon a
-  render of it was made with, kept apart from the render and when another took its place) is given with it, as the
-  evidence a new render is compared with (``core.singing.changed_from``);
-- what it needs before it can be rendered at all (``needs``): a current fit that sings a note, a voice and a vocoder,
-  apart from its line;
+- the render a vocal track plays (``vocals``): the one it keeps, as it was kept, whatever has changed since (words,
+  fit, voice, notes or tempo): an edit never renders, moves or drops it, and only a new render of the track replaces
+  it. Its line is rendered with one, none without; when the work could not be read, whether it has one is unknown
+  (``UNREADABLE``), not none. What the track was rendered with (``Vocal.known``: each fact of the files of each voice,
+  vocoder and lexicon a render of it was made with, kept apart from the render and when another took its place) is
+  given with it, as the evidence a new render is compared with (``core.singing.changed_from``);
+- what it needs before it can be rendered (``needs``): a current fit that sings a note, a voice and a vocoder, apart
+  from its line: how its words stand against its guide decides what a new render sings, never what plays;
 - its newest sing request (``Vocal.request``), and its last step kept: pending (none yet), claimed by a studio page,
   withdrawn by the call that asked, or finished with its outcome. A claimed request says when the page took it, not
-  that the page is still at it: a page closed meanwhile never finishes it, and the next request for the part, once a
+  that the page is still at it: a page closed meanwhile never finishes it, and the next request for the track, once a
   later one was claimed, lets it go (``engine/work.mjs`` ask);
-- the mutes (``muted``): the setting of each key, of what the song has now: a track by its id (the revision that
-  created it, kept on a rename; a track made again is another), a lyrics part by its name;
-- the parts the song is not ready for (``unready``): each one switched on whose line is not current. The studio's Play
-  waits for them, and the finished song's WAV export is refused while there are any (``not_ready``).
+- the mutes (``muted``): each track's setting as the person last switched it, of what the song has now; a track never
+  switched has its kind's start (``starts_muted``: a vocal track starts muted, an instrument track on);
+- the vocal tracks the song is not ready for (``unready``): each one switched on with no render. The studio's Play
+  waits for them, and the finished song's WAV export is refused while there are any (``not_ready``); a listen leaves
+  them out and says so.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from bandroom.core.lyrics import CURRENT, fitted, vocal_mix
 from bandroom.core.phrases import line_input, phrases
-from bandroom.core.state import track_names_by_id
+from bandroom.core.state import is_vocal, ordered_tracks, track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import time_map
 from bandroom.jsonutil import is_whole
@@ -44,27 +43,26 @@ from bandroom.jsonutil import is_whole
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
 
-# How a lyrics part's sung line stands: the render the work keeps for it was made from it as it is now, from it as it
-# was, there is none, or the work could not be read.
-LINE_CURRENT, LINE_STALE, LINE_NONE, UNREADABLE = "current", "stale", "none", "unreadable"
-TRACK, LYRICS = "track", "lyrics"  # the kinds of mute keys
+# How a vocal track's line stands: the work keeps a render of it, keeps none, or could not be read.
+RENDERED, LINE_NONE, UNREADABLE = "rendered", "none", "unreadable"
 
 
 @dataclass(frozen=True)
 class Work:
-    """The work as one read gave it (``engine.work_read``): the events revision it was read at, the render each lyrics
-    part keeps (its row: no provenance, evidence or samples), the mute setting of each (kind, key), the newest row ids (what a poll compares), the newest
-    sing request of each lyrics part with its steps, the work file it was read from (``bandroom.works``: its id), whose
-    state at that revision is the one its rows are paired with (``EventStore.state_of``), and what each lyrics part was
-    rendered with (``known``: by part, each fact's value as ``core.singing.known`` names them)."""
+    """The work as one read gave it (``engine.work_read``): the events revision it was read at, the render each vocal
+    track keeps (its row: no provenance, evidence or samples), each track's mute setting the person kept (by track
+    id), the newest row ids (what a poll compares), the newest sing request of each vocal track with its steps, the
+    work file it was read from (``bandroom.works``: its id), whose state at that revision is the one its rows are
+    paired with (``EventStore.state_of``), and what each vocal track was rendered with (``known``: by track id, each
+    fact's value as ``core.singing.known`` names them)."""
 
     revision: int
     renders: tuple[dict[str, Any], ...]
-    mutes: dict[tuple[str, str], bool]
+    mutes: dict[int, bool]
     changes: dict[str, int]
     requests: tuple[dict[str, Any], ...] = ()
     work: str | None = None
-    known: dict[str, dict[str, str]] = field(default_factory=dict)
+    known: dict[int, dict[str, str]] = field(default_factory=dict)
 
 
 def placed(row: dict[str, Any]) -> dict[str, Any]:
@@ -131,21 +129,23 @@ def request_state(request: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Vocal:
-    """A lyrics part as the song plays it: its fit's state, its track (name and id now), its mix, what it needs before
-    it can be rendered, how its line stands, and the render it plays."""
+    """A vocal track as the song plays it: its name and id, its fit's state and the instrument track the fit follows
+    (its guide, by name and id now), what sings it, its mix, what it needs before it can be rendered, how its line
+    stands, and the render it plays."""
 
     name: str
+    id: int
     fit: str
-    track: str | None
-    track_id: int | None
+    guide: str | None
+    guide_id: int | None
     voice: str | None
     vocoder: str | None
     mix: dict[str, int]
     own_mix: dict[str, int]
     needs: tuple[str, ...]
     line: str
-    input: str | None = None  # what it is rendered from now (``core.phrases.line_input``), while its fit is current
-    current: dict[str, Any] | None = None  # the render it plays: the one it keeps, when of its input now, on its track
+    input: str | None = None  # what a render of it sings now (``core.phrases.line_input``), while its fit is current
+    current: dict[str, Any] | None = None  # the render it plays: the one the work keeps for it
     # what its voices, vocoders and lexicons were rendered with (``Work.known``; none known when the work could not be
     # read): what a new render is compared with (``core.singing.changed_from``)
     known: dict[str, str] = field(default_factory=dict)
@@ -153,12 +153,12 @@ class Vocal:
 
     def summary(self) -> dict[str, Any]:
         """As reads tell it."""
-        out: dict[str, Any] = {"lyrics": self.name, "fit": self.fit, "track": self.track, "track_id": self.track_id, "voice": self.voice,
-                               "vocoder": self.vocoder, "mix": self.mix, "own_mix": sorted(self.own_mix), "line": self.line}
+        out: dict[str, Any] = {"track": self.name, "id": self.id, "fit": self.fit, "guide": self.guide, "guide_id": self.guide_id,
+                               "voice": self.voice, "vocoder": self.vocoder, "mix": self.mix, "own_mix": sorted(self.own_mix), "line": self.line}
         if self.needs:
             out["needs"] = list(self.needs)
         if self.input is not None:
-            out["input"] = self.input  # what Sing is asked for: the part as shown, and no other (``/api/sing``)
+            out["input"] = self.input  # what Sing is asked for: the track as shown, and no other (``/api/sing``)
         if self.current is not None:
             out["current"] = placed(self.current)
         if self.request is not None:
@@ -167,15 +167,15 @@ class Vocal:
 
 
 def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[Vocal]:
-    """Every lyrics part of ``state`` (the state at ``work.revision``) with the render it plays, by name; ``work``
-    None when it could not be read."""
+    """Every vocal track of ``state`` (the state at ``work.revision``) with the render it plays, in track order;
+    ``work`` None when it could not be read."""
     if work is not None:
         require(work.revision == state["revision"], "BAD_EVENT_LOG", f"The work was read at revision {work.revision}, not {state['revision']}")
     times = time_map(state, decided.layout)
     ids = {name: track["id"] for name, track in state["tracks"].items()}
     out = []
     for lyrics in fitted(state, decided):
-        record = lyrics.record
+        record, track_id = lyrics.record, lyrics.record["id"]
         found = phrases(lyrics, times) if lyrics.state == CURRENT else []
         # a fit current and singing a note, as ``core.singing.line`` takes it: a fit that sings none needs one that does
         needs = tuple(["fit"] if not found else []) + tuple(key for key in ("voice", "vocoder") if key not in record)
@@ -183,67 +183,62 @@ def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[V
         line, request, current = UNREADABLE, None, None
         known: dict[str, str] = {}
         if work is not None:
-            kept = next((row for row in work.renders if row["lyrics"] == lyrics.name), None)  # the work keeps one per part
-            request = next((request_state(r) for r in work.requests if r["lyrics"] == lyrics.name), None)
-            if kept is not None and made_from is not None and kept["input"] == made_from and kept["track"] == record["fit"]["track"]:
-                current = kept
-            line = LINE_CURRENT if current else LINE_STALE if kept else LINE_NONE
-            known = work.known.get(lyrics.name, {})
+            current = next((row for row in work.renders if row["track"] == track_id), None)  # the work keeps one per track
+            request = next((request_state(r) for r in work.requests if r["track"] == track_id), None)
+            line = RENDERED if current else LINE_NONE
+            known = work.known.get(track_id, {})
         out.append(Vocal(
-            lyrics.name, lyrics.state, lyrics.track, ids.get(lyrics.track) if lyrics.track else None, record.get("voice"), record.get("vocoder"),
-            vocal_mix(record), dict(record.get("mix", {})), needs, line, made_from, current, known, request,
+            lyrics.name, track_id, lyrics.state, lyrics.track, ids.get(lyrics.track) if lyrics.track else None, record.get("voice"),
+            record.get("vocoder"), vocal_mix(record), dict(record.get("mix", {})), needs, line, made_from, current, known, request,
         ))
     return out
 
 
-def muted(state: dict[str, Any], work: Work) -> tuple[list[int], list[str]]:
-    """The tracks (by id) and lyrics parts (by name) of ``state`` that are switched off: a key the song no longer has
-    switches nothing off."""
-    ids = set(track_names_by_id(state))
-    tracks = sorted(int(key) for (kind, key), on in work.mutes.items() if on and kind == TRACK and key.isdigit() and int(key) in ids)
-    lyrics = sorted(key for (kind, key), on in work.mutes.items() if on and kind == LYRICS and key in state.get("lyrics", {}))
-    return tracks, lyrics
+def starts_muted(track: dict[str, Any]) -> bool:
+    """How a track the person never switched stands: a new vocal track starts muted (it has no render yet), an
+    instrument track on. Rendering never switches a track; the person's setting, once kept, is what stands."""
+    return is_vocal(track)
 
 
-def unready(parts: list[Vocal], off: list[str]) -> list[Vocal]:
-    """The lyrics parts of ``parts`` (``vocals``) that are switched on (not in ``off``, the lyrics parts switched off:
-    ``muted``) and have no render of them as they are now (their line is not current). The one decision of which parts
-    the song is not ready for: the studio's Play waits for them (the song read's ``unready``), and a WAV export is
-    refused while there are any (``not_ready``)."""
-    return [part for part in parts if part.line != LINE_CURRENT and part.name not in off]
+def muted(state: dict[str, Any], work: Work) -> list[int]:
+    """The tracks of ``state`` that are switched off, by id, in track order: the setting the person kept for each, or
+    its kind's start (``starts_muted``). A setting kept for a track the song no longer has switches nothing off."""
+    return [track["id"] for _, track in ordered_tracks(state) if work.mutes.get(track["id"], starts_muted(track))]
+
+
+def unready(parts: list[Vocal], off: list[int]) -> list[Vocal]:
+    """The vocal tracks of ``parts`` (``vocals``) that are switched on (not in ``off``, the tracks switched off:
+    ``muted``) and have no render. The one decision of which vocal tracks the song is not ready for: the studio's Play
+    waits for them (the song read's ``unready``), and a WAV export is refused while there are any (``not_ready``)."""
+    return [part for part in parts if part.line != RENDERED and part.id not in off]
 
 
 def not_ready(parts: list[Vocal]) -> BandroomError:
-    """The refusal of a WAV export while lyrics parts switched on have no render of them as they are now (``unready``):
-    it names each one, what it lacks, and what makes the song ready. Nothing is rendered or switched off for it."""
-    lacks = "; ".join(f"{part.name}{f' on {part.track}' if part.track else ''}: "
-                      + (f"cannot be rendered until it has {', '.join(part.needs)}" if part.needs
-                         else "its render is out of date" if part.line == LINE_STALE else "not rendered") for part in parts)
+    """The refusal of a WAV export while vocal tracks switched on have no render (``unready``, of a work that was read:
+    one that could not be read refuses the export before, as itself): it names each one, what it lacks, and what makes
+    the song ready. Nothing is rendered or switched off for it."""
+    lacks = "; ".join(f"{part.name}: " + (f"not rendered, and cannot be until it has {', '.join(part.needs)}" if part.needs
+                                          else "not rendered") for part in parts)
     return BandroomError(
-        "VOCALS_NOT_CURRENT", f"Lyrics parts switched on have no render of them as they are now. {lacks}", where="lyrics",
-        hint="Nothing was exported. Render each of them (Sing in the studio, or the tool sing) or switch it off (M in the studio), then export again.",
-        affected=[{"lyrics": part.name, "track": part.track, "line": part.line, "needs": list(part.needs)} for part in parts],
+        "VOCALS_NOT_RENDERED", f"Vocal tracks switched on have no render. {lacks}", where="tracks",
+        hint="Nothing was exported. Render each of them (Sing in the studio, or the tool sing) or switch it off (mute in the studio), then export again.",
+        affected=[{"track": part.name, "line": part.line, "needs": list(part.needs)} for part in parts],
     )
 
 
-def mute_rows(state: dict[str, Any], tracks: Any, lyrics: Any, on: Any, *, every: Any = False) -> list[dict[str, Any]]:
-    """The rows a person's mute keeps: each track (by id) and lyrics part (by name) the song has now, all switched off
-    or all on; refused whole (TRACK_MISSING, LYRICS_MISSING) when one is not the song's. ``every``: the gesture is
-    every track and lyrics part (mute all), refused (SONG_PARTS_CHANGED) when the song has others now than those named,
-    so none is left out; what is kept is still one row per key."""
+def mute_rows(state: dict[str, Any], tracks: Any, on: Any, *, every: Any = False) -> list[dict[str, Any]]:
+    """The rows a person's mute keeps: each track (by id) the song has now, instrument or vocal, all switched off or
+    all on; refused whole (TRACK_MISSING) when one is not the song's. ``every``: the gesture is every track (mute all),
+    refused (SONG_PARTS_CHANGED) when the song has other tracks now than those named, so none is left out; what is kept
+    is still one row per track."""
     require(isinstance(on, bool), "BAD_ARGUMENT", "'muted' must be true or false", where="muted")
     require(isinstance(every, bool), "BAD_ARGUMENT", "'all' must be true or false", where="all")
-    require(isinstance(tracks, list) and isinstance(lyrics, list) and (tracks or lyrics), "BAD_ARGUMENT", "Name the tracks and lyrics to switch",
-            where="tracks", hint="tracks: track ids; lyrics: lyrics names.")
+    require(isinstance(tracks, list) and tracks, "BAD_ARGUMENT", "Name the tracks to switch", where="tracks", hint="tracks: track ids.")
     ids = set(track_names_by_id(state))
     for track in tracks:
         if not (is_whole(track, 1, None) and track in ids):
             raise BandroomError("TRACK_MISSING", f"The song has no track {track!r}", where="tracks", hint="Nothing was switched. Read the song again.")
-    for name in lyrics:
-        if not (isinstance(name, str) and name in state.get("lyrics", {})):
-            raise BandroomError("LYRICS_MISSING", f"The song has no lyrics {name!r}", where="lyrics", hint="Nothing was switched. Read the song again.")
-    if every and (set(tracks) != ids or set(lyrics) != set(state.get("lyrics", {}))):
-        raise BandroomError("SONG_PARTS_CHANGED", "The song has other tracks or lyrics now than the ones named", where="all",
+    if every and set(tracks) != ids:
+        raise BandroomError("SONG_PARTS_CHANGED", "The song has other tracks now than the ones named", where="all",
                             hint="Nothing was switched. Read the song again and switch them all again.")
-    return [*({"kind": TRACK, "key": str(t), "muted": on} for t in dict.fromkeys(tracks)),
-            *({"kind": LYRICS, "key": n, "muted": on} for n in dict.fromkeys(lyrics))]
+    return [{"track": t, "muted": on} for t in dict.fromkeys(tracks)]

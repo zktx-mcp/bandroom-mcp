@@ -102,7 +102,7 @@ def test_the_person_locks_a_track_of_any_name_length(studio: Studio) -> None:
     assert status == 200 and (body["track"], body["owner"]) == (long_name, "human")
 
 
-def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> None:
+def test_ai_renames_and_deletes_tracks(song) -> None:
     renamed = payload(tool(song, "set_track", {"track": "Piano", "new_name": "Keys"}))
     assert renamed["track"] == "Keys"
     summary = payload(tool(song, "get_state"))
@@ -113,8 +113,6 @@ def test_ai_renames_and_deletes_tracks_and_a_revert_brings_them_back(song) -> No
     deleted = payload(tool(song, "delete_track", {"track": "Drums"}))
     assert deleted["deleted"] == "Drums" and deleted["tracks"] == ["Keys"]
     assert "Drums" not in song["store"].state["clips"]
-    payload(tool(song, "revert"))
-    assert [t["track"] for t in payload(tool(song, "get_state"))["tracks"]] == ["Keys", "Drums"]
 
 
 def test_a_track_the_person_locked_refuses_the_ai_until_unlocked(song) -> None:

@@ -121,7 +121,7 @@
     },
     "compiled_hash": "1cc54619856c2619fdd29c563feedde21bf74f11059188a0451eb449e5ff64c0",
     "compiler": "notes/1",
-    "revision": 21
+    "revision": 19
    },
    "Gap": {
     "author": "ai.main",
@@ -396,7 +396,7 @@
     },
     "compiled_hash": "8c7c13687a4c7426eb0debd8701658cac48f06935d8160eb35866e997995c83e",
     "compiler": "notes/1",
-    "revision": 22
+    "revision": 20
    },
    "Intro": {
     "author": "ai.main",
@@ -434,12 +434,6 @@
   "eq": {
    "high_frequency": 6000,
    "low_gain": 3
-  },
-  "reverb": {
-   "damping": 3,
-   "pre_delay": 10,
-   "time": 100,
-   "type": "hall1"
   }
  },
  "library": {
@@ -573,7 +567,7 @@
    }
   }
  },
- "revision": 26,
+ "revision": 21,
  "song": {
   "bpm": 92.5,
   "key": "Bbm",
@@ -623,7 +617,7 @@
     "section": "B"
    },
    {
-    "id": "21.3/21:1",
+    "id": "19.3/19:1",
     "section": "A2"
    }
   ],
@@ -637,7 +631,7 @@
    "A2": {
     "bars": 2,
     "chords": "Bbm Ebm | Dm7:3 G7:1",
-    "id": "21.3",
+    "id": "19.3",
     "time_sig": "4/4"
    },
    "B": {

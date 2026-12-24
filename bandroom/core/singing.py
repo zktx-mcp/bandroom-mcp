@@ -1,25 +1,27 @@
-"""A lyrics part rendered whole by its voicebank: what the voicebank's models are given, decided once, here.
+"""A vocal track rendered whole by its voicebank: what the voicebank's models are given, decided once, here.
 
-The studio's page renders a part when the person presses Sing (or chooses to render before Play), or when a sing
-request of an agent it claimed asks (``studio/static/singing.js``): it runs the voicebank's models with ONNX Runtime
-Web in the browser (``ENGINE``), phrase by phrase (``core.phrases``: the phrases are how the models are run, not what is
-kept), and sends the waveforms they give back. The server makes the part's request again from the song and the files
-as they are then, at every step the page takes (``staged``) and when the waveforms come back (``kept``), and keeps the
-render only when its identity is the one the page rendered and each phrase's samples are what that phrase gives: one
-waveform of the whole part, its rests silent, from its first sound to its last note's end, with the work in the
-project database (``engine/work.mjs``). Which render a part plays is decided from the song as it is
-(``core.vocals``); Play and the common audio output an AI listens to mix it there, and the MIDI file does not have it.
+The studio's page renders a vocal track when the person presses Sing (or chooses to render before Play), or when a
+sing request of an agent it claimed asks (``studio/static/singing.js``): it runs the voicebank's models with ONNX
+Runtime Web in the browser (``ENGINE``), phrase by phrase (``core.phrases``: the phrases are how the models are run,
+not what is kept), and sends the waveforms they give back. The server makes the track's request again from the song
+and the files as they are then, at every step the page takes (``staged``) and when the waveforms come back (``kept``),
+and keeps the render only when its identity is the one the page rendered and each phrase's samples are what that phrase
+gives: one waveform of the whole track, its rests silent, from its first sound to its last note's end, with the work in
+the project database (``engine/work.mjs``), in place of the one the track kept. The render a vocal track keeps is the
+one it plays (``core.vocals``), whatever changes after it; Play and the common audio output an AI listens to mix it
+there, and the MIDI file does not have it.
 
-What is rendered (``line``): lyrics fitted to their track's melody as it is now (``core.lyrics``: current), naming a
-voice and a vocoder, with their phrases and the input they are rendered from (``core.phrases.line_input``). A part
-whose render was made with this very identity is not rendered again (``marked``); otherwise the whole part is.
+What is rendered (``line``): a vocal track's words fitted to its guide's melody as it is now (``core.lyrics``:
+current), naming a voice and a vocoder, with their phrases and the input they are rendered from
+(``core.phrases.line_input``). Every render asked for is made, the same input as the kept render's included: the
+person decides when to render again (``marked``).
 
 What it is sung with: the files the server's Node reader reads for it (``inputs``, ``engine.singing_inputs``,
 ``engine/singing.mjs``): the voicebank's ``dsconfig.yaml`` (the acoustic model); the ``dsconfig.yaml`` of its
 ``dsvariance`` folder (the linguistic and variance models), of its ``dsdur`` folder (the duration models) and of its
 ``dspitch`` folder (the pitch models), each only when there (``PREDICTORS``); the vocoder's ``vocoder.yaml``; the
 voicebank's phoneme dictionary of each language its words are written in (``dsdur/dsdict-<language>.yaml``), when
-there; and the lexicon the lyrics name for a language (``core.lyrics``: ``lexicons``). Nothing else is looked for or
+there; and the lexicon the track names for a language (``core.lyrics``: ``lexicons``). Nothing else is looked for or
 guessed. The settings taken as values from a voicebank's configs (each one's sample rate and hop size, the acoustic
 config's other ``core.resources.SETTINGS``, ``hidden_size``, ``max_depth``, ``use_lang_id``, ``use_note_rest``) are
 what ``core.resources.voice_setting`` says each config holds: as written, or for one left out the format's own value
@@ -33,7 +35,7 @@ that says it (``_said``):
 - its word's hint, when the span is the whole word (a hint says all of its word: a span that is part of it is refused):
   phoneme keys of the voicebank separated by white space, each as its tables write it, with its language (``ko/a``:
   ``ko``) or with none (``SP``); a key's language is the one the word is written in, when one is written;
-- the lexicon the lyrics name for its language: the span's first pronunciation there (``_variants``: as written, in
+- the lexicon the track names for its language: the span's first pronunciation there (``_variants``: as written, in
   lower, upper or folded case, a typographic apostrophe read as ``'``), each unit without the digits that end it, in
   lower case, taken to the phonemes the voicebank's dictionary of that language gives that spelling (a lexicon is plain
   text read by ``engine/singing.mjs``: a spelling and its units on each line, separated by white space, further
@@ -96,7 +98,7 @@ kept. What it was made with is kept with it (``provenance``), with the phonemes,
 rendered with (``evidence``; ``core.vocals.given`` tells them), and for its part apart from it (``known``: each fact of
 the files of each voice, vocoder and lexicon the part was rendered with, the newest value of each, kept when another
 render takes this one's place). The files a new render would be made with that the part was rendered with otherwise,
-with the voice, vocoder or lexicon the lyrics name now, a predictor the voicebank no longer has, and one it has now
+with the voice, vocoder or lexicon the track names now, a predictor the voicebank no longer has, and one it has now
 that it was made without, are said before it is made (``changed_from``), so a render made with other files never
 silently takes the place of one the person chose: the person confirms first.
 """
@@ -111,7 +113,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.core.lyrics import CURRENT, fitted, is_language, lyrics_named
+from bandroom.core.lyrics import CURRENT, fitted, is_language, vocal_named
 from bandroom.core.phrases import FIRST, MIDDLE, WHOLE, Phrase, Said, Word, line_input, phrases
 from bandroom.core.resources import DSCONFIG, VOCODER_CONFIG, settings_compared, voice_setting
 from bandroom.errors import BandroomError
@@ -153,7 +155,7 @@ _ENDING_DIGITS = re.compile("[0-9]+$")
 
 @dataclass(frozen=True)
 class Line:
-    """Lyrics to render: their name as the song keeps them, their record, the id of the track they are fitted to, their
+    """A vocal track to render: its name as the song keeps it, what it holds, its id (what the render is kept by), its
     phrases and the identity of what they are rendered from (``core.phrases.line_input``)."""
 
     name: str
@@ -168,24 +170,26 @@ def cannot(message: str, *, where: str | None = None, hint: str | None = None) -
 
 
 def line(state: dict[str, Any], given: Any) -> Line:
-    """The lyrics ``given`` names, to sing: fitted to their track's melody as it is now, naming a voice and a vocoder,
-    with a note sung."""
-    name, record = lyrics_named(state, given)
+    """The vocal track ``given`` names, to sing: its words fitted to its guide's melody as it is now, naming a voice
+    and a vocoder, with a note sung."""
+    name, record = vocal_named(state, given)
     decided = sending(state)  # one decision for the fit and the time map
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
+    if "text" not in record:
+        raise cannot(f"{name} has no lyrics", where="text", hint="Ask your AI to write its lyrics and fit them to the melody it follows.")
     if lyrics.state != CURRENT:
-        raise cannot(f"The lyrics {name} are not fitted to their track's melody as it is now", where="lyrics", hint="Ask your AI to fit them.")
+        raise cannot(f"The lyrics of {name} are not fitted to their guide's melody as it is now", where="fit", hint="Ask your AI to fit them.")
     for key in ("voice", "vocoder"):
         if key not in record:
-            raise cannot(f"The lyrics {name} name no {key}", where=key, hint=f"Ask your AI to name the {key} they are sung with (get_voices lists them).")
+            raise cannot(f"{name} names no {key}", where=key, hint=f"Ask your AI to name the {key} it is sung with (get_voices lists them).")
     found = phrases(lyrics, time_map(state, decided.layout))
     if not found:
         raise cannot("No syllable of these lyrics is sung: none has notes", where="fit.syllables")
-    return Line(name, record, record["fit"]["track"], tuple(found), line_input(record, found))
+    return Line(name, record, record["id"], tuple(found), line_input(record, found))
 
 
 def configs(record: dict[str, Any]) -> dict[str, list[str]]:
-    """The configurations a lyrics record's voice and vocoder give, by role: [folder inside Resources/, file name]."""
+    """The configurations a vocal track's voice and vocoder give, by role: [folder inside Resources/, file name]."""
     voice, vocoder = record["voice"], record["vocoder"]
     return {
         "acoustic": [voice, DSCONFIG], "variance": [f"{voice}/{VARIANCE}", DSCONFIG], "duration": [f"{voice}/{DURATION}", DSCONFIG],
@@ -372,9 +376,10 @@ def _shared(sounds: list[Sound], count: int) -> tuple[list[list[Sound]] | None, 
     return [sounds[a:b] for a, b in zip(cuts, cuts[1:])], None
 
 
-def _said(observed: dict[str, Any], record: dict[str, Any], said: Said, used: set[str]) -> tuple[list[list[Sound]] | None, str | None]:
-    """How a spoken span is said, shared among its sung pieces (the module's rules), or why it is not; each dictionary
-    and lexicon it was looked up in is added to ``used`` ("dictionary <language>", "lexicon <language>")."""
+def _said(observed: dict[str, Any], line: Line, said: Said, used: set[str]) -> tuple[list[list[Sound]] | None, str | None]:
+    """How a spoken span of ``line`` is said, shared among its sung pieces (the module's rules), or why it is not; each
+    dictionary and lexicon it was looked up in is added to ``used`` ("dictionary <language>", "lexicon <language>")."""
+    record = line.record
     word, pieces = said.span, said.pieces
     language = word.language
     if word.hint is not None:
@@ -404,7 +409,7 @@ def _said(observed: dict[str, Any], record: dict[str, Any], said: Said, used: se
     if language in named:
         lexicon = observed.get("lexicons", {}).get(language, {"problem": "not read"})
         if "problem" in lexicon:
-            raise cannot(f"The lexicon {named[language]} the lyrics name for {language} cannot be read: {lexicon['problem']}", where=f"lexicons.{language}",
+            raise cannot(f"The lexicon {named[language]} that {line.name} names for {language} cannot be read: {lexicon['problem']}", where=f"lexicons.{language}",
                          hint="Nothing was sung. Name a lexicon file that is inside Resources/, or none.")
         used.add(f"lexicon {language}")  # looked up: what it has, or lacks, decides how the span is said
         units = _looked_up(lexicon["entries"], word.text)
@@ -448,7 +453,7 @@ def _pronounced(line: Line, observed: dict[str, Any]) -> tuple[dict[int, list[So
             for said in segment.said:
                 if said.span.start not in done:
                     word_used: set[str] = set()
-                    shares, why = _said(observed, line.record, said, word_used)
+                    shares, why = _said(observed, line, said, word_used)
                     done[said.span.start] = (shares, word_used)
                     if why is not None:
                         missing.append(f"{said.span.text!r} ({said.span.language or 'no language'}): {why}")
@@ -458,7 +463,7 @@ def _pronounced(line: Line, observed: dict[str, Any]) -> tuple[dict[int, list[So
                     sources |= word_used
             sounds[segment.syllable], used[segment.syllable] = here, sources
     if missing:
-        raise cannot(f"Words of the lyrics {line.name} that cannot be said: {'; '.join(missing)}", where="text",
+        raise cannot(f"Words of {line.name}'s lyrics that cannot be said: {'; '.join(missing)}", where="text",
                      hint="Nothing was rendered. Give such a word a hint (the voicebank's phoneme keys), write its language, or name a lexicon for its "
                           "language (lexicons: a pronunciation file the person puts in Resources/; Bandroom brings none); get_voices says what the "
                           "voicebank has.")
@@ -533,7 +538,7 @@ def _variance(config: dict[str, Any]) -> int:
 
 @dataclass(frozen=True)
 class _Voice:
-    """The configs a lyrics part is sung with, as judged: by role (``variance``, ``duration`` and ``pitch`` only when
+    """The configs a vocal track is sung with, as judged: by role (``variance``, ``duration`` and ``pitch`` only when
     the voicebank has them), why each of those it lacks is not there, the sample rate and hop size, how many parameters
     the variance model retakes (None with none), and each config's speaker."""
 
@@ -673,7 +678,7 @@ def plan(line: Line, observed: dict[str, Any]) -> dict[str, Any]:
     }
     would = {"variance", "pitch", *(["duration"] if any(one["duration"] for one in made) else [])}  # given to it whenever the voicebank has them
     return {
-        **request, "identity": sha256_hex(request), "lyrics": line.name, "track": line.track,
+        **request, "identity": sha256_hex(request), "name": line.name, "track": line.track,
         "phrases": [{**one, "phrase": phrase.number} for one, phrase in zip(made, line.phrases)],
         "speakers": {role: speaker and speaker["vector"] for role, speaker in voice.speakers.items()},
         "predict": {
@@ -778,8 +783,8 @@ def rendering(made: dict[str, Any], identity: Any) -> dict[str, Any]:
     """The request made now (``plan``), while it is the one the page is rendering (``identity``): SUNG_LINE_CHANGED
     when the lyrics, or the files they are rendered with, changed since; nothing of an older request is taken."""
     if identity != made["identity"]:
-        raise BandroomError("SUNG_LINE_CHANGED", f"The lyrics {made['lyrics']}, or the files they are rendered with, changed while they were rendered",
-                            where="lyrics", hint="Nothing was kept. Render them again.")
+        raise BandroomError("SUNG_LINE_CHANGED", f"{made['name']}, or the files it is rendered with, changed while it was rendered",
+                            where="track", hint="Nothing was kept. Render it again.")
     return made
 
 
@@ -795,7 +800,7 @@ def kept(made: dict[str, Any], identity: Any, predicted: list[dict[str, Any]], s
     rendering(made, identity)
     phrases_made = made["phrases"]
     if len(predicted) != len(phrases_made) or len(samples) != len(phrases_made):
-        raise _bad("phrases", f"not the {len(phrases_made)} phrases of the lyrics")
+        raise _bad("phrases", f"not the {len(phrases_made)} phrases of the track")
     hop = made["hop"]  # a whole number above zero (``_settings``)
     finals = []
     for phrase, given, data in zip(phrases_made, predicted, samples):
@@ -817,7 +822,7 @@ def kept(made: dict[str, Any], identity: Any, predicted: list[dict[str, Any]], s
         waveform[at : at + len(data)] = data
     made_with = provenance(made)
     row = {
-        "lyrics": made["lyrics"], "track": made["track"], "input": made["input"], "identity": made["identity"],
+        "track": made["track"], "input": made["input"], "identity": made["identity"],
         "rate": made["rate"], "hop": hop, "start": start, "frames": frames, "sha256": hashlib.sha256(waveform).hexdigest(),
         "provenance": made_with, "known": known(made_with),
         "evidence": {"phrases": [{
@@ -836,7 +841,7 @@ def provenance(made: dict[str, Any]) -> dict[str, Any]:
 
 
 def _choice(role: str) -> str:
-    """The choice of the lyrics a file read is read for: a lexicon its own, the vocoder's config the vocoder, the rest
+    """The choice of the vocal track a file read is read for: a lexicon its own, the vocoder's config the vocoder, the rest
     (the voicebank's configs and dictionaries) the voice."""
     return role if role.startswith("lexicon ") else "vocoder" if role == "vocoder" else "voice"
 
@@ -861,7 +866,7 @@ def _presence(provenance: dict[str, Any], role: str) -> bool | None:
 
 def _facts(provenance: dict[str, Any]) -> list[tuple[str, str, str]]:
     """Each fact of what a render, or a new render's request, was made with (``provenance``): (its name: the choice it
-    is read for, as ``_choice`` gives it, what the lyrics named for that choice and where the fact is, as canonical
+    is read for, as ``_choice`` gives it, what the track named for that choice and where the fact is, as canonical
     JSON; its value, as canonical JSON; what it is called when it changed). The facts: each model (by name) and file
     (by role, a config's by role and name) read, the engine (of the voice), and whether each predictor of the voicebank
     was there (``_presence``), told both ways: one it was made with and the voicebank lacks now (``<role> (missing
@@ -876,7 +881,7 @@ def _facts(provenance: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 
 def known(provenance: dict[str, Any]) -> dict[str, str]:
-    """What a render was made with (``provenance``), as the work keeps it for its lyrics part apart from the render
+    """What a render was made with (``provenance``), as the work keeps it for its vocal track apart from the render
     (``engine/work.mjs`` store: each fact in place of the part's fact of that name, so the part keeps the newest value
     of each fact of every choice it was rendered with): each fact's value by its name (``_facts``)."""
     return {name: value for name, value, _ in _facts(provenance)}
@@ -885,19 +890,17 @@ def known(provenance: dict[str, Any]) -> dict[str, str]:
 def changed_from(now: dict[str, Any], was: dict[str, str]) -> list[str] | None:
     """What a new render would be made with (``now``: its ``provenance``) that the part was rendered with otherwise
     (``was``: ``core.vocals.Vocal.known``, whatever render it keeps now, played or not): the facts (``_facts``) the
-    part keeps for the same choice, as the lyrics name it now, with another value. A choice the part was never rendered
-    with, or a fact never read with it, has nothing to compare: one named anew is the lyrics' new choice and is not
+    part keeps for the same choice, as the track names it now, with another value. A choice the part was never rendered
+    with, or a fact never read with it, has nothing to compare: one named anew is the track's new choice and is not
     told. What each changed fact is called, None when nothing differs. Which render plays is not decided here."""
     files = [called for name, value, called in _facts(now) if was.get(name, value) != value]
     return files or None
 
 
 def marked(made: dict[str, Any], part: Any) -> dict[str, Any]:
-    """A plan (``plan``) with how the lyrics part (``core.vocals.Vocal``) stands to it: the render it plays (``render``:
-    its id, or None), whether that render is this very request's (``rendered``: made with this identity; then nothing is
-    rendered), and otherwise what a new render would be made with that the part was rendered with otherwise
-    (``changed_from``), which only the person confirms."""
+    """A plan (``plan``) with how the vocal track (``core.vocals.Vocal``) stands to it: the render it plays (``render``:
+    its id, or None) and what a new render would be made with that the track was rendered with otherwise
+    (``changed_from``), which only the person confirms. A render is made each time one is asked for, the same input as
+    the kept render's included."""
     current = part.current
-    rendered = current is not None and current["identity"] == made["identity"]
-    changed = None if rendered else changed_from(provenance(made), part.known)
-    return {**made, "render": current["id"] if current else None, "rendered": rendered, "changed_from": changed}
+    return {**made, "render": current["id"] if current else None, "changed_from": changed_from(provenance(made), part.known)}

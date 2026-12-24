@@ -61,16 +61,3 @@ def test_writers_taking_turns_leave_no_gaps(project):
         revisions = [row[0] for row in conn.execute("SELECT revision FROM events ORDER BY revision")]
     assert revisions == list(range(1, 2 + 40 + 1))
     assert all(store.state["revision"] == 42 for store in stores)
-
-
-def test_reverts_to_the_same_revision_each_bring_it_back(store):
-    """A state the log goes back to more than once is copied for each use but the last, which takes it as it is."""
-    build_song(store)
-    back_to = store.latest_revision()
-    for name in ("Keys", "Pad"):
-        create_track(store, "ai.main", name, "Electric Piano 1")
-        store.append("human", "reverted", {"to_revision": back_to})
-        assert set(store.state["tracks"]) == set(store.state_at(back_to)["tracks"]) == {"Piano", "Drums"}
-    with work_file(store.ws) as conn:
-        replayed = replay.replay(conn)
-    assert state_hash(replayed) == store.state_hash()

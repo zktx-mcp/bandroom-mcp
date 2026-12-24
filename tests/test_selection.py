@@ -9,6 +9,7 @@ import pytest
 
 from bandroom.core.events import EventStore
 from bandroom.core.selection import load_selection, save_selection, selection_path
+from bandroom.core.state import VOCAL
 from bandroom.core.tracks import create_track, delete_track, set_track
 from bandroom.errors import BandroomError
 from bandroom.studio.server import Studio
@@ -46,6 +47,15 @@ def test_selection_is_described_in_song_bars_and_sections(project, store: EventS
     assert sel["song_changed_since"] is False
     assert load_selection(project.workspace, store.state, work(store)) == sel
     assert load_selection(project.workspace, store.state, "another work") is None  # made in another work: none of this one
+    # a vocal track between instrument tracks is selected in track order with them; only the instruments' clips are
+    # shared by the repeats, and a vocal track alone shares none
+    create_track(store, "ai.main", "Lead", kind=VOCAL)
+    create_track(store, "ai.main", "Organ", "Drawbar Organ")
+    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Organ", "Lead", "Piano"), "from_bar": 4, "to_bar": 5}, work(store))
+    assert sel["tracks"] == ["Piano", "Lead", "Organ"] and sel["labels"] == ["Piano@4-5", "Lead@4-5", "Organ@4-5"]
+    assert "the clips of Piano, Organ there are shared" in sel["warning"]
+    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Lead"), "from_bar": 4, "to_bar": 5}, work(store))
+    assert sel["tracks"] == ["Lead"] and "warning" not in sel
 
 
 def test_selection_notices_later_changes(project, store: EventStore) -> None:

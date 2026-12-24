@@ -66,28 +66,37 @@ SUNG_BY = {"voice": "test/voice", "vocoder": "test/vocoder"}  # references only,
 LINE_HZ = 110  # the sung line's samples: a sine of this frequency at half scale, at the line's rate
 
 
-async def write_line(session, mix, *, lyrics="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"]):
-    """The lyrics ``lyrics``, one syllable with its phoneme hint, fitted to the first note of ``track`` and sung by
-    ``voice`` and ``vocoder`` (so they need nothing more), with ``mix``; written whole."""
-    melody = views.melody_view(session["store"].state, track)["melody"]
-    await ask(session, "write_lyrics", lyrics=lyrics, text="la\n", language="en", marks=[{"from": 0, "to": 2, "hint": "en/aa"}],
-              fit={"track": track, "melody": melody, "syllables": [[3, [1]]]}, mix=mix, voice=voice, vocoder=vocoder)
-
-
-async def sung_line(session, mix, *, lyrics="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"], read=None, hz=LINE_HZ):
-    """``write_line``, and the part rendered as the studio keeps a render: its request made from the song as it is and
-    the files read (``core.singing.plan``, here the test voicebank as the Node reader tells it, ``voicebank.observed``,
-    or ``read``), its one phrase's samples a sine of ``hz`` at half scale at the part's rate for its cut, kept by
-    ``core.singing.kept`` and ``engine.keep_render``. The row kept, with its id and where it starts (``seconds``), and
-    the samples as float32 values."""
+async def write_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"]):
+    """The vocal track ``name`` sung by ``voice`` and ``vocoder`` (so it needs nothing more) with ``mix``. Made when the
+    song has none, and switched on as the person does to hear it (a vocal track starts off), with one syllable and its
+    phoneme hint fitted to the first note of ``track``; otherwise those set on it as it is."""
     store = session["store"]
-    await write_line(session, mix, lyrics=lyrics, track=track, voice=voice, vocoder=vocoder)
-    made = singing.plan(singing.line(store.state, lyrics), read or observed())
+    sung_by = {"voice": voice, "vocoder": vocoder, "mix": mix}
+    if name in store.state["tracks"]:
+        await ask(session, "set_track", track=name, **sung_by)
+        return
+    await ask(session, "create_track", track=name, kind="vocal", **sung_by)
+    on = [{"track": store.state["tracks"][name]["id"], "muted": False}]
+    assert keep_mutes(session["ws"], store, monotonic() + 60, store.state["revision"], on) is not None
+    melody = views.melody_view(store.state, track)["melody"]
+    await ask(session, "write_lyrics", track=name, text="la\n", language="en", marks=[{"from": 0, "to": 2, "hint": "en/aa"}],
+              fit={"track": track, "melody": melody, "syllables": [[3, [1]]]})
+
+
+async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"], read=None, hz=LINE_HZ):
+    """``write_line``, and the vocal track rendered as the studio keeps a render: its request made from the song as it
+    is and the files read (``core.singing.plan``, here the test voicebank as the Node reader tells it,
+    ``voicebank.observed``, or ``read``), its one phrase's samples a sine of ``hz`` at half scale at the track's rate for
+    its cut, kept by ``core.singing.kept`` and ``engine.keep_render``. The row kept, with its id and where it starts
+    (``seconds``), and the samples as float32 values."""
+    store = session["store"]
+    await write_line(session, mix, name=name, track=track, voice=voice, vocoder=vocoder)
+    made = singing.plan(singing.line(store.state, name), read or observed())
     [phrase] = made["phrases"]
     count = singing.staged(phrase, None, None)["crop"]["frames"] * made["hop"]
     data = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * hz * i / made["rate"]) for i in range(count)))
     row, waveform = singing.kept(made, made["identity"], [{}], [data])
-    assert waveform == data  # one phrase: the part's waveform is its cut
+    assert waveform == data  # one phrase: the track's waveform is its cut
     kept = keep_render(session["ws"], store, monotonic() + 60, store.state["revision"], {**row, "made": "2026-12-01T00:00:00.000Z"}, waveform)
     assert kept is not None
     return {**row, "id": kept, "seconds": row["start"] * row["hop"] / row["rate"]}, list(struct.unpack(f"<{count}f", data))
@@ -137,16 +146,15 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         # on its nearest frame (172.27 and 215.33), so it starts just before the bar line
         assert (asked["id"], asked["rate"], asked["hop"], asked["start"], asked["frames"]) == (1, 44100, 512, 172, 43)
         guide = store.state["tracks"]["Guide"]["id"]
-        assert keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], [{"kind": "track", "key": str(guide), "muted": True}]) == 1
+        assert keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], [{"track": guide, "muted": True}]) is not None
 
         def page_plays(page):
-            # what playback.js sends for the song read: its mutes, and each part's current render with the part's mix
-            lines = [{"id": v["current"]["id"], "lyrics": v["lyrics"], "seconds": v["current"]["seconds"], "rate": v["current"]["rate"],
+            # what playback.js sends for the song read: its mutes, and each vocal track's render with the track's mix
+            lines = [{"id": v["current"]["id"], "track": v["id"], "seconds": v["current"]["seconds"], "rate": v["current"]["rate"],
                       "samples": v["current"]["samples"], "sha256": v["current"]["sha256"], "volume": v["mix"]["volume"], "pan": v["mix"]["pan"]}
                      for v in page.song["vocals"] if v.get("current")]
-            assert [line["lyrics"] for line in lines] == ["lead"] and page.song["muted"] == {"tracks": [guide], "lyrics": []}
-            return [{"send": {"type": "mute", "origins": page.song["muted"]["tracks"], "lyrics": page.song["muted"]["lyrics"]}},
-                    page.prepare(1, 0, lines), {"supply": True}, {"until": "ended", "limit": 2000}]
+            assert [v["track"] for v in page.song["vocals"] if v.get("current")] == ["lead"] and page.song["muted"] == [guide]
+            return [{"send": {"type": "mute", "origins": page.song["muted"]}}, page.prepare(1, 0, lines), {"supply": True}, {"until": "ended", "limit": 2000}]
 
         song, _, played = await scene(empty, "common", page_plays, vocals={"1": values})
         outputs = [given(await tool(empty, "listen", {"bars": bars})) for bars in ("1", "2", "1-2")]
@@ -160,7 +168,7 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         page = store.shown  # the song shown, the status and the outputs are all of this project and its work
         for (said, audio), (bars, first, count) in zip(outputs, (("1", 0, 1), ("2", 1, 1), ("1-2", 0, 2))):
             assert said["work"] == page["work"]
-            assert (said["muted"], said["vocals"], said["sung"]) == ({"tracks": ["Guide"], "lyrics": []}, [{"lyrics": "lead", "line": "current", "render": 1}], ["lead"])
+            assert (said["muted"], said["vocals"], said["sung"]) == (["Guide"], [{"track": "lead", "line": "rendered", "render": 1}], ["lead"])
             fields = {key: said[key] for key in ("bars", "seconds", "frames", "rate", "channels")}
             assert fields == {"bars": bars, "seconds": [2 * first, 2 * (first + count)], "frames": count * frames, "rate": RATE, "channels": 2}
             heard = pcm(audio)
@@ -191,17 +199,17 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         now = json.loads(finished(harness.request(empty, "status"))[1])
         assert (song["project"], now["project"]) == (page, page) and "listening" not in now
 
-        # the same line at volume 0 (written whole again, sung by the same): still the current line, but it gives these
-        # bars nothing, and the output does not say it does; Lead still sounds
+        # the same vocal track at volume 0 (its mix set again, sung by the same): its render still plays, but it gives
+        # these bars nothing, and the output does not say it does; Lead still sounds
         await write_line(empty, {"volume": 0})
         said, audio = given(await tool(empty, "listen", {"bars": "2"}))
         heard = pcm(audio)
-        assert (said["vocals"], said["sung"]) == ([{"lyrics": "lead", "line": "current", "render": 1}], [])
+        assert (said["vocals"], said["sung"]) == ([{"track": "lead", "line": "rendered", "render": 1}], [])
         assert not any(heard[:2 * (tone - frames)]) and any(heard[2 * (tone - frames):])
 
 
-async def check_two_parts_with_one_vocoder_or_two_each_keep_and_mix_their_own_render():
-    """Two lyrics parts on two tracks, each sung by a voice of its own, the second rendered with the first one's
+async def check_two_vocal_tracks_with_one_vocoder_or_two_each_keep_and_mix_their_own_render():
+    """Two vocal tracks on two guides, each sung by a voice of its own, the second rendered with the first one's
     vocoder, then with another: each keeps its own render, and the common output the song processor makes for the AI
     mixes both, each its own render's samples with its own mix. The renders are this check's signals, told apart by
     their frequencies: no model is run, and which voicebanks and vocoders a person has is not checked here."""
@@ -213,8 +221,8 @@ async def check_two_parts_with_one_vocoder_or_two_each_keep_and_mix_their_own_re
             await write(empty, track, notes=[{"position": "2:1:0", "pitch": pitch, "duration": "4n"}])
         store = empty["store"]
         lead, lead_values = await sung_line(empty, {"volume": 90, "pan": 20})
-        # the tracks the parts are fitted to are off, as a person mutes them: in bar 2 only the parts sound
-        off = [{"kind": "track", "key": str(store.state["tracks"][track]["id"]), "muted": True} for track in ("Guide", "Low")]
+        # the tracks the vocal tracks are fitted to are off, as a person mutes them: in bar 2 only the vocal tracks sound
+        off = [{"track": store.state["tracks"][track]["id"], "muted": True} for track in ("Guide", "Low")]
         keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], off)
         frames = 2 * RATE  # a bar of 4/4 at 120 bpm
         for vocoder, hz in ((SUNG_BY["vocoder"], 165), ("test/vocoder2", 220)):
@@ -222,12 +230,11 @@ async def check_two_parts_with_one_vocoder_or_two_each_keep_and_mix_their_own_re
             read["configs"]["acoustic"]["files"]["acoustic"]["sha256"] = "8" * 64  # the second voice's own acoustic model
             if vocoder != SUNG_BY["vocoder"]:
                 read["configs"]["vocoder"]["files"]["model"]["sha256"] = "9" * 64  # another vocoder's model
-            low, low_values = await sung_line(empty, {"volume": 40, "pan": 100}, lyrics="low", track="Low", voice="test/voice2", vocoder=vocoder, read=read, hz=hz)
+            low, low_values = await sung_line(empty, {"volume": 40, "pan": 100}, name="low", track="Low", voice="test/voice2", vocoder=vocoder, read=read, hz=hz)
             assert low["id"] != lead["id"] and (low["provenance"]["voice"], low["provenance"]["vocoder"]) == ("test/voice2", vocoder)
             assert (low["seconds"], len(low_values)) == (lead["seconds"], len(lead_values))  # fitted to notes at the same time
             said, audio = given(await tool(empty, "listen", {"bars": "2"}))
-            assert sorted(said["vocals"], key=lambda v: v["lyrics"]) == [{"lyrics": "lead", "line": "current", "render": lead["id"]},
-                                                                         {"lyrics": "low", "line": "current", "render": low["id"]}]
+            assert said["vocals"] == [{"track": "lead", "line": "rendered", "render": lead["id"]}, {"track": "low", "line": "rendered", "render": low["id"]}]
             assert sorted(said["sung"]) == ["lead", "low"]
             # where only the parts sound, each channel is the two parts' signals at that time in the song (each sine from
             # its line's start), each times a gain of its own: per part, together its volume's, (volume / 127) squared,

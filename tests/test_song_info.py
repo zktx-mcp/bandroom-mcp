@@ -79,13 +79,6 @@ def test_an_occurrence_with_its_own_time_signature_uses_a_copy(empty) -> None:
     ]
 
 
-def test_revert_undoes_a_time_signature_change(empty) -> None:
-    build(empty)
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig": "6/8"}]}))
-    assert [w for w in payload(tool(empty, "revert"))["undone"] if w["type"] == "structure_set"]
-    assert payload(tool(empty, "get_state"))["time_sig"] == "4/4"
-
-
 def test_the_record_takes_only_song_fields(empty) -> None:
     import pytest
 

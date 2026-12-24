@@ -20,17 +20,15 @@
   <div class="bar transport">
     <!-- Controls start off until the song is read and the script that runs them takes them over. -->
     <span class="view-switch" role="group" aria-label="View">
-      <button id="view-track" type="button" aria-pressed="true" title="Track: a name shows its part's notes and lyrics, and what Sing renders">Track</button>
-      <button id="view-mix" type="button" aria-pressed="false" title="Mix: a name picks its part to mix; the volumes of the parts picked move together">Mix</button>
+      <button id="view-track" type="button" aria-pressed="true" title="Track: a name shows its track's notes and lyrics, and what Sing renders">Track</button>
+      <button id="view-mix" type="button" aria-pressed="false" title="Mix: a name picks its track to mix; the volumes of the tracks picked move together">Mix</button>
     </span>
-    <button id="mix-all" class="mix-only" type="button" title="Pick every track and lyrics part">Select all</button>
+    <button id="mix-all" class="mix-only" type="button" title="Pick every track">Select all</button>
     <button id="mix-clear" class="mix-only" type="button" title="Pick none">Clear</button>
     <button id="play" disabled title="Play / Stop (Space)">▶ Play</button>
     <span id="position" class="position" title="Bar : beat">1 : 1</span>
     <span id="clock" class="clock">0:00 / 0:00</span>
     <span id="sound" class="sound"></span>
-    <button id="undo" type="button" disabled title="Undo the last change to the song (Cmd/Ctrl+Z)">↶ Undo</button>
-    <button id="redo" type="button" disabled title="Redo (Shift+Cmd/Ctrl+Z)">↷ Redo</button>
     <span class="spacer"></span>
     <span id="selection" class="selection" hidden title='Ask your assistant about "this part", for example: make this part crescendo. The new memo under Memos can keep a title and a memo for it.'>
       <span class="selection-label">Selected</span>
@@ -40,16 +38,16 @@
     </span>
     <a id="download" class="button">Download MIDI</a>
     <button id="download-rmidi" type="button" disabled title="Check and download the MIDI with its sounds in an RMIDI file (.rmi). Other players may differ. Check the soundfont licenses before sharing.">Download RMIDI</button>
-    <button id="download-wav" type="button" disabled title="Download the whole song as Play plays it, with the tracks and lyrics parts switched off left out, as a WAV file (48 kHz, stereo, 16-bit). Every lyrics part switched on needs a render of it as it is now.">Download WAV</button>
+    <button id="download-wav" type="button" disabled title="Download the whole song as Play plays it, with the tracks switched off left out, as a WAV file (48 kHz, stereo, 16-bit). Every vocal track switched on needs a render.">Download WAV</button>
   </div>
 
   <div id="error" class="error" hidden></div>
   <div id="rmidi-result" class="rmidi-result" role="status" hidden></div>
 
   <div id="lyrics" class="lyrics" hidden>
-    <select id="lyrics-source" class="lyrics-source" title="What the caption shows: lyrics a track sings, a track's note lyrics, or lyrics no track sings now"></select>
+    <select id="lyrics-source" class="lyrics-source" title="What the caption shows: a vocal track's lyrics, a track's note lyrics, or lyrics not fitted to a melody now"></select>
     <span class="lyrics-sing">
-      <button id="lyrics-sing" type="button" hidden title="Render these lyrics whole with their voicebank and vocoder, here in this page, and keep the render with the song: Play, an AI's listening and the WAV file then have it, on its own lane below the tracks, until the lyrics, their notes or their voice change. The MIDI file does not.">Sing</button>
+      <button id="lyrics-sing" type="button" hidden title="Render this vocal track whole with its voicebank and vocoder, here in this page, and keep the render with the track: Play, an AI's listening and the WAV file then play it, on the track's lane, until it is rendered again. The MIDI file does not.">Sing</button>
     </span>
     <div id="lyrics-now" class="lyrics-now fits"></div>
     <div id="lyrics-next" class="lyrics-next fits"></div>
@@ -58,11 +56,10 @@
 
   <section class="arrange">
     <div class="track-heads">
-      <div class="ruler-head"><button id="mute-all" class="mute" type="button" disabled aria-pressed="false" title="Switch every track and lyrics part off or on">M</button>Tracks<span class="ruler-hint fits" title="Shift+click a track lane to select that bar, or Shift+drag over the lanes to select tracks and bars. Then ask your assistant about this part, or write a memo about it.">Shift+click/drag selects</span></div>
+      <div class="ruler-head"><button id="mute-all" class="mute" type="button" disabled aria-label="Mute every track" title="Mute every track"></button>Tracks<span class="ruler-hint fits" title="Shift+click a track lane to select that bar, or Shift+drag over the lanes to select tracks and bars. Then ask your assistant about this part, or write a memo about it.">Shift+click/drag selects</span></div>
       <div id="heads"></div>
-      <div id="vocal-heads" class="vocal-heads" title="The lyrics parts and their sung lines, below the tracks"></div>
     </div>
-    <div class="arrange-body"><canvas id="arrange"></canvas><canvas id="vocal-lanes" class="vocal-lanes" hidden></canvas></div>
+    <div class="arrange-body"><canvas id="arrange"></canvas></div>
   </section>
 
   <section id="memos" class="memos">
@@ -113,8 +110,8 @@
   <dialog id="render-dialog" class="choice">
     <div class="sounds-bar"><strong>Before Play</strong></div>
     <p class="choice-about">
-      These lyrics parts are on, and none has a render of it as it is now, so Play cannot have them. Mute them and play,
-      or render each of them whole and play once all are rendered. Close leaves everything as it is.
+      These vocal tracks are on and have no render, so Play cannot have them. Mute them and play, or render each of
+      them whole and play once all are rendered. Close leaves everything as it is.
     </p>
     <div id="render-parts" class="choice-list"></div>
     <div id="render-status" class="sounds-status" role="status"></div>
@@ -124,6 +121,13 @@
       <button id="render-mute" type="button">Mute them and play</button>
       <button id="render-play" type="button">Render and play</button>
     </div>
+  </dialog>
+
+  <dialog id="sing-progress" class="choice" aria-labelledby="sing-progress-title">
+    <div class="sounds-bar"><strong id="sing-progress-title" class="fits">Rendering</strong></div>
+    <div id="sing-progress-step" class="sounds-status" role="status"></div>
+    <progress id="sing-progress-bar"></progress>
+    <p id="sing-progress-elapsed" class="choice-about"></p>
   </dialog>
 
   <dialog id="given-dialog" class="choice">

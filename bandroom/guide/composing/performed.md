@@ -18,7 +18,7 @@ Use `get_state` with `detail="performed"` and `bars` (`"9"` or `"9-12"`, counted
 
 A track listed in `lacking` has a soundfont problem. Check its `code` and `message`. A muted track can still have written notes and synthesizer values. This read is separate from the audio, vocal renders and live Mix preview.
 
-In Track, the studio draws the selected held values as lines under the piano roll and in a song-wide view. A constant value makes a flat line. Displayed numbers may be rounded. Check written notes, note lyrics and automation in the clip itself, and lyrics with `detail="lyrics"`.
+In Track, the studio draws the selected held values as lines under the piano roll and in a song-wide view. A constant value makes a flat line. Displayed numbers may be rounded. Check written notes, note lyrics and automation in the clip itself, and a vocal track's lyrics with `detail="lyrics"`.
 
 The first requested bar gives the selected values. Later bars report changes. A value that moves inside a bar is listed as `[position, value]` pairs starting at the bar opening, or for a part that starts receiving the channel inside the bar, where it starts. `tempo` gives each tempo the song sends. The song's last bar also gives `end`: what the messages sent at the very end of the song (where it stops, after its last bar) change, in the same form, a tempo arriving there included. `no_channel` lists tracks without a channel: no part receives channel messages from them, while their system exclusive events are still sent with the song, unless the song cannot be sent at all. If `held_unavailable` gives a reason, positions, time, tempo and key are still available, and `end` still gives the tempo.
 

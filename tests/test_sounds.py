@@ -150,11 +150,6 @@ def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
         "sound.mellow_grand_piano@1": ("Mellow Grand Piano", 0, 8, 0, False, None),
         "gm.string_ensemble_1@1": ("String Ensemble 1", 48, 0, 0, False, None),
     }
-    # after the clip, one undo takes back the change with the instruments it added to the library
-    payload(tool(on_test_font, "revert"))
-    undone = payload(tool(on_test_font, "revert"))["undone"]
-    assert [c["type"] for c in undone] == ["track_updated"]
-    assert "sound.mellow_grand_piano" not in on_test_font["store"].state["library"] and "instrument_changes" not in on_test_font["store"].state["tracks"]["Keys"]
 
 
 def test_instrument_changes_are_checked(on_test_font) -> None:

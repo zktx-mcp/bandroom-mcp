@@ -182,7 +182,7 @@ def error(result: dict[str, Any]) -> dict[str, Any]:
 # What the page sends for the song it shows: the project that song came with, which the server takes the request for.
 # A request naming its own project is sent as it is.
 SHOWN_READS = ("/api/song.mid", "/api/song.wav", "/api/rmidi", "/api/selection", "/api/soundfonts", "/api/sounds")
-GESTURES = ("/api/selection", "/api/track", "/api/mix", "/api/undo", "/api/redo", "/api/tags/", "/api/memos/")
+GESTURES = ("/api/selection", "/api/track", "/api/mix", "/api/tags/", "/api/memos/")
 
 
 def as_the_page(project: Any, method: str, path: str, body: Any = None) -> tuple[str, Any]:
@@ -205,7 +205,7 @@ async def handled(server: Studio, method: str, path: str, body: bytes | None = N
 
 
 def shown_project(server: Studio) -> dict[str, Any]:
-    """What a page names the song it shows by: the project and work the studio's answers named (``Studio._project``),
+    """What a page names the song it shows by: the project and work the studio's answers named (``Handling._project``),
     as they name them once the song was read. A page has its first answer before it acts, and that answer's read is the
     one made here when the studio's store has read nothing yet."""
     if server.store.work is None:

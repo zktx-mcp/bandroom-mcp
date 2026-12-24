@@ -9,9 +9,11 @@ from typing import Any
 from bandroom.core.events import EventStore
 from bandroom.core.sounds import Sound, find_sound
 from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
-from bandroom.core.inputs import track_named
+from bandroom.core.inputs import track_named, track_of
 from bandroom.core.rules import check_patch
-from bandroom.core.state import MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, body_drums, ordered_tracks, patch_numbers, split_ref, written_patch
+from bandroom.core.state import (
+    MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, ordered_tracks, patch_numbers, split_ref, written_patch,
+)
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
 from bandroom.errors import BandroomError
@@ -244,13 +246,21 @@ def _default_sounds(sounds: Soundfonts | None) -> tuple[str | None, list[Sound],
     return name, listed, None, played
 
 
+def _require_instrument_of(soundfont: str | None, instrument: Instrument | None) -> None:
+    """A track's ``soundfont`` says where its instrument comes from: given without the instrument, a creation or a change
+    would drop it, so it is refused."""
+    if soundfont is not None and instrument is None:
+        raise BandroomError("BAD_ARGUMENT", "'soundfont' says where the instrument comes from; give the instrument too", where="soundfont")
+
+
 def create_track(
     store: EventStore,
     author: str,
     track: str,
-    instrument: Instrument,
+    instrument: Instrument | None = None,
     style: str = "",
     *,
+    kind: str | None = None,
     mix: dict[str, Any] | None = None,
     bend_range: int | float | None = None,
     fine_tuning: int | float | None = None,
@@ -258,16 +268,28 @@ def create_track(
     modulation_depth_range: int | float | None = None,
     gs: dict[str, Any] | None = None,
     soundfont: str | None = None,
+    voice: str | None = None,
+    vocoder: str | None = None,
+    lexicons: dict[str, str] | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
-    """Add a track playing a General MIDI instrument (number or name), the drum kit ("drums"), a soundfont's sound, or
-    an instrument given by its numbers."""
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    """Add a track: an instrument track playing a General MIDI instrument (number or name), the drum kit ("drums"), a
+    soundfont's sound, or an instrument given by its numbers; or (``kind`` VOCAL) a vocal track, empty or with what
+    sings it and its mix. What only the other kind has is the rules' to refuse, as given, as on a change (``set_track``)."""
+    _require_instrument_of(soundfont, instrument)
+    given = supplied({
+        "kind": kind, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
+        "modulation_depth_range": modulation_depth_range, "gs": gs, "voice": voice, "vocoder": vocoder, "lexicons": lexicons,
+    })
+    if kind == VOCAL:
+        return write_answer(store.append(author, TRACK_CREATED, {"track": track, **supplied({"instrument": instrument}), **given}))
+    if instrument is None:
+        raise BandroomError("BAD_ARGUMENT", "An instrument track needs its instrument", where="instrument",
+                            hint="Give the instrument it plays, or kind='vocal' for a vocal track.")
+
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         # the instrument is read against the library as the write finds it; the rules pin its version
-        return {"track": track, "instrument": _instrument_item(state, instrument, sounds, soundfont), "style": style, **supplied({
-            "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
-            "modulation_depth_range": modulation_depth_range, "gs": gs,
-        })}
+        return {"track": track, "instrument": _instrument_item(state, instrument, sounds, soundfont), "style": style, **given}
 
     return write_answer(store.append(author, TRACK_CREATED, decide))
 
@@ -297,12 +319,15 @@ def set_track(
     sequencer_specific: list[dict[str, Any]] | None = None,
     unset: list[str] | None = None,
     soundfont: str | None = None,
+    voice: str | None = None,
+    vocoder: str | None = None,
+    lexicons: dict[str, str] | None = None,
     sounds: Soundfonts | None = None,
     offered: str | None = None,
 ) -> dict[str, Any]:
-    """Change a track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes instrument
-    during the song, its style, mix settings, bend range, tuning, GS part settings, mode messages, system exclusive and
-    meta events or name, or its owner
+    """Change an instrument track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes
+    instrument during the song, its style, mix settings, bend range, tuning, GS part settings, mode messages, system
+    exclusive and meta events; a vocal track's voice, vocoder and lexicons; either one's name, or its owner
     (the person only). ``offered``: the content (SHA-256) of the soundfont the instrument was offered from, when the
     person picked it from a list (``set_track_in_studio``).
 
@@ -313,15 +338,16 @@ def set_track(
     from the row the person saw): an id is found inside the write, so a rename or a new track of that name meanwhile
     does not move the change to another track.
     """
-    if soundfont is not None and instrument is None:
-        raise BandroomError("BAD_ARGUMENT", "'soundfont' says where the instrument comes from; give the instrument too", where="soundfont")
+    _require_instrument_of(soundfont, instrument)
 
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         # instruments are read against the library as the write finds it; the rules pin each use's version
         payload: dict[str, Any] = {"track": track if track_id is None else track_named(state, track_id)}
-        if instrument is not None:
+        if is_vocal(track_of(state, payload["track"])[1]):  # what only an instrument track has is the rules' to refuse, as given
+            payload.update(supplied({"instrument": instrument, "instrument_changes": instrument_changes}))
+        elif instrument is not None:
             payload["instrument"] = _instrument_item(state, instrument, sounds, soundfont, offered)
-        if instrument_changes is not None:
+        if instrument_changes is not None and "instrument_changes" not in payload:
             resolved = []
             for i, change in enumerate(instrument_changes):
                 if isinstance(change, dict) and "instrument" in change:
@@ -338,6 +364,7 @@ def set_track(
             "mode_messages": mode_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
+            "voice": voice, "vocoder": vocoder, "lexicons": lexicons,
         }))
         return payload
 
@@ -354,24 +381,24 @@ def set_track_in_studio(
     return set_track(store, author, track_id=track, instrument=instrument, soundfont=soundfont, owner=owner, sounds=sounds, offered=sha256)
 
 
-def set_mix_in_studio(store: EventStore, author: str, tracks: dict[str, Any] | None = None, lyrics: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The person's mix in the studio, of any tracks and sung lines at once, as one change (``rules._mix_set``): each
-    track by the id of the row they saw (the key, as text, of ``tracks``), found inside the write, so a rename or a new
-    track of that name meanwhile does not move the change to another track; each sung line by its name."""
+def set_mix_in_studio(store: EventStore, author: str, tracks: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The person's mix in the studio, of any tracks at once, instrument and vocal, as one change (``rules._mix_set``):
+    each track by the id of the row they saw (the key, as text, of ``tracks``), found inside the write, so a rename or a
+    new track of that name meanwhile does not move the change to another track."""
 
-    def decide(_log: list[Any], state: dict[str, Any]) -> dict[str, Any]:
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
         named: dict[str, Any] = {}
         for key, levels in (tracks or {}).items():
             track_id = decimal_whole(key)
             if track_id is None:
                 raise BandroomError("BAD_ARGUMENT", f"{key!r} is not a track's id", where="tracks", hint="Each track is named by the id of its row.")
             named[track_named(state, track_id, where="tracks")] = levels
-        return {"tracks": named, "lyrics": lyrics or {}}
+        return {"tracks": named}
 
     return write_answer(store.append(author, MIX_SET, decide))
 
 
 def delete_track(store: EventStore, author: str, track: str) -> dict[str, Any]:
-    """Remove a track and its clips. A revert brings them back."""
+    """Remove a track of either kind: an instrument track with its clips, a vocal track with its words and its audio."""
     return write_answer(store.append(author, TRACK_DELETED, {"track": track}))
 

@@ -4,7 +4,7 @@ The person makes a selection (see `get_selection`) and gives a direction, often 
 
 ## What they selected
 
-Shift+drag on the studio’s instrument lanes marks tracks and whole bars. Shift+click there marks one bar. `get_selection` reads those marks. It cannot read Track focus or Mix picks, including a range picked with Shift on names. If the person means a vocal or a group in Mix, check which names they mean before acting (see `mix`).
+Shift+drag on the studio’s track lanes marks tracks and whole bars. Shift+click there marks one bar. `get_selection` reads those marks. It cannot read Track focus or Mix picks (a Shift range of names too): if the person means those, check which names they mean before acting (see `mix`).
 
 `get_selection` returns
 
@@ -12,7 +12,7 @@ Shift+drag on the studio’s instrument lanes marks tracks and whole bars. Shift
 - `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
 - `written_into` when notes written to start before the selection last into it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
 - `song_changed_since` compares the current revision with `selected_at_revision`. Even a tag or memo can advance the revision. Check that the selection still points at what the person means.
-- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): its clip is shared, so a change applies to every one. Ask whether they mean every one or only this one (see "Only this occurrence" below).
+- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): the clips of the instrument tracks it names are shared, so a change applies to every one (see below). A vocal track has no clip and is its own target; never change its guide for it.
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
@@ -22,8 +22,8 @@ The tables below give the usual musical terms and a few plain ways of saying the
 
 ## Before changing notes or automation
 
-1. Read the selection, then the clip of each selected track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back.
-2. If the selected bars play more than once (another occurrence, or another pass of a repeat), their clip is shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
+1. Read the selection, then the clip of each selected instrument track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back. A vocal track's words: `detail="lyrics"`.
+2. If the selection has a `warning`, the clips it names are shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 
 ## Only this occurrence

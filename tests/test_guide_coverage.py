@@ -32,15 +32,15 @@ from .conftest import new_occurrences, payload, registered_tools, tool, use_soun
 # itself does. Every other code Bandroom raises must be named in the guide with what to do about it.
 NOT_MET_BY_TOOLS = {
     "BAD_JSON", "BAD_REQUEST", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
-    "NOTHING_TO_REDO", "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
+    "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
     "BAD_MCP_JSON", "GUIDE_MARKERS", "NON_ASCII_PATH", "NOT_A_PROJECT", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI", "BAD_EVENT_LOG",
-    "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_HISTORY", "NO_PROJECT", "UNKNOWN_EVENT",
+    "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_PROJECT", "UNKNOWN_EVENT",
     # the studio's side of rendering and mutes: fetching a model, keeping a render, claiming or finishing an agent's
-    # sing request, and setting mutes. The tool sing reads only the request it asked, which is kept while the call may
-    # wait for it (engine/work.mjs ask), and withdraws it only while no page claimed it. (listen reads a render's
-    # samples after the song, so a render replaced between the two is its NO_SUCH_RENDER, in the guide.)
-    "BAD_PREDICTION", "BAD_SAMPLES", "NO_SUCH_REQUEST", "SING_REQUEST_LATE", "SING_REQUEST_TAKEN",
+    # sing request, and setting mutes. The tool sing withdraws its request only while no page claimed it. (listen reads
+    # a render's samples after the song, so a render replaced between the two is its NO_SUCH_RENDER, in the guide; a
+    # request deleted with its track while sing waits for it is its NO_SUCH_REQUEST, in the guide too.)
+    "BAD_PREDICTION", "BAD_SAMPLES", "SING_REQUEST_LATE", "SING_REQUEST_TAKEN",
     "VOICE_CHANGED", "SONG_PARTS_CHANGED",
 }  # fmt: skip
 
@@ -49,14 +49,15 @@ CODE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z]{4,}")
 
 def raised_codes() -> set[str]:
     """Every error code written in Bandroom's source where an error is made: BandroomError(code, ...),
-    require(cond, code, ...) and code=... arguments."""
+    require(cond, code, ...), require_whole(value, low, high, code, name) and code=... arguments. require_whole's
+    code is its next-to-last positional argument, whether its bounds are given one by one or unpacked."""
     codes = set()
     for path in Path(bandroom.__file__).parent.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call):
                 continue
             name = getattr(node.func, "id", getattr(node.func, "attr", ""))
-            places = node.args[:1] if name == "BandroomError" else node.args[1:2] if name == "require" else []
+            places = node.args[:1] if name == "BandroomError" else node.args[1:2] if name == "require" else node.args[-2:-1] if name == "require_whole" else []
             places += [k.value for k in node.keywords if k.arg == "code"]
             for place in places:
                 codes |= {n.value for n in ast.walk(place) if isinstance(n, ast.Constant) and isinstance(n.value, str) and CODE.fullmatch(n.value)}
@@ -114,7 +115,7 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
         ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
         ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
-        ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "lyrics_count",
+        ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "kind", "guide",
                            "line", "needs", "request", "given", "given_unavailable", "work_unavailable"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
         ("change types", list(EVENT_TYPES)),
@@ -187,7 +188,7 @@ def test_the_summary_row_names_only_what_the_summary_holds(song) -> None:
     row = next(line for line in guide("tools")["text"].splitlines() if line.startswith('| `detail="summary"`'))
     named = set(re.findall(r"`([a-z_]+)`", row))
     song["store"].append("human", "track_updated", {"track": "Piano", "owner": "human"})  # a track says its owner when not the main agent's
-    song["store"].append("ai.main", "lyrics_written", {"lyrics": "verse1", "text": "la"})  # and a song with lyrics counts them
+    song["store"].append("ai.main", "track_created", {"track": "Lead vocal", "kind": "vocal"})  # a vocal track says its kind
     summary = payload(tool(song, "get_state"))
     held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["occurrences"] for field in section}
     assert "occurrences" in named and named <= held, named - held  # the row is found and read

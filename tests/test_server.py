@@ -88,7 +88,8 @@ def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
     [
         ("get_state", {"detail": "bogus"}, "detail", "one of: summary, song, track, section, notes, clip"),
         ("get_state", {"detail": "section", "section": 5}, "section", "text, or leave it out"),
-        ("create_track", {"track": "Lead"}, "instrument", "is required and takes a whole number or text or an object"),
+        # left out under the default kind: an instrument track needs one (a vocal track takes none: kind='vocal')
+        ("create_track", {"track": "Lead"}, "instrument", "An instrument track needs its instrument"),
         ("set_track", {"track": "Piano", "mix": "loud"}, "mix", "an object, or leave it out"),
         # a value is taken as it is, as the studio and the write rules take it
         ("create_track", {"track": "Lead", "instrument": True}, "instrument", "a whole number or text or an object"),
@@ -168,16 +169,15 @@ def test_an_argument_means_what_its_declared_type_takes(song):
     reader for both, not one shared read): text is text where
     an argument takes text, the text "null" is not a null, and text holding a list is a list only where the argument
     takes a list and no text."""
-    revision = song["store"].latest_revision()
-    refused = error(tool(song, "revert", {"to_revision": "null"}))  # not an undo of the last change
-    assert (refused["code"], refused["where"]) == ("BAD_ARGUMENT", "to_revision") and song["store"].latest_revision() == revision
+    refused = error(tool(song, "get_history", {"before": "null"}))  # not a page without a bound
+    assert (refused["code"], refused["where"]) == ("BAD_ARGUMENT", "before")
     payload(tool(song, "set_song_info", {"title": "[1]"}))
     assert payload(tool(song, "get_state"))["title"] == "[1]"
     payload(tool(song, "create_tag", {"tag": "word", "text": "null", "tracks": '["Piano"]', "from_bar": 1}))
     made, = payload(tool(song, "get_tags"))["tags"]
     assert made["memos"][0]["text"] == "null" and made["location"]["tracks"] == ["Piano"]
-    undone = payload(tool(song, "revert", {"to_revision": None}))  # a JSON null keeps its meaning: undo the last change
-    assert undone["revision"] == song["store"].latest_revision() and undone["undone"]
+    latest = payload(tool(song, "get_history", {"before": None}))  # a JSON null keeps its meaning: the latest changes
+    assert latest["changes"][0]["revision"] == song["store"].latest_revision()
 
 
 def own_bytes(answer) -> int:
@@ -251,13 +251,16 @@ def the_largest_summary(empty):
         "tempo_map": [{"bar": 1, "bpm": 96}, {"bar": 3, "bpm": 70, "ramp": True}], "key_changes": [{"bar": 1, "key": "Bb"}]}]}))
     for i in range(1000):  # a long session, so revisions take four digits
         store.append("human", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": i % 100}})
+    for part in ("verse1", "verse2", "harmony", "tenor", "bass", "bridge"):  # vocal tracks with their words and voices, each a track of the summary
+        vocal = f"{multibyte('**')}_{part}"
+        store.append("ai.main", "track_created", {"track": vocal, "kind": "vocal", "voice": f"choir/{part}"})
+        store.append("ai.main", "lyrics_written", {"track": vocal, "text": LONG_MEMO})
+        set_track(store, "human", vocal, owner=SECOND_AGENT)  # handed over as every other track is
     payload(tool(empty, "get_state"))
     edits_in_the_studio(store, memos=12, tag=MULTIBYTE_TAG, in_multibyte=True)
     for n in range(12):  # each memo row at its largest: renamed since (in multibyte letters) and deleted since
         store.append("human", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
         store.append("human", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
-    for part in ("verse1", "verse2", "harmony", "tenor", "bass", "bridge"):  # vocal parts with their voices, which the summary counts
-        store.append("ai.main", "lyrics_written", {"lyrics": f"{multibyte('**')}_{part}", "text": LONG_MEMO, "voice": f"choir/{part}"})
     return tool(empty, "get_state")
 
 
@@ -268,7 +271,7 @@ def test_the_largest_summary_fits_in_2_kb_and_tells_a_few_changes_by_where_they_
     assert own_bytes(answer) <= 2048
     summary = payload(answer)
     assert [set(a) for a in summary["agents"]] == [{"agent_id", "role"}] * 2 and all("owner" in t for t in summary["tracks"])
-    assert summary["lyrics_count"] == 6 and "'lyrics'" in summary["read_more"]
+    assert [t.get("kind") for t in summary["tracks"]].count("vocal") == 6 and "'lyrics'" in summary["read_more"]
     told = summary["changes_by_others"]
     assert len(told["changes"]) == CHANGES_SHOWN
     assert all(c["tag"].endswith(RENAMED) and c["deleted"] for c in told["changes"])  # the news says where they are now
@@ -279,13 +282,12 @@ def test_the_largest_summary_fits_in_2_kb_and_tells_a_few_changes_by_where_they_
 
 def test_a_page_of_history_stays_within_2_kb(empty):
     """Its largest rows: memos in multibyte letters by a second agent calling this one, on tag names in multibyte letters, each renamed and
-    deleted since, after a thousand changes and with a redo waiting; read first, so the news of those changes rides
-    on it. Measured on names as long as a person gives them, as the news is."""
+    deleted since, after a thousand changes; read first, so the news of those changes rides on it. Measured on names as
+    long as a person gives them, as the news is."""
     reference_song(empty, in_multibyte=True)
     store = empty["store"]
     for i in range(1000):
         store.append("human", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": i % 100}})
-    payload(tool(empty, "revert"))  # an undo: the history says where to redo
     first = store.latest_revision() + 1
     for n in range(HISTORY_PAGE):
         store.append("ai.second", "tag_created", {"tag": f"{MULTIBYTE_TAG}_{n}", "location": None, "text": f"@ai.main {LONG_MEMO}"})
@@ -293,7 +295,7 @@ def test_a_page_of_history_stays_within_2_kb(empty):
         store.append("ai.second", "tag_updated", {"tag": f"{MULTIBYTE_TAG}_{n}", "new_name": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
         store.append("ai.second", "tag_deleted", {"tag": f"{MULTIBYTE_TAG}_{n}{RENAMED}"})
     page = tool(empty, "get_history", {"before": first + HISTORY_PAGE})  # the page of those memos
-    assert own_bytes(page) <= 2048 and len(payload(page)["changes_by_others"]["changes"]) == CHANGES_SHOWN and "redo_to" in payload(page)
+    assert own_bytes(page) <= 2048 and len(payload(page)["changes_by_others"]["changes"]) == CHANGES_SHOWN
     rows = payload(page)["changes"]
     assert all(set(r) >= {"tag", "deleted", "mentions_you"} for r in rows) and len(rows) == HISTORY_PAGE
 

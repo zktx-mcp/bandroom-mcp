@@ -1,5 +1,5 @@
 // Bandroom studio: draws the song the server sends and sends back the person's
-// selection, instrument changes and undo/redo. Musical decisions (layout,
+// selection, instrument changes, mix, tags and memos. Musical decisions (layout,
 // compiling clips) happen in Python.
 
 const $ = (id) => document.getElementById(id);
@@ -24,28 +24,36 @@ let tagMarks = []; // where each tag is drawn (by its revision), for picking it 
 // The layout sizes the canvases are drawn at, given to the stylesheet so the track heads line up with the lanes.
 for (const [name, px] of [["--head-w", HEAD_W], ["--row-h", ROW_H], ["--ruler-h", RULER_H]]) document.documentElement.style.setProperty(name, `${px}px`);
 
-let selected = null; // the id of the track shown in the piano roll
-let focusedLyrics = null; // the name of the lyrics part focused, shown on that track (``select``); null for the track itself
-// muted: ids of tracks switched off, and mutedLyrics: names of lyrics parts switched off, as the song read last says
-// (``song.muted``, the mutes kept with the work); mutesKnown: whether it could say, and no write to the work has been
-// made since that no read has followed (``readAfterWrite``). Only a song read, or such a write, changes them
-// (``adoptMutes``); the person's mute is kept by the server first (``saveMute``) and read back. Play and the common audio
-// output (what an AI hears, the WAV file) leave them out; the song and its MIDI export are untouched.
-// The row of each of the current song's tracks by its id, made when the song is read (`load`).
-let trackRows = new Map();
-// The row of the current song's track with this id; -1 when the song has none.
-export const trackRow = (id) => trackRows.get(id) ?? -1;
-// The current song's track with this id; undefined when the song has none.
-export const trackWithId = (id) => studio.song?.tracks[trackRow(id)];
+let selected = null; // the id of the instrument track shown in the piano roll
+let focusedVocal = null; // the id of the vocal track focused, shown on its guide's roll (``select``); null for an instrument track
+// muted: ids of the tracks switched off, instrument and vocal, as the song read last says (``song.muted``, the mutes
+// kept with the work); mutesKnown: whether it could say, and no write to the work has been made since that no read has
+// followed (``readAfterWrite``). Only a song read, or such a write, changes them (``adoptMutes``); the person's mute is
+// kept by the server first (``saveMute``) and read back. Play and the common audio output (what an AI hears, the WAV
+// file) leave them out; the song and its MIDI export are untouched.
+// The current song's tracks, instrument and vocal, in the song's track order (song.order), one head and one lane each,
+// made when the song is read (`load`): {id, name, vocal, row}, its row of song.tracks or, for a vocal track, of
+// song.vocals.
+let lanes = [];
+let laneRows = new Map(); // each lane's index by its track's id
+let instruments = new Map(); // the rows of song.tracks by id
+let vocalRows = new Map(); // the rows of song.vocals by id
+// The lane of the current song's track with this id, instrument or vocal; -1 when the song has none.
+export const trackRow = (id) => laneRows.get(id) ?? -1;
+// The current song's instrument track with this id; undefined when the song has none.
+export const trackWithId = (id) => instruments.get(id);
+// The current song's vocal track with this id (its row of song.vocals); undefined when the song has none.
+export const vocalWithId = (id) => vocalRows.get(id);
 
 export const studio = {
-  song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), mutedLyrics: new Set(), mutesKnown: false, onMute: null,
+  song: null, playhead: null, onSeek: null, onPlayhead: null, muted: new Set(), mutesKnown: false, onMute: null,
   // The tag picked in the memo pad or on the lanes, and the one under the pointer. A tag is known by its revision
   // (the change that made it), which a rename keeps.
   focusTag: null, hoverTag: null,
-  selectedTrack: () => selected, // the id of the track shown in the piano roll
-  focusedLyrics: () => focusedLyrics, // the name of the lyrics part focused, or null
-  mixView: false, // whether the heads pick parts to mix (mix.js) instead of focusing them
+  selectedTrack: () => selected, // the id of the instrument track shown in the piano roll
+  focusedVocal: () => focusedVocal, // the id of the vocal track focused, or null
+  lanes: () => lanes, // every track of the song shown, in track order
+  mixView: false, // whether the heads pick tracks to mix (mix.js) instead of focusing them
 };
 
 // --- time ------------------------------------------------------------------
@@ -166,7 +174,7 @@ export function saveFile(data, type, name) {
 // A response to the edit and a refresh of the picture are separate operations.
 // A lost reply gives no permission to repeat a write. A saved edit clears what its source reported before.
 // A change is of the song shown and names its project (``body.project``). What starts one is offered only while the song
-// shown can be worked on (``studio.readiness``): undo and redo (``drawHistory``), Lock (``offerHeads``), the memo pad
+// shown can be worked on (``studio.readiness``): Lock (``offerHeads``), the memo pad
 // (tags.js), the sound picker's Apply (sounds.js). The server refuses one whose project it no longer has open.
 export async function change(path, body, source, done, label = "Change") {
   let data;
@@ -226,13 +234,20 @@ async function load() {
   // this one replaces as it is now
   const sameProject = studio.isShown(song.project);
   studio.song = song;
-  trackRows = new Map(studio.song.tracks.map((t, i) => [t.id, i]));
+  instruments = new Map(song.tracks.map((t) => [t.id, t]));
+  vocalRows = new Map((song.vocals ?? []).map((v) => [v.id, v]));
+  lanes = (song.order ?? []).map((id) => {
+    const row = instruments.get(id) ?? vocalRows.get(id);
+    return { id, name: row.track, vocal: !instruments.has(id), row };
+  });
+  laneRows = new Map(lanes.map((lane, i) => [lane.id, i]));
   const shownBefore = selected;
-  // a lyrics part focused stays focused while this song has it, within one project, on the track this song fits it to
-  // (none when it fits it to none); a track focused stays while this song has it; otherwise the first track is focused
-  if (!sameProject || !song.lyrics.some((l) => l.lyrics === focusedLyrics)) focusedLyrics = null;
-  if (focusedLyrics !== null) selected = guideOf(focusedLyrics);
-  else if (!sameProject || trackRow(selected) < 0) selected = studio.song.tracks[0]?.id ?? null;
+  // a vocal track focused stays focused while this song has it, within one project, on the roll of its guide as this
+  // song has it (none when it has none); an instrument track focused stays while this song has it; otherwise the first
+  // instrument track is focused
+  if (!sameProject || !vocalRows.has(focusedVocal)) focusedVocal = null;
+  if (focusedVocal !== null) selected = guideOf(focusedVocal);
+  else if (!sameProject || !instruments.has(selected)) selected = song.tracks[0]?.id ?? null;
   // a read that says the work of the project a write left unread gives it back; one that cannot, or of another project, does not
   if (song.muted != null && unreadWork === JSON.stringify(song.project ?? null)) unreadWork = null;
   adoptMutes(song); // what is switched off is the song's answer, whichever project it is of
@@ -302,8 +317,8 @@ studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(projec
 // project's song is drawn; what points at that project's own things (picking a tag, the memos' filters) asks that the
 // song shown is the project served (``studio.isCurrent``). A song of the same project read again,
 // or a read of it that failed, changes nothing here: the server still has that project, and says so in each answer.
-// Each control that does such a thing is also off for its own reasons (a save of it waiting, nothing to undo, no
-// tracks), in its own code, which draws it from this and those together.
+// Each control that does such a thing is also off for its own reasons (a save of it waiting, no tracks), in its own
+// code, which draws it from this and those together.
 let answering = false;
 studio.readiness = () =>
   !answering ? "The studio server is not answering. This comes back once it does."
@@ -324,7 +339,6 @@ let announced;
 function announce() {
   const why = studio.readiness();
   offerDownload(why);
-  drawHistory();
   offerHeads();
   offer($("selection-clear"), why);
   retireSelecting(); // a box being drawn that can no longer be sent goes
@@ -346,22 +360,6 @@ function offerDownload(why) {
     link.href = `/api/song.mid?${projectQuery(studio.song.project)}`;
     link.download = "common.mid";
   }
-}
-
-// The history of the song shown, as an answer of the server for `project` gives it: a step is offered only while that
-// project is current, so an answer of another project, or given before the server named another, offers none; and not
-// while a step sent is waiting for its answer (``stepping``).
-let history = { project: undefined, canUndo: false, canRedo: false };
-let stepping = false;
-function showHistory(project, canUndo, canRedo) {
-  history = { project, canUndo, canRedo };
-  drawHistory();
-}
-function drawHistory() {
-  const why = studio.readiness() ?? (stepping ? "The last step is being saved." : null);
-  const own = (can, which) => (can && studio.isCurrent(history.project) ? null : `Nothing to ${which}.`);
-  offer($("undo"), why ?? own(history.canUndo, "undo"));
-  offer($("redo"), why ?? own(history.canRedo, "redo"));
 }
 
 // The status checks asked so far: what one says is known to be read after everything answered before it was asked.
@@ -406,7 +404,7 @@ async function poll() {
   const asked = ++statusAsked;
   let answered = false;
   try {
-    const { project, revision, can_undo, can_redo, performance, unavailable, work, active_work, backups } = await api("/api/status");
+    const { project, revision, performance, unavailable, work, active_work, backups } = await api("/api/status");
     answered = true;
     if (asked > decided) {
       decided = asked;
@@ -414,7 +412,6 @@ async function poll() {
     }
     serving(project); // announces
     showWork(project, active_work, backups); // beside the title once the song shown is of that work
-    showHistory(project, can_undo, can_redo); // none while another project's song is shown, even if it is not read
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
     // change to the song changes too, and so does why there is none: a refusal that is no longer the one shown (a
@@ -428,7 +425,6 @@ async function poll() {
     const workOther = unreadWork === JSON.stringify(project ?? null) || JSON.stringify(work ?? null) !== JSON.stringify(studio.song?.work ?? null);
     if (!studio.song || !studio.isShown(project) || revision !== studio.song.revision || performance !== (playback.performance ?? null) || refusedOther || workOther)
       await load();
-    showHistory(project, can_undo, can_redo); // and once its song is read
     setLive(true);
     showError(null, "server");
   } catch (err) {
@@ -560,68 +556,94 @@ function render() {
   syncTransport();
 }
 
+// The padlock a lock button shows: shut while the AI is locked off the track, open otherwise.
+const padlock = (shut) =>
+  `<svg viewBox="0 0 12 14" width="12" height="14" aria-hidden="true"><path d="M3 6V4a3 3 0 0 1 6 0${shut ? "v2" : ""}" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor"/></svg>`;
+// The speaker every mute shows (a head's and the one for every track): the part drawn is the button's state, its
+// aria-pressed, as the stylesheet picks it: sounding (on), crossed (off), one wave (some tracks off), a question (what
+// is switched off is not known).
+const SPEAKER = `<svg viewBox="0 0 16 14" width="16" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">`
+  + `<path d="M1.5 5h3l4-3.5v11l-4-3.5h-3z" fill="currentColor" stroke="none"/><path class="on" d="M11 4.5a3.5 3.5 0 0 1 0 5M12.5 2.5a6.5 6.5 0 0 1 0 9"/>`
+  + `<path class="off" d="M11 5l4 4M15 5l-4 4"/><path class="some" d="M11 4.5a3.5 3.5 0 0 1 0 5"/><path class="unknown" d="M11 5a2 2 0 1 1 2.5 1.9c-.5.2-.5.6-.5 1.1M13 10.6v.1"/></svg>`;
+
+// A small button on a head: its own action only, by pointer or keys. It never focuses or picks its track, nor clears
+// the bars selected (a button is not a press on the song).
+function headButton(className, label, pressed, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.setAttribute("aria-label", label);
+  button.title = button.dataset.title = label;
+  if (pressed != null) button.setAttribute("aria-pressed", String(pressed));
+  button.onclick = (e) => {
+    e.stopPropagation(); // not a press on the head
+    action();
+  };
+  return button;
+}
+
+// One head per track, instrument and vocal, in track order, beside its lane: its name, its mute and its lock (the
+// Mix view shows a locked track's padlock before its name, and its volume takes the lock's place). An instrument track's head shows its
+// sound; a vocal track's, how its render stands and what its render was given (vocals.js ``studio.vocalHead``). A press on
+// the head focuses its track in the Track view and picks it in the Mix view (``studio.pressHead``).
 function renderHeads() {
   const heads = $("heads");
   const project = studio.song.project; // the project these rows, and what is done from them, are of
   heads.replaceChildren(
-    ...studio.song.tracks.map((t, i) => {
+    ...lanes.map(({ id, name, vocal, row: t }, i) => {
       const el = document.createElement("div");
-      const key = `track:${t.id}`;
-      el.className = "head" + (t.id === selected && focusedLyrics === null ? " selected" : "");
+      const key = `track:${id}`;
+      const focused = vocal ? focusedVocal === id : id === selected && focusedVocal === null;
+      el.className = "head" + (vocal ? " vocal-head" : "") + (focused ? " selected" : "");
       el.style.borderLeftColor = trackColor(i);
-      const muted = studio.muted.has(t.id);
+      const muted = studio.muted.has(id);
       el.classList.toggle("muted", muted);
-      el.innerHTML = `<button class="mute" type="button"></button><div class="name fits"></div><div class="detail fits"></div>`;
-      const button = el.querySelector(".mute");
-      button.textContent = "M";
-      button.dataset.title = muted ? `Unmute ${t.track}` : `Mute ${t.track}: Play and what an AI hears leave it out (the song is not changed)`;
-      button.title = button.dataset.title;
-      button.setAttribute("aria-pressed", String(muted));
-      button.onclick = (e) => {
-        e.stopPropagation(); // do not select the track
-        saveMute([t.id], [], !muted, project);
-      };
+      el.innerHTML = `<div class="name fits"></div><div class="detail fits"></div>`;
+      el.prepend(headButton("mute", muted ? `Unmute ${name}` : `Mute ${name}: Play and what an AI hears leave it out (the song is not changed)`,
+        muted, () => saveMute([id], !muted, project)));
+      el.querySelector(".mute").innerHTML = SPEAKER;
+      const nameEl = el.querySelector(".name");
+      nameEl.textContent = name;
       const locked = t.owner === "human";
       if (studio.mixView) {
-        // the lock is changed in the Track view; the Mix view says it under the name, and its volume takes the place
         if (locked) {
-          const mark = document.createElement("div");
+          // said, not a control: part of the name (a press on it is a press on the name), on the name's line, so the head
+          // keeps its two lines (its detail and ⓘ in view); the Track view's lock button locks and unlocks
+          const mark = document.createElement("span");
           mark.className = "ai-lock";
-          mark.textContent = "AI lock";
-          mark.title = `${t.track} is locked: the AI may not change it. Unlock it in the Track view.`;
-          el.querySelector(".name").after(mark);
+          mark.innerHTML = padlock(true);
+          mark.setAttribute("role", "img");
+          mark.setAttribute("aria-label", `${name} is locked`);
+          mark.title = `${name} is locked: the AI may not change it. Unlock it in the Track view.`;
+          nameEl.prepend(mark);
         }
       } else {
-        const lock = document.createElement("button");
-        lock.type = "button";
-        lock.className = "lock";
-        lock.textContent = locked ? "Locked" : "Lock";
-        lock.title = locked ? `Unlock ${t.track}: the AI may change it again` : `Lock ${t.track}: the AI may no longer change it`;
-        lock.setAttribute("aria-pressed", String(locked));
-        lock.dataset.track = t.id;
-        lock.onclick = (e) => {
-          e.stopPropagation(); // do not select the track
-          setOwner(t.id, locked ? studio.song.main_agent : "human", project); // the track by its id: the row the person saw
-        };
+        // the track by its id: the row the person saw
+        const lock = headButton("lock", locked ? `Unlock ${name}: the AI may change it again` : `Lock ${name}: the AI may no longer change it`,
+          locked, () => setOwner(id, locked ? studio.song.main_agent : "human", project));
+        lock.innerHTML = padlock(locked);
+        lock.dataset.track = id;
         el.prepend(lock);
-        if (t.mix.volume === 0) {
+        if (!vocal && t.mix.volume === 0) {
           // the track's base volume (its mix) is 0, said here, where its level is not shown; a volume curve may set another
           const zero = document.createElement("span");
           zero.className = "vol-zero";
           zero.textContent = "Vol 0";
-          zero.title = `${t.track}: sets base volume to zero; automation may override it. Change it in the Mix view.`;
+          zero.title = `${name}: sets base volume to zero; automation may override it. Change it in the Mix view.`;
           el.append(zero);
         }
       }
-      el.querySelector(".name").textContent = t.track;
-      el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
-      el.title = headTitle(t);
+      if (vocal) studio.vocalHead?.(el, t, project);
+      else {
+        el.querySelector(".detail").replaceChildren(instrumentPicker(t, project));
+        el.title = headTitle(t);
+      }
       el.onclick = (e) => studio.pressHead(key, e);
       studio.mixHead?.(el, key); // its level and whether it is picked, in the Mix view (mix.js)
       return el;
     }),
   );
-  if (!studio.song.tracks.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
+  if (!lanes.length) heads.innerHTML = `<div class="head"><div class="detail">No tracks yet</div></div>`;
   offerHeads();
 }
 
@@ -646,13 +668,14 @@ function channelNote(t) {
   return parts.length ? `\n${parts.join("\n")}` : "";
 }
 
-// Lock or unlock a track: recorded in the song as the person, and undone like any change. ``project``: the project of
+// Lock or unlock a track: recorded in the song as the person, like any change. ``project``: the project of
 // the row the person pressed, which the track id is of.
 // A head's Lock can be pressed only while the song shown can be worked on (``studio.readiness``), and not while a lock or
 // unlock of that track sent from there is waiting for its answer (``lockSaves``, by project and track id, which a
-// redraw of the heads keeps; the other tracks' stay as they are). Its sound button opens the picker only while the song
-// can be worked on. Both drawn here (``offerHeads``), whenever the heads are drawn, the readiness is told
-// (``announce``), or a save is sent or answered. Mute only changes what this page plays, and stays.
+// redraw of the heads keeps; the other tracks' stay as they are). Its sound button opens the picker, and a vocal track's
+// ⓘ reads what its render was given (vocals.js), only while the song can be worked on. Each mute is offered by its own
+// rule (``muteWhy``). All drawn here (``offerHeads``), whenever the heads are drawn, the readiness is told
+// (``announce``), or a save is sent or answered.
 const lockSaves = new Set();
 const lockKey = (project, track) => `${JSON.stringify(project ?? null)} ${track}`;
 const lockWhy = (project, track) =>
@@ -661,9 +684,12 @@ const lockWhy = (project, track) =>
 function offerHeads() {
   if (!studio.song) return;
   for (const lock of document.querySelectorAll("#heads .lock")) offer(lock, lockWhy(studio.song.project, lock.dataset.track)); // the key reads the id as text either way
-  for (const pick of document.querySelectorAll("#heads .instrument")) offer(pick, studio.readiness());
+  for (const asks of document.querySelectorAll("#heads .instrument, #heads .info")) offer(asks, studio.readiness());
   const why = muteWhy();
-  for (const mute of document.querySelectorAll("#heads .mute, #vocal-heads .mute")) offer(mute, why);
+  for (const mute of document.querySelectorAll("#heads .mute")) {
+    offer(mute, why);
+    if (!studio.mutesKnown) mute.removeAttribute("aria-pressed"); // not known: said neither on nor off
+  }
   drawMuteAll(why);
 }
 
@@ -671,27 +697,25 @@ function offerHeads() {
 // What is switched off is kept with the work, for Play and for what an AI hears alike, and only the song read says it
 // (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known, no mute is being saved
 // and no instance is being prepared to play (playback.js ``studio.playState``: whether it may play is decided by what
-// is switched on before it is asked for, and again while it is prepared); it names the tracks by id and the lyrics parts by name, as the song shown has them.
-// Every M, and the choice before Play to switch parts off (singing.js), is offered by this one rule.
+// is switched on before it is asked for, and again while it is prepared); it names the tracks by id, as the song shown has them.
+// Every mute, and the choice before Play to switch vocal tracks off (singing.js), is offered by this one rule.
 let muting = false;
 export const muteWhy = () =>
   studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved."
-    : studio.playState?.() === "preparing" ? "The song is being prepared to play. Switch tracks and lyrics on or off once it plays, or press Stop." : null);
+    : studio.playState?.() === "preparing" ? "The song is being prepared to play. Switch tracks on or off once it plays, or press Stop." : null);
 
 // The one change of the mutes: the song's answer. Every change goes to playback too (``studio.onMute``), so what plays
 // and what the heads show are the same, and is told (a "mutes" event) to what else asks whether they are known. A song
 // whose work could not be read (``muted`` null), or one of a project whose work a write may have changed since it was
-// read (``unreadWork``), switches nothing on: its mutes are not known, shown as such on every M, what plays stops and
+// read (``unreadWork``), switches nothing on: its mutes are not known, shown as such on every mute, what plays stops and
 // Play waits until a read says them (playback.js), and Sing waits too (singing.js).
 function adoptMutes(song) {
   const known = song.muted != null && unreadWork !== JSON.stringify(song.project ?? null);
-  const tracks = new Set(known ? song.muted.tracks : []);
-  const lyrics = new Set(known ? song.muted.lyrics : []);
+  const tracks = new Set(known ? song.muted : []);
   const same = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
   document.body.classList.toggle("mutes-unknown", !known);
-  if (known === studio.mutesKnown && same(tracks, studio.muted) && same(lyrics, studio.mutedLyrics)) return;
+  if (known === studio.mutesKnown && same(tracks, studio.muted)) return;
   studio.muted = tracks;
-  studio.mutedLyrics = lyrics;
   studio.mutesKnown = known;
   studio.onMute?.();
   document.dispatchEvent(new CustomEvent("mutes"));
@@ -723,18 +747,18 @@ export async function readAfterWrite(outcome, project) {
   }
 }
 
-// Switch tracks (by id) and lyrics parts (by name) of the song of `project` off (`muted`) or on, all of them or none:
-// kept by the server, then read back with the song. `all`: the gesture is every track and lyrics part, which the server
-// refuses when the song has others now. A reply lost, or a save the server cannot confirm (WORK_UNCONFIRMED), is not
-// taken as kept or as not kept: the song read after it says what is switched off (``readAfterWrite``).
-export async function saveMute(tracks, lyrics, muted, project = studio.song?.project, all = false) {
+// Switch tracks (by id, instrument and vocal) of the song of `project` off (`muted`) or on, all of them or none: kept by
+// the server, then read back with the song. `all`: the gesture is every track, which the server refuses when the song
+// has others now. A reply lost, or a save the server cannot confirm (WORK_UNCONFIRMED), is not taken as kept or as not
+// kept: the song read after it says what is switched off (``readAfterWrite``).
+export async function saveMute(tracks, muted, project = studio.song?.project, all = false) {
   if (muteWhy()) return;
   muting = true;
   offerHeads();
   let failed = null;
   let outcome = "saved";
   try {
-    await api("/api/mute", { project, tracks, lyrics, muted, ...(all ? { all } : {}) });
+    await api("/api/mute", { project, tracks, muted, ...(all ? { all } : {}) });
   } catch (err) {
     outcome = err.refused && err.code !== "WORK_UNCONFIRMED" ? "refused" : "unconfirmed";
     failed = outcome === "refused" ? { ...err, message: `Mute refused. ${err.message}` } : {
@@ -753,22 +777,27 @@ export async function saveMute(tracks, lyrics, muted, project = studio.song?.pro
   offerHeads();
 }
 studio.saveMute = saveMute;
-studio.offerMutes = offerHeads; // the lyrics parts' heads are drawn by vocals.js
 document.addEventListener("transport", offerHeads); // a preparation to play begins or ends (``muteWhy``)
 
-// Every track and lyrics part of the song shown at once: pressed when all are switched off, mixed when some are.
+// Every track of the song shown at once, instrument and vocal: pressed when all are switched off, mixed when some
+// are, not pressed when none is, and none of these while what is switched off is not known (it then says why it is off).
+// Its speaker shows which (``SPEAKER``). Before a song read says the mutes, they are not known, and every mute shows so.
+$("mute-all").innerHTML = SPEAKER;
+document.body.classList.toggle("mutes-unknown", !studio.mutesKnown);
 function drawMuteAll(why = muteWhy()) {
   const button = $("mute-all");
   if (!button || !studio.song) return;
-  const tracks = studio.song.tracks.map((t) => t.id);
-  const lyrics = (studio.song.vocals ?? []).map((v) => v.lyrics);
-  const off = tracks.filter((id) => studio.muted.has(id)).length + lyrics.filter((n) => studio.mutedLyrics.has(n)).length;
-  const all = tracks.length + lyrics.length;
-  const pressed = all > 0 && off === all;
-  button.setAttribute("aria-pressed", off === 0 || !studio.mutesKnown ? "false" : pressed ? "true" : "mixed");
-  button.dataset.title = pressed ? "Switch every track and lyrics part on" : "Switch every track and lyrics part off";
-  offer(button, why ?? (all ? null : "The song has no tracks or lyrics."));
-  button.onclick = () => saveMute(tracks, lyrics, !pressed, studio.song.project, true);
+  const tracks = lanes.map((lane) => lane.id);
+  const off = tracks.filter((id) => studio.muted.has(id)).length;
+  const pressed = tracks.length > 0 && off === tracks.length;
+  const state = off === 0 ? "false" : pressed ? "true" : "mixed";
+  if (studio.mutesKnown) button.setAttribute("aria-pressed", state);
+  else button.removeAttribute("aria-pressed");
+  const label = pressed ? "Unmute every track" : "Mute every track";
+  button.setAttribute("aria-label", label);
+  button.dataset.title = label;
+  offer(button, why ?? (tracks.length ? null : "The song has no tracks."));
+  button.onclick = () => saveMute(tracks, !pressed, studio.song.project, true);
 }
 
 async function setOwner(track, owner, project) {
@@ -888,7 +917,7 @@ function updateSounding() {
 function drawArrange() {
   const canvas = $("arrange");
   const w = canvas.parentElement.clientWidth;
-  const rows = studio.song.tracks.length; // one lane per track head, none without tracks: the sung lanes follow the heads
+  const rows = lanes.length; // one lane per head, in track order, none without tracks
   const ctx = canvas2d(canvas, w, RULER_H + rows * ROW_H);
   const total = totalTicks();
   const x = (t) => (t / total) * w;
@@ -899,7 +928,6 @@ function drawArrange() {
   if (!studio.song.occurrences.length) {
     ctx.fillStyle = "#8a909c";
     ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
-    studio.drawVocals?.(w, total); // drawn from this song too, so nothing of the one before stays
     return;
   }
 
@@ -921,15 +949,21 @@ function drawArrange() {
     if (b % step === 0) ctx.fillText(String(b + 1), bx + 3, 28);
   });
 
-  // lanes
-  studio.song.tracks.forEach((t, i) => {
+  // lanes: an instrument track's clips and notes; a vocal track's render (vocals.js)
+  lanes.forEach(({ id, vocal, row: t }, i) => {
     const y = RULER_H + i * ROW_H;
-    ctx.fillStyle = t.id === selected ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
+    const focused = vocal ? focusedVocal === id : id === selected && focusedVocal === null;
+    ctx.fillStyle = focused ? "#232831" : i % 2 ? "#1c1f24" : "#1a1d22";
     ctx.fillRect(0, y, w, ROW_H);
     ctx.fillStyle = "#2c3038";
     ctx.fillRect(0, y + ROW_H - 1, w, 1);
     const color = trackColor(i);
-    ctx.globalAlpha = studio.muted.has(t.id) ? 0.3 : 1;
+    ctx.globalAlpha = studio.muted.has(id) ? 0.3 : 1;
+    if (vocal) {
+      studio.drawVocalLane?.(ctx, t, color, y, ROW_H, w, total);
+      ctx.globalAlpha = 1;
+      return;
+    }
     const pitches = t.notes.map((n) => n[2]);
     const lo = Math.min(...pitches);
     const span = Math.max(Math.max(...pitches) - lo, 1);
@@ -995,7 +1029,6 @@ function drawArrange() {
   }
 
   if (studio.playhead != null) drawHead(ctx, x(studio.playhead), RULER_H + rows * ROW_H);
-  studio.drawVocals?.(w, total); // the sung lines, on their own lanes below the tracks' (vocals.js)
 }
 
 // The playhead line with a handle on top: the line can be dragged left and right.
@@ -1032,8 +1065,8 @@ function rollRows(track) {
 }
 
 function drawRoll() {
-  const index = trackRow(selected);
-  const track = studio.song.tracks[index];
+  const index = trackRow(selected); // its lane, for its color
+  const track = trackWithId(selected);
   $("editor-title").textContent = $("editor-title").title = track ? `${track.track} — ${soundText(track).name}` : "Piano roll";
   const rows = rollRows(track);
   const kh = track?.drums ? DRUM_KEY_H : KEY_H;
@@ -1318,33 +1351,32 @@ for (const panel of Object.values(PANELS)) {
 
 // --- interaction -------------------------------------------------------------
 
-// The part focused: a track (`id`), or a lyrics part (`lyrics`, by name) shown on the track the song shown fits it to
-// (`id`: ``guideOf``, null when it fits it to none, so no other track's roll is shown for it). The whole focus is
-// compared, so two lyrics parts on one track are two focuses.
-function select(id, lyrics = null) {
-  if (id === selected && lyrics === focusedLyrics) return;
+// The track focused: an instrument track (`id`), or a vocal track (`vocal`, by id) shown on the roll of its guide, the
+// instrument track the song shown fits its lyrics to (`id`: ``guideOf``, null when it has none, so no other track's
+// roll is shown for it). The whole focus is compared, so two vocal tracks on one guide are two focuses.
+function select(id, vocal = null) {
+  if (id === selected && vocal === focusedVocal) return;
   selected = id;
-  focusedLyrics = lyrics;
+  focusedVocal = vocal;
   render();
   centerRollVertically();
   document.dispatchEvent(new CustomEvent("track-selected", { detail: id }));
 }
 
-// The track the song shown fits a lyrics part to, by its id, or null for none.
-function guideOf(name) {
-  return studio.song.lyrics.find((l) => l.lyrics === name)?.track_id ?? null;
-}
+// The guide of a vocal track of the song shown, by its id, or null for none.
+const guideOf = (id) => vocalRows.get(id)?.guide_id ?? null;
 
-// Focus a lyrics part by its name: its head, its own lyrics in the caption (lyrics.js), and Sing's target (singing.js).
-studio.focusLyrics = (name) => select(guideOf(name), name);
+// The track focused as its head names it ("track:<id>"), or null for none; and a track focused by that key (mix.js
+// carries it between the views): a vocal track with its head, its own lyrics in the caption (lyrics.js) and Sing's
+// target (singing.js).
+studio.focusKey = () => (focusedVocal ?? selected) !== null ? `track:${focusedVocal ?? selected}` : null;
+studio.focus = (key) => {
+  const id = Number(key.slice("track:".length));
+  return vocalRows.has(id) ? select(guideOf(id), id) : select(id);
+};
 
-// The part focused as its head names it ("track:<id>" or "lyrics:<name>"), or null for none; and a part focused by
-// that key (mix.js carries it between the views).
-studio.focusKey = () => (focusedLyrics !== null ? `lyrics:${focusedLyrics}` : selected !== null ? `track:${selected}` : null);
-studio.focus = (key) => (key.startsWith("lyrics:") ? studio.focusLyrics(key.slice("lyrics:".length)) : select(Number(key.slice("track:".length))));
-
-// A press on a part's head: in the Mix view it picks the part to mix (mix.js ``studio.pickMix``), otherwise it focuses
-// it.
+// A press on a track's head: in the Mix view it picks the track to mix (mix.js ``studio.pickMix``), otherwise it
+// focuses it.
 studio.pressHead = (key, event) => (studio.mixView ? studio.pickMix(key, event) : studio.focus(key));
 
 function centerRollVertically() {
@@ -1401,26 +1433,6 @@ function syncTransport() {
   $("meta").textContent = `${keyAt(tick)} · ${bpm} BPM · ${timeSigAt(tick)}`;
 }
 
-// --- undo and redo -----------------------------------------------------------
-// Each press steps over one change to the song, whoever made it (the person or
-// the AI). The step is recorded like any other change, so nothing is lost.
-
-async function step(which) {
-  if ($(which).disabled) return; // Cmd/Ctrl+Z as the button: off with why (``drawHistory``)
-  stepping = true;
-  drawHistory();
-  const { project } = studio.song;
-  try {
-    await change(`/api/${which}`, { project }, "history", (data) => showHistory(project, data.can_undo, data.can_redo));
-  } finally {
-    stepping = false;
-    drawHistory();
-  }
-}
-
-$("undo").addEventListener("click", () => step("undo"));
-$("redo").addEventListener("click", () => step("redo"));
-
 // --- selecting a part to talk about ------------------------------------------
 // Shift+click a track lane to select that bar, or Shift+drag over the lanes to
 // select tracks and whole bars. The selection is saved for the AI
@@ -1436,7 +1448,7 @@ const laneAt = (e) => {
   const rect = $("arrange").getBoundingClientRect();
   const row = Math.floor((e.clientY - rect.top - RULER_H) / ROW_H);
   const bar = barIndexAt(Math.max(0, views.arrange.tick(e))) + 1;
-  return { row: Math.max(0, Math.min(studio.song.tracks.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
+  return { row: Math.max(0, Math.min(lanes.length - 1, row)), bar: Math.max(1, Math.min(barCount(), bar)) };
 };
 
 // The box drawn for the box being dragged, else the one sent, else for the saved selection: over the rows its tracks
@@ -1571,11 +1583,14 @@ $("selection-copy").addEventListener("click", async (e) => {
 
 // A press anywhere else clears the selection. These keep it: the selection
 // itself, the selection bar, the draft tag written for it, controls (play,
-// undo/redo, on/off buttons, and a control's label, whose click is its own as
-// well as its control's), and moving the playhead (its line, the ruler or a
-// drag over the lanes), so the selected part can be played back. Clearing is a
-// request, made only while the song can be worked on (``studio.readiness``; the
-// Clear button says why when it cannot).
+// on/off buttons, and a control's label, whose click is its own as
+// well as its control's), moving the playhead (its line, the ruler or a
+// drag over the lanes), so the selected part can be played back, and a dialog
+// (anything in it, or around it while it is modal: it is over the song, not on
+// it). Clearing is a request, made only while the song can be worked on
+// (``studio.readiness``; the Clear button says why when it cannot). Where a press landed is judged on the path it was
+// dispatched along (``composedPath``), not on where its target is once the handlers before this one ran: a head
+// redrawn by the focus its own press changed is still the head pressed.
 function clearUnlessInside(spot) {
   if (!selection || studio.readiness()) return;
   const box = selectionBox();
@@ -1585,8 +1600,10 @@ function clearUnlessInside(spot) {
 
 document.addEventListener("click", (e) => {
   if (!selection || studio.readiness()) return;
-  // a part's head in the Mix view, and the mix controls, pick and move the mix, not the bars
-  if (e.target.closest("button, input, select, textarea, label, a, #selection, .tag-draft, #arrange, #roll, .automation, .mix-view .head, #mix")) return;
+  // a track's head focuses its track (the Track view) or picks it to mix (the Mix view), and the mix controls move the
+  // mix: none of them is a press on the bars
+  const keeps = "button, input, select, textarea, label, a, dialog, #selection, .tag-draft, #arrange, #roll, .automation, #heads, #mix";
+  if (e.composedPath().some((node) => node instanceof Element && node.matches(keeps))) return;
   saveSelection(null);
 });
 
@@ -1658,17 +1675,24 @@ function retireSelecting() {
   endGesture();
   if (drew) drawArrange();
 }
+// A render now holds the page (singing.js): a gesture pressed before ends as above, whatever it is, and its release
+// does nothing (its box is never sent).
+document.addEventListener("rendering", () => {
+  const drew = !!gesture?.box;
+  endGesture();
+  if (drew) drawArrange();
+});
 
 function gestureAt(view, e) {
   const project = studio.song.project;
   // the track ids of the rows as shown at the press, which a lane gesture holds to its end
-  const ids = () => studio.song.tracks.map((t) => t.id);
-  if (view === views.arrange && e.shiftKey && !onRuler(view, e) && studio.song.tracks.length) return { kind: "select", from: laneAt(e), ids: ids(), project };
+  const ids = () => lanes.map((lane) => lane.id);
+  if (view === views.arrange && e.shiftKey && !onRuler(view, e) && lanes.length) return { kind: "select", from: laneAt(e), ids: ids(), project };
   if (nearHead(view, e)) return { kind: "head", project };
   const tag = tagAt(view, e);
   if (tag) return { kind: "tag", tag, project };
   if (onRuler(view, e)) return { kind: "ruler", project };
-  if (view === views.arrange) return studio.song.tracks.length ? { kind: "lane", from: laneAt(e), ids: ids(), x: e.clientX, project } : null;
+  if (view === views.arrange) return lanes.length ? { kind: "lane", from: laneAt(e), ids: ids(), x: e.clientX, project } : null;
   return { kind: "beat", project };
 }
 
@@ -1731,7 +1755,7 @@ for (const view of Object.values(views)) {
     }
     if (done.kind === "lane" && !done.dragged) { // a drag has moved the playhead already, and keeps the selection
       if (ours) clearUnlessInside(done.from);
-      select(done.ids[done.from.row]);
+      studio.focus(`track:${done.ids[done.from.row]}`); // instrument or vocal
       seekTo(barStart(done.from.bar));
     }
     // what a press here would do now, with Shift as it is at the release
@@ -1773,9 +1797,9 @@ export function redrawPlayhead({ follow = false } = {}) {
 }
 
 // --- keys --------------------------------------------------------------------
-// Space plays and stops, Cmd/Ctrl+Z undoes (with Shift, redoes), Esc clears the
-// selection. They act on the song unless a dialog is open or the person is
-// typing in a field; a focused button or box does not also act on Space.
+// Space plays and stops, Esc clears the selection. They act on the song unless a
+// dialog is open or the person is typing in a field (where the field's own keys,
+// Cmd/Ctrl+Z included, edit its text); a focused button or box does not also act on Space.
 
 const typing = (e) => e.target.matches?.("textarea, select, input:not([type=checkbox], [type=radio], [type=button])");
 const forSong = (e) => !document.querySelector("dialog[open]") && !typing(e);
@@ -1787,9 +1811,6 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) studio.togglePlay?.();
   } else if (e.key === "Escape") {
     if (selection && !studio.readiness()) saveSelection(null); // as the Clear button, off with why while it cannot
-  } else if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey) && !e.altKey) {
-    e.preventDefault();
-    step(e.shiftKey ? "redo" : "undo");
   }
 });
 document.addEventListener("keyup", (e) => {

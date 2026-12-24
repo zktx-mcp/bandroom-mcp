@@ -15,7 +15,6 @@ from .conftest import (
     new_occurrences,
     opened,
     payload,
-    post,
     serving,
     studio_song,
     tool,
@@ -655,12 +654,6 @@ def test_transposed_pressure_bend_and_expression_approach_then_reset(empty):
     assert (at(cc(file, 11), 2 * BAR), at(pressure, 2 * BAR), at(bend, 2 * BAR)) == (127, 0, 0)
 
 
-def studio_edit(studio, action, **body):
-    status, reply = post(studio, f"/api/{action}", body)
-    assert status == 200, reply
-    return reply
-
-
 def test_a_cut_pass_leaves_a_transition_into_the_values_it_led_to(empty):
     start(empty, 3, bpm=120, key="C")
     settings(empty, repeat_bars=repeat(2, 2, count=2),
@@ -695,13 +688,11 @@ def test_moving_a_repeat_redraws_which_bars_its_pass_marks_reach(empty):
     assert at(tempos(midi(empty)), BAR) == us(96) and at(keys(midi(empty)), 4 * BAR) == "D"
 
 
-def test_last_settings_move_to_the_remaining_occurrence_and_back_on_revert(empty):
+def test_last_settings_move_to_the_remaining_occurrence(empty):
     first, _ = start(empty, 2, order=("A", "A"), bpm=120, key="C")
-    marked = settings(empty, tempo_map=[{"bar": 1, "bpm": 80}], key_changes=[{"bar": 1, "key": "A"}])
+    settings(empty, tempo_map=[{"bar": 1, "bpm": 80}], key_changes=[{"bar": 1, "key": "A"}])
     call(empty, "set_structure", occurrences=[first])
     assert tempos(midi(empty)) == [(0, us(80))] and keys(midi(empty)) == [(0, "A")]
-    call(empty, "revert", to_revision=marked["revision"])
-    assert tempos(midi(empty)) == [(0, us(120)), (2 * BAR, us(80))]
 
 
 def test_pass_interior_marks_play_wherever_the_pass_plays(empty):
@@ -716,23 +707,15 @@ def test_pass_interior_marks_play_wherever_the_pass_plays(empty):
     file = midi(empty)
     assert at(tempos(file), 2 * BAR) == us(120) and at(keys(file), 2 * BAR) == "C"
     assert at(tempos(file), 2 * BAR + Q) == us(80) and at(keys(file), 2 * BAR + Q) == "D"
-    with serving(empty["ws"], empty["store"]) as studio:
-        studio_edit(studio, "undo")
-        assert at(tempos(midi(empty)), 4 * BAR + Q) == us(80)
-        studio_edit(studio, "redo")
-    assert at(tempos(midi(empty)), 2 * BAR + Q) == us(80)
 
 
 def test_a_mark_whose_pass_left_and_returned_plays_again(empty):
     start(empty, 3, bpm=120)
     row = repeat(2, 2, count=2)
-    before = settings(empty, repeat_bars=row, tempo_map=[{"bar": 2, "pass": 2, "bpm": 79}])
+    settings(empty, repeat_bars=row, tempo_map=[{"bar": 2, "pass": 2, "bpm": 79}])
     settings(empty, unset=["repeat_bars"])
     assert read_settings(empty)["tempo_map"] == [{"bar": 2, "pass": 2, "bpm": 79}]
     settings(empty, repeat_bars=row)
-    assert at(tempos(midi(empty)), 2 * BAR) == us(79)
-    call(empty, "set_song_info", key="D")
-    call(empty, "revert", to_revision=before["revision"])
     assert at(tempos(midi(empty)), 2 * BAR) == us(79)
 
 

@@ -1,24 +1,30 @@
-"""Lyrics: words kept apart from the notes, and fitted to one track's melody by whoever writes them.
+"""Lyrics: a vocal track's words, kept apart from the notes, and fitted to one instrument track's melody.
 
-The song keeps lyrics by name (``state["lyrics"]``), each a whole record written at once:
+Each vocal track (``state.is_vocal``) holds its own lyrics. Its words are written whole at once (``write_lyrics``)
+and cleared the same way (``WORDS``):
 
 - ``text``: the words exactly as written, line ends included;
 - ``language``: optional, a language tag (BCP 47) for the whole text;
 - ``marks``: optional ranges of the text (``from``, ``to``), each with a ``language`` and/or a ``hint`` (how to say
   it, kept as given);
-- ``voice``: optional, the voicebank that sings them, by its folder's path inside the project's ``Resources/`` folder,
-  as written (in a subfolder or not);
+- ``fit``: optional, which notes of one instrument track (its guide) sing which part of the text.
+
+Its settings (``set_track``, ``VOCAL_SETTINGS``) say what sings them:
+
+- ``voice``: optional, the voicebank, by its folder's path inside the project's ``Resources/`` folder, as written (in
+  a subfolder or not);
 - ``vocoder``: optional, the vocoder they are sung with, by its folder's path inside ``Resources/``, as written. Left
   out, none is chosen: no vocoder is taken for one, the voicebank's own included;
 - ``lexicons``: optional, a pronunciation lexicon for words of a language, by language tag: a file's path inside
   ``Resources/``, as written, that the project supplies (``core.singing`` reads the common lexicon format). A language
-  with none named has none: none is looked for or guessed;
-- ``fit``: optional, which notes of one track sing which part of the text;
-- ``mix``: optional, how loud the sung line is heard and where: ``volume`` and ``pan``, each 0-127, only those set
-  (``VOCAL_MIX`` for the rest). It is the line's place in the mix, not what is sung: it is no part of the sung input.
+  with none named has none: none is looked for or guessed.
+
+Its ``mix`` (``volume`` and ``pan``, each 0-127, only those set: ``VOCAL_MIX`` for the rest) is the track's place in
+the mix, not what is sung: it is no part of the sung input. Writing or clearing the words changes neither the settings
+nor the mix, and none of them changes the audio kept for the track.
 
 A voice, a vocoder and a lexicon are references whose form is checked (``is_visible_path``), not whether anything is
-there: a write never reads ``Resources/``. What is known of the ones a record names is read apart
+there: a write never reads ``Resources/``. What is known of the ones a track names is read apart
 (``core.resources``, ``core.singing``). How the text is read as words and sung as phrases is ``core.phrases``.
 
 A place in the text is counted in code points, as the text's characters are counted when it is sliced: a letter
@@ -43,25 +49,25 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from bandroom.core.inputs import find_name, name_key, track_of
+from bandroom.core.inputs import require_kind, track_of
 from bandroom.core.placed import PlacedNote
 from bandroom.core.sounds import is_visible_path
-from bandroom.core.state import track_names_by_id
+from bandroom.core.state import WORDS, track_names_by_id, vocal_tracks
 from bandroom.core.tool_input import refuse_unknown
-from bandroom.errors import BandroomError, require
+from bandroom.errors import require
 from bandroom.jsonutil import is_whole, sha256_hex
 
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
 
-# What write_lyrics takes, and what a fit and a mark hold.
-LYRICS_FIELDS = ("lyrics", "text", "language", "marks", "voice", "vocoder", "lexicons", "fit", "mix")
-# A sung line's mix when its record sets none: full volume as a track's default is (100 of 127), and centered. Zero
-# volume is silence; the gain is (volume / 127) squared, and the pan an equal-power one centered at 64.
+# What write_lyrics takes (the vocal track, then its words), and what a fit and a mark hold.
+LYRICS_FIELDS = ("track", *WORDS)
+# A vocal track's mix when it sets none: full volume as a track's default is (100 of 127), and centered. Zero volume
+# is silence; the gain is (volume / 127) squared, and the pan an equal-power one centered at 64.
 VOCAL_MIX = {"volume": 100, "pan": 64}
-# What sings lyrics, as a record names it: each by its folder inside Resources/ (``_resource``).
+# What sings lyrics, as a vocal track names it: each by its folder inside Resources/ (``resource_path``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
-# What a record holds besides its fit: the words, their languages, what sings them and how their words are said.
+# What a vocal track holds besides its fit: the words, their languages, what sings them and how their words are said.
 WRITTEN = ("text", "language", "marks", *(key for key, _ in SUNG_BY), "lexicons")
 FIT_FIELDS = ("track", "melody", "syllables")
 MARK_FIELDS = ("from", "to", "language", "hint")
@@ -187,8 +193,10 @@ class Syllable:
 
 @dataclass(frozen=True)
 class Fitted:
-    """Lyrics as their fit stands now (``fitted``): their name and record, ``CURRENT``, ``STALE`` or ``UNFITTED``, the
-    track's name now (None when the fit's track is gone or there is no fit), and, only when current, every syllable."""
+    """A vocal track's lyrics as their fit stands now (``fitted``): the vocal track's name and what it holds,
+    ``CURRENT``, ``STALE`` or ``UNFITTED``, the name now of the instrument track the fit follows (its guide: None when
+    that track is gone or there is no fit), and, only when current, every syllable. A vocal track with no words has
+    no fit."""
 
     name: str
     record: dict[str, Any]
@@ -203,10 +211,11 @@ class Fitted:
 
 
 def fitted(state: dict[str, Any], decided: Sending) -> list[Fitted]:
-    """Every lyrics of the song by name, with how its fit stands against what the song sends now (``decided``)."""
+    """Every vocal track's lyrics, in track order, with how their fit stands against what the song sends now
+    (``decided``)."""
     names = track_names_by_id(state)
     out = []
-    for name, record in sorted(state.get("lyrics", {}).items()):
+    for name, record in vocal_tracks(state):
         fit = record.get("fit")
         if fit is None:
             out.append(Fitted(name, record, UNFITTED, None))
@@ -225,7 +234,8 @@ def fitted(state: dict[str, Any], decided: Sending) -> list[Fitted]:
 
 
 def sung_on(state: dict[str, Any], decided: Sending) -> dict[str, list[Fitted]]:
-    """The lyrics each track sings now (fitted to its melody as it is), by track name, each track's by name."""
+    """The lyrics sung on each instrument track's melody now (fitted to it as it is), by that track's name, in track
+    order."""
     out: dict[str, list[Fitted]] = {}
     for lyrics in fitted(state, decided):
         if lyrics.state == CURRENT:
@@ -236,66 +246,59 @@ def sung_on(state: dict[str, Any], decided: Sending) -> dict[str, list[Fitted]]:
 # --- writing ---------------------------------------------------------------
 
 
-def lyrics_named(state: dict[str, Any], given: Any) -> tuple[str, dict[str, Any]]:
-    """The lyrics a call names, by their name as the song keeps them (LYRICS_MISSING)."""
-    kept = state.get("lyrics", {})
-    name = find_name(kept, given)
-    if name is None:
-        raise BandroomError("LYRICS_MISSING", f"No lyrics {given!r}", where="lyrics", hint=f"Lyrics: {', '.join(sorted(kept)) or 'none'}. write_lyrics writes new ones.")
-    return name, kept[name]
+def vocal_named(state: dict[str, Any], given: Any, *, where: str = "track") -> tuple[str, dict[str, Any]]:
+    """The vocal track a call names, by its name as the song keeps it (TRACK_MISSING; NOT_VOCAL for an instrument
+    track)."""
+    name, track = track_of(state, given, where=where)
+    require_kind(name, track, vocal=True, doing="sings lyrics", where=where)
+    return name, track
 
 
-def written(state: dict[str, Any], decided: Sending, p: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    """The lyrics a write names (by the name the song keeps, or a new one) and their whole record as written; None
-    when the write takes them away (no text)."""
-    given = p.get("lyrics")
-    require(isinstance(given, str) and name_key(given) != "", "BAD_LYRICS","Lyrics need a name", where="lyrics", hint="Name them as you will call them: verse1, chorus.")
+def written(state: dict[str, Any], decided: Sending, p: dict[str, Any]) -> dict[str, Any] | None:
+    """The words a write gives a vocal track (the rules found the track), as written; None when the write clears them
+    (no text)."""
     if p.get("text") is None:
-        extra = [key for key in LYRICS_FIELDS if key not in ("lyrics", "text") and p.get(key) is not None]
-        require(not extra, "BAD_LYRICS",f"Lyrics without text are taken away, and take no {', '.join(extra)}", where=extra[0] if extra else None,
-                hint="Give the text to write them, or only the name to take them away.")
-        name, _ = lyrics_named(state, given)
-        return name, None
-    name = find_name(state.get("lyrics", {}), given) or given
+        extra = [key for key in WORDS if key != "text" and p.get(key) is not None]
+        require(not extra, "BAD_LYRICS", f"Lyrics without text are cleared, and take no {', '.join(extra)}", where=extra[0] if extra else None,
+                hint="Give the text to write them, or only the track to clear its words: the track, its voice, its mix and its audio stay.")
+        return None
     text = p["text"]
-    require(isinstance(text, str) and text != "", "BAD_LYRICS","'text' must be the lyrics' words, not empty", where="text")
-    record: dict[str, Any] = {"text": text}
+    require(isinstance(text, str) and text != "", "BAD_LYRICS", "'text' must be the lyrics' words, not empty", where="text")
+    words: dict[str, Any] = {"text": text}
     if p.get("language") is not None:
-        record["language"] = _language(p["language"], where="language")
+        words["language"] = _language(p["language"], where="language")
     if p.get("marks") is not None:
-        record["marks"] = _marks(text, p["marks"])
-    for key, what in SUNG_BY:
-        if p.get(key) is not None:
-            record[key] = _resource(p[key], key, what)
-    if p.get("lexicons") is not None:
-        record["lexicons"] = _lexicons(p["lexicons"])
+        words["marks"] = _marks(text, p["marks"])
     if p.get("fit") is not None:
-        record["fit"] = _fit(state, decided, text, p["fit"])
-    if p.get("mix") is not None and (mix := {key: p["mix"][key] for key in VOCAL_MIX if p["mix"].get(key) is not None}):
-        record["mix"] = mix  # checked by the rule that writes it (``rules._mix``); a null level is the default, not kept
-    return name, record
+        words["fit"] = _fit(state, decided, text, p["fit"])
+    return words
 
 
 def vocal_mix(record: dict[str, Any]) -> dict[str, int]:
-    """The mix a sung line is heard with: what its record sets, ``VOCAL_MIX`` for the rest."""
+    """The mix a vocal track is heard with: what it sets, ``VOCAL_MIX`` for the rest."""
     return {**VOCAL_MIX, **record.get("mix", {})}
 
 
-def _resource(value: Any, key: str, what: str) -> str:
-    """A voice or vocoder as written: a folder's path inside Resources/ by its form (``is_visible_path``)."""
-    require(isinstance(value, str) and is_visible_path(value), "BAD_LYRICS", f"Invalid {key} {value!r}", where=key,
+def vocal_setting(key: str, value: Any) -> Any:
+    """A vocal track's setting (``VOCAL_SETTINGS``) as written: a voice or vocoder by its folder's path inside
+    Resources/, lexicons by language tag (BAD_VOCAL_SETTING)."""
+    if key == "lexicons":
+        return _lexicons(value)
+    what = dict(SUNG_BY)[key]
+    require(isinstance(value, str) and is_visible_path(value), "BAD_VOCAL_SETTING", f"Invalid {key} {value!r}", where=key,
             hint=f"A {what} by its folder's path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'; get_voices lists them.")
     return value
 
 
 def _lexicons(value: Any) -> dict[str, str]:
     """Lexicons as written: by language tag, each a file's path inside Resources/ by its form (``is_visible_path``)."""
-    require(isinstance(value, dict) and value, "BAD_LYRICS", "'lexicons' must name a lexicon file for one language or more", where="lexicons",
+    require(isinstance(value, dict) and value, "BAD_VOCAL_SETTING", "'lexicons' must name a lexicon file for one language or more", where="lexicons",
             hint='By language tag, a file\'s path inside the project\'s Resources/ folder: {"en": "lexicons/en.dict"}.')
     for language, path in value.items():
         where = f"lexicons.{language}"
-        _language(language, where=where)
-        require(isinstance(path, str) and is_visible_path(path), "BAD_LYRICS", f"Invalid lexicon {path!r} for {language}", where=where,
+        require(is_language(language), "BAD_VOCAL_SETTING", f"Invalid language tag {language!r}", where=where,
+                hint="A language tag (BCP 47, RFC 5646) such as en, ja, ko, pt-BR or zh-Hant-TW.")
+        require(isinstance(path, str) and is_visible_path(path), "BAD_VOCAL_SETTING", f"Invalid lexicon {path!r} for {language}", where=where,
                 hint="A file's path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'.")
     return dict(sorted(value.items()))
 
@@ -338,6 +341,7 @@ def _fit(state: dict[str, Any], decided: Sending, text: str, fit: Any) -> dict[s
     require(isinstance(fit, dict), "BAD_LYRICS","'fit' must be an object", where="fit")
     refuse_unknown(fit, FIT_FIELDS, "BAD_LYRICS","fit fields", where="fit", takes=f"; a fit takes {', '.join(FIT_FIELDS)}")
     track_name, track = track_of(state, fit.get("track"), where="fit.track")
+    require_kind(track_name, track, vocal=False, doing="has a melody to fit lyrics to", where="fit.track")
     placed = decided.tracks[track_name].placed
     identity = melody_identity(track["id"], placed)
     require(

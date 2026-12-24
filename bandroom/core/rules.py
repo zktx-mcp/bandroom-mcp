@@ -39,7 +39,6 @@ from bandroom.core.state import (
     LYRICS_WRITTEN,
     MIX_SET,
     PROJECT_CREATED,
-    REVERTED,
     SONG_INFO_SET,
     STRUCTURE_SET,
     TRACK_CREATED,
@@ -60,13 +59,12 @@ from bandroom.core.state import (
     agents,
     resolve_ref,
     role_of,
-    created_at_revision,
-    track_names_by_id,
     written_entry,
 )
-from bandroom.core.lyrics import CURRENT, LYRICS_FIELDS, VOCAL_MIX, fitted, lyrics_named, written as lyrics_written
+from bandroom.core.lyrics import LYRICS_FIELDS, VOCAL_MIX, vocal_named, vocal_setting, written as lyrics_written
+from bandroom.core.state import INSTRUMENT, VOCAL, VOCAL_SETTINGS, is_vocal
 from bandroom.core.sounds import is_soundfont_name
-from bandroom.export.smf import Sending, sending
+from bandroom.export.smf import sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.dsl.clip_fields import CURVE_FIELDS, CURVES
@@ -75,7 +73,7 @@ from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import chord_bars, chord_intervals, chord_text, parse_pitch, parse_time_sig, shifted
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.jsonutil import canonical_json, is_number, is_whole, same_value, whole_range
-from bandroom.core.inputs import find_name, name_key, require_new_track_name, require_owner, track_of
+from bandroom.core.inputs import find_name, name_key, require_kind, require_new_track_name, require_owner, track_of
 from bandroom.export.effects import EFFECTS, SETTINGS
 from bandroom.export.system_exclusive import RESET_MESSAGES, PART_SETTINGS, TRACK_SETTING_OF, Parameter
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, CENTS_PER_SEMITONE, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, MODE_CONTROLLERS, whole_cents
@@ -96,13 +94,8 @@ class Prepared:
     reached: Callable[[tuple[Any, ...]], bool] | None  # which kept things the call reached (``Reach``), from what it gave
 
 
-def prepare(
-    state: dict[str, Any], author: str, type_: str, payload: dict[str, Any], *, state_at: Callable[[int], dict[str, Any]] | None = None
-) -> Prepared:
-    """Check an event against the state and give it as it is recorded, with the state it makes; or raise BandroomError.
-
-    ``state_at`` gives the state after an earlier event, which a revert needs.
-    """
+def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, Any]) -> Prepared:
+    """Check an event against the state and give it as it is recorded, with the state it makes; or raise BandroomError."""
     if type_ not in EVENT_TYPES:
         raise BandroomError("UNKNOWN_EVENT", f"Unknown event type {type_!r}", hint=f"Known types: {', '.join(EVENT_TYPES)}.")
     if not isinstance(payload, dict):
@@ -122,7 +115,7 @@ def prepare(
     normalized = json.loads(recorded)
     within: Reach | None = handed[0] if handed else None  # what the call reached (``Reach``)
     after = clone(state)
-    apply_event(after, revision, author, type_, json.loads(recorded), state_at=state_at)
+    apply_event(after, revision, author, type_, json.loads(recorded))
     if type_ in _CHANGES_SONG and _song_content(after) == _song_content(state):
         # the hint reads what the song keeps, so it is made only for the refusal
         raise BandroomError("NO_CHANGE", "This would change nothing in the song", hint=_unchanged_hint(state, within))
@@ -166,7 +159,7 @@ Reach = Callable[[tuple[Any, ...]], bool]
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, REVERTED)
+_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -1243,30 +1236,6 @@ def _occurrence_list(occurrence: Occurrence, field: str, given: Any, previous: l
     return sorted(out, key=occurrence_position_key)
 
 
-# --- reverted -------------------------------------------------------------
-
-
-def _reverted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Put the song back as it was after an earlier change. Everything recorded since stays in the log."""
-    _require_role(state, author, ("human",), "revert the song")
-    to_revision = p.get("to_revision")
-    floor = created_at_revision(state)
-    require(state["revision"] > floor, "NOTHING_TO_UNDO", "There is no earlier change to revert to", hint="The song is as it was created.")
-    require(
-        is_whole(to_revision, floor, state["revision"]),
-        "BAD_REVISION",
-        f"to_revision must be an earlier change, {floor}-{state['revision'] - 1}, got {to_revision!r}",
-        where="to_revision",
-        hint=f"get_history lists the changes with their revision; any of them may be named, undone ones too. {floor} is the song as it was created; the song cannot be reverted further.",
-    )
-    step = p.get("step")
-    require(step in (None, "undo", "redo"), "BAD_PAYLOAD", f"Unknown revert step {step!r}", where="step")
-    out: dict[str, Any] = {"to_revision": to_revision}
-    if step:
-        out["step"] = step
-    return f"revision {to_revision}", out
-
-
 # --- effects_set ----------------------------------------------------------
 
 
@@ -1343,17 +1312,28 @@ def _with_library(state: dict[str, Any], revision: int, author: str, p: dict[str
 
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Make a track of either kind, named apart from every other track, first the main agent's, with its own mix
+    (``_mix_changed``): an instrument track with its instrument, or a vocal track (``kind`` VOCAL), empty or with what
+    sings it. What only the other kind has is refused, as a change of the track refuses it (``_own_kind``)."""
     _require_role(state, author, ("human",), "create tracks")
-    state, p, library = _with_library(state, revision, author, p)
+    require(p.get("kind") in (None, INSTRUMENT, VOCAL), "BAD_ARGUMENT", f"Unknown kind of track {p.get('kind')!r}", where="kind",
+            hint=f"A track is an instrument track (kind '{INSTRUMENT}', the default) or a vocal track (kind '{VOCAL}').")
+    made: dict[str, Any] = {"kind": VOCAL} if p.get("kind") == VOCAL else {}  # an instrument track keeps no kind
     track_name = _track_name(p, "track")
+    _own_kind(track_name, made, p)
+    if not is_vocal(made):
+        state, p, library = _with_library(state, revision, author, p)
     require_new_track_name(state, track_name, where="track")
-    instrument = _track_instrument(state, p, where="instrument")
-    style = _string(p, "style", where="style", required=False)
     owner = main_agent(state)
     require(owner is not None, "NO_MAIN", "There is no main agent to own the track")
-    out = {"track": track_name, "instrument": instrument, "style": style, "owner": owner, **({"library": library} if library else {})}
-    if p.get("mix") is not None and (mix := _changed_settings(_mix(p["mix"]), {})):
+    out: dict[str, Any] = {"track": track_name, **made, "owner": owner}
+    if p.get("mix") is not None and (mix := _mix_changed(made, p["mix"])):
         out["mix"] = mix
+    if is_vocal(made):
+        out.update({key: vocal_setting(key, p[key]) for key in VOCAL_SETTINGS if p.get(key) is not None})
+        return track_name, out
+    out.update({"instrument": _track_instrument(state, p, where="instrument"), "style": _string(p, "style", where="style", required=False),
+                **({"library": library} if library else {})})
     if p.get("bend_range") is not None:
         out["bend_range"] = _bend_range(p["bend_range"])
     for setting in TUNING_SETTINGS:
@@ -1374,9 +1354,15 @@ def _changed_settings(given: dict[str, Any], current: dict[str, Any]) -> dict[st
 MIX_KEYS = tuple(MIX_LEVELS)
 
 
-def _mix(value: Any, keys: tuple[str, ...] = MIX_KEYS, whose: str = "A track's") -> dict[str, int | None]:
-    """A track's own mix settings (or a sung line's, with its ``keys``), 0-127 each. None for a level means: back to
-    the default."""
+def _mix_changed(track: dict[str, Any], given: Any) -> dict[str, int | None]:
+    """The mix levels a track's creation or change gives (``mix``), checked for the levels its kind has (a vocal
+    track's volume and pan, an instrument track's FX sends too): those that differ from the track's own."""
+    keys, whose = (tuple(VOCAL_MIX), "A vocal track's") if is_vocal(track) else (MIX_KEYS, "An instrument track's")
+    return _changed_settings(_mix(given, keys, whose), track.get("mix", {}))
+
+
+def _mix(value: Any, keys: tuple[str, ...], whose: str) -> dict[str, int | None]:
+    """A track's own mix settings, of ``keys``, 0-127 each. None for a level means: back to the default."""
     require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(keys)}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.")
     refuse_unknown(value, keys, "BAD_MIX", "mix settings", where="mix", hint=f"{whose} mix takes: {', '.join(keys)}.")
     for key, level in value.items():
@@ -1475,6 +1461,9 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     """
     _require_role(state, author, ("human",), "change tracks")
     track_name, track = _owned_track(state, author, p, person_may=True)
+    _own_kind(track_name, track, p)
+    if is_vocal(track):
+        return track_name, _vocal_updated(state, author, track_name, track, p), None
     lists, track_id = set(p) & set(TRACK_PLACED), track["id"]
     state, p, library = _with_library(state, revision, author, p)
     out: dict[str, Any] = {"track": track_name, **({"library": library} if library else {})}
@@ -1489,7 +1478,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
         style = _string(p, "style", where="style")
         if style != track["style"]:
             out["style"] = style
-    if p.get("mix") is not None and (changed := _changed_settings(_mix(p["mix"]), track.get("mix", {}))):
+    if p.get("mix") is not None and (changed := _mix_changed(track, p["mix"])):
         out["mix"] = changed
     layout = song_layout(state)
     p = _sent_back(layout, track, p, TRACK_PLACED)
@@ -1501,11 +1490,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     placed: dict[str, list[dict[str, Any]]] = {}  # whole lists of things placed on the song's bars, as written
     if p.get("instrument_changes") is not None:
         placed["instrument_changes"] = _instrument_changes(state, layout, track, p["instrument_changes"])
-    if p.get("new_name") is not None:
-        new_name = _track_name(p, "new_name")
-        if new_name != track_name:
-            require_new_track_name(state, new_name, where="new_name", keep=track_name)
-            out["new_name"] = new_name
+    out.update(_new_name(state, track_name, p))
     for field in TRACK_NAMES_HELD:
         if p.get(field) is not None:
             text = _meta_text(p[field], field)
@@ -1527,19 +1512,65 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
     unset = _unsets_held(p, track, (*TRACK_UNSETTABLE, *TRACK_PLACED))
     if unset:
         out["unset"] = unset
-    if p.get("owner") is not None:
-        require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
-        owner = _string(p, "owner", where="owner")
-        require(
-            owner == "human" or role_of(state, owner) is not None,
-            "UNKNOWN_AGENT",
-            f"Unknown owner {owner!r}",
-            where="owner",
-            hint=f"The owner is 'human' (locked) or an agent: {', '.join(agents(state)) or 'none'}.",
-        )
-        if owner != track["owner"]:
-            out["owner"] = owner
+    out.update(_new_owner(state, author, track, p))
     return track_name, out, lambda key: key[:2] == ("track", track_id) and key[2] in lists
+
+
+# What an instrument track has and a vocal track has not: each a field a track's creation or change may give
+# (``create_track``, ``set_track``).
+_INSTRUMENT_ONLY = ("instrument", "style", "bend_range", "instrument_changes", "mode_messages", "gs", "texts", "system_exclusive",
+                    "sequencer_specific", *TRACK_NAMES_HELD, *TUNING_SETTINGS)
+
+
+def _own_kind(track_name: str, track: dict[str, Any], p: dict[str, Any]) -> None:
+    """What only the other kind of track has, given for ``track`` on its creation or a change, is refused
+    (``require_kind``): a vocal track has no instrument, an instrument track no ``VOCAL_SETTINGS``."""
+    vocal = is_vocal(track)
+    for key in _INSTRUMENT_ONLY if vocal else VOCAL_SETTINGS:
+        if p.get(key) is not None:
+            require_kind(track_name, track, vocal=not vocal, doing=f"has {key}", where=key)
+
+
+def _new_name(state: dict[str, Any], track_name: str, p: dict[str, Any]) -> dict[str, Any]:
+    """A track's new name (``new_name``) when it gives another, apart from every other track's."""
+    if p.get("new_name") is None or (new_name := _track_name(p, "new_name")) == track_name:
+        return {}
+    require_new_track_name(state, new_name, where="new_name", keep=track_name)
+    return {"new_name": new_name}
+
+
+def _vocal_updated(state: dict[str, Any], author: str, track_name: str, track: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
+    """A vocal track's change: its name, its mix, what sings it (``VOCAL_SETTINGS``, or `unset` to take one away) or,
+    the person only, its owner. Its words are write_lyrics's; what only an instrument track has was refused
+    (``_own_kind``)."""
+    out: dict[str, Any] = {"track": track_name}
+    if p.get("mix") is not None and (changed := _mix_changed(track, p["mix"])):
+        out["mix"] = changed
+    for key in VOCAL_SETTINGS:
+        if p.get(key) is not None and (value := vocal_setting(key, p[key])) != track.get(key):
+            out[key] = value
+    out.update(_new_name(state, track_name, p))
+    unset = _unsets_held(p, track, VOCAL_SETTINGS)
+    if unset:
+        out["unset"] = unset
+    out.update(_new_owner(state, author, track, p))
+    return out
+
+
+def _new_owner(state: dict[str, Any], author: str, track: dict[str, Any], p: dict[str, Any]) -> dict[str, Any]:
+    """A track's new owner, which only the person gives: ``human`` locks it, an agent unlocks it to that agent."""
+    if p.get("owner") is None:
+        return {}
+    require(author == "human", "FORBIDDEN", "Only the person locks or unlocks a track", where="owner", hint="Ask the person to do it in the studio.")
+    owner = _string(p, "owner", where="owner")
+    require(
+        owner == "human" or role_of(state, owner) is not None,
+        "UNKNOWN_AGENT",
+        f"Unknown owner {owner!r}",
+        where="owner",
+        hint=f"The owner is 'human' (locked) or an agent: {', '.join(agents(state)) or 'none'}.",
+    )
+    return {"owner": owner} if owner != track["owner"] else {}
 
 
 def _track_instrument(state: dict[str, Any], given: dict[str, Any], *, where: str, kind: tuple[bool, str, str | None] | None = None) -> str:
@@ -1593,7 +1624,9 @@ def _owned_track(state: dict[str, Any], author: str, p: dict[str, Any], *, perso
 
 
 def _track_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Remove a track and its clips. The person may delete any track; an agent only its own tracks, and only as the main agent."""
+    """Remove a track of either kind: an instrument track with its clips, a vocal track with its words and the audio
+    the work keeps for it (``EventStore.append``). The person may delete any track; an agent only its own tracks, and
+    only as the main agent."""
     _require_role(state, author, ("human",), "delete tracks")
     track_name, track = _owned_track(state, author, p, person_may=True)
     return track_name, {"track": track_name}
@@ -1609,6 +1642,7 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
     """Write whole clips of a track. It reaches every part of the clips it gives, as written in their sections and as
     each occurrence of those sections plays them (transposed)."""
     track_name, track = _owned_track(state, author, p, person_may=False)
+    require_kind(track_name, track, vocal=False, doing="plays clips")
     require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
     clips = p.get("clips")
     require(isinstance(clips, list) and clips, "BAD_PAYLOAD", "'clips' must be a non-empty list", where="clips")
@@ -1643,65 +1677,47 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Write lyrics whole, or take them away (``lyrics.written``). A track's owner decides what it sings: whoever writes
-    lyrics a track sings now, or fits them to a track, must own that track; lyrics no track sings, before the write or
-    after it, are the main agent's."""
+    """Write a vocal track's words whole, or clear them (``lyrics.written``): only the vocal track's owner
+    (``require_sings``). The instrument track a fit follows is only read: its owner, lock and mute do not matter."""
     check_argument_names("Lyrics", p, LYRICS_FIELDS)
-    if p.get("mix") is not None:
-        p = {**p, "mix": _mix(p["mix"], tuple(VOCAL_MIX), "A sung line's")}
-    decided = sending(state)  # the melodies a fit is checked against, as the song sends them
-    name, record = lyrics_written(state, decided, p)
-    fit = [track_names_by_id(state)[record["fit"]["track"]]] if record is not None and "fit" in record else []
-    _require_sung_by(state, decided, author, name, fit, "write lyrics no track sings")
-    return name, {"lyrics": name, "record": record}
-
-
-def _require_sung_by(state: dict[str, Any], decided: Sending, author: str, name: str, also: list[str], doing: str) -> None:
-    """The one rule of who decides what a track sings: each track that sings the lyrics ``name`` now (``decided``), and
-    each of ``also`` (the track a write fits them to), must be ``author``'s; lyrics no track sings are the main agent's
-    (``doing`` says what is refused)."""
-    singing = [lyrics.track for lyrics in fitted(state, decided) if lyrics.name == name and lyrics.state == CURRENT] + also
-    if not singing:
-        _require_role(state, author, (), doing)
-    for track_name in dict.fromkeys(singing):
-        require_owner(author, str(track_name), state["tracks"][track_name], person_may=False)
+    name, _ = require_sings(state, author, p.get("track"))
+    words = lyrics_written(state, sending(state), p)  # a fit is checked against the melodies as the song sends them
+    return name, {"track": name, "words": words}
 
 
 # --- mix_set ----------------------------------------------------------------
 
 
-# What a mix change takes: the tracks' mixes and the sung lines' mixes, each by name, kept apart since a track and
-# lyrics may have the same name.
-MIX_SET_FIELDS = ("tracks", "lyrics")
+# What a mix change takes: the tracks' mixes, each by its track's name.
+MIX_SET_FIELDS = ("tracks",)
 
 
 def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """The person's mix of any tracks and sung lines at once, as one change: each one's levels, checked as set_track
-    and write_lyrics check them, and only the ones that change. The person sets the mix of any track and of any sung
-    line, whatever track sings it (``require_owner`` lets the person change any track); a sung line keeps its words,
-    fit and voice choices. An agent sets a track's mix with set_track and a sung line's with write_lyrics, under their
-    own owner checks, so this change is the person's alone. The target names each changed part with its kind."""
-    require(author == "human", "FORBIDDEN", "Only the person sets the mix of several parts in one change", where="author",
-            hint="set_track sets a track's mix, write_lyrics a sung line's.")
+    """The person's mix of any tracks at once, instrument and vocal, as one change: each one's levels, checked as
+    set_track checks them, and only the ones that change. The person sets the mix of any track (``require_owner`` lets
+    the person change any track); a vocal track keeps its words, fit and voice choices. An agent sets a track's mix
+    with set_track, under its owner check, so this change is the person's alone."""
+    require(author == "human", "FORBIDDEN", "Only the person sets the mix of several tracks in one change", where="author",
+            hint="set_track sets a track's mix.")
     check_argument_names("Mix", p, MIX_SET_FIELDS)
     out: dict[str, dict[str, dict[str, int | None]]] = {}
-    for kind, keys, whose, named in (("tracks", MIX_KEYS, "A track's", track_of), ("lyrics", tuple(VOCAL_MIX), "A sung line's", lyrics_named)):
-        given = p.get(kind, {})
-        require(isinstance(given, dict), "BAD_MIX", f"'{kind}' must be an object: each mix by its part's name", where=kind)
-        for name, levels in given.items():
-            found, held = named(state, name)
-            changed = _changed_settings(_mix(levels, keys, whose), held.get("mix", {}))
-            if changed:
-                out.setdefault(kind, {}).setdefault(found, {}).update(changed)
-    target = "; ".join(f"{kind} {', '.join(out[kind])}" for kind in MIX_SET_FIELDS if kind in out)
-    return target or None, out
+    given = p.get("tracks", {})
+    require(isinstance(given, dict), "BAD_MIX", "'tracks' must be an object: each mix by its track's name", where="tracks")
+    for name, levels in given.items():
+        found, held = track_of(state, name)
+        changed = _mix_changed(held, levels)
+        if changed:
+            out.setdefault("tracks", {}).setdefault(found, {}).update(changed)
+    return (f"tracks {', '.join(out['tracks'])}" if out else None), out
 
 
-def require_sings(state: dict[str, Any], author: str, name: str) -> None:
-    """Whether ``author`` may have the lyrics ``name`` rendered (an agent's sing request): with the authority writing
-    them takes (``_require_sung_by``, as ``_lyrics_written``), so a sing request reaches no part its caller could not
-    change."""
-    _require_sung_by(state, sending(state), author, name, [], "have lyrics no track sings rendered")
+def require_sings(state: dict[str, Any], author: str, name: Any) -> tuple[str, dict[str, Any]]:
+    """The vocal track whose words an author writes (``_lyrics_written``) or that an agent asks to have rendered: only
+    its owner may, so a locked vocal track is written and rendered only when the person asks; the instrument it
+    follows is only read."""
+    found, track = vocal_named(state, name)
+    require_owner(author, found, track, person_may=False)
+    return found, track
 
 
 def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:
@@ -1802,6 +1818,5 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     CLIPS_WRITTEN: _clips_written,
     LYRICS_WRITTEN: _lyrics_written,
     MIX_SET: _mix_set,
-    REVERTED: _reverted,
 }
 _PREPARERS.update(TAG_PREPARERS)

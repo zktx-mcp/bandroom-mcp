@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
-from bandroom.core.state import ordered_tracks, track_names_by_id
+from bandroom.core.state import is_vocal, ordered_tracks, track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.jsonutil import is_whole
 
@@ -45,12 +45,25 @@ def track_of(state: dict[str, Any], given: Any, *, where: str = "track") -> tupl
     return name, state["tracks"][name]
 
 
+def require_kind(track_name: str, track: dict[str, Any], *, vocal: bool, doing: str, where: str = "track") -> None:
+    """What only one kind of track has or does (``doing``): a vocal track's words, voice and render (``vocal``), or an
+    instrument track's instrument, settings, clips and melody. NOT_VOCAL or NOT_INSTRUMENT for the other kind (FX sends
+    are mix levels: a vocal track's mix refuses them as BAD_MIX)."""
+    if is_vocal(track) == vocal:
+        return
+    if vocal:
+        raise BandroomError("NOT_VOCAL", f"{track_name} is an instrument track: only a vocal track {doing}", where=where,
+                            hint="create_track(track, kind='vocal') makes a vocal track; a vocal track names the instrument it follows in its fit.")
+    raise BandroomError("NOT_INSTRUMENT", f"{track_name} is a vocal track: only an instrument track {doing}", where=where,
+                        hint="A vocal track sings its own words (write_lyrics) with its voice (set_track voice, vocoder); its melody comes from the instrument track its fit names.")
+
+
 def track_named(state: dict[str, Any], track_id: Any, *, where: str = "track") -> str:
     """The name, now, of the track with this id (what the studio holds a track by); TRACK_MISSING when no track has
     it: that track is gone."""
     name = track_names_by_id(state).get(track_id)
     if name is None:
-        raise BandroomError("TRACK_MISSING", f"The track (id {track_id!r}) is gone", where=where, hint="It was deleted or undone; read the song again.")
+        raise BandroomError("TRACK_MISSING", f"The track (id {track_id!r}) is gone", where=where, hint="It was deleted; read the song again.")
     return name
 
 

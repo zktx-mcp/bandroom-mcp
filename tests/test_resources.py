@@ -1,5 +1,5 @@
 """Voicebanks and vocoders in a project's Resources/ folder, read by the server's Node reader and judged in Python, as
-the tools give them: `get_voices`, and `get_state(detail="lyrics")` for the voice and vocoder lyrics name."""
+the tools give them: `get_voices`, and `get_state(detail="lyrics")` for the voice and vocoder a vocal track names."""
 
 from __future__ import annotations
 
@@ -89,15 +89,31 @@ def test_a_project_with_voicebanks_and_no_soundfont_lists_its_voicebanks(banks: 
     assert [voice["voice"] for voice in payload(tool(banks, "get_voices"))["voices"]] == ["broken/inner", "choir/alto", "choir/soprano"]
 
 
+SUNG_BY = ("voice", "vocoder", "lexicons")
+
+
 def write(session: Session, name: str, **record) -> None:
-    payload(tool(session, "write_lyrics", {"lyrics": name, "text": "abc def\n", **record}))
+    """The vocal track ``name`` (made when the song has none) sung with exactly what ``record`` names (set_track; any
+    other choice it holds taken away), and its words as ``record`` gives them (write_lyrics, when they change)."""
+    held = session["store"].state["tracks"].get(name)
+    if held is None:
+        payload(tool(session, "create_track", {"track": name, "kind": "vocal"}))
+        held = session["store"].state["tracks"][name]
+    sung = {key: record.pop(key) for key in SUNG_BY if key in record}
+    changed = {key: value for key, value in sung.items() if held.get(key) != value}
+    unset = [key for key in SUNG_BY if key in held and key not in sung]
+    if changed or unset:
+        payload(tool(session, "set_track", {"track": name, **changed, **({"unset": unset} if unset else {})}))
+    words = {"text": "abc def\n", **record}
+    if any(held.get(key) != words.get(key) for key in ("text", "language", "marks")):
+        payload(tool(session, "write_lyrics", {"track": name, **words}))
 
 
 def resources(session: Session, name: str) -> dict:
-    return payload(tool(session, "get_state", {"detail": "lyrics", "lyrics": name}))["resources"]
+    return payload(tool(session, "get_state", {"detail": "lyrics", "track": name}))["resources"]
 
 
-def test_each_part_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session) -> None:
+def test_each_vocal_track_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session) -> None:
     marks = [{"from": 0, "to": 3, "language": "en"}, {"from": 4, "to": 7, "language": "fr"}]
     write(banks, "lead", voice="choir/soprano", vocoder="wide", language="ko", marks=marks)
     lead = resources(banks, "lead")
@@ -107,7 +123,7 @@ def test_each_part_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session
     # the whole text's language and each mark's, by exact text in each list as written
     assert lead["languages"] == [{"language": "ko", "language_ids": True, "dictionaries": True}, {"language": "en", "language_ids": True, "dictionaries": True},
                                  {"language": "fr", "language_ids": False, "dictionaries": False}]
-    # parts share a vocoder or use their own; a missing model or a setting the vocoder leaves out never agrees
+    # vocal tracks share a vocoder or use their own; a missing model or a setting the vocoder leaves out never agrees
     write(banks, "harmony", voice="choir/soprano", vocoder="shared")
     write(banks, "answer", voice="choir/soprano", vocoder="choir/soprano/dsvocoder", language="ar")
     assert resources(banks, "harmony")["vocoder"] == {"model": "missing", "agrees": False, "settings_matched": list(SETTINGS[:-1]), "settings_differ": {},
@@ -124,7 +140,7 @@ def test_each_part_is_told_what_is_known_of_its_voice_and_vocoder(banks: Session
         assert resources(banks, "far") == {"voice": {"problem": problem}}
     # with neither, nothing is read
     write(banks, "plain")
-    assert "resources" not in payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "plain"}))
+    assert "resources" not in payload(tool(banks, "get_state", {"detail": "lyrics", "track": "plain"}))
 
 
 def test_a_setting_a_voicebank_leaves_out_holds_the_formats_own_value(banks: Session) -> None:
@@ -217,7 +233,7 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
 
     monkeypatch.setattr(host, "engine_read", reading)
     try:
-        read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
+        read = payload(tool(banks, "get_state", {"detail": "lyrics", "track": "lead"}))
     finally:
         put_back()
     monkeypatch.setattr(host, "engine_read", engine_read)
@@ -235,7 +251,7 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
 
     monkeypatch.setattr(EventStore, "work_job", working)
     try:
-        read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
+        read = payload(tool(banks, "get_state", {"detail": "lyrics", "track": "lead"}))
     finally:
         put_back()
     assert swapped_at == ["work"] and (read["text"], read["line"], read["work_unavailable"]["code"]) == ("abc def\n", "unreadable", "PROJECT_REPLACED")
@@ -253,7 +269,7 @@ def test_a_reader_that_fails_takes_nothing_from_the_lyrics(banks: Session, monke
 
     monkeypatch.setattr(host, "engine_read", failed)
     assert error(tool(banks, "get_voices"))["code"] == "ENGINE_FAILED"
-    read = payload(tool(banks, "get_state", {"detail": "lyrics", "lyrics": "lead"}))
+    read = payload(tool(banks, "get_state", {"detail": "lyrics", "track": "lead"}))
     assert (read["text"], read["voice"], read["resources_unavailable"]["code"]) == ("abc def\n", "choir/soprano", "ENGINE_FAILED")
     assert "resources" not in read
     assert views.lyrics_view(banks["store"].state, "lead")["voice"] == "choir/soprano"  # a read that does not ask reads nothing

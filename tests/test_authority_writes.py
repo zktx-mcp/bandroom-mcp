@@ -3,14 +3,12 @@ in one place from what was submitted."""
 
 from __future__ import annotations
 
-import json
 from contextlib import contextmanager
 
 import pytest
 
-from .authority_support import ask, events, install, request, start, studio, track_ref, track_row, write
+from .authority_support import ask, install, start, studio, track_ref, track_row, write
 from .conftest import REFERENCE_FORM, error, new_occurrences, opened, payload, reference_name, reference_song, tool
-from .midi_view import song_bytes
 
 pytestmark = pytest.mark.usefixtures("engine_not_run")  # the studio's reads here are made without an engine run
 
@@ -176,7 +174,7 @@ def before_write(session, action):
     """Let another connection finish a real edit immediately before the session's first write. The write opens the work
     inside the project's gate and holds it through its BEGIN IMMEDIATE to its COMMIT (``EventStore.append``), so no other
     connection can act in between: just before the write opens the work is the last place one can. Everything the
-    request resolved before then (a name, a track, a step in the history) is behind the edit."""
+    request resolved before then (a name, a track) is behind the edit."""
     store = session["store"]
     append = store.append
     outcomes = []
@@ -199,11 +197,6 @@ def before_write(session, action):
         raise outcomes[0]
 
 
-def availability(session, revision, undo, redo, *answers):
-    for view in (*answers, studio(session, "status"), ask(session, "get_history")):
-        assert (view["revision"], view["can_undo"], view["can_redo"]) == (revision, undo, redo)
-
-
 def test_a_pending_sound_change_keeps_the_tracks_identity_through_commit(song):
     install(song)
     original = track_row(studio(song), "Piano")
@@ -220,66 +213,3 @@ def test_a_pending_sound_change_keeps_the_tracks_identity_through_commit(song):
     assert track_row(now, "Piano")["program"] == 40
     assert track_row(now, "Keys")["program"] == 73
     assert reply["track"] == "Keys" and reply["revision"] == others[0]["revision"] + 1
-
-
-def test_undo_uses_the_last_change_at_commit_and_leaves_the_tag(empty):
-    install(empty)
-    start(empty)
-    made = ask(empty, "create_track", track="Lead", instrument="Flute")
-    tag = ask(empty, "create_tag", tag="solo", text="keep this")
-    with opened(empty["ws"]) as person:
-        row = track_row(studio(person))
-        body = {"track": track_ref(row), "instrument": "Violin"}
-        with before_write(empty, lambda: studio(person, "track", body)) as edits:
-            answer = tool(empty, "revert")
-    change, = edits
-    assert change["revision"] == tag["revision"] + 1
-    undone = payload(answer)
-    assert [item["revision"] for item in undone["undone"]] == [change["revision"]]
-    assert track_row(ask(empty, "get_state"))["instrument"] == made["instrument"]
-    assert ask(empty, "get_tags", tag="solo")["tags"][0]["memos"][0]["text"] == "keep this"
-    availability(empty, change["revision"] + 1, True, True, undone)
-    redone = studio(empty, "redo", {})
-    assert track_row(ask(empty, "get_state"))["instrument"] == change["instrument"]
-    availability(empty, undone["revision"] + 1, True, False, redone)
-
-
-def test_a_new_edit_cancels_a_pending_studio_redo(song):
-    studio(song, "undo", {})
-    with opened(song["ws"]) as agent:
-        with before_write(song, lambda: ask(agent, "set_track", track="Piano", style="lighter")) as changes:
-            status, raw, _ = request(song, "redo", {})
-    assert status == 400 and json.loads(raw)["error"]["code"] == "NOTHING_TO_REDO"
-    assert ask(song, "get_state", detail="track", track="Piano")["style"] == "lighter"
-    availability(song, changes[0]["revision"], True, False)
-
-
-def test_explicit_revert_is_classified_against_the_current_redo_stack(empty):
-    start(empty)
-    ask(empty, "set_song_info", title="Verse")
-    ask(empty, "set_song_info", title="Chorus")
-    target = ask(empty, "set_song_info", title="Finale")["revision"]
-    ask(empty, "revert")
-    with opened(empty["ws"]) as person:
-        with before_write(empty, lambda: studio(person, "undo", {})):
-            result = tool(empty, "revert", {"to_revision": target})
-    back = payload(result)
-    assert ask(empty, "get_state")["title"] == "Finale"
-    # The intervening undo put Verse in effect. Returning directly to Finale skips Chorus.
-    availability(empty, target + 3, True, False, back)
-
-
-def test_an_instrument_undone_before_the_pick_is_registered_with_that_pick(empty):
-    install(empty)
-    start(empty)
-    ask(empty, "create_track", track="Lead", instrument="Violin")
-    ask(empty, "create_track", track="Guide", instrument="Flute")
-    with opened(empty["ws"]) as person:
-        with before_write(empty, lambda: studio(person, "undo", {})) as undos:
-            result = tool(empty, "set_track", {"track": "Lead", "instrument": 73})
-    chosen = payload(result)
-    assert chosen["revision"] == undos[0]["revision"] + 1
-    assert [m.program for _, m in events(song_bytes(empty), "Lead") if m.type == "program_change"] == [73]
-    undo = ask(empty, "revert")
-    assert [row["revision"] for row in undo["undone"]] == [chosen["revision"]]
-    assert chosen["instrument"] not in ask(empty, "get_state", detail="song")["library"]["instrument"]

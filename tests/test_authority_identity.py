@@ -19,6 +19,8 @@ from bandroom.workspace import Workspace
 
 from .authority_support import DEFAULT, ask, install, request, start, studio, studio_midi, tag_request, track_ref, track_row, write
 from .conftest import error, finished, opened, tool
+from .conftest import request as raw_request
+from .waiting.harness import studio_of
 
 pytestmark = pytest.mark.usefixtures("engine_not_run")
 
@@ -83,7 +85,6 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         "track": {"track": track_ref(row), "owner": "human"},
         "selection": {"selection": {"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1}},
         "tags/delete": {"tag": tag["created_at_revision"]},
-        "undo": {},
     }
     with opened(Workspace(copy).found()) as other:  # another project served at the same address
         before = other["store"].latest_revision()
@@ -112,6 +113,18 @@ def test_what_the_page_made_on_another_projects_song_does_nothing(song, tmp_path
         status, data, _ = request(song, "tags/delete", {"tag": tag["created_at_revision"]})
         assert status == 400 and json.loads(data)["error"]["code"] == "PROJECT_REPLACED"
         assert there["store"].latest_revision() == before
+
+
+def test_a_gesture_naming_no_project_does_nothing(song):
+    """A gesture names the project and work of the song the page shows (``Handling._made_in``): one sent without them is
+    refused and changes nothing, apart from one naming another project's song (above)."""
+    install(song)
+    row = track_row(studio(song), "Piano")
+    before = song["store"].latest_revision()
+    body = json.dumps({"tracks": [track_ref(row)], "from_bar": 1, "to_bar": 1, "tag": "hook"}).encode()
+    status, data, _ = raw_request(studio_of(song), "POST", "/api/tags/create", body, {"Content-Type": "application/json"})
+    assert status == 400 and json.loads(data)["error"]["where"] == "project", data
+    assert song["store"].latest_revision() == before
 
 
 def test_a_log_whose_folder_is_swapped_while_it_is_opened_is_not_taken_for_the_one_there(tmp_path, monkeypatch):

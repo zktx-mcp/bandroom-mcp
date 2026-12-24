@@ -1,7 +1,7 @@
-"""Rendering a lyrics part whole in the studio: the request the page renders it with (``/api/sing``, decided in
-``core.singing``) from the files the Node reader reads for the lyrics' voice, vocoder and lexicons; each model's bytes
+"""Rendering a vocal track whole in the studio: the request the page renders it with (``/api/sing``, decided in
+``core.singing``) from the files the Node reader reads for the track's voice, vocoder and lexicons; each model's bytes
 as that answer named them (``/api/sing/model``); each phrase's next step from what its models predicted
-(``/api/sing/phrases``); the part's one waveform, kept only as the request the page rendered (``/api/sing/render``);
+(``/api/sing/phrases``); the track's one waveform, kept only as the request the page rendered (``/api/sing/render``);
 and an agent's sing request, asked with the tool sing and claimed by one page (``/api/sing/claim``). The page's own
 run of the models (ONNX Runtime Web) is not run here."""
 
@@ -22,13 +22,13 @@ import pytest
 from bandroom.core import singing
 from bandroom.core.events import EventStore, utc_now
 from bandroom.core.vocals import CLAIMED, FINISHED, WITHDRAWN, Work, given, vocals
-from bandroom.engine import TIMEOUT_S, ask_sing, render_evidence, sing_step, sing_steps
+from bandroom.engine import TIMEOUT_S, ask_sing, render_evidence, sing_step, sing_steps, work_read
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
 from bandroom.studio.server import Studio
 
 from .conftest import Session, payload, post, request, resources, tool
-from .test_lyrics import with_melody, write
+from .test_lyrics import vocal, with_melody, write
 from .voicebank import (  # noqa: F401  (the test voicebank, kept where the checks that wait on the host read it too)
     ACOUSTIC_PHONEMES, ALIKE, CONFIGS, MODELS, SPEAKERS, TABLES, VARIANCE_PHONEMES, observed, put_bank, sha,
 )
@@ -87,13 +87,15 @@ def dictionary(language: str, entries: dict[str, list[str]], symbols: dict[str, 
 
 
 def write_lead(store: EventStore, pieces: list[tuple[str, list[int]]] = PIECES, **more: Any) -> None:
-    """The melody on a new Vocal track, and the lyrics "lead" fitted to it, with a hint for each sung syllable."""
+    """The melody on a new instrument track Vocal, and the vocal track "lead" fitted to it, with a hint for each sung
+    syllable."""
     with_melody(store)
     rewrite_lead(store, pieces, **more)
 
 
 def rewrite_lead(store: EventStore, pieces: list[tuple[str, list[int]]] = PIECES, **more: Any) -> None:
-    """The lyrics "lead" written whole again on the Vocal track as it is (``write_lead``)."""
+    """The words of the vocal track "lead" written whole again on the Vocal track as it is (``write_lead``), with what
+    sings it as given."""
     write(store, "lead", pieces, **{"language": "en", "marks": MARKS, "voice": "singer", "vocoder": "vocoder", **more})
 
 
@@ -309,12 +311,12 @@ def test_what_this_line_cannot_sing_yet_is_said_before_anything_runs(store: Even
 
 
 def test_words_not_sung_are_not_said(store: EventStore) -> None:
-    # "xx" has no note, no hint, and nothing in the files says it: the part is rendered without it
+    # "xx" has no note, no hint, and nothing in the files says it: the track is rendered without it
     write_lead(store, [("la ", [1]), ("xx ", []), ("lu\n", [3])], marks=[MARKS[0], MARKS[2]])
     first, second = plan_of(store)["phrases"]
     assert (first["phonemes"], second["phonemes"]) == (["en/aa"], ["en/uw"])
-    # a hint moved over letters not sung no longer says the span sung ("la" of "lalu"): another input, so a render of the
-    # part as it was is out of date, and a new one is refused
+    # a hint moved over letters not sung no longer says the span sung ("la" of "lalu"): another input, which a page that
+    # showed the track before cannot have rendered
     rewrite_lead(store, [("la", [1]), ("lu\n", [])], marks=[{"from": 0, "to": 2, "hint": "en/aa"}])
     said = singing.line(store.state, "lead").input
     rewrite_lead(store, [("la", [1]), ("lu\n", [])], marks=[{"from": 0, "to": 4, "hint": "en/aa"}])
@@ -326,8 +328,8 @@ def test_lyrics_not_fitted_to_the_melody_as_it_is_are_not_sung(store: EventStore
     store.append("ai.main", "clips_written", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "1n"}]}]})
     with pytest.raises(BandroomError) as refused:
         singing.line(store.state, "lead")
-    assert refused.value.code == "CANNOT_SING" and refused.value.where == "lyrics"
-    # fitted again with no note sung: the fit is current and gives nothing to render, so the part needs a fit that does
+    assert refused.value.code == "CANNOT_SING" and refused.value.where == "fit"
+    # fitted again with no note sung: the fit is current and gives nothing to render, so the track needs a fit that does
     rewrite_lead(store, [("la ", []), ("li ", []), ("lu\n", [])])
     with pytest.raises(BandroomError) as refused:
         singing.line(store.state, "lead")
@@ -337,11 +339,17 @@ def test_lyrics_not_fitted_to_the_melody_as_it_is_are_not_sung(store: EventStore
 
 
 def sing_path(server: Studio, path: str, **query: str) -> str:
-    """A studio address for the lyrics "lead" of the song the page shows; Sing (/api/sing) asks for the input the song
-    read shows for them, as singing.js does."""
+    """A studio address for the vocal track "lead" of the song the page shows, by its id; Sing (/api/sing) asks for the
+    input the song read shows for it, as singing.js does."""
+    if "track" not in query:
+        query["track"] = str(lead_of(server))
     if path == "/api/sing":
         query = {"input": song_vocal(server).get("input", ""), **query}
-    return f"{path}?{urlencode({'project': json.dumps(server.store.shown), 'lyrics': 'lead', **query})}"
+    return f"{path}?{urlencode({'project': json.dumps(server.store.shown), **query})}"
+
+
+def lead_of(server: Studio) -> int:
+    return server.store.state["tracks"]["lead"]["id"]
 
 
 def test_the_studio_gives_the_phrases_and_their_models_as_they_were_read(studio: Studio) -> None:
@@ -352,7 +360,7 @@ def test_the_studio_gives_the_phrases_and_their_models_as_they_were_read(studio:
     assert status == 200, body
     asked = json.loads(body)
     [phrase] = asked["phrases"]
-    assert asked["project"] == studio.store.shown and phrase["intervals"] == [54, 54, 107] and (asked["render"], asked["rendered"]) == (None, False)
+    assert asked["project"] == studio.store.shown and phrase["intervals"] == [54, 54, 107] and asked["render"] is None
     assert asked["models"] == {name: {"path": path, "sha256": sha(MODELS[path]), "size": len(MODELS[path])} for name, path in
                                zip(["linguistic", "variance", "acoustic", "vocoder"], MODELS)}
     assert asked["speakers"] == {"acoustic": SPEAKERS["singer/lead.emb"], "variance": SPEAKERS["singer/dsvariance/lead.emb"]}
@@ -368,11 +376,14 @@ def test_the_studio_gives_the_phrases_and_their_models_as_they_were_read(studio:
     assert again["identity"] != asked["identity"] and again["phrases"][0]["intervals"] == phrase["intervals"]
     # only the models a line is sung with, by name; nothing for another project's page
     assert json.loads(request(studio, "GET", sing_path(studio, "/api/sing/model", model="../acoustic", sha256="0" * 64))[1])["error"]["code"] == "BAD_ARGUMENT"
-    assert request(studio, "GET", f"/api/sing?{urlencode({'project': json.dumps([0, 0]), 'lyrics': 'lead'})}")[0] == 400
+    assert request(studio, "GET", f"/api/sing?{urlencode({'project': json.dumps([0, 0]), 'track': str(lead_of(studio))})}")[0] == 400
+    # only a vocal track is sung: an instrument track is not, though the page names it by its id
+    guide = studio.store.state["tracks"]["Vocal"]["id"]
+    assert json.loads(request(studio, "GET", sing_path(studio, "/api/sing", track=str(guide)))[1])["error"]["code"] == "NOT_VOCAL"
 
 
 def keep(studio: Studio, identity: str, sent: list[tuple[dict[str, Any], bytes]], **query: str) -> tuple[int, dict[str, Any]]:
-    """The page sending back the part it rendered: one line of JSON naming the request it rendered and, for each phrase
+    """The page sending back the track it rendered: one line of JSON naming the request it rendered and, for each phrase
     in order, what its models predicted (nothing here) and how many bytes its samples are; then the samples."""
     header = {"identity": identity, "phrases": [{"bytes": len(data)} for _, data in sent]}
     body = json.dumps(header).encode() + b"\n" + b"".join(data for _, data in sent)
@@ -382,17 +393,15 @@ def keep(studio: Studio, identity: str, sent: list[tuple[dict[str, Any], bytes]]
 
 
 def asked_now(studio: Studio, **query: str) -> dict[str, Any]:
-    """What Sing is given for the lyrics "lead" now (``/api/sing``)."""
+    """What Sing is given for the vocal track "lead" now (``/api/sing``)."""
     return json.loads(request(studio, "GET", sing_path(studio, "/api/sing", **query))[1])
 
 
 def sung(studio: Studio, value: float = 0.25, **query: str) -> tuple[dict[str, Any], list[tuple[dict[str, Any], bytes]]]:
-    """What the page renders now, as singing.js does with no model predicting: the request (``/api/sing``) and, unless
-    the part's render is that request already, each phrase's final step (``/api/sing/phrases``) and samples of
-    ``value`` for its cut."""
+    """What the page renders now, as singing.js does with no model predicting: the request (``/api/sing``), each
+    phrase's final step (``/api/sing/phrases``) and samples of ``value`` for its cut. A render is made each time, the
+    same input as the kept render's included."""
     asked = asked_now(studio, **query)
-    if asked["rendered"]:
-        return asked, []
     body = json.dumps({"identity": asked["identity"], "phrases": [{} for _ in asked["phrases"]]}).encode()
     status, raw, _ = request(studio, "POST", sing_path(studio, "/api/sing/phrases"), body, {"Content-Type": "application/json", "Content-Length": str(len(body))})
     assert status == 200, raw
@@ -403,10 +412,10 @@ def sung(studio: Studio, value: float = 0.25, **query: str) -> tuple[dict[str, A
 
 def song_vocal(studio: Studio, name: str = "lead") -> dict[str, Any]:
     song = json.loads(request(studio, "GET", "/api/song")[1])
-    return next(v for v in song["vocals"] if v["lyrics"] == name)
+    return next(v for v in song["vocals"] if v["track"] == name)
 
 
-def test_a_part_is_rendered_whole_kept_as_one_waveform_and_played_only_while_current(studio: Studio) -> None:
+def test_a_track_is_rendered_whole_kept_as_one_waveform_and_played_until_a_new_render_takes_its_place(studio: Studio) -> None:
     folder = resources(studio.ws)
     put_bank(folder)
     write_lead(studio.store, SPLIT)
@@ -427,7 +436,7 @@ def test_a_part_is_rendered_whole_kept_as_one_waveform_and_played_only_while_cur
     # one waveform from the first phrase's first sound to the last one's end, the rest between them (frames 54 to 108) silent
     waveform = one + bytes(54 * 512 * 4) + two
     vocal = song_vocal(studio)
-    assert vocal["line"] == "current" and vocal["current"]["id"] == body["render"]
+    assert vocal["line"] == "rendered" and vocal["current"]["id"] == body["render"]
     assert (vocal["current"]["seconds"], vocal["current"]["samples"], vocal["current"]["sha256"]) == (0, 215 * 512, sha(waveform))
     status, got, headers = request(studio, "GET", sing_path(studio, "/api/sing/render", render=str(body["render"])))
     assert (status, got, headers["X-Render-Sha256"]) == (200, waveform, sha(waveform))
@@ -439,103 +448,114 @@ def test_a_part_is_rendered_whole_kept_as_one_waveform_and_played_only_while_cur
     told = given({"rate": 44100, "hop": 512}, evidence)["phrases"]
     assert told[0] == {"duration": "the notes' own", "pitch": "the notes' own", "phonemes": [["en/aa", 0.0, 0.627, 60, 60]]}
     assert told[1]["phonemes"] == [["en/iy", 1.254, 1.869, 64, 64], ["en/uw", 1.869, 2.496, 65, 65]]
-    # the page reads the same of the render the part plays when the person asks on its head
+    # the page reads the same of the render the track plays when the person asks on its head
     status, raw, _ = request(studio, "GET", sing_path(studio, "/api/sing/given"))
     shown = json.loads(raw)
     assert (status, shown["render"], shown["given"]["phrases"]) == (200, body["render"], told), shown
 
-    # Sing is of the part as the page shows it; rendered as it is, nothing is rendered again
+    # Sing is of the track as the page shows it; asked again as it is, it is rendered again, and the new render takes
+    # the place of the one kept, which is kept no more
     assert asked_now(studio, input="0" * 64)["error"]["code"] == "SUNG_LINE_CHANGED"
     again, more = sung(studio)
-    assert (more, again["render"], again["rendered"], again["changed_from"]) == ([], body["render"], True, None)
+    assert (again["identity"], again["render"], again["changed_from"], len(more)) == (asked["identity"], body["render"], None, 2)
+    status, same = keep(studio, again["identity"], more)
+    assert status == 200 and song_vocal(studio)["current"]["id"] == same["render"] != body["render"], same
+    assert request(studio, "GET", sing_path(studio, "/api/sing/render", render=str(body["render"])))[0] == 400
 
-    # a file it was not rendered with: the part is to be rendered again, which file is said, and its render still plays
+    # a file it was not rendered with: which file is said before a new render, and its render still plays
     (folder / "singer/acoustic.onnx").write_bytes(b"another acoustic model")
-    again = asked_now(studio)
-    assert (again["rendered"], again["changed_from"]) == (False, ["acoustic"])
-    assert song_vocal(studio)["line"] == "current"
+    assert asked_now(studio)["changed_from"] == ["acoustic"]
+    assert song_vocal(studio)["line"] == "rendered"
     (folder / "singer/acoustic.onnx").write_bytes(MODELS["singer/acoustic.onnx"])
 
-    # the mix is no part of a render; a word is: the part's render is out of date, never played, and rendered whole again
+    # the mix is no part of a render; a word is, and the render kept plays on as it was made until a new one takes its
+    # place
     changed = [*MARKS[:2], {"from": 6, "to": 8, "hint": "en/aa"}]
-    rewrite_lead(studio.store, SPLIT, mix={"volume": 30})
-    assert song_vocal(studio)["line"] == "current" and song_vocal(studio)["mix"] == {"volume": 30, "pan": 64}
+    studio.store.append("ai.main", "track_updated", {"track": "lead", "mix": {"volume": 30}})
+    assert song_vocal(studio)["line"] == "rendered" and song_vocal(studio)["mix"] == {"volume": 30, "pan": 64}
     rewrite_lead(studio.store, SPLIT, marks=changed)
     vocal = song_vocal(studio)
-    assert vocal["line"] == "stale" and "current" not in vocal
+    assert (vocal["line"], vocal["current"]["id"]) == ("rendered", same["render"])
     again, more = sung(studio, 0.5)
-    assert again["render"] is None and len(more) == 2
+    assert again["render"] == same["render"] and again["identity"] != asked["identity"] and len(more) == 2
     status, kept = keep(studio, again["identity"], more)
-    assert status == 200 and song_vocal(studio)["current"]["id"] == kept["render"] != body["render"], kept
-    # it took the place of the part's first render, which is kept no more
-    assert request(studio, "GET", sing_path(studio, "/api/sing/render", render=str(body["render"])))[0] == 400
-    # undone: the render the part keeps is not of the part as it is then, so it is not played and the part is to be
-    # rendered again; redone, it matches again and plays, with nothing rendered for it
-    assert post(studio, "/api/undo", {"project": studio.store.shown})[0] == 200
-    vocal = song_vocal(studio)
-    assert (vocal["line"], "current" in vocal, asked_now(studio)["rendered"]) == ("stale", False, False)
-    assert post(studio, "/api/redo", {"project": studio.store.shown})[0] == 200
-    assert (song_vocal(studio)["current"]["id"], asked_now(studio)["rendered"]) == (kept["render"], True)
+    assert status == 200 and song_vocal(studio)["current"]["id"] == kept["render"] != same["render"], kept
 
-    # changed while it was rendered: nothing of it is kept
-    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bpm": 120}]})  # the fit stays; the part moves
-    assert (song_vocal(studio)["fit"], song_vocal(studio)["line"]) == ("current", "stale")
+    # changed while it was rendered: nothing of it is kept, and the render kept plays on
+    studio.store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bpm": 120}]})  # the fit stays; the track moves
+    assert (song_vocal(studio)["fit"], song_vocal(studio)["line"]) == ("current", "rendered")
     asked, sent = sung(studio)
     rewrite_lead(studio.store, SPLIT)
     status, refused = keep(studio, asked["identity"], sent)
-    assert (status, refused["error"]["code"], song_vocal(studio)["line"]) == (400, "SUNG_LINE_CHANGED", "stale")
+    assert (status, refused["error"]["code"], song_vocal(studio)["current"]["id"]) == (400, "SUNG_LINE_CHANGED", kept["render"])
 
-    # rendered as it is now; then another voice tried, named for the first time: the lyrics' new choice, not a change of
-    # files the part's render was made with, so nothing is said of it (the vocoder both are rendered with is as it was)
+    # rendered as it is now; then another voice tried, named for the first time: the track's new choice, not a change of
+    # files its render was made with, so nothing is said of it (the vocoder both are rendered with is as it was)
     asked, sent = sung(studio)
     status, first = keep(studio, asked["identity"], sent)
     assert status == 200, first
     shutil.copytree(folder / "singer", folder / "tenor")
     rewrite_lead(studio.store, SPLIT, marks=changed, voice="tenor")
     tried, sent = sung(studio)
-    assert (tried["voice"], tried["changed_from"], tried["render"], song_vocal(studio)["line"]) == ("tenor", None, None, "stale")
+    assert (tried["voice"], tried["changed_from"], tried["render"], song_vocal(studio)["line"]) == ("tenor", None, first["render"], "rendered")
     status, tenor = keep(studio, tried["identity"], sent)
     assert status == 200, tenor
-    # undone: the voice before is back, and the part keeps the tenor's render, made from another input: not played, and
-    # the part is to be rendered again, with the singer's files as the part was rendered with them
-    assert post(studio, "/api/undo", {"project": studio.store.shown})[0] == 200
+    # written back: the voice before is back, the track plays the tenor's render until it is rendered again, and is
+    # rendered with the singer's files as it was rendered with them
+    rewrite_lead(studio.store, SPLIT)
     back = asked_now(studio)
-    assert (back["voice"], back["render"], back["rendered"], back["changed_from"], song_vocal(studio)["line"]) == ("singer", None, False, None, "stale")
+    assert (back["voice"], back["render"], back["changed_from"], song_vocal(studio)["line"]) == ("singer", tenor["render"], None, "rendered")
     # a file of the singer replaced: told, though the render made with it was replaced by the tenor's
     (folder / "singer/acoustic.onnx").write_bytes(b"another acoustic model")
     assert asked_now(studio)["changed_from"] == ["acoustic"]
     (folder / "singer/acoustic.onnx").write_bytes(MODELS["singer/acoustic.onnx"])
-    # a file both renders were made with replaced: told, whatever voice the lyrics name now
+    # a file both renders were made with replaced: told, whatever voice the track names now
     (folder / "vocoder/model.onnx").write_bytes(b"another vocoder")
     assert asked_now(studio)["changed_from"] == ["vocoder"]
+
+    # the track deleted while a page renders it: nothing of the render comes back, and the one it kept is gone with it
+    asked, sent = sung(studio)
+    track = lead_of(studio)
+    studio.store.append("ai.main", "track_deleted", {"track": "lead"})
+    assert keep(studio, asked["identity"], sent, track=str(track))[1]["error"]["code"] == "TRACK_MISSING"
+    work = work_read(studio.ws, studio.store, monotonic() + TIMEOUT_S)
+    assert [r for r in work.renders if r["track"] == track] == [] and track not in work.known
 
 
 def test_mutes_are_kept_for_what_the_song_has_and_read_with_it(studio: Studio) -> None:
     write_lead(studio.store)
-    track = studio.store.state["tracks"]["Vocal"]["id"]
+    track, lead = studio.store.state["tracks"]["Vocal"]["id"], lead_of(studio)
     project = studio.store.shown
     shown = lambda: json.loads(request(studio, "GET", "/api/song")[1])["muted"]  # noqa: E731
-    assert shown() == {"tracks": [], "lyrics": []}
-    status, body = post(studio, "/api/mute", {"project": project, "tracks": [track], "lyrics": ["lead"], "muted": True})
+    assert shown() == [lead]  # never switched: a vocal track starts off, an instrument track on
+    status, body = post(studio, "/api/mute", {"project": project, "tracks": [track], "muted": True})
     assert status == 200, body
-    assert shown() == {"tracks": [track], "lyrics": ["lead"]}
-    # one key the song does not have refuses the whole change; another project's page changes nothing
-    assert post(studio, "/api/mute", {"project": project, "tracks": [track], "lyrics": ["gone"], "muted": False})[1]["error"]["code"] == "LYRICS_MISSING"
-    assert post(studio, "/api/mute", {"project": [0, 0], "tracks": [track], "lyrics": [], "muted": False})[1]["error"]["code"] == "PROJECT_REPLACED"
-    assert shown() == {"tracks": [track], "lyrics": ["lead"]}
-    # mute all names every track and lyrics part the song has now (the fixture's own instruments too): a list that
+    assert shown() == sorted([track, lead])
+    assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": False})[0] == 200 and shown() == [track]  # switched on, it stays on
+    # one id the song does not have refuses the whole change; another project's page changes nothing
+    assert post(studio, "/api/mute", {"project": project, "tracks": [lead, 999], "muted": True})[1]["error"]["code"] == "TRACK_MISSING"
+    assert post(studio, "/api/mute", {"project": [0, 0], "tracks": [track], "muted": False})[1]["error"]["code"] == "PROJECT_REPLACED"
+    assert post(studio, "/api/mute", {"project": project, "tracks": [track], "lyrics": [], "muted": False})[1]["error"]["code"] == "UNKNOWN_ARGUMENT"
+    assert shown() == [track]
+    # mute all names every track the song has now, instrument and vocal (the fixture's own instruments too): a list that
     # leaves one out (one added since the page read the song) refuses it whole
     everything = sorted(t["id"] for t in studio.store.state["tracks"].values())
-    every = {"project": project, "tracks": everything, "lyrics": ["lead"], "muted": False, "all": True}
+    every = {"project": project, "tracks": everything, "muted": False, "all": True}
     assert post(studio, "/api/mute", {**every, "tracks": [track]})[1]["error"]["code"] == "SONG_PARTS_CHANGED"
-    assert post(studio, "/api/mute", {**every, "lyrics": []})[1]["error"]["code"] == "SONG_PARTS_CHANGED"
-    assert shown() == {"tracks": [track], "lyrics": ["lead"]}
-    assert post(studio, "/api/mute", every)[0] == 200 and shown() == {"tracks": [], "lyrics": []}
-    assert post(studio, "/api/mute", {**every, "muted": True})[0] == 200 and shown() == {"tracks": everything, "lyrics": ["lead"]}
-    # a mute is not part of the song's history: undo leaves it
-    status, _ = post(studio, "/api/undo", {"project": project})
-    after = sorted(t["id"] for t in studio.store.state["tracks"].values())
-    assert status == 200 and track in after and shown()["tracks"] == after
+    assert post(studio, "/api/mute", {**every, "tracks": [t for t in everything if t != lead]})[1]["error"]["code"] == "SONG_PARTS_CHANGED"
+    assert shown() == [track]
+    assert post(studio, "/api/mute", every)[0] == 200 and shown() == []
+    assert post(studio, "/api/mute", {**every, "muted": True})[0] == 200 and shown() == everything
+    # a mute is not part of the song's history: an edit of the song leaves it
+    studio.store.append("ai.main", "track_updated", {"track": "Vocal", "style": "airy"})
+    assert shown() == everything
+    # a track deleted takes its setting with it; one made again under its name is another track, and starts as its
+    # kind does
+    assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": False})[0] == 200
+    studio.store.append("ai.main", "track_deleted", {"track": "lead"})
+    assert lead not in work_read(studio.ws, studio.store, monotonic() + TIMEOUT_S).mutes
+    vocal(studio.store, "lead")
+    assert lead_of(studio) != lead and lead_of(studio) in shown()
 
 
 def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_what_it_kept(studio: Studio) -> None:
@@ -545,7 +565,7 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_what_it
     deadline = monotonic() + TIMEOUT_S
 
     def ask(made: str | None = None) -> int:  # as the tool sing asks
-        return ask_sing(ws, store, deadline, store.state["revision"], {"lyrics": "lead", "input": song_vocal(studio)["input"], "agent": "ai.main",
+        return ask_sing(ws, store, deadline, store.state["revision"], {"track": lead_of(studio), "input": song_vocal(studio)["input"], "agent": "ai.main",
                                                                        "made": made or utc_now()})
 
     def claim(number: int) -> tuple[int, dict[str, Any]]:
@@ -553,10 +573,10 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_what_it
 
     number = ask()
     assert song_vocal(studio)["request"]["state"] == "pending"
-    # one page claims it, and renders the part as it was asked for; no other page does, and the asking call can no longer
-    # withdraw it
+    # one page claims it, and renders the track as it was asked for; no other page does, and the asking call can no
+    # longer withdraw it
     status, body = claim(number)
-    assert status == 200 and (body["lyrics"], body["input"]) == ("lead", song_vocal(studio)["input"]), body
+    assert status == 200 and (body["track"], body["name"], body["input"]) == (lead_of(studio), "lead", song_vocal(studio)["input"]), body
     assert claim(number)[1]["error"]["code"] == "SING_REQUEST_TAKEN"
     with pytest.raises(BandroomError) as taken:
         sing_step(ws, store, deadline, number, WITHDRAWN, {}, utc_now(), unless=(CLAIMED, WITHDRAWN))
@@ -577,13 +597,21 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_what_it
     late = ask("2026-01-01T00:00:00.000Z")
     assert claim(late)[1]["error"]["code"] == "SING_REQUEST_LATE"
     assert claim(999)[1]["error"]["code"] == "NO_SUCH_REQUEST"
-    # claimed for lyrics changed since it was asked: finished as refused at once, and not sung; asking it let go of the
+    # claimed for a track changed since it was asked: finished as refused at once, and not sung; asking it let go of the
     # one asked too long ago for any call to wait for it
     changed = ask()
     assert claim(late)[1]["error"]["code"] == "NO_SUCH_REQUEST"
     rewrite_lead(store, marks=[*MARKS[:2], {"from": 6, "to": 8, "hint": "en/aa"}])
     assert claim(changed)[1]["error"]["code"] == "SUNG_LINE_CHANGED"
     assert song_vocal(studio)["request"]["outcome"]["outcome"] == "refused"
+    # claimed for a track the person locked since: refused, as only its owner has it rendered; the guide's lock is no
+    # matter
+    store.append("human", "track_updated", {"track": "Vocal", "owner": "human"})
+    guided = ask()
+    status, body = claim(guided)
+    assert status == 200, body
+    store.append("human", "track_updated", {"track": "lead", "owner": "human"})
+    assert claim(ask())[1]["error"]["code"] == "NOT_OWNER"
 
 
 def test_a_missing_variance_model_is_said_where_it_is_named(studio: Studio) -> None:

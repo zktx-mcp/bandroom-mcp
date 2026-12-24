@@ -1,5 +1,5 @@
-"""A track's own mix settings and pitch-bend range, from the tools to the MIDI bytes; the person's mix of tracks and
-lyrics parts in the studio, and where the studio is told the song holds a track's mix level."""
+"""A track's own mix settings and pitch-bend range, from the tools to the MIDI bytes; the person's mix of instrument and
+vocal tracks in the studio, and where the studio is told the song holds a track's mix level."""
 
 from __future__ import annotations
 
@@ -101,33 +101,34 @@ def test_any_bend_range_a_midi_file_sets_is_sent(empty) -> None:
 
 
 @pytest.mark.usefixtures("engine_not_run")
-def test_the_person_mixes_tracks_and_a_sung_line_in_one_change(song, studio) -> None:
-    # verse1 is sung on the Piano, the main agent's track: the person links its volume with both tracks' and moves them
-    # in one change, as the Mix view sends it: the Piano (the highest of the levels picked at, 100) moved to 40, so each
-    # part at 0.4 of its own (the Drums 96 → 38, verse1 100 → 40), its volume alone
+def test_the_person_mixes_instrument_and_vocal_tracks_in_one_change(song, studio) -> None:
+    # the vocal track verse1 follows the Piano, the main agent's track: the person links its volume with both instrument
+    # tracks' and moves them in one change, as the Mix view sends it, each by its row's id: the Piano (the highest of the
+    # levels picked at, 100) moved to 40, so each track at 0.4 of its own (the Drums 96 → 38, verse1 100 → 40), its
+    # volume alone
     melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Piano"}))["melody"]
-    payload(tool(song, "write_lyrics", {"lyrics": "verse1", "text": "La\n", "fit": {"track": "Piano", "melody": melody, "syllables": [[3, [1]]]}}))
+    payload(tool(song, "create_track", {"track": "verse1", "kind": "vocal"}))
+    payload(tool(song, "write_lyrics", {"track": "verse1", "text": "La\n", "fit": {"track": "Piano", "melody": melody, "syllables": [[3, [1]]]}}))
     shown = studio_song(studio)
     piano, drums = shown["tracks"]
-    assert (piano["mix"]["volume"], drums["mix"]["volume"], {v["lyrics"]: v["mix"]["volume"] for v in shown["vocals"]}["verse1"]) == (100, 96, 100)
-    status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 40}, str(drums["id"]): {"volume": 38}},
-                                               "lyrics": {"verse1": {"volume": 40}}})
+    [verse1] = shown["vocals"]
+    assert (piano["mix"]["volume"], drums["mix"]["volume"], verse1["mix"]["volume"]) == (100, 96, 100)
+    status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 40}, str(drums["id"]): {"volume": 38}, str(verse1["id"]): {"volume": 40}}})
     assert status == 200, answer
     assert answer["tracks"]["Piano"]["mix"]["volume"] == 40 and answer["tracks"]["Drums"]["own_mix"] == ["volume"]
-    assert answer["lyrics"] == {"verse1": {"mix": {"volume": 40, "pan": 64}, "own_mix": ["volume"]}}
+    assert answer["tracks"]["verse1"] == {"mix": {"volume": 40, "pan": 64}, "own_mix": ["volume"]}
     change, = [c for c in payload(tool(song, "get_history"))["changes"] if c["type"] == "mix_set"]
-    assert (change["author"], change["target"]) == ("human", "tracks Piano, Drums; lyrics verse1")
+    assert (change["author"], change["target"]) == ("human", "tracks Piano, Drums, verse1")
     # what the AI reads: the mix heard, and the fit still current (the mix is not part of what is sung)
-    read = payload(tool(song, "get_state", {"detail": "lyrics", "lyrics": "verse1"}))
+    read = payload(tool(song, "get_state", {"detail": "lyrics", "track": "verse1"}))
     assert (read["mix"], read["own_mix"], read["state"]) == ({"volume": 40, "pan": 64}, ["volume"], "current")
     again = studio_song(studio)
     assert [t["mix"]["volume"] for t in again["tracks"]] == [40, 38]
-    assert {v["lyrics"]: v["mix"] for v in again["vocals"]}["verse1"] == {"volume": 40, "pan": 64}
-    # one undo takes the whole change back
-    assert post(studio, "/api/undo")[0] == 200
-    back = studio_song(studio)
-    assert [t["mix"] for t in back["tracks"]] == [t["mix"] for t in shown["tracks"]]
-    assert {v["lyrics"]: v["mix"] for v in back["vocals"]}["verse1"] == {"volume": 100, "pan": 64}
+    assert [v["mix"] for v in again["vocals"]] == [{"volume": 40, "pan": 64}]
+    # a vocal track's mix is its volume and pan: an FX send is an instrument track's alone, and refuses the whole change
+    revision = song["store"].latest_revision()
+    status, refused = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 50}, str(verse1["id"]): {"reverb": 40}}})
+    assert (status, refused["error"]["code"], song["store"].latest_revision()) == (400, "BAD_MIX", revision)
 
 
 def test_only_the_person_mixes_several_parts_in_one_change(song) -> None:

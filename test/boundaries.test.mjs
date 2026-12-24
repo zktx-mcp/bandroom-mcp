@@ -348,11 +348,12 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
   const { studio, url } = await openStudio();
   try {
     const { melody } = told(await client.callTool({ name: "get_state", arguments: { detail: "melody", track: "Piano" } }));
+    told(await client.callTool({ name: "create_track", arguments: { track: "lead", kind: "vocal", voice: "singer", vocoder: "vocoder" } }));
     told(await client.callTool({ name: "write_lyrics", arguments: {
-      lyrics: "lead", text: "la\n", language: "en", marks: [{ from: 0, to: 2, hint: "en/aa" }], voice: "singer", vocoder: "vocoder",
+      track: "lead", text: "la\n", language: "en", marks: [{ from: 0, to: 2, hint: "en/aa" }],
       fit: { track: "Piano", melody, syllables: [[3, [1]]] },
     } }));
-    const asking = client.callTool({ name: "sing", arguments: { lyrics: "lead" } });
+    const asking = client.callTool({ name: "sing", arguments: { track: "lead" } });
     // as the page does: a song read names the pending request; the page claims it, then finishes it
     let read;
     let request;
@@ -360,7 +361,7 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
       assert.ok(looks < 60, "No song read named the sing request");
       if (looks) await new Promise((resolve) => setTimeout(resolve, 250));
       read = await (await fetch(new URL("/api/song", url))).json();
-      request = read.vocals.find((vocal) => vocal.lyrics === "lead")?.request;
+      request = read.vocals.find((vocal) => vocal.track === "lead")?.request;
     }
     const post = async (route, body) => {
       const answer = await fetch(new URL(route, url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: read.project, ...body }) });
@@ -369,7 +370,8 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
       return data;
     };
     const claimed = await post("/api/sing/claim", { request: request.id });
-    assert.deepEqual([claimed.request, claimed.lyrics, claimed.input], [request.id, "lead", request.input]);
+    const lead = read.vocals.find((vocal) => vocal.track === "lead");
+    assert.deepEqual([claimed.request, claimed.track, claimed.name, claimed.input], [request.id, lead.id, "lead", request.input]);
     const outcome = { outcome: "failed", message: "No model is run in this test." };
     await post("/api/sing/outcome", { request: request.id, ...outcome });
     const answered = told(await asking);

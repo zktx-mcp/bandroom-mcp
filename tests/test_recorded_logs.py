@@ -3,19 +3,21 @@
 Each `golden/<name>_input.json` holds the changes sent to be recorded, with their authors and times; together the
 logs use every event type. Recording a log gives `<name>_events.json` (the rows as a work file stores
 them), `<name>_state.json` (the song after the last row), `<name>_steps.json` (a hash of the song after each row)
-and `<name>.mid`. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo, effects
-and reverts; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
+and `<name>.mid`. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo and
+effects; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
 signature and a moved section that change written notes; `song_meta` sets the song's other information,
 then sets a section aside, rebars another, brings the first back and deletes what a shorter bar has no beat for;
 `written_form` keeps lengths and passes written longer than they play, derived and given, and transposes an
 occurrence; `note_tails` holds notes that ring past their section, same-pitch notes that overlap, and a tempo change between
 beats; `track_changes` renames, locks, unlocks and deletes tracks; `tags` writes and moves tags and memos around
-a renamed section, a renamed track and an undo; `sounds` chooses a variation by bank, drum kits, a second drum
+a renamed section and a track renamed and named back; `sounds` chooses a variation by bank, drum kits, a second drum
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages, gives an instrument by
-its numbers and writes key pressure, NRPN values and a shape per point; `lyrics` writes lyrics before any track,
-fits two verses to the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint
-and with a language), makes them stale with a melody change, undoes it and takes the first lyrics away; then the
-person moves the volumes of the track and a verse together in one change, as the Mix view's linked volume does.
+its numbers and writes key pressure, NRPN values and a shape per point; `lyrics` makes a vocal track and writes its
+words before any instrument track, makes two more vocal tracks (one with its own mix) and fits them as two verses to
+the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint and with a language),
+makes them stale with a melody change, writes the melody back and clears the first vocal track's words; then the
+person moves the volumes of the instrument track and a vocal track together in one change, as the Mix view's linked
+volume does.
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected
 files again with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py`` and inspect the diff.
@@ -44,7 +46,7 @@ from bandroom.midi.read import read_midi
 from .conftest import GOLDEN, fresh_log, record
 
 NAMES = sorted(path.name.removesuffix("_input.json") for path in GOLDEN.glob("*_input.json"))
-FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "effects_set", "track_created", "track_updated", "clips_written", "reverted"}
+FULL_SONG_TYPES = {"project_created", "library_added", "structure_set", "effects_set", "track_created", "track_updated", "clips_written"}
 SHOWN = 10  # differences listed per file
 
 
@@ -123,7 +125,6 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert {row["type"] for row in ROWS} == FULL_SONG_TYPES
     assert {row["type"] for rows in map(expected_rows, NAMES) for row in rows} == set(EVENT_TYPES)
     assert {row["author"] for row in ROWS} == {"system", "human", "ai.main"}
-    assert {row["payload"].get("step") for row in ROWS if row["type"] == "reverted"} == {None, "undo", "redo"}
 
     def keys(type_: str) -> set[str]:
         return set().union(*(row["payload"] for row in ROWS if row["type"] == type_))
@@ -135,7 +136,6 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert keys("track_created") == {"track", "instrument", "library", "style", "owner", "mix", "bend_range"}
     assert keys("track_updated") == {"track", "instrument", "library", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
-    assert keys("reverted") == {"to_revision", "step"}
     tempos = [change for row in ROWS if row["type"] == "structure_set" for item in row["payload"]["occurrence_settings"] for change in item.get("tempo_map", [])]
     assert set().union(*tempos) == {"bar", "beat", "bpm", "ramp"}
     clips = [entry for row in ROWS if row["type"] == "clips_written" for entry in row["payload"]["clips"]]
@@ -158,9 +158,7 @@ def test_the_full_song_history_reads_back(tmp_path: Path) -> None:
     store = recorded(tmp_path, "full_song")
     try:
         listed = history.history(store, 0)
-        assert len(listed["changes"]) == len(expected_rows("full_song")) and listed["created_at_revision"] == 2
-        assert {row["revision"] for row in listed["changes"] if row.get("in_effect") is False}  # some changes were undone
-        assert history.status(store)["revision"] == len(expected_rows("full_song"))
+        assert len(listed["changes"]) == len(expected_rows("full_song")) == listed["revision"]
     finally:
         store.close()
 

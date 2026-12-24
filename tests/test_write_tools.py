@@ -11,7 +11,7 @@ from bandroom.core.tracks import set_track
 from bandroom.workspace import MAIN_AGENT_ID
 
 from .conftest import new_occurrences, error, opened, payload, reference_clips, reference_song, tool
-from .midi_view import exported, named, song_bytes, track
+from .midi_view import exported, named, track
 
 
 NOTES_A = [
@@ -410,14 +410,6 @@ def test_delete_resolution_can_also_unset_the_affected_list(empty, field, value)
     assert changed["deleted"] == refusal["affected"][0]["items"]
     state = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
     assert (state["time_sig"], state["occurrence_settings"]) == ("3/4", [])
-    resolved_midi = song_bytes(empty)
-    payload(tool(empty, "revert"))
-    restored = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
-    assert restored["time_sig"] == "4/4" and len(restored["occurrence_settings"][0][field]) == 2
-    payload(tool(empty, "revert", {"to_revision": changed["revision"]}))
-    redone = payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))
-    assert (redone["time_sig"], redone["occurrence_settings"]) == ("3/4", [])
-    assert song_bytes(empty) == resolved_midi
 
 
 def test_a_trimmed_signature_change_is_reported_and_returns_on_extension(empty):
@@ -440,19 +432,29 @@ def test_a_trimmed_signature_change_is_reported_and_returns_on_extension(empty):
     ]
 
 
-def test_rebar_uses_stored_signature_changes_unless_cleared(empty):
+REBAR_A = {"time_sig_resolution": [{"section": "A", "choice": "rebar"}]}
+
+
+def rebarred_to_three_four(empty) -> None:
+    """A of two 4/4 bars, rebarred to 3/4."""
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
-    rebar = {"time_sig_resolution": [{"section": "A", "choice": "rebar"}]}
-    payload(tool(empty, "set_structure", {**rebar, "sections": [{"name": "A", "time_sig": "3/4"}]}))
-    redrawn = payload(tool(empty, "set_structure", {**rebar, "sections": [{"name": "A", "time_sig": "4/4"}]}))
+    payload(tool(empty, "set_structure", {**REBAR_A, "sections": [{"name": "A", "time_sig": "3/4"}]}))
+
+
+def test_rebar_uses_stored_signature_changes(empty):
+    rebarred_to_three_four(empty)
+    redrawn = payload(tool(empty, "set_structure", {**REBAR_A, "sections": [{"name": "A", "time_sig": "4/4"}]}))
     assert redrawn["bar_count"] == 3
     midi = exported(empty)
     assert [(t, m.numerator, m.denominator) for t, m in track(midi, 0) if m.type == "time_signature"] == [
         (0, 4, 4), (1920, 2, 4),
     ]
-    payload(tool(empty, "revert"))
+
+
+def test_rebar_with_the_signature_changes_cleared(empty):
+    rebarred_to_three_four(empty)
     uniform = payload(tool(empty, "set_structure", {
-        **rebar, "sections": [{"name": "A", "time_sig": "4/4", "unset": ["time_sig_changes"]}],
+        **REBAR_A, "sections": [{"name": "A", "time_sig": "4/4", "unset": ["time_sig_changes"]}],
     }))
     assert uniform["bar_count"] == 2
     assert payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))["time_sig_changes"] == []

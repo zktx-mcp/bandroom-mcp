@@ -1,7 +1,7 @@
 """The project's active work and its backups, directly in its ``Work/`` folder.
 
 The active work is the one Bandroom work file directly in ``Work/``, named ``work.bandroom``: the song, its history,
-the render each lyrics part keeps and what each part was rendered with, the mutes, and the sing requests while they are
+the render each vocal track keeps and what each was rendered with, the mutes, and the sing requests while they are
 of use (``db/schema.sql``). Each
 file put in place as the active work is stamped with a work of its own (``WorkFile``: a random id, when, and where it
 came from: new, a new draft, or restored from a backup), so whatever was decided for one work is never applied to

@@ -23,13 +23,13 @@
 //   there.
 // - When the studio has no performance to play (song.playback.unavailable), nothing plays and the reason is shown.
 // - Another project served stops everything of the one before, and nothing of it starts again (the "project" event).
-// - The sung lines are part of what a request asks to play: each lyrics part's current render in the song shown
-//   (song.vocals ``current``, whole, by the id the work keeps it under, with the part's mix; a stale one never), every
-//   sample of them given to the processor before that instance plays (``supply``). The song starts (Play, a resume,
-//   a seek while playing, a new performance or other sung lines while playing) only if every lyrics part switched on
-//   has a current render: decided before anything is sent to the processor for it and before the playhead moves for
-//   it, and again with every song read while an instance is prepared (``admitted``). Otherwise nothing starts, what
-//   played or was being prepared stops, and the person chooses first (singing.js ``studio.beforePlay``).
+// - The sung lines are part of what a request asks to play: the render each vocal track of the song shown keeps
+//   (song.vocals ``current``, whole, by the id the work keeps it under, with the track's mix; whatever changed since it
+//   was rendered), every sample of them given to the processor before that instance plays (``supply``). The song starts
+//   (Play, a resume, a seek while playing, a new performance or other sung lines while playing) only if every vocal
+//   track switched on has a render: decided before anything is sent to the processor for it and before the playhead
+//   moves for it, and again with every song read while an instance is prepared (``admitted``). Otherwise nothing starts,
+//   what played or was being prepared stops, and the person chooses first (singing.js ``studio.beforePlay``).
 //   Another set of lines is another request, as another performance is: playing, it prepares a fresh instance where
 //   the song is; paused, Play does not resume the instance prepared with the lines before. A read that changes only the
 //   mix the instance playing or waiting holds (``mixOnly``: a track's levels where the song lays them, a send set or no
@@ -37,7 +37,7 @@
 //   whoever changed it, unless the song sends system exclusive given as bytes (``studio.mixesLive``; then it is
 //   another preparation). The mix the person is moving is heard at once (``studio.previewMix``) until
 //   it ends, a track's level only while its mix can be set so; it is not moved while an instance is prepared (mix.js
-//   ``begin``). Switching a track or a lyrics part off or on is heard at once on every instance (``studio.onMute``), and is not offered while
+//   ``begin``). Switching a track, instrument or vocal, off or on is heard at once on every instance (``studio.onMute``), and is not offered while
 //   one is prepared (app.js ``muteWhy``); while the song shown cannot say what is switched off, Play waits. Another
 //   sound for a track is not applied while the song is asked to play (sounds.js).
 //
@@ -70,11 +70,12 @@ let frame = null; // the animation frame that redraws the playhead while the son
 //   asked to play, and of the lines of the instance that plays or waits, as wanted and active are of the performance.
 const transport = { generation: 0, playing: false, state: "idle", request: null, wanted: null, active: null, activePlayback: null, pausedAt: null, sung: null, wantedSung: null, activeSung: null };
 
-// The sung lines the song shown plays (each lyrics part's current render, whole: a stale one never), as a request names
-// them to the processor, and their key: what a new read of the song is compared with.
+// The sung lines the song shown plays (the render each vocal track keeps, whole), as a request names them to the
+// processor, each with its vocal track's id (what a mute and a mix preview name it by), and their key: what a new read
+// of the song is compared with.
 function sungOf(song) {
-  const lines = (song.vocals ?? []).filter((v) => v.current).map(({ lyrics, current, mix }) => ({
-    id: current.id, lyrics, seconds: current.seconds, rate: current.rate, samples: current.samples,
+  const lines = (song.vocals ?? []).filter((v) => v.current).map(({ id: track, current, mix }) => ({
+    id: current.id, track, seconds: current.seconds, rate: current.rate, samples: current.samples,
     sha256: current.sha256, volume: mix.volume, pan: mix.pan,
   }));
   return { lines, key: JSON.stringify(lines) };
@@ -100,11 +101,11 @@ function status(text) {
 
 // Why Play cannot start the song shown now, or null when it can: the song shown cannot be worked on (app.js
 // ``studio.readiness``: none read, another project served and its song not read, or the server not answering, which
-// the soundfonts are read from), it has no track, or what is switched off in it is not known (a muted track would
-// otherwise be heard). The one rule for the button and for Play by button or key (``toggle``).
+// the soundfonts are read from), it has no track of either kind (``studio.lanes``), or what is switched off in it is not
+// known (a muted track would otherwise be heard). The one rule for the button and for Play by button or key (``toggle``).
 const notPlayable = () =>
   studio.readiness()
-  ?? (!studio.song.tracks.length ? "The song has no tracks to play."
+  ?? (!studio.lanes().length ? "The song has no tracks to play."
     : !studio.mutesKnown ? "What is switched off cannot be read now, so the song is not played. The studio reads it again on its next check."
     : null);
 
@@ -276,20 +277,20 @@ function adopt() {
 }
 
 // The mix the person is moving (mix.js), heard at once on the instance that plays or waits (none moves while one is
-// prepared, and one moving ends before a preparation is asked for: mix.js ``begin`` and its "transport" listener): {tracks: {track id: {controller: level}}, lyrics: {name: {volume?, pan?}}}, each time every level it
+// prepared, and one moving ends before a preparation is asked for: mix.js ``begin`` and its "transport" listener): {tracks: {instrument track id: {controller: level}}, vocals: {vocal track id: {volume?, pan?}}}, each time every level it
 // moves. Each level replaces its track's mix level where the song holds it (worklet.js ``levelOf``); what it no
 // longer names goes back to what the song holds there. Ended (``studio.endMix``) once the person lets go, after the
 // write and its read, so the saved song (``adopt``), or the song as it is when nothing was saved, takes over. A track's
 // levels are previewed only where its mix can be set where the song is (``studio.mixesLive``).
-studio.previewMix = ({ tracks = {}, lyrics = {} }) =>
-  engine?.node.port.postMessage({ type: "mix", tracks: studio.mixesLive() ? tracks : {}, lyrics });
+studio.previewMix = ({ tracks = {}, vocals = {} }) =>
+  engine?.node.port.postMessage({ type: "mix", tracks: studio.mixesLive() ? tracks : {}, vocals });
 studio.endMix = () => studio.previewMix({});
 
 function play() {
   if (!admitted()) return; // nothing is sent, and the playhead stays where it is (at the song's end too)
   const at = studio.playhead ?? 0;
-  // Undo can restore the same performance after a shorter song moved the playhead; the instance waiting plays on only
-  // with the lines the song shown plays.
+  // A later change can bring back the same performance after a shorter song moved the playhead; the instance waiting
+  // plays on only with the lines the song shown plays.
   if (transport.state === "paused" && transport.pausedAt === at && transport.active === studio.song.playback.performance
       && transport.activeSung === sungOf(studio.song).key) {
     const generation = ++transport.generation;
@@ -326,8 +327,8 @@ async function toggle() {
 // The one rule for starting the song shown, whoever asks (Play, a resume, a seek while playing, a new performance or
 // other sung lines while playing), and again with every song read while an instance is prepared to play: decided
 // before anything is sent to the processor for it and before the playhead moves for it. It starts only when the
-// studio has a performance to play (otherwise the request is refused and the reason shown) and every lyrics part
-// switched on has a current render: otherwise the person chooses first, to switch those parts off or render them, and
+// studio has a performance to play (otherwise the request is refused and the reason shown) and every vocal track
+// switched on has a render: otherwise the person chooses first, to switch those tracks off or render them, and
 // Play is asked again as the song is then (singing.js ``studio.beforePlay``; closing the choice plays nothing). What
 // plays or is being prepared stops, as Stop stops it. A song read that asks for no new preparation (a part switched on
 // while the song plays: its mute only) leaves the song playing.
@@ -357,7 +358,7 @@ studio.onSeek = (tick) => {
 // arrive as events, with the playhead already held
 // within the new song (app.js ``load``): where the old one reached; its mutes are taken before (``adoptMutes``). While
 // the song is asked to play, only another performance or other sung lines than the ones asked for are a request: the
-// same ones (a tag, a memo, a mute, or a change undone before the one it undid was ready) change nothing here, but a
+// same ones (a tag, a memo, a mute, or a change written back before the one it replaced was ready) change nothing here, but a
 // preparation under way goes on only as the song is now (``admitted``). One that changes only the mix is taken on by
 // the instance that plays or waits (``adoptable``), playing or paused.
 document.addEventListener("song", () => {
@@ -387,8 +388,8 @@ document.addEventListener("project", () => {
   shown();
 });
 
-// What is switched off: the voices of the muted tracks' notes sound with no output, whatever part plays them, and the
-// muted lyrics parts' lines are not mixed. app.js calls this at every change the song read brings (``adoptMutes``),
+// What is switched off, by track id: the voices of the muted instrument tracks' notes sound with no output, whatever
+// part plays them, and the muted vocal tracks' lines are not mixed. app.js calls this at every change the song read brings (``adoptMutes``),
 // and the processor applies it to every instance it holds and makes, from its next render quantum. When a read cannot
 // say what is switched off, or a write may have changed it since it was read (app.js ``readAfterWrite``), nothing is
 // sent (no selection is taken for all on) and what plays or is being prepared stops, as Stop does: Play waits for a
@@ -401,7 +402,7 @@ studio.onMute = () => {
     if (transport.playing) pause();
   } else {
     if (engine && transport.playing && studio.song.playback.unavailable) admitted();
-    engine?.node.port.postMessage({ type: "mute", origins: [...studio.muted], lyrics: [...studio.mutedLyrics] });
+    engine?.node.port.postMessage({ type: "mute", origins: [...studio.muted] });
   }
   setButton(transport.playing);
 };

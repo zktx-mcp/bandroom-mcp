@@ -29,7 +29,7 @@ The common audio output (``common_audio``) is the one sound the server makes, fo
 finished song's WAV file (``bandroom.listening``): not another renderer, but the studio's own song processor
 (``worklet.js``) run in Node on the same performance, from the song's beginning, as the page runs it at Play.
 
-The host also reads the project's ``Resources/`` folder for the voicebanks and vocoders lyrics name
+The host also reads the project's ``Resources/`` folder for the voicebanks and vocoders vocal tracks name
 (``observe_resources``: ``resources.mjs``), because their configurations are YAML and its YAML reader is a Node one.
 It finds and parses only. What they declare is judged in ``core.resources``. By the same rules it reads the files one
 line of lyrics is sung with, and the bytes of each model, for the studio's page, which sings the line in the browser
@@ -37,8 +37,8 @@ line of lyrics is sung with, and the bytes of each model, for the studio's page,
 server sings nothing. Each read is of the project the caller reads: the folder must hold it before the read and after
 (``_project_read``).
 
-The work kept beside the events, as it is now and with no history of it (the render each lyrics part keeps, what each
-part was rendered with, each mute setting, and agents' sing requests with their steps while they are of use), is in
+The work kept beside the events, as it is now and with no history of it (the render each vocal track keeps, what each
+was rendered with, each mute setting, and agents' sing requests with their steps while they are of use), is in
 the work file, read and written by
 the work's own store (``work.mjs``) on the connection the event log opens (``EventStore.work_job``), and only there:
 ``work_look``, ``work_read``, ``render_samples``, ``render_evidence``, ``keep_render``, ``keep_mutes``, ``ask_sing``,
@@ -402,14 +402,14 @@ def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[
 
 
 async def common_audio(ws: Workspace, played: Performance, start: float, end: float, *,
-                 sung: Iterable[tuple[dict[str, Any], bytes]] = (), mute: dict[str, list[Any]] | None = None) -> tuple[int, bytes, list[str]]:
+                 sung: Iterable[tuple[dict[str, Any], bytes]] = (), mute: dict[str, list[Any]] | None = None) -> tuple[int, bytes, list[int]]:
     """The common audio output of ``played`` from ``start`` to ``end`` seconds on the song's time map: the stereo output
     of the studio's own song processor (``held.mjs audio``), playing the song from its beginning as the page does at
     Play, at ``RATE``, rendered in whole render quanta and cut to those seconds, which its dispatcher turns into frames;
     it ends where the song's last group is delivered, whatever is asked after it. ``sung``: the sung lines it mixes,
-    each {id, sha256, lyrics, seconds, rate, samples, volume, pan} with its samples (little-endian float32); ``mute``:
-    the track ids ({origins}) and lyrics names ({lyrics}) switched off. Its frame count, its samples, interleaved 32-bit
-    floats, and the lyrics parts whose line the processor's mix added something to in those frames (``audio.mjs``).
+    each {id, sha256, track, seconds, rate, samples, volume, pan} with its samples (little-endian float32); ``mute``:
+    the ids of the tracks switched off ({origins}), instrument and vocal. Its frame count, its samples, interleaved 32-bit
+    floats, and the vocal tracks (by id) whose line the processor's mix added something to in those frames (``audio.mjs``).
     Refused when a bank is no longer the one the performance names (SOUNDFONT_CHANGED), or when the engine cannot be
     started, fails or has not ended within its bound (ENGINE_FAILED). The bound is ``TIMEOUT_S`` for starting the run
     and loading its banks, plus the seconds it renders, which start at the song's beginning whatever ``start`` is: it
@@ -418,7 +418,7 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     loaded = _load(ws, played)
     lines = list(sung)
     header = {**_header(played, loaded), "performance": played.id, "start": start, "end": end,
-              "vocals": [{**line, "size": len(data)} for line, data in lines], "mute": mute or {"origins": [], "lyrics": []}}
+              "vocals": [{**line, "size": len(data)} for line, data in lines], "mute": mute or {"origins": []}}
     stdin = b"".join([json_text(header).encode("utf-8"), b"\n", *(data for _, data in loaded), *(data for _, data in lines)])
     seconds = TIMEOUT_S + end
     try:
@@ -542,7 +542,7 @@ def _write(store: EventStore, deadline: float, keeps: str, job: dict[str, Any], 
     told, outcome = _work(store, deadline, job, failed, keeps=keeps, data=data, told=(WORK_CONFLICT, WORK_TAKEN, WORK_MISSING))
     if outcome == WORK_TAKEN:
         raise BandroomError("SING_REQUEST_TAKEN", f"{failed}: that sing request was already claimed, withdrawn or finished, or not yet claimed",
-                            where="request", hint="Nothing was kept. Read the song again: it gives the newest sing request of each lyrics part.")
+                            where="request", hint="Nothing was kept. Read the song again: it gives the newest sing request of each vocal track.")
     if outcome == WORK_MISSING:
         raise BandroomError("NO_SUCH_REQUEST", f"{failed}: no such sing request is kept with this song", where="request",
                             hint="Nothing was kept. Read the song again.")
@@ -562,15 +562,15 @@ def _steps(steps: dict[str, Any]) -> dict[str, Any]:
 
 def work_read(ws: Workspace, store: EventStore, deadline: float) -> Work:
     """The work as one read transaction gives it, with the events revision it was read at and the work it is of
-    (``core.vocals.Work``): the render of each lyrics part (its row, without what it was made with), what each part
-    was rendered with, each mute setting, and the newest sing request of each lyrics part with its steps."""
+    (``core.vocals.Work``): the render of each vocal track (its row, without what it was made with), what each was
+    rendered with, each mute setting, and the newest sing request of each vocal track with its steps, each by track id."""
     told = _work(store, deadline, {"action": "read"}, "Reading the work kept with the song failed")[0]
-    known: dict[str, dict[str, str]] = {}
+    known: dict[int, dict[str, str]] = {}
     for row in told["known"]:
-        known.setdefault(row["lyrics"], {})[row["fact"]] = row["value"]
+        known.setdefault(row["track"], {})[row["fact"]] = row["value"]
     return Work(
         told["revision"], tuple(told["renders"]),
-        {(row["kind"], row["key"]): row["muted"] for row in told["mutes"]}, told["changes"],
+        {row["track"]: bool(row["muted"]) for row in told["mutes"]}, told["changes"],
         tuple({**row, "steps": _steps(row["steps"])} for row in told["requests"]), store.work.id if store.work else None, known,
     )
 
@@ -585,10 +585,11 @@ def render_evidence(ws: Workspace, store: EventStore, deadline: float, render: i
 
 
 def _not_kept() -> BandroomError:
-    """A render read by its id that is not kept: read by an id a read of the work gave, another render of its lyrics
-    took its place since (the work is read again, never taken as another render)."""
-    return BandroomError("NO_SUCH_RENDER", "A vocal render asked for is not kept with this song: another render of its lyrics took its place since "
-                         "the song was read, or none has that id", where="render", hint="Nothing of it was given. Ask again: the render each part keeps then is read.")
+    """A render read by its id that is not kept: read by an id a read of the work gave, another render of its track
+    took its place since, or the track was deleted (the work is read again, never taken as another render)."""
+    return BandroomError("NO_SUCH_RENDER", "A vocal render asked for is not kept with this song: another render of its track took its place since "
+                         "the song was read, its track was deleted, or none has that id", where="render",
+                         hint="Nothing of it was given. Ask again: the render each vocal track keeps then is read.")
 
 
 def render_samples(ws: Workspace, store: EventStore, deadline: float, ids: list[int]) -> dict[int, tuple[str, bytes]]:
@@ -614,10 +615,10 @@ def render_samples(ws: Workspace, store: EventStore, deadline: float, ids: list[
 def keep_render(ws: Workspace, store: EventStore, deadline: float, revision: int, row: dict[str, Any], samples: bytes,
                 finished: dict[str, Any] | None = None) -> int | None:
     """Keep a vocal render (``core.singing.kept``: its row and its waveform's samples) decided at events ``revision``,
-    in place of the one its lyrics part kept, with what it was rendered with (the row's ``known``) in place of the
-    part's facts of the same names, and with it, in the same write, when ``finished`` ({request, detail, made}) is
-    given, that claimed sing request's finished step: its id, or None when the events moved on meanwhile and nothing
-    was kept; otherwise as ``_write`` says. Its row, of any size, goes with the samples as the store's input (one line
+    in place of the one its vocal track kept, with what it was rendered with (the row's ``known``) in place of the
+    track's facts of the same names, and with it, in the same write, when ``finished`` ({request, detail, made}) is
+    given, that claimed sing request's finished step: its id, or None when the events moved on meanwhile (a track
+    deleted since included) and nothing was kept; otherwise as ``_write`` says. Its row, of any size, goes with the samples as the store's input (one line
     of JSON, then the samples)."""
     header: dict[str, Any] = {"revision": revision, "render": {**row, "provenance": canonical_json(row["provenance"]), "evidence": canonical_json(row["evidence"])}}
     if finished is not None:
@@ -627,10 +628,10 @@ def keep_render(ws: Workspace, store: EventStore, deadline: float, revision: int
 
 
 def ask_sing(ws: Workspace, store: EventStore, deadline: float, revision: int, request: dict[str, Any]) -> int | None:
-    """Keep an agent's sing request ({lyrics, input, agent, made}) decided at events ``revision``: its id, or None when
-    the events moved on meanwhile and nothing was kept; otherwise as ``_write`` says. With it, the other requests of
-    its lyrics part are let go but those a call may still wait for (made less than ``CALL_SECONDS`` ago) and the
-    part's newest claimed one while it is not finished (``work.mjs`` ask)."""
+    """Keep an agent's sing request ({track: the vocal track's id, input, agent, made}) decided at events
+    ``revision``: its id, or None when the events moved on meanwhile and nothing was kept; otherwise as ``_write``
+    says. With it, the other requests of its track are let go but those a call may still wait for (made less than
+    ``CALL_SECONDS`` ago) and the track's newest claimed one while it is not finished (``work.mjs`` ask)."""
     job = {"action": "ask", "revision": revision, "before": utc_now(before=CALL_SECONDS), "request": request}
     told = _write(store, deadline, "the sing request", job)
     return None if told is None else told["request"]
@@ -648,7 +649,7 @@ def sing_step(ws: Workspace, store: EventStore, deadline: float, request: int, s
 
 
 def sing_steps(ws: Workspace, store: EventStore, deadline: float, request: int) -> dict[str, Any]:
-    """Sing ``request`` as kept ({request: {id, lyrics, input, agent, made, revision}, steps: {step: {detail, made}}});
+    """Sing ``request`` as kept ({request: {id, track, input, agent, made, revision}, steps: {step: {detail, made}}});
     NO_SUCH_REQUEST when it is not kept."""
     told, outcome = _work(store, deadline, {"action": "steps", "request": request}, "Reading a sing request failed", told=(WORK_MISSING,))
     if outcome == WORK_MISSING:

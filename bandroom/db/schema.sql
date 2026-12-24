@@ -32,19 +32,19 @@ BEGIN
   SELECT RAISE(ABORT, 'events are append-only');
 END;
 
--- What the work keeps beside its events is its current value only, written only by engine/work.mjs: no history of it.
+-- What the work keeps beside its events is its current value only, written only by engine/work.mjs (but for a deleted
+-- track's rows, below): no history of it.
 -- Every row id is new (AUTOINCREMENT, never used again), so a row put in place of another changes the newest id a poll
--- compares, and an id names one row as it was kept.
+-- compares, and an id names one row as it was kept. Each row is of a track by its id (the revision that created it,
+-- never another track's); deleting the track deletes its rows with its event (core/events.py `EventStore.append`).
 
--- The render each lyrics part keeps: the waveform of the whole part, rests included, the last one kept for it, named
--- by the input it was rendered from (core.phrases.line_input) and the track it was fitted to. A new render of the part
--- takes its place (its row is replaced); whether the part plays it is decided from the events (the part's input as it
--- is now, on its track), never from this table alone.
+-- The render each vocal track keeps: the waveform of the whole track, rests included, the last one kept for it, named
+-- by the input it was rendered from (core.phrases.line_input). A new render of the track takes its place (its row is
+-- replaced); the track plays it whatever changes after it (core/vocals.py).
 CREATE TABLE renders (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  lyrics     TEXT    NOT NULL UNIQUE, -- the lyrics part's name
-  track      INTEGER NOT NULL,        -- the id of the track it was fitted to
-  input      TEXT    NOT NULL,        -- sha256 of what the part was rendered from (core.phrases.line_input)
+  track      INTEGER NOT NULL UNIQUE, -- the vocal track's id
+  input      TEXT    NOT NULL,        -- sha256 of what the track was rendered from (core.phrases.line_input)
   identity   TEXT    NOT NULL,        -- sha256 of the render request before any prediction (core.singing.plan)
   rate       INTEGER NOT NULL,        -- samples per second of the voice
   hop        INTEGER NOT NULL,        -- samples per frame
@@ -58,29 +58,29 @@ CREATE TABLE renders (
   samples    BLOB    NOT NULL         -- frames * hop mono float32, little-endian
 );
 
--- What each lyrics part was rendered with, apart from its render: for each voice, vocoder and lexicon a render of the
--- part was made with, each fact of their files as the newest render made with that choice found it (core/singing.py
+-- What each vocal track was rendered with, apart from its render: for each voice, vocoder and lexicon a render of the
+-- track was made with, each fact of their files as the newest render made with that choice found it (core/singing.py
 -- `known`: a model or file by SHA-256, the engine, whether a predictor was there). Kept in the write that keeps a
--- render, and kept when another render takes that render's place, so a change to the files of a choice the part was
--- rendered with is told whenever the lyrics name that choice again (core/singing.py `changed_from`). One row per fact.
+-- render, and kept when another render takes that render's place, so a change to the files of a choice the track was
+-- rendered with is told whenever the track names that choice again (core/singing.py `changed_from`). One row per fact.
 CREATE TABLE rendered_with (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,
-  lyrics TEXT    NOT NULL,          -- the lyrics part's name
-  fact   TEXT    NOT NULL,          -- canonical JSON: [the choice, what the lyrics named for it, where the fact is]
+  track  INTEGER NOT NULL,          -- the vocal track's id
+  fact   TEXT    NOT NULL,          -- canonical JSON: [the choice, what the track named for it, where the fact is]
   value  TEXT    NOT NULL,          -- canonical JSON: the fact as that render found it
-  UNIQUE (lyrics, fact)
+  UNIQUE (track, fact)
 );
 
--- An agent's request that the studio sing a lyrics part (the MCP tool sing), while it is of use: the part's input at the
--- revision it was asked at, and who asked. A studio page claims it, or the asking call withdraws it; once only
--- (sing_steps). The newest of each lyrics part is kept; an older one only while the call that asked it may still wait
--- for it, or while it is the part's newest claimed one and not finished (a page may be rendering it): the next request
--- for the part lets go of the others (engine/work.mjs `ask`). None is in a backup (bandroom/works.py): no request
+-- An agent's request that the studio sing a vocal track (the MCP tool sing), while it is of use: the track's input at
+-- the revision it was asked at, and who asked. A studio page claims it, or the asking call withdraws it; once only
+-- (sing_steps). The newest of each vocal track is kept; an older one only while the call that asked it may still wait
+-- for it, or while it is the track's newest claimed one and not finished (a page may be rendering it): the next request
+-- for the track lets go of the others (engine/work.mjs `ask`). None is in a backup (bandroom/works.py): no request
 -- outlives its work or is taken up in another.
 CREATE TABLE sing_requests (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
-  lyrics   TEXT    NOT NULL,          -- the lyrics part's name
-  input    TEXT    NOT NULL,          -- what the part was to be rendered from when asked (core.phrases.line_input)
+  track    INTEGER NOT NULL,          -- the vocal track's id
+  input    TEXT    NOT NULL,          -- what the track was to be rendered from when asked (core.phrases.line_input)
   agent    TEXT    NOT NULL,          -- the asking agent's id
   made     TEXT    NOT NULL,          -- UTC, ISO-8601
   revision INTEGER NOT NULL           -- the events revision it was asked at
@@ -97,12 +97,11 @@ CREATE TABLE sing_steps (
   UNIQUE (request, step)
 );
 
--- Which tracks (by id) and lyrics parts (by name) are switched off: one row per key, its setting now.
+-- Which tracks the person switched off or on, instrument and vocal: one row per track, its setting now. A track with no
+-- row stands as its kind starts (core/vocals.py `starts_muted`).
 CREATE TABLE mutes (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind     TEXT    NOT NULL CHECK (kind IN ('track', 'lyrics')),
-  key      TEXT    NOT NULL,
+  track    INTEGER NOT NULL UNIQUE,  -- the track's id
   muted    INTEGER NOT NULL CHECK (muted IN (0, 1)),
-  revision INTEGER NOT NULL,        -- the events revision it was decided at
-  UNIQUE (kind, key)
+  revision INTEGER NOT NULL          -- the events revision it was decided at
 );

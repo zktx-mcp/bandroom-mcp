@@ -1,6 +1,6 @@
-"""The work kept beside the events (``engine/work.mjs``, Node's own SQLite): vocal renders, what each lyrics part was
-rendered with, mutes and sing requests, read with the events revision they were read at, and kept only while the events
-are still at the revision a write was decided on."""
+"""The work kept beside the events (``engine/work.mjs``, Node's own SQLite): vocal renders, what each vocal track was
+rendered with, mutes and sing requests, each by track id, read with the events revision they were read at, and kept only
+while the events are still at the revision a write was decided on."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from .conftest import Session
 from .support import work_file
 
 SAMPLES = struct.pack("<4f", 0.0, 0.5, -0.5, 0.25)
-# facts of what a part was rendered with, by name, as ``core.singing.known`` names them: the store keeps them as given
+# facts of what a vocal track was rendered with, by name, as ``core.singing.known`` names them: the store keeps them as given
 SINGER, TENOR, VOCODER = '["voice","singer","engine"]', '["voice","tenor","engine"]', '["vocoder","vocoder","models","vocoder"]'
 
 
@@ -32,8 +32,8 @@ def deadline() -> float:
 
 
 def render_row(made_from: str = "a" * 64, samples: bytes = SAMPLES) -> dict:
-    """A whole part's render as ``core.singing.kept`` makes one (``samples``: its waveform)."""
-    return {"lyrics": "lead", "track": 2, "input": made_from, "identity": "b" * 64, "rate": 44100, "hop": 2, "start": 3, "frames": 2,
+    """A whole vocal track's render as ``core.singing.kept`` makes one (``samples``: its waveform), of the track with id 2."""
+    return {"track": 2, "input": made_from, "identity": "b" * 64, "rate": 44100, "hop": 2, "start": 3, "frames": 2,
             "sha256": hashlib.sha256(samples).hexdigest(), "provenance": {"engine": "test", "voice": "singer", "vocoder": "vocoder"},
             "known": {SINGER: '"test"', VOCODER: '"one"'}, "evidence": {"phrases": []}, "made": "2026-12-01T00:00:00.000Z"}
 
@@ -51,12 +51,12 @@ def test_a_render_and_a_mute_are_kept_only_at_the_revision_they_were_decided_on(
 
     kept = keep_render(ws, store, deadline(), revision, render_row(), SAMPLES)
     assert kept == 1 and render_samples(ws, store, deadline(), [1]) == {1: (render_row()["sha256"], SAMPLES)}
-    # one render per lyrics part: another (here of another input, fitted to another track) takes its place with an id of
-    # its own, and the one it took the place of is read no more
+    # one render per vocal track: another of it (here of another input) takes its place with an id of its own, and the
+    # one it took the place of is read no more
     other = struct.pack("<4f", 0.25, 0.0, 0.0, 0.0)
-    assert keep_render(ws, store, deadline(), revision, {**render_row("c" * 64, other), "track": 3, "known": {VOCODER: '"two"', TENOR: '"test"'}}, other) == 2
+    assert keep_render(ws, store, deadline(), revision, {**render_row("c" * 64, other), "known": {VOCODER: '"two"', TENOR: '"test"'}}, other) == 2
     read = work_read(ws, store, deadline())
-    assert [(r["id"], r["lyrics"], r["track"], r["input"], r["frames"]) for r in read.renders] == [(2, "lead", 3, "c" * 64, 2)]
+    assert [(r["id"], r["track"], r["input"], r["frames"]) for r in read.renders] == [(2, 2, "c" * 64, 2)]
     # what it was made with is kept with the waveform, and only the row is read with the song
     assert not {"samples", "provenance", "evidence"} & set(read.renders[0]) and read.changes == changes(2)
     with work_file(ws) as conn:
@@ -64,22 +64,22 @@ def test_a_render_and_a_mute_are_kept_only_at_the_revision_they_were_decided_on(
     with pytest.raises(BandroomError) as replaced:
         render_samples(ws, store, deadline(), [1])
     assert replaced.value.code == "NO_SUCH_RENDER"
-    # what the part was rendered with outlives the render it came with: the newest value of each fact
-    assert read.known == {"lead": {SINGER: '"test"', VOCODER: '"two"', TENOR: '"test"'}}
-    # a render's row and evidence grow with the part, past what a process argument holds: they go with the samples
+    # what the track was rendered with outlives the render it came with: the newest value of each fact
+    assert read.known == {2: {SINGER: '"test"', VOCODER: '"two"', TENOR: '"test"'}}
+    # a render's row and evidence grow with the track, past what a process argument holds: they go with the samples
     long = {**render_row(), "evidence": {"phrases": [{"pitch": [60.25] * 250_000}]}}
     assert keep_render(ws, store, deadline(), revision, long, SAMPLES) == 3
     assert render_evidence(ws, store, deadline(), 3) == long["evidence"]
 
     # the events moved on since it was decided: nothing is kept, and it says so
     assert keep_render(ws, store, deadline(), revision - 1, render_row("c" * 64), SAMPLES) is None
-    assert keep_mutes(ws, store, deadline(), revision - 1, [{"kind": "track", "key": "2", "muted": True}]) is None
+    assert keep_mutes(ws, store, deadline(), revision - 1, [{"track": 2, "muted": True}]) is None
     assert work_look(ws, store, deadline()) == {"revision": revision, "changes": changes(3)}
 
-    # mutes: all or none, the newest setting of each key
-    assert keep_mutes(ws, store, deadline(), revision, [{"kind": "track", "key": "2", "muted": True}, {"kind": "lyrics", "key": "lead", "muted": True}]) == 2
-    assert keep_mutes(ws, store, deadline(), revision, [{"kind": "track", "key": "2", "muted": False}]) == 3
-    assert work_read(ws, store, deadline()).mutes == {("track", "2"): False, ("lyrics", "lead"): True}
+    # mutes: all or none, the newest setting of each track
+    assert keep_mutes(ws, store, deadline(), revision, [{"track": 2, "muted": True}, {"track": 3, "muted": True}]) == 2
+    assert keep_mutes(ws, store, deadline(), revision, [{"track": 2, "muted": False}]) == 3
+    assert work_read(ws, store, deadline()).mutes == {2: False, 3: True}
 
     # fewer samples than the row names are not kept; a render not kept is not found
     with pytest.raises(BandroomError) as refused:
@@ -101,7 +101,7 @@ def test_a_render_and_a_mute_are_kept_only_at_the_revision_they_were_decided_on(
 def test_nothing_is_read_or_kept_for_a_folder_that_holds_another_project(song: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws, store = song["ws"], song["store"]
     revision = store.state["revision"]
-    mute = [{"kind": "track", "key": "2", "muted": True}]
+    mute = [{"track": 2, "muted": True}]
     # a write the work's store did not finish may have been kept: not told as refused, unless the store says nothing
     # was; a read that did not finish is a failure
     worked = host.Db.work

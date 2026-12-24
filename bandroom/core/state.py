@@ -43,6 +43,14 @@ _TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, "gs")
 TRACK_NAMES_HELD = ("program_name", "device_name")
 TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
 TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
+# A vocal track (``kind`` VOCAL): it shares a track's name, id, order, owner, mix and mute, and holds instead of an
+# instrument and clips what sings and what is sung. Its settings say what sings its words (``core.lyrics``): the
+# voicebank, the vocoder and the lexicons by language, each held only when given and taken away by `unset`. Its words
+# are written whole by write_lyrics and cleared by it alone: the text, its language and marks, and its fit. A track
+# made without a kind, or with INSTRUMENT, is an instrument track, which holds no kind.
+INSTRUMENT, VOCAL = "instrument", "vocal"
+VOCAL_SETTINGS = ("voice", "vocoder", "lexicons")
+WORDS = ("text", "language", "marks", "fit")
 # The numbers in an instrument's body that choose its sound: program, bank (bank select MSB, CC0), bank LSB (CC32), and
 # whether it is a drum kit.
 PATCH_NUMBERS = ("program", "bank", "bank_lsb")
@@ -101,47 +109,23 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 
 
 # The kinds of event, each by its one name: every table and check that handles a kind (its reducer here, its rule, its
-# reply, whether it must change the song, whether its payload is read with the log's outline) names it from here.
+# reply, whether it must change the song) names it from here.
 PROJECT_CREATED, LIBRARY_ADDED = "project_created", "library_added"
 SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "effects_set"
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
 LYRICS_WRITTEN = "lyrics_written"
 MIX_SET = "mix_set"
-REVERTED = "reverted"
-# Annotations: parts of the state about the song rather than the song itself (tags and their memos). A revert leaves them as they are.
+# Annotations: parts of the state about the song rather than the song itself (tags and their memos).
 ANNOTATION_KEYS = ("tags",)
-# The events that write that part. Undo and redo step over them: they change nothing a revert would take back.
+# The events that write that part: each tag and memo is deleted and restored by its own event.
 TAG_CREATED, TAG_UPDATED, TAG_DELETED, TAG_RESTORED = "tag_created", "tag_updated", "tag_deleted", "tag_restored"
 MEMO_WRITTEN, MEMO_DELETED, MEMO_RESTORED = "memo_written", "memo_deleted", "memo_restored"
 ANNOTATION_EVENTS = (TAG_CREATED, TAG_UPDATED, TAG_DELETED, TAG_RESTORED, MEMO_WRITTEN, MEMO_DELETED, MEMO_RESTORED)
 
 
-def apply_event(
-    state: dict[str, Any],
-    revision: int,
-    author: str,
-    type_: str,
-    payload: dict[str, Any],
-    *,
-    state_at: Callable[[int], dict[str, Any]] | None = None,
-) -> None:
-    """Apply one event to ``state`` in place.
-
-    A ``reverted`` event puts the song back as it was after an earlier event.
-    That earlier state comes from ``state_at``, which whoever replays the log
-    provides; the log itself stays append-only. What is kept about the song
-    rather than in it (the annotations: tags and their memos) stays as it is.
-    """
-    if type_ == REVERTED:
-        if state_at is None:
-            raise BandroomError("NO_HISTORY", f"Event {revision} reverts to an earlier revision, which needs the event log", where=f"revision {revision}")
-        earlier = state_at(payload["to_revision"])
-        annotations = {key: state[key] for key in ANNOTATION_KEYS if key in state}
-        state.clear()
-        state.update({k: v for k, v in earlier.items() if k not in ANNOTATION_KEYS})
-        state.update(annotations)  # tags point at tracks and sections by id, so they find them by any name
-        state["revision"] = revision
-        return
+def apply_event(state: dict[str, Any], revision: int, author: str, type_: str, payload: dict[str, Any]) -> None:
+    """Apply one event to ``state`` in place. The state keeps parts of ``payload`` as they are, and later events change
+    them in place (a mix change in the mix that was written): give a payload no one else keeps."""
     handler = _HANDLERS.get(type_)
     if handler is None:
         raise BandroomError("UNKNOWN_EVENT", f"Event {revision} has unknown type {type_!r}", where=f"revision {revision}")
@@ -209,6 +193,12 @@ def _library_entries(state: dict[str, Any], revision: int, author: str, p: dict[
 
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     _library_entries(state, revision, author, p)
+    if p.get("kind") == VOCAL:
+        state["tracks"][p["track"]] = {"kind": VOCAL, "owner": p["owner"], "id": revision}
+        for key in ("mix", *VOCAL_SETTINGS):  # held only when given
+            if key in p:
+                state["tracks"][p["track"]][key] = p[key]
+        return
     state["tracks"][p["track"]] = {
         "instrument": p["instrument"],
         "style": p["style"],
@@ -223,7 +213,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     _library_entries(state, revision, author, p)
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, *TRACK_TUNINGS):
+    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, *TRACK_TUNINGS, *VOCAL_SETTINGS):
         if key in p:
             track[key] = p[key]
     for key in TRACK_PLACED:  # held only while there are some
@@ -259,25 +249,23 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    """Lyrics written whole under their name, or taken away (no record); the song holds ``lyrics`` only while it has some."""
-    lyrics = {name: record for name, record in (state.get("lyrics") or {}).items() if name != p["lyrics"]}
-    if p["record"] is not None:
-        lyrics[p["lyrics"]] = p["record"]
-    hold(state, "lyrics", lyrics)
+    """A vocal track's words written whole, or cleared (no words): its other settings, its mix and the audio kept
+    for it stay as they are."""
+    track = state["tracks"][p["track"]]
+    for key in WORDS:
+        track.pop(key, None)
+    track.update(p["words"] or {})
 
 
 def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    """The person's mix of tracks and sung lines, in one change: each one's levels laid over the ones it has, as a
-    track update lays them. A sung line keeps everything else it holds (its words, fit and voice choices)."""
+    """The person's mix of tracks, in one change: each one's levels laid over the ones it has, as a track update lays
+    them. A vocal track keeps everything else it holds (its words, fit and voice choices)."""
     for name, levels in p.get("tracks", {}).items():
         track = state["tracks"][name]
         hold(track, "mix", merged_settings(track.get("mix", {}), levels))
-    for name, levels in p.get("lyrics", {}).items():
-        record = state["lyrics"][name]
-        hold(record, "mix", merged_settings(record.get("mix", {}), levels))
 
 
-# --- tags and memos: about the song, kept apart from what a revert changes ----
+# --- tags and memos: about the song, not in it -------------------------------
 
 
 FIRST_MEMO = 1  # the number of a tag's first memo: the one written with the tag, or else its first reply
@@ -294,10 +282,9 @@ def find_memo(memos: list[dict[str, Any]], number: Any) -> dict[str, Any] | None
 
 
 def _new_memo(number: int, p: dict[str, Any], author: str, revision: int) -> dict[str, Any]:
-    """A memo as its first writing leaves it: its ``author`` is who wrote the text it holds, and ``started_by`` who wrote
-    it first, with whom the right to change, delete and restore it stays (``tags._may_change``). ``started_by`` is
-    read from the event that wrote it first, on every replay; no answer shows it."""
-    return {"memo": number, "text": p["text"], "author": author, "started_by": author, "revision": revision, "status": p.get("status"), "deleted": False}
+    """A memo as its first writing leaves it: its ``author`` is who wrote the text it holds, with whom the right to
+    change, delete and restore it stays (``tags._may_change``)."""
+    return {"memo": number, "text": p["text"], "author": author, "revision": revision, "status": p.get("status"), "deleted": False}
 
 
 def _tag_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -362,7 +349,7 @@ _HANDLERS = {
     MIX_SET: _mix_set,
 }
 
-EVENT_TYPES = (*_HANDLERS, REVERTED)
+EVENT_TYPES = tuple(_HANDLERS)
 
 
 # --- queries ----------------------------------------------------------------
@@ -452,14 +439,6 @@ def main_agent(state: dict[str, Any]) -> str | None:
     return None
 
 
-def created_at_revision(state: dict[str, Any]) -> int:
-    """The change that finished setting the song up: its main agent was registered. A revert stops here."""
-    main = main_agent(state)
-    if main is None:
-        return 1
-    return min(version["revision"] for version in state["library"][main]["versions"].values())
-
-
 def role_of(state: dict[str, Any], author: str) -> str | None:
     if author in SPECIAL_AUTHORS:
         return author
@@ -468,8 +447,25 @@ def role_of(state: dict[str, Any], author: str) -> str | None:
 
 
 def ordered_tracks(state: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """The tracks in the order they were created."""
+    """The tracks, instrument and vocal, in the order they were created: the one order every view and selection
+    shows them in."""
     return sorted(state["tracks"].items(), key=lambda kv: kv[1]["id"])
+
+
+def is_vocal(track: dict[str, Any]) -> bool:
+    """Whether a track is a vocal track: one that sings its own words and has no MIDI channel, instrument or clips. A
+    track's kind is decided when it is made (``kind`` on its creation) and never changes."""
+    return track.get("kind") == VOCAL
+
+
+def instrument_tracks(state: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The instrument tracks in track order: the ones that have a channel, an instrument and clips."""
+    return [(name, track) for name, track in ordered_tracks(state) if not is_vocal(track)]
+
+
+def vocal_tracks(state: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The vocal tracks in track order."""
+    return [(name, track) for name, track in ordered_tracks(state) if is_vocal(track)]
 
 
 def track_names_by_id(state: dict[str, Any]) -> dict[int, str]:

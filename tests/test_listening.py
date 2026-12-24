@@ -45,17 +45,17 @@ def not_made(monkeypatch, why):
 
 
 def switched_off(session, *rows):
-    """The mutes ``rows`` ({kind, key, muted}) kept with the work, as the person's M keeps them."""
+    """The mute settings ``rows`` ({track: its id, muted}) kept with the work, as the person's M keeps them."""
     store = session["store"]
     assert keep_mutes(session["ws"], store, monotonic() + 60, store.state["revision"], list(rows)) is not None
 
 
 def ready(session):
-    """The song of ``write_lead`` with both what is not ready in it switched off: the Vocal track, whose sound was
-    chosen with no soundfont to play from, and the lyrics part lead, not rendered."""
+    """The song of ``write_lead`` with what is not ready in it switched off: the Vocal track, whose sound was chosen
+    with no soundfont to play from, switched off by the person; the vocal track lead, not rendered, as it starts."""
     write_lead(session["store"])
     vocal = session["store"].state["tracks"]["Vocal"]["id"]
-    switched_off(session, {"kind": "track", "key": str(vocal), "muted": True}, {"kind": "lyrics", "key": "lead", "muted": True})
+    switched_off(session, {"track": vocal, "muted": True})
 
 
 def test_an_output_is_given_in_its_answer_only(project, empty, monkeypatch):
@@ -101,32 +101,35 @@ def test_audio_is_given_only_while_the_folder_holds_the_project_it_was_made_in(e
 
 
 def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_every_path(empty, monkeypatch, dialogs):
-    """Refused, with what it names and nothing made, while a track switched on cannot be played or a lyrics part
-    switched on has no render of it as it is now; listening plays the rest and says the part's line. Once they are
+    """Refused, with what it names and nothing made, while a track switched on cannot be played or a vocal track
+    switched on has no render; listening plays the rest, leaves the vocal track out and says its line. Once they are
     switched off, the tool puts the file in the project and answers with no audio, and the studio serves it as WAV with
     its revision. That the bytes are the song as Play plays it, the same on every path, is checked where the engine runs
     (``tests/waiting/listening.py``)."""
     store, ws = empty["store"], empty["ws"]
     write_lead(store)
+    lead = store.state["tracks"]["lead"]["id"]
+    switched_on = {"track": lead, "muted": False}  # a vocal track starts off: the person switches it on to hear it
+    switched_off(empty, switched_on)
     not_made(monkeypatch, "made for a song not ready")
     instrument = error(tool(empty, "export_wav"))
     assert (instrument["code"], [entry["track"] for entry in instrument["affected"]]) == ("NO_SOUNDFONT", ["Vocal"])
-    switched_off(empty, {"kind": "track", "key": str(store.state["tracks"]["Vocal"]["id"]), "muted": True})
+    switched_off(empty, {"track": store.state["tracks"]["Vocal"]["id"], "muted": True})
     part = error(tool(empty, "export_wav"))
-    assert part["code"] == "VOCALS_NOT_CURRENT" and "lead on Vocal: not rendered" in part["message"] and "Sing" in part["hint"]
-    assert part["affected"] == [{"lyrics": "lead", "track": "Vocal", "line": "none", "needs": []}]
+    assert part["code"] == "VOCALS_NOT_RENDERED" and "lead: not rendered" in part["message"] and "Sing" in part["hint"]
+    assert part["affected"] == [{"track": "lead", "line": "none", "needs": []}]
     status, answer, _ = request(empty, "song.wav")
     assert (status, json.loads(answer)["error"]["message"]) == (400, part["message"])
     assert not _file(ws.common_wav).exists()
     silence(monkeypatch, 4)
     said, _ = given(tool(empty, "listen", {"bars": "1"}))
-    assert said["vocals"] == [{"lyrics": "lead", "line": "none"}]
+    assert (said["muted"], said["vocals"], said["sung"]) == (["Vocal"], [{"track": "lead", "line": "none"}], [])
 
-    switched_off(empty, {"kind": "lyrics", "key": "lead", "muted": True})
+    switched_off(empty, {**switched_on, "muted": True})
     result = tool(empty, "export_wav")
     done = payload(result)
     assert [c["type"] for c in result["content"]] == ["text"]  # the file is in the project, not in the answer
-    assert (done["path"], done["warnings"], done["bars"], done["muted"]) == (str(ws.common_wav), [], "1-5", {"tracks": ["Vocal"], "lyrics": ["lead"]})
+    assert (done["path"], done["warnings"], done["bars"], done["muted"]) == (str(ws.common_wav), [], "1-5", ["Vocal", "lead"])
     assert _file(ws.common_wav).exists() and not dialogs
     status, _, headers = request(empty, "song.wav")
     assert (status, headers["Content-Type"], headers["X-Revision"]) == (200, "audio/wav", str(done["revision"]))

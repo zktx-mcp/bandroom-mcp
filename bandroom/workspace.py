@@ -11,7 +11,7 @@
   Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom init downloads the
                      default soundfont and its license; bandroom connect what is missing of them)
   Work/
-    work.bandroom    the active work: the song, its history, the render of each lyrics part and the mutes (bandroom/works.py)
+    work.bandroom    the active work: the song, its history, the render of each vocal track and the mutes (bandroom/works.py)
     001.work.bak     a backup of a work, numbered; the person may rename the part between the number and .bak
   common.mid         where an export of the latest state goes, written only when one is asked for
   common.wav         where the finished song's WAV export goes, written only when one is asked for (bandroom/listening.py)
