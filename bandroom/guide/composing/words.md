@@ -60,9 +60,9 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It can clear earlier settings. Put an initial reset first in the song. |
 | tick | The unit of time: 480 ticks per quarter note. |
 | revision | A recorded edit’s number within a work. |
-| agent | An AI app connected to the project. Its id is like `ai.main`. |
+| agent | Who works through the tools: each connected AI app is the main agent, `ai.main`. |
 | main agent | The agent the person talks to. It can edit the song, subject to track ownership. The person can also make changes in the studio. |
-| role | An agent’s permissions. See `tools` for roles and ownership. |
+| role | What an agent may do: `main` for the main agent. See `tools`. |
 | owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the song was created). A memo's `author` wrote its current text and holds the right to change it. |
 | library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |

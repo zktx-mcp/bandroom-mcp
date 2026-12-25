@@ -10,8 +10,8 @@ import json
 import mido
 import pytest
 
+from bandroom.core.history import changes_by_others
 from bandroom.core.tracks import set_track
-from bandroom.workspace import read_json, write_json
 
 from .conftest import error, payload, registered_tools, serving, studio_midi, studio_song, tool
 from .midi_view import song_bytes
@@ -20,7 +20,7 @@ QUARTER = 480
 BAR = 4 * QUARTER  # a 4/4 bar
 WALTZ = 3 * QUARTER  # a 3/4 bar
 EXPRESSION, SUSTAIN = 11, 64
-SECOND_AGENT, SECOND_TOKEN = "ai.second", "player-token"
+SECOND_AGENT = "ai.second"
 
 
 def microseconds(bpm: float) -> int:
@@ -683,14 +683,12 @@ def test_rebar_readdresses_tracks_the_caller_may_not_write_and_delete_does_not(e
     for track, instrument in (("Mine", "Flute"), ("Theirs", "Violin"), ("Locked", "Cello")):
         payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
         payload(write(empty, track, "A", [note("1:1:0", 60), note("2:4:0", 64)]))
-    # A second agent joins and is given one track; the person locks another.
-    store, config = empty["store"], read_json(empty["ws"].config_path)
+    # A second agent, in the work's record, is given one track; the person locks another.
+    store = empty["store"]
     store.append("human", "library_added", {"item_id": SECOND_AGENT, "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
-    config["agents"][SECOND_AGENT] = {"token": SECOND_TOKEN}
-    write_json(empty["ws"].config_path, config)
     set_track(store, "human", "Theirs", owner=SECOND_AGENT)
     set_track(store, "human", "Locked", owner="human")
-    payload(tool(empty, "get_state", token=SECOND_TOKEN))  # the second agent has seen the song as it is
+    seen = store.latest_revision()  # the second agent has seen the song as it is
     payload(tool(empty, "export_midi"))  # the file as the song is now
     before, edit = sound(empty), {"sections": [{"name": "A", "time_sig": "3/4"}]}
 
@@ -709,7 +707,7 @@ def test_rebar_readdresses_tracks_the_caller_may_not_write_and_delete_does_not(e
         assert positions(empty, track, "A") == ["1:1:0", "3:2:0"], track  # tick 3360 is the second beat of the third 3/4 bar
     owners = [payload(tool(empty, "get_state", {"detail": "track", "track": track}))["owner"] for track in ("Mine", "Theirs", "Locked")]
     assert owners == ["ai.main", SECOND_AGENT, "human"]
-    told = payload(tool(empty, "get_state", token=SECOND_TOKEN))["changes_by_others"]["changes"]
+    told = changes_by_others(store, SECOND_AGENT, seen, store.state)["changes"]
     assert {"revision": done["revision"], "author": "ai.main", "type": "structure_set"}.items() <= told[-1].items()
     assert error(write(empty, "Locked", "A", [note("1:1:0", 62)]))["code"] == "NOT_OWNER"  # the lock still keeps its notes
 

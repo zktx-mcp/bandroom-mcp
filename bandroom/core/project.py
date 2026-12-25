@@ -1,4 +1,4 @@
-"""Creating a project in a folder (``bandroom init``)."""
+"""Creating a project in a folder (``bandroom-mcp init``)."""
 
 from __future__ import annotations
 
@@ -16,12 +16,10 @@ from bandroom.workspace import (
     MAIN_AGENT_ID,
     WORK_DIR,
     Workspace,
+    COMMAND,
     atomic_write_text,
     check_ascii_path,
-    give_main_agent_token,
-    read_mcp_json,
     resolved,
-    write_mcp_json,
 )
 
 GUIDE_BEGIN = "<!-- bandroom:begin -->"
@@ -43,10 +41,10 @@ class InitResult:
 
 
 def _exists(ws: Workspace, root: str) -> BandroomError:
-    """PROJECT_EXISTS: the folder holds a project already (``Workspace.exists``, as ``find_workspace`` finds one: also
+    """PROJECT_EXISTS: the folder holds a project already (``Workspace.exists``, as ``project_in`` finds one: also
     with no active work in it, which a new draft or a restore puts there), or something of one that is not a project
     Bandroom opens (a ``.bandroom`` folder without ``Work/``, a work file without ``.bandroom``). Either is left as it
-    is: no settings, no folder, no work are written over or beside it."""
+    is: no folder and no work are written over or beside it."""
     if ws.exists() and works.active_path(ws) is None:
         return BandroomError("PROJECT_EXISTS", f"{root} is already a Bandroom project, with no active work in {WORK_DIR}/", where=root,
                              hint="Nothing was written there. Open the project and have the AI start a new draft (new_draft) or restore a "
@@ -70,17 +68,15 @@ async def create_project(
     time_sig: str = NEW_SONG["time_sig"],
     main_app: str = MAIN_APP,
 ) -> InitResult:
-    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder with the main
-    agent's settings, ``Work/``, ``Library/`` (unless
-    something is there by that name already), ``exports/``, ``.mcp.json``'s
-    bandroom entry, the Bandroom section of ``AGENTS.md``, and, last, the active work with a new song in ``Work/``
-    (``works.new_work``); then the default soundfont is downloaded into ``Resources/`` (``InitResult.soundfonts``). A
-    folder that holds a ``.bandroom`` folder or a work file already is refused (PROJECT_EXISTS, ``_exists``: saying
-    whether it is a project or only holds something of one), and so are an
-    ``.mcp.json`` or ``AGENTS.md`` Bandroom cannot write its part into (BAD_MCP_JSON, GUIDE_MARKERS), and a song the
-    write rules refuse (``works.check_song``: a key, a tempo, a time signature), all before anything is written. A project
-    whose init was cut off after its folders were made is a project: ``bandroom connect`` writes its settings again, and
-    with no work there a new draft can be started."""
+    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``Work/``,
+    ``Library/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
+    and, last, the active work with a new song in ``Work/`` (``works.new_work``); then the default soundfont is
+    downloaded into ``Resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
+    there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
+    (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an
+    ``AGENTS.md`` Bandroom cannot write its part into (GUIDE_MARKERS, GUIDE_NOT_A_FILE) and a song the write rules refuse
+    (``works.check_song``: a key, a tempo, a time signature), all before anything is written. A project whose init was
+    cut off after its folders were made is a project: with no work there a new draft can be started."""
     text = resolved(root)
     check_ascii_path(text)
     ws = Workspace(PurePosixPath(text))
@@ -88,7 +84,6 @@ async def create_project(
         raise _exists(ws, text)
     song = {"title": title or ws.root.name, "key": key, "bpm": bpm, "time_sig": time_sig, "main_app": main_app}
     works.check_song(song)
-    servers = read_mcp_json(ws)
     guide = guide_written(ws)
     host.make_dir(ws.root, parents=True)
     try:
@@ -100,9 +95,7 @@ async def create_project(
         host.make_dir(ws.library_dir)
     ws = ws.found()
     host.make_dir(ws.cache_dir, parents=True)
-    token = give_main_agent_token(ws, {"agents": {}})
     host.make_dir(ws.exports_dir, parents=True)
-    write_mcp_json(ws, token, servers)
     atomic_write_text(ws.agent_guide, guide)
     works.new_work(ws, song)
     return InitResult(ws, MAIN_AGENT_ID, await install_default(ws))
@@ -124,10 +117,19 @@ def guide_written(ws: Workspace) -> str:
     after it aside). A marker mentioned within other text marks nothing and stays as it is. Marker lines otherwise (one
     alone, either twice, the end first) do not show where the section is, so GUIDE_MARKERS refuses them and the file
     stays as it is: what lies between them may be the person's own text, and a section added at the end would be cut
-    out with it by the next init."""
+    out with it by the next init. Only a plain file of the folder is written: anything else by that name, a link to a
+    file elsewhere included, is refused (GUIDE_NOT_A_FILE) and left as it is, what it leads to unread."""
     section = f"{GUIDE_BEGIN}\n{guide_text().strip()}\n{GUIDE_END}\n"
-    if host.lstat(ws.agent_guide) is None:
+    found = host.lstat(ws.agent_guide)
+    if found is None:
         return section
+    if found.kind != "file":
+        raise BandroomError(
+            "GUIDE_NOT_A_FILE", f"{ws.agent_guide.name} here is " + ("a link to another place" if found.kind == "link" else "not a plain file"),
+            where=str(ws.agent_guide),
+            hint=f"Bandroom writes its section only into a plain {ws.agent_guide.name} file in this folder. Ask the person to put "
+                 f"one in its place, or to move it away, then run {COMMAND} init again. Nothing was changed, and no song was created.",
+        )
     text = host.read_text(ws.agent_guide)
     lines = text.split("\n")
     begins = [n for n, line in enumerate(lines) if line.rstrip() == GUIDE_BEGIN]
@@ -141,7 +143,7 @@ def guide_written(ws: Workspace) -> str:
         f"{len(ends)} {GUIDE_END} lines" + (", the end first" if len(begins) == len(ends) == 1 else ""),
         where=str(ws.agent_guide),
         hint=f"Leave one {GUIDE_BEGIN} line before one {GUIDE_END} line around the Bandroom section, or remove both to have the "
-             "section added at the end, then run bandroom init again. The file was not changed, and no song was created.",
+             f"section added at the end, then run {COMMAND} init again. The file was not changed, and no song was created.",
     )
 
 

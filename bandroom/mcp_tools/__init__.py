@@ -63,7 +63,7 @@ from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
 from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
 from bandroom.workspace import (
-    CONFIG_HINT, MAIN_AGENT_ID, TOKEN_ENV, Workspace, agent_for_token, keep_seen, last_seen, load_config, seen_revisions, seen_work,
+    COMMAND, MAIN_AGENT_ID, Workspace, keep_seen, last_seen, project_made_in, seen_revisions, seen_work,
 )
 
 # How the tool sing waits for a studio page: how many times its request is decided again while the song moves on, how
@@ -74,11 +74,12 @@ SING_RESERVE_S = 2.0
 
 
 class Calls:
-    """Who makes each call to this server, and what every answer ends with. ``token`` is the one the client started
-    this server with; it says which agent is calling."""
+    """Who makes each call to this server, and what every answer ends with. Every call is made as the main agent
+    (``workspace.MAIN_AGENT_ID``): Bandroom does not tell AI apps apart. ``ws``: the folder this server was started in,
+    with the project it holds (none when it held no project then: ``bandroom.server``)."""
 
-    def __init__(self, store: EventStore, ws: Workspace, token: str | None) -> None:
-        self.store, self.ws, self.token = store, ws, token
+    def __init__(self, store: EventStore, ws: Workspace) -> None:
+        self.store, self.ws = store, ws
         self._calling: contextvars.ContextVar[tuple[str, float, str | None]] = contextvars.ContextVar("calling")
         # The work this server's last answer made from the work was made from (``answer``): what its caller has read.
         # Kept by this server alone, for the one client that started it: another server of the same agent reads for
@@ -87,12 +88,19 @@ class Calls:
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
         """The calling agent, or why there is none: told after the call's name and arguments are checked, so a call
-        that is wrong in itself is told that first. The agent is named by the settings kept in the project folder, so
-        that folder must still hold the project this server opened (``EventStore.project_here``): in a folder that
-        holds another project now, no call is made (PROJECT_REPLACED)."""
+        that is wrong in itself is told that first. In a folder that held no project when this server was set up, no
+        call is made: why there is none is told (``workspace.project_made_in``: none there yet, with the command that
+        makes one, or another folder at its path now), and a project made in that folder since is opened for the next
+        call (``bandroom.server``), never in the middle of one. The folder must still hold the project this server
+        opened (``EventStore.project_here``): in a folder that holds another project now, no call is made
+        (PROJECT_REPLACED)."""
         try:
+            if self.ws.project is None:
+                project_made_in(self.ws)
+                raise BandroomError("NOT_A_PROJECT", f"The project in {self.ws.root} was made while this call was taken",
+                                    where=str(self.ws.root), hint="Make the call again: it is then made in that project.")
             self.store.project_here()
-            return identify(self.token, self.ws), None
+            return MAIN_AGENT_ID, None
         except BandroomError as exc:
             return None, exc
         except Exception as exc:
@@ -200,10 +208,10 @@ class Calls:
         return answered
 
 
-def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token: str | None) -> None:
-    """``token`` is the one the client started this server with; it says which agent is calling."""
+def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> None:
+    """The tools of the project ``ws`` holds, every call made as the main agent (``Calls``)."""
 
-    calls = mcp.calls = Calls(store, ws, token)
+    calls = mcp.calls = Calls(store, ws)
     caller = calls.caller
 
     def tool(description: str) -> Callable[[Callable[..., Any]], Any]:
@@ -804,7 +812,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace, token:
             raise BandroomError(
                 "SING_NOT_CLAIMED", f"Sing request {number} for {name} was kept, then withdrawn: no studio page of this project took it "
                 f"within {CLAIM_SECONDS} seconds. Nothing will be rendered for it.", where="track",
-                hint="Ask the person to open the studio for this project (bandroom studio) and keep it open, then ask again.",
+                hint=f"Ask the person to open the studio for this project ({COMMAND} studio) and keep it open, then ask again.",
             )
         return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}), "phrases": len(planned["phrases"]),
                 "predict": planned["predict"],
@@ -863,8 +871,8 @@ def guide(topic: str | None) -> dict[str, Any]:
 
 def _main_only(agent: str, action: str) -> None:
     """Only the main agent backs up the work or puts another in place (NOT_MAIN, as the write rules refuse a change
-    that is the main agent's): known by the settings that name it (``workspace.MAIN_AGENT_ID``), since there may be no
-    work to read its role from."""
+    that is the main agent's): known by its id (``workspace.MAIN_AGENT_ID``), since there may be no work to read its
+    role from."""
     require(agent == MAIN_AGENT_ID, "NOT_MAIN", f"{agent} may not {action}", hint="Ask the main agent to do this.")
 
 
@@ -876,18 +884,6 @@ def _replaced_news(work: works.WorkFile) -> dict[str, Any]:
                 "before is of the work that was there then; calls that change the work are refused (WORK_REPLACED) until you read this one "
                 "(get_state). Read the song again before changing it.",
     }
-
-
-def identify(token: str | None, ws: Workspace) -> str:
-    """Resolve the calling agent from the token its client started the server with."""
-    if not token:
-        raise BandroomError("NO_TOKEN", f"Bandroom was started without a token ({TOKEN_ENV} is not set)", hint=CONFIG_HINT)
-    agent_id = agent_for_token(load_config(ws), token)
-    if agent_id is None:
-        raise BandroomError(
-            "BAD_TOKEN", "The Bandroom token is not valid for this project", hint=f"The .mcp.json entry belongs to another project. {CONFIG_HINT}",
-        )
-    return agent_id
 
 
 _HELD, _RESOURCES = "held", "resources"
@@ -1205,7 +1201,7 @@ def _unexpected(what: str) -> BandroomError:
     return BandroomError(
         "INTERNAL_ERROR",
         f"{what} failed unexpectedly",
-        hint="Tell the person. The main agent can run `bandroom doctor` in the project folder to check the project. Other tools still work.",
+        hint=f"Tell the person. The main agent can run `{COMMAND} doctor` in the project folder to check the project. Other tools still work.",
     )
 
 

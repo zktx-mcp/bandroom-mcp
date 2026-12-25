@@ -1,17 +1,48 @@
 {
   "name": "bandroom-mcp",
   "version": "0.0.1",
-  "private": true,
-  "description": "A local MCP composing studio: AI apps write music through MCP tools into an append-only event log, exported as MIDI.",
+  "description": "A local MCP studio where your AI app writes songs with you, exported as MIDI or WAV.",
   "license": "MIT",
+  "mcpName": "io.github.zktx-mcp/bandroom-mcp",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "music",
+    "midi",
+    "songwriting",
+    "composition",
+    "ai"
+  ],
+  "homepage": "https://github.com/zktx-mcp/bandroom-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/zktx-mcp/bandroom-mcp/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zktx-mcp/bandroom-mcp.git"
+  },
   "bin": {
-    "bandroom": "dist/main.mjs"
+    "bandroom-mcp": "dist/main.mjs"
+  },
+  "type": "module",
+  "files": [
+    "dist/",
+    "bandroom/",
+    "vendor/python/",
+    "LICENSE",
+    "LICENSES/",
+    "THIRD_PARTY_NOTICES.txt"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "engines": {
     "node": ">=22.14.0"
   },
   "scripts": {
-    "build": "tsc -p ."
+    "build": "tsc -p .",
+    "release:check": "node scripts/release-check.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",

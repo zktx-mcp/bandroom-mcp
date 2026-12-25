@@ -32,7 +32,7 @@ from bandroom.studio.server import Studio
 from bandroom.workspace import Workspace
 
 from .support import (  # noqa: F401  (shared with the tests through here)
-    FAKE_SERVER, GESTURES, MAIN, OFFLINE_DEFAULT, OTHER, PRESETS, REAL_DOWNLOADS, SHOWN_READS, Session, as_the_page, build_song, call, chunk, error,
+    FAKE_SERVER, GESTURES, OFFLINE_DEFAULT, OTHER, PRESETS, REAL_DOWNLOADS, SHOWN_READS, Session, as_the_page, build_song, call, chunk, error,
     fake_download, finished, fresh_log, from_the_page, handled, new_occurrences, opened, payload, resources, server_of, shown_project,
     soundfont_file, tool, use_soundfonts,
 )

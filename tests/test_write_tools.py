@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from bandroom.core.tracks import set_track
+from bandroom.core.tracks import create_track, set_track
+from bandroom.errors import BandroomError
+from bandroom.soundfont import request_sounds
 from bandroom.workspace import MAIN_AGENT_ID
 
 from .conftest import new_occurrences, error, opened, payload, reference_clips, reference_song, tool
@@ -81,18 +83,22 @@ def test_structure_changes_keep_the_notes_a_shorter_or_missing_section_has_no_pl
 
 
 def test_only_the_main_ai_builds(empty) -> None:
+    """A player agent's writes, as the write rules take them: every MCP call is the main agent's, so a player is one
+    only in the work's record."""
     build(empty)
-    empty["store"].append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
-    from bandroom.workspace import read_json, write_json
-
-    config = read_json(empty["ws"].config_path)
-    config["agents"]["ai.second"] = {"token": "player-token"}
-    write_json(empty["ws"].config_path, config)
-    assert error(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}, token="player-token"))["code"] == "NOT_MAIN"
-    assert error(tool(empty, "create_track", {"track": "Bass", "instrument": 33}, token="player-token"))["code"] == "NOT_MAIN"
-    clip = {"section": "A", "kind": "notes", "notes": NOTES_A}
-    refused = error(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}, token="player-token"))
-    assert refused["code"] == "NOT_OWNER" and "ai.main" in refused["hint"]  # who owns the track
+    store = empty["store"]
+    store.append("human", "library_added", {"item_id": "ai.second", "kind": "agent", "body": {"app": "another-app", "invoke": "direct", "role": "player"}})
+    revision = store.latest_revision()
+    with pytest.raises(BandroomError) as refused:
+        store.append("ai.second", "structure_set", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")})
+    assert refused.value.code == "NOT_MAIN"
+    with pytest.raises(BandroomError) as refused:
+        create_track(store, "ai.second", "Bass", 33, sounds=request_sounds(store.ws))
+    assert refused.value.code == "NOT_MAIN"
+    with pytest.raises(BandroomError) as refused:
+        store.append("ai.second", "clips_written", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": NOTES_A}]})
+    assert refused.value.code == "NOT_OWNER" and "ai.main" in refused.value.hint  # who owns the track
+    assert store.latest_revision() == revision
 
 
 def test_writing_a_tracks_clips_on_a_full_song_takes_under_300_ms(empty) -> None:

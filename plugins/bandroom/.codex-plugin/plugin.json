@@ -1,0 +1,9 @@
+{
+  "name": "bandroom",
+  "version": "0.0.1",
+  "description": "Write songs with your AI app in the folder you open: music, lyrics and vocals in a local studio, exported as MIDI or WAV.",
+  "license": "MIT",
+  "homepage": "https://github.com/zktx-mcp/bandroom-mcp",
+  "repository": "https://github.com/zktx-mcp/bandroom-mcp",
+  "mcpServers": "./.mcp.json"
+}

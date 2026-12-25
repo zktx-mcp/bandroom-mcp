@@ -282,7 +282,8 @@ def test_without_a_default_soundfont_the_error_names_the_others(fonts) -> None:
     assert refused["code"] == "NO_SOUNDFONT" and "piano/Concert.sf2" in refused["hint"]
 
 
-def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None:
+def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeypatch) -> None:
+    from bandroom import host
     from bandroom.cli import main
 
     (resources(fonts["ws"]) / "A_cut.sf2").write_bytes(b"RIFF")
@@ -294,7 +295,8 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys) -> None
     # nothing of it is decided as before
     assert error(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))["code"] == "BAD_SOUNDFONT"
     assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
-    finished(main(["doctor", str(fonts["ws"].root)]))
+    monkeypatch.setattr(host, "cwd", lambda: str(fonts["ws"].root))  # run in the project folder
+    finished(main(["doctor"]))
     assert "[warn] soundfont" in capsys.readouterr().out
 
 

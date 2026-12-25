@@ -1,9 +1,12 @@
-"""The MCP server for one project, spoken over stdio.
+"""The MCP server, spoken over stdio, for the project in the folder it was started in.
 
-The AI client starts it from the project's `.mcp.json` and stops it when the session ends. Several clients may run
-their own server for the same folder at once; the project's gate and the work's store serialize their writes.
+The AI app starts it (``bandroom-mcp`` with no command) in the folder the person opened, and stops it when the session
+ends. That folder is the only one it acts on (``workspace.project_in``): before it holds a project, every call is
+answered with why (NOT_A_PROJECT, with the command that makes one there), and the first call after one is made there
+opens it. Several apps may run their own server for the same folder at once; the project's gate and the work's store
+serialize their writes.
 
-The Node host speaks the protocol (``src/mcp.mts``): ``start`` sets up this project's tools and leaves them to it
+The Node host speaks the protocol (``src/mcp.mts``): ``start`` sets up the tools and leaves them to it
 (``host.serve``); it lists them with ``tools`` and hands each call to ``call`` with its arguments as the client wrote
 them.
 """
@@ -12,13 +15,12 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
 
 from bandroom import __version__, host
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
 from bandroom.mcp_tools import BandroomServer, register_tools, unexpected_answer
-from bandroom.workspace import TOKEN_ENV, Workspace, find_workspace
+from bandroom.workspace import Workspace, command, project_in, project_made_in, waiting_in
 
 INSTRUCTIONS = (
     "Bandroom lets you write music as MIDI with the person. Call `join` first to learn your agent id and role, "
@@ -32,37 +34,61 @@ INSTRUCTIONS = (
 _served: BandroomServer | None = None  # the tools this process serves, once ``start`` set them up
 
 
-def create_server(store: EventStore, ws: Workspace, token: str | None) -> BandroomServer:
-    mcp = BandroomServer("bandroom", version=__version__, instructions=INSTRUCTIONS)
-    register_tools(mcp, store, ws, token)
+def instructions(ws: Workspace) -> str:
+    """What the server tells the AI app as it starts, with a project in its folder or none yet (``INSTRUCTIONS``): the
+    folder it acts on, how the person's asking to use Bandroom there opens the project or makes one (only in the folder
+    the person opened), that the project's instructions (``AGENTS.md``, which a new project's init writes during the
+    session) are read once the song is open, and how to run Bandroom's commands there with this installation
+    (``workspace.command``), the studio opened as those instructions say."""
+    return (
+        f"{INSTRUCTIONS} Bandroom works only in the folder it was started in, {ws.root}, never in another. When the person "
+        "asks to use Bandroom there, call `join`: in a folder that holds a project it opens the song as it is. If it answers "
+        "NOT_A_PROJECT, the folder has no project yet. Make one only in the folder the person opened in the app, your "
+        f"working folder: if that is not {ws.root}, run nothing and ask the person to open the song's folder in the app. "
+        f"Otherwise run `{command('init')}` in that folder (with --title, --key, --bpm or --time-sig only when the person "
+        "gives them), tell the person what it printed, then call `join` again. Never run `init` where a project is, and "
+        "tell the person any error as it is, with its hint. Once `join` opens the song, read AGENTS.md in that folder, the "
+        "project's instructions (init writes them, so the app may not have loaded them), and follow them. Run Bandroom's "
+        "other commands in that folder the same way, with `connect`, `doctor` or `studio` in place of `init`; `studio` "
+        "keeps running, so start it in the background, then open the address it prints in the app's embedded browser as "
+        "AGENTS.md says."
+    )
+
+
+def create_server(store: EventStore, ws: Workspace) -> BandroomServer:
+    mcp = BandroomServer("bandroom", version=__version__, instructions=instructions(ws))
+    register_tools(mcp, store, ws)
     return mcp
 
 
-def resolve_workspace(project: Any = None) -> Workspace:
-    """The project around the working directory, or ``project`` when the client starts us elsewhere.
-
-    The working directory wins so that a copied folder never writes to the original.
-    """
-    try:
-        return find_workspace(host.cwd())
-    except BandroomError as exc:
-        if project is None or exc.code != "NOT_A_PROJECT":
-            raise
-    return find_workspace(project)
-
-
-def start(project: Any = None) -> None:
-    """Set up the tools of the project (``resolve_workspace``), with the token the client started this server with,
-    and leave them to the host to serve on stdin/stdout: nothing else may write to stdout."""
+def start() -> None:
+    """Set up the tools of the project in the working directory (``workspace.project_in``), or of that folder, kept by
+    what it is, when it holds none yet (``workspace.waiting_in``; each call is then answered with why:
+    ``Calls.identify``), and leave them to the host to serve on stdin/stdout: nothing else may write to stdout."""
     global _served
-    ws = resolve_workspace(project)
-    _served = create_server(EventStore.open(ws), ws, host.env(TOKEN_ENV))
+    try:
+        ws = project_in(host.cwd())
+    except BandroomError:
+        ws = waiting_in(host.cwd())
+    _served = create_server(EventStore.open(ws), ws)
     host.serve("mcp", {"name": _served.name, "version": _served.version, "instructions": _served.instructions})
 
 
 def _server() -> BandroomServer:
+    """The tools this process serves: once a project is made in the folder that held none when they were set up, the
+    tools of that project, which keep the pace calls were taken at (``BandroomServer.admission``). A project another
+    folder put at that folder's path is never served (``workspace.project_made_in``)."""
+    global _served
     if _served is None:
         raise RuntimeError("The MCP server was not started")
+    if _served.calls.ws.project is None:
+        try:
+            ws = project_made_in(_served.calls.ws)
+        except BandroomError:
+            return _served  # each call is answered with why (``Calls.identify``)
+        bound = create_server(EventStore.open(ws), ws)
+        bound.admission = _served.admission
+        _served = bound
     return _served
 
 

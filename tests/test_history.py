@@ -31,9 +31,7 @@ def test_replay_gives_the_same_state_from_the_log_alone(empty) -> None:
 
 
 def test_a_change_writes_no_midi_file(studio: Studio) -> None:
-    from bandroom.workspace import MAIN_AGENT_ID, load_config
-
-    song = {"ws": studio.ws, "store": studio.store, "token": load_config(studio.ws)["agents"][MAIN_AGENT_ID]["token"]}
+    song = {"ws": studio.ws, "store": studio.store}
     before = studio.store.latest_revision()
     # From the studio and from a tool: the change is recorded and answered, and only an export writes the file.
     status, body = post(studio, "/api/mix", {"tracks": {str(studio.store.state["tracks"]["Piano"]["id"]): {"volume": 50}}})

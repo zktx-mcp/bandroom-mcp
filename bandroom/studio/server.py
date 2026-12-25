@@ -1,4 +1,4 @@
-"""The studio's local web server (`bandroom studio`).
+"""The studio's local web server (`bandroom-mcp studio`).
 
 The Node host listens (``src/studio.mts``): on 127.0.0.1 only, each request handed whole to ``handle`` here, which gives
 its whole answer, one request at a time; one that runs the engine awaits it. Requests whose Host or Origin is not this server are refused, so other web pages cannot read or
@@ -246,7 +246,7 @@ class Handling:
             return self._error(400, exc)
         except Exception:
             traceback.print_exc(file=sys.stderr)
-            return self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom doctor` checks the project."))
+            return self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom-mcp doctor` checks the project."))
 
     async def _get(self, path: str, query: dict[str, str]) -> Answer:
         if path in ("/", "/index.html"):

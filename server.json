@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.zktx-mcp/bandroom-mcp",
+  "description": "A local MCP studio where your AI app writes songs with you, exported as MIDI or WAV.",
+  "repository": {
+    "url": "https://github.com/zktx-mcp/bandroom-mcp",
+    "source": "github"
+  },
+  "version": "0.0.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "bandroom-mcp",
+      "version": "0.0.1",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

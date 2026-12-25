@@ -51,7 +51,7 @@ class EventStore:
         self.ws = ws
         self._path = path
         self._name = name or str(path)  # how a refusal names a private work file: the file it is a copy of, when it is one
-        self._song = song  # whether the log must hold a song made by bandroom init (not one being made)
+        self._song = song  # whether the log must hold a song made by bandroom-mcp init (not one being made)
         # The latest state of the work last read, caught up with what other processes record, so a read does not
         # replay the whole log. A past state is replayed.
         self._state: dict[str, Any] | None = None
@@ -68,7 +68,7 @@ class EventStore:
     @classmethod
     def private(cls, path: Any, *, song: bool = True, name: str | None = None) -> EventStore:
         """The log of the work file at ``path``, private to the caller; ``song``: refused (BAD_EVENT_LOG) unless it holds
-        a song made by bandroom init (False for one whose song is being recorded now); ``name``: how a refusal names the
+        a song made by bandroom-mcp init (False for one whose song is being recorded now); ``name``: how a refusal names the
         file (the one it is a copy of), its path when not given."""
         return cls(path=path, song=song, name=name)
 
@@ -190,7 +190,7 @@ class EventStore:
             raise works.not_read(path, exc) from exc
         if self._song and (state.get("song") is None or main_agent(state) is None):
             raise BandroomError(
-                "BAD_EVENT_LOG", f"{path} is not a Bandroom work: it holds no song made by bandroom init", where="work",
+                "BAD_EVENT_LOG", f"{path} is not a Bandroom work: it holds no song made by bandroom-mcp init", where="work",
                 hint="Bandroom left the file as it is and opened nothing. It is not taken for no work: ask the person to check it.",
             )
         self._state = state

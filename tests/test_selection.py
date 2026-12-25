@@ -134,6 +134,20 @@ def test_clearing_and_bad_selections(project, store: EventStore) -> None:
             save_selection(ws, store.state, given, work(store))
         assert err.value.code == "BAD_SELECTION" and err.value.where == "selection"
         assert kept(ws).is_dir()
+    # The project's cache folder made a link to a folder elsewhere: nothing is kept or read through it.
+    kept(ws).rmdir()
+    cache, elsewhere = kept(ws).parent, Path(str(ws.root)).parent / "elsewhere"
+    cache.rename(Path(str(ws.root)).parent / "old-cache")
+    elsewhere.mkdir()
+    cache.symlink_to(elsewhere, target_is_directory=True)
+    for given in (None, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 1}):
+        with pytest.raises(BandroomError) as err:
+            save_selection(ws, store.state, given, work(store))
+        assert err.value.code == "BAD_SELECTION" and "link" in err.value.hint
+    with pytest.raises(BandroomError) as err:
+        load_selection(ws, store.state, work(store))
+    assert err.value.code == "BAD_SELECTION"
+    assert cache.is_symlink() and list(elsewhere.iterdir()) == []
 
 
 def test_studio_saves_and_reads_the_selection(studio: Studio) -> None:

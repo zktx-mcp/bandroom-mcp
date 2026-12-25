@@ -23,6 +23,7 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync } 
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+// yaml ships CommonJS: the package.json beside it says so, in a package whose files are otherwise ES modules.
 export const YAML = createRequire(import.meta.url)("../studio/static/vendor/yaml/dist/index.js");
 
 // The configurations, by the file names the format gives them (OpenUtau's DiffSinger singer has dsconfig.yaml, and a

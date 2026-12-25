@@ -336,7 +336,7 @@ def _stamp(path: Any, origin: dict[str, Any]) -> None:
 
 def _readable(path: Any, name: str) -> None:
     """BAD_EVENT_LOG unless the work file at ``path`` (a copy private to the caller, told as the file ``name`` it is a
-    copy of) holds a song made by ``bandroom init``: its events read and applied, with the song and its main agent."""
+    copy of) holds a song made by ``bandroom-mcp init``: its events read and applied, with the song and its main agent."""
     from bandroom.core.events import EventStore
 
     EventStore.private(path, name=name).state  # noqa: B018 (read for what it refuses)
@@ -406,7 +406,7 @@ def _first(*, title: str, key: str, bpm: float, time_sig: str, main_app: str) ->
 
 
 def first_events(store: Any, **song: Any) -> None:
-    """Record a new song and its main agent (``bandroom init``, a new draft; ``song``: its title, key, bpm, time
+    """Record a new song and its main agent (``bandroom-mcp init``, a new draft; ``song``: its title, key, bpm, time
     signature and main agent's app)."""
     for author, type_, payload in _first(**song):
         store.append(author, type_, payload)

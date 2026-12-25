@@ -1,7 +1,7 @@
 // Bandroom's input and output at its real boundaries, run with Node's test runner on the built command (npm run build;
-// node --test test/): a project made by `bandroom init`, its MCP servers started from its own .mcp.json entry, each a
-// process of its own, and spoken to through the SDK's client and, where the written form of a number matters, as raw
-// JSON-RPC lines; its studio over HTTP; and the host's download from an HTTP server. What Bandroom's Python decides is
+// node --test test/): a project made by `bandroom-mcp init`, its MCP servers started as an AI app starts them (the
+// command with no arguments, in the folder the app opened), each a process of its own, and spoken to through the
+// SDK's client and, where the written form of a number matters, as raw JSON-RPC lines; its studio over HTTP; and the host's download from an HTTP server. What Bandroom's Python decides is
 // checked by the Python tests (tests/); here, that it reaches the wire as decided, that waits on the host (an engine
 // run, the RMIDI check's child) keep the event loop serving, and that writers in separate processes keep one log.
 //
@@ -54,32 +54,37 @@ function bandroom(args, env, cwd = undefined) {
 let folder;
 let song;
 let env;
-let entry;
+
+/** The default soundfont's two files, as the stand-in server has them, put in ``project``'s Resources/ for its init
+ * to find (made with its folder). */
+function offlineSoundfont(project) {
+  return python(`
+from pathlib import Path
+from bandroom import soundfont
+from tests.support import FAKE_SERVER
+resources = Path(${JSON.stringify(path.join(project, "Resources"))})
+resources.mkdir(parents=True)
+for download, data in zip(soundfont.DEFAULT, FAKE_SERVER.values()):
+    (resources / download.name).write_bytes(data)
+`);
+}
 
 before(async () => {
   folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bandroom-boundaries-")));
   song = path.join(folder, "song");
   env = { PATH: process.env.PATH ?? "", HOME: folder };
-  await python(`
-from pathlib import Path
-from bandroom import soundfont
-from tests.support import FAKE_SERVER
-resources = Path(${JSON.stringify(path.join(song, "Resources"))})
-resources.mkdir(parents=True)
-for download, data in zip(soundfont.DEFAULT, FAKE_SERVER.values()):
-    (resources / download.name).write_bytes(data)
-`);
-  const init = await bandroom(["init", song, "--title", "Test Song"], env);
+  await offlineSoundfont(song);
+  const init = await bandroom(["init", "--title", "Test Song"], env, song);
   assert.equal(init.status, 0, init.stderr);
-  entry = JSON.parse(await fs.readFile(path.join(song, ".mcp.json"), "utf8")).mcpServers.bandroom;
 });
 
 after(async () => {
   if (folder) await fs.rm(folder, { recursive: true, force: true });
 });
 
+/** An MCP client of the server an AI app starts in the folder ``cwd``: the command, with no arguments, there. */
 async function connected(cwd = song) {
-  const transport = new StdioClientTransport({ command: entry.command, args: entry.args, env: { ...env, ...entry.env }, cwd, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env, cwd, stderr: "pipe" });
   const client = new Client({ name: "bandroom-test", version: "0" });
   await client.connect(transport);
   return client;
@@ -107,17 +112,27 @@ test("an MCP client lists the tools and writes a song through them", async () =>
   for (const name of ["Library", "Resources", "Work"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
 });
 
-test("a server started outside the folder serves the project its entry names", async () => {
-  const elsewhere = await fs.mkdtemp(path.join(folder, "elsewhere-"));
-  const client = await connected(elsewhere);
+test("a server started in a folder with no project says how to make one there, then serves the project made there", async () => {
+  const fresh = await fs.mkdtemp(path.join(folder, "fresh-"));
+  const client = await connected(fresh);
   try {
-    assert.equal(told(await client.callTool({ name: "join" })).agent_id, "ai.main");
+    const refused = await client.callTool({ name: "join" });
+    assert.equal(refused.isError, true);
+    const why = JSON.parse(refused.content[0].text);
+    assert.equal(why.code, "NOT_A_PROJECT");
+    assert.ok(why.hint.includes(MAIN) && why.hint.includes(" init"), why.hint); // the init command of this installation
+    await offlineSoundfont(fresh);
+    const init = await bandroom(["init", "--title", "Fresh Song"], env, fresh); // as the AI runs it, in that folder
+    assert.equal(init.status, 0, init.stderr);
+    const joined = told(await client.callTool({ name: "join" })); // the same server, now in that project
+    assert.equal(joined.agent_id, "ai.main");
+    assert.equal(joined.song.title, "Fresh Song");
   } finally {
     await client.close();
   }
 });
 
-test("a server started in a copy of the project serves the copy, never the project its entry names", async () => {
+test("a server started in a copy of the project serves the copy, never the original", async () => {
   const copy = path.join(folder, "copy");
   await fs.cp(song, copy, { recursive: true });
   const client = await connected(copy);
@@ -132,14 +147,6 @@ test("a server started in a copy of the project serves the copy, never the proje
   } finally {
     await original.close();
   }
-});
-
-test("a server outside any project fails on the error output only", async () => {
-  const nowhere = await fs.mkdtemp(path.join(folder, "nowhere-"));
-  const ran = await bandroom(["mcp"], env, nowhere);
-  assert.equal(ran.status, 1);
-  assert.equal(ran.stdout, ""); // the output is the protocol's
-  assert.match(ran.stderr, /NOT_A_PROJECT/);
 });
 
 test("an MCP server answers a ping while a tool call waits on an engine run", async () => {
@@ -161,7 +168,7 @@ test("an MCP server answers a ping while a tool call waits on an engine run", as
 
 /** The MCP server, spoken to as raw JSON-RPC lines: ``send`` writes one line, ``answer(id)`` awaits the response to it. */
 async function rawServer() {
-  const child = spawn(entry.command, entry.args, { env: { ...env, ...entry.env }, cwd: song, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [MAIN], { env, cwd: song, stdio: ["pipe", "pipe", "pipe"] });
   const answers = new Map();
   const waiting = new Map();
   let pending = "";
@@ -215,11 +222,11 @@ function freePort() {
   });
 }
 
-/** The project's studio, started with the built command (``args`` after its folder: a free port unless given): its
+/** The project's studio, started with the built command in its folder (``args``: a free port unless given): its
  * process and the address it opened. */
 async function openStudio(args = undefined) {
   const given = args ?? ["--port", String(await freePort())];
-  const studio = spawn(process.execPath, [MAIN, "studio", song, ...given], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const studio = spawn(process.execPath, [MAIN, "studio", ...given], { env, cwd: song, stdio: ["ignore", "pipe", "pipe"] });
   const url = await new Promise((resolve, reject) => {
     let out = "";
     studio.stdout.on("data", (data) => {
@@ -292,7 +299,7 @@ test("the studio on a port another program listens on fails as a command, and se
   });
   try {
     const busy = other.address().port;
-    const ran = await bandroom(["studio", song, "--port", String(busy)], env);
+    const ran = await bandroom(["studio", "--port", String(busy)], env, song);
     assert.equal(ran.status, 1, ran.stderr);
     assert.match(ran.stderr, /PORT_IN_USE/);
     assert.ok(ran.stderr.includes(`127.0.0.1:${busy} (`), ran.stderr); // the port tried, with the system's reason

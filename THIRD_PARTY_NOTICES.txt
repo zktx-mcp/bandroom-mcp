@@ -1,0 +1,81 @@
+Third-party software in bandroom-mcp
+
+Bandroom itself is under the MIT License (LICENSE). The package also holds the
+third-party files below, each under its own license. The full text of each
+license is in LICENSES/, and beside the files as their package ships it.
+
+
+In the package
+--------------
+
+spessasynth_lib 4.4.13
+  License: Apache-2.0
+  Files:   bandroom/studio/static/vendor/spessasynth_lib/
+  Text:    LICENSES/spessasynth_lib.txt
+  Source:  https://github.com/spessasus/spessasynth_lib
+
+spessasynth_core 4.4.16, one file changed by Bandroom
+  License: Apache-2.0
+  Files:   bandroom/studio/static/vendor/spessasynth_core/
+           (index.js is Bandroom's change of the release's dist/index.js:
+           bandroom/studio/static/vendor/README.md says what changed)
+  Text:    LICENSES/spessasynth_core.txt
+  Source:  https://github.com/spessasus/spessasynth_core
+
+fflate 0.8.4
+  License: MIT
+  Files:   bandroom/studio/static/vendor/fflate/
+  Text:    LICENSES/fflate.txt
+  Source:  https://github.com/101arrowz/fflate
+
+stb-vorbis 0.0.8
+  License: Apache-2.0
+  Files:   bandroom/studio/static/vendor/stb-vorbis/
+  Text:    LICENSES/stb-vorbis.txt
+  Source:  https://www.npmjs.com/package/stb-vorbis
+
+yaml 2.9.1
+  License: ISC
+  Files:   bandroom/studio/static/vendor/yaml/
+           (package.json there is Bandroom's: it only says the files are
+           CommonJS)
+  Text:    LICENSES/yaml.txt
+  Source:  https://www.npmjs.com/package/yaml
+
+onnxruntime-web 1.31.1
+  License: MIT
+  Files:   bandroom/studio/static/vendor/onnxruntime-web/
+  Text:    LICENSES/onnxruntime-web.txt, and the notices it ships for the
+           software it holds: LICENSES/onnxruntime-web-ThirdPartyNotices.txt
+  Source:  https://www.npmjs.com/package/onnxruntime-web
+
+mido 1.3.3 (Python)
+  License: MIT
+  Files:   vendor/python/mido/, vendor/python/mido-1.3.3.dist-info/
+  Text:    LICENSES/mido.txt
+  Source:  the Python package mido 1.3.3
+
+packaging 26.4 (Python)
+  License: Apache-2.0 or BSD-2-Clause, at your choice (its LICENSE)
+  Files:   vendor/python/packaging/, vendor/python/packaging-26.4.dist-info/
+  Text:    LICENSES/packaging.txt, LICENSES/packaging-LICENSE.APACHE.txt,
+           LICENSES/packaging-LICENSE.BSD.txt
+  Source:  the Python package packaging 26.4
+
+
+Installed by npm beside the package, not in it
+----------------------------------------------
+
+npm installs these dependencies, and the packages they depend on, each with
+its own license:
+
+  @modelcontextprotocol/sdk 1.32.1   MIT
+  pyodide 314.0.8                    MPL-2.0
+  zod 4.6.7                          MIT
+
+
+Not in the package
+------------------
+
+The default soundfont, MuseScore_General (MIT), is downloaded with its license
+into each project's Resources/ folder by bandroom-mcp init.

@@ -1,6 +1,5 @@
 import json
 import re
-import stat
 from pathlib import Path
 
 import pytest
@@ -10,13 +9,13 @@ from bandroom.core.events import EventStore
 from bandroom.core.exports import export_project
 from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project, write_guide
 from bandroom.errors import BandroomError
-from bandroom.workspace import MAIN_AGENT_ID, TOKEN_ENV, Workspace, find_workspace, load_config, mcp_args
+from bandroom.workspace import MAIN_AGENT_ID, Workspace, project_in
 
 from .conftest import FAKE_SERVER, REAL_DOWNLOADS, fake_download, finished, resources
 
 
 def made(root):
-    """A new project in ``root``, as ``bandroom init`` makes it (``create_project``, run to its end)."""
+    """A new project in ``root``, as ``bandroom-mcp init`` makes it (``create_project``, run to its end)."""
     return finished(create_project(root))
 
 
@@ -27,23 +26,15 @@ def _file(path) -> Path:
 
 def test_init_creates_the_project_folder(project):
     ws = project.workspace
-    for path in (works.active_path(ws), ws.config_path, ws.mcp_json, ws.agent_guide):
+    for path in (works.active_path(ws), ws.agent_guide):
         assert _file(path).is_file(), path
     assert _file(ws.exports_dir).is_dir() and _file(ws.cache_dir).is_dir() and _file(ws.library_dir).is_dir()
     assert not _file(ws.common_mid).exists()  # written only when an export is asked for
-
-    config = load_config(ws)
-    token = config["agents"][MAIN_AGENT_ID]["token"]
-    entry = json.loads(_file(ws.mcp_json).read_text(encoding="utf-8"))["mcpServers"]["bandroom"]
-    assert entry == {"type": "stdio", "command": host.node(), "args": mcp_args(ws), "env": {TOKEN_ENV: token}}
-    assert stat.S_IMODE(_file(ws.config_path).stat().st_mode) == 0o600
-    assert stat.S_IMODE(_file(ws.mcp_json).stat().st_mode) == 0o600
+    assert not (_file(ws.root) / ".mcp.json").exists()  # the AI app starts Bandroom as it is installed there, from any folder
 
     state = EventStore.open(ws).state
     assert state["song"]["title"] == "Test Song"
     assert state["library"][MAIN_AGENT_ID]["kind"] == "agent"
-    work_bytes = b"".join(p.read_bytes() for p in _file(ws.work_dir).glob(f"{works.ACTIVE}*"))
-    assert token.encode() not in work_bytes  # tokens never enter the work
 
 
 def test_init_refuses_an_existing_project(project):
@@ -65,17 +56,17 @@ def test_non_ascii_anywhere_in_the_path_is_rejected(tmp_path):
     assert exc.value.code == "NON_ASCII_PATH"
 
 
-def test_init_keeps_other_mcp_servers_and_existing_guidance(tmp_path):
+def test_init_leaves_the_person_s_mcp_json_and_keeps_existing_guidance(tmp_path):
     root = tmp_path / "song"
     root.mkdir()
-    (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"type": "stdio", "command": "x"}}}), encoding="utf-8")
+    servers = json.dumps({"mcpServers": {"other": {"type": "stdio", "command": "x"}}})
+    (root / ".mcp.json").write_text(servers, encoding="utf-8")
     # the markers mentioned within the person's lines are not the section's: they mark nothing
     notes = f"# My notes\n\nKeep `{GUIDE_BEGIN}` above the generated instructions.\nProtect the score in this folder.\nKeep `{GUIDE_END}` below them.\n"
     (root / "AGENTS.md").write_text(notes, encoding="utf-8")
     made(root)
 
-    servers = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
-    assert set(servers) == {"other", "bandroom"}
+    assert (root / ".mcp.json").read_text(encoding="utf-8") == servers  # the person's file, as it was
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert guide.startswith(notes)
     assert guide.splitlines().count(GUIDE_BEGIN) == 1 and guide.splitlines().count(GUIDE_END) == 1
@@ -112,26 +103,42 @@ def test_init_refuses_bandroom_markers_that_do_not_mark_one_section(tmp_path, te
     assert not Workspace(root).exists()  # no song: once the markers are put right, init runs again
 
 
-def test_find_workspace_walks_up(project):
+def test_init_writes_no_agents_md_through_a_link_and_leaves_it_as_it_is(tmp_path):
+    shared = tmp_path / "shared.md"  # a guide the person keeps outside the song folder
+    shared.write_text("# Notes for every project\n", encoding="utf-8")
+    root = tmp_path / "song"
+    root.mkdir()
+    (root / "AGENTS.md").symlink_to(shared)
+    with pytest.raises(BandroomError) as exc:
+        made(root)
+    assert exc.value.code == "GUIDE_NOT_A_FILE" and "link" in exc.value.message and "init" in exc.value.hint
+    assert (root / "AGENTS.md").is_symlink() and shared.read_text(encoding="utf-8") == "# Notes for every project\n"
+    assert [p.name for p in root.iterdir()] == ["AGENTS.md"]  # no song: nothing was written
+
+
+def test_the_project_is_the_folder_itself_never_one_above_it(project, tmp_path):
+    assert project_in(project.workspace.root) == project.workspace
     nested = _file(project.workspace.root) / "a" / "b"
     nested.mkdir(parents=True)
-    assert find_workspace(nested).root == project.workspace.root
-
-
-def test_find_workspace_outside_a_project(tmp_path):
+    for folder in (nested, tmp_path):  # inside a project, and outside any
+        with pytest.raises(BandroomError) as exc:
+            project_in(folder)
+        assert exc.value.code == "NOT_A_PROJECT" and exc.value.where == str(folder.resolve()) and "init" in exc.value.hint
+    # Nor is a folder whose .bandroom is a link to another project's: that project is not opened through it.
+    linked = tmp_path / "linked"
+    (linked / "Work").mkdir(parents=True)
+    (linked / ".bandroom").symlink_to(_file(project.workspace.dot), target_is_directory=True)
     with pytest.raises(BandroomError) as exc:
-        find_workspace(tmp_path)
+        project_in(linked)
     assert exc.value.code == "NOT_A_PROJECT"
 
 
 def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as_it_is(tmp_path):
-    # Folders under it do not walk up into it.
     home = tmp_path / "parent"
     (home / ".bandroom" / "cache").mkdir(parents=True)
-    work = home / "Documents" / "code"
-    work.mkdir(parents=True)
+    (home / "Documents").mkdir()
     with pytest.raises(BandroomError) as exc:
-        find_workspace(work)
+        project_in(home)
     assert exc.value.code == "NOT_A_PROJECT"
 
     # Nor is a project made over it: it is told for what it is, and nothing is written there.
@@ -141,21 +148,18 @@ def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as
     assert sorted(p.name for p in home.iterdir()) == [".bandroom", "Documents"]
     assert [p.name for p in (home / ".bandroom").iterdir()] == ["cache"] and list((home / ".bandroom" / "cache").iterdir()) == []
 
-    # A folder of its own under it is where a song is made, and the folders under that one find it.
+    # A folder of its own under it is where a song is made.
     song = home / "Documents" / "song"
     assert str(made(song).workspace.root) == str(song.resolve())
-    nested = song / "a" / "b"
-    nested.mkdir(parents=True)
-    assert str(find_workspace(nested).root) == str(song.resolve())
 
-    # A project with no active work is still the project: found from below, and not made again (a new draft or a restore
-    # puts a work there).
-    _file(works.active_path(find_workspace(song))).unlink()
-    assert str(find_workspace(nested).root) == str(song.resolve())
+    # A project with no active work is still the project: found, and not made again (a new draft or a restore puts a
+    # work there).
+    _file(works.active_path(project_in(song))).unlink()
+    assert str(project_in(song).root) == str(song.resolve())
     with pytest.raises(BandroomError) as exc:
         made(song)
     assert exc.value.code == "PROJECT_EXISTS" and "no active work" in exc.value.message and "new_draft" in exc.value.hint
-    assert works.active_path(find_workspace(song)) is None  # nothing was put there
+    assert works.active_path(project_in(song)) is None  # nothing was put there
 
 
 def test_init_downloads_the_default_soundfont_into_the_project_folder(project, isolated_home):
@@ -168,7 +172,7 @@ def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
     item, notice = soundfont.DEFAULT
     monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download(item.name, item.url, item.size, "0" * 64), notice))
     result = made(tmp_path / "song")  # the song is made all the same
-    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH" and "bandroom connect" in result.soundfont_error.hint
+    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH" and "bandroom-mcp connect" in result.soundfont_error.hint
     assert list(resources(result.workspace).iterdir()) == []  # no partial or wrong file left behind
 
 
@@ -257,7 +261,7 @@ def test_a_file_named_resources_is_left_as_it_is_and_the_song_is_made(tmp_path):
     result = made(root)
     assert works.active_path(result.workspace) is not None
     assert result.soundfont_error.code == "SOUNDFONT_NOT_SAVED" and result.soundfonts.written == ()
-    assert "bandroom connect" in result.soundfont_error.hint
+    assert "bandroom-mcp connect" in result.soundfont_error.hint
     assert (root / "Resources").read_text(encoding="utf-8") == "the person's notes"
 
     other = tmp_path / "other"  # Resources/ that can be listed but not searched: what is in it is not taken as nothing

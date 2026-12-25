@@ -33,7 +33,7 @@ from .conftest import new_occurrences, payload, registered_tools, tool, use_soun
 NOT_MET_BY_TOOLS = {
     "BAD_JSON", "BAD_REQUEST", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
     "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
-    "BAD_MCP_JSON", "GUIDE_MARKERS", "NON_ASCII_PATH", "NOT_A_PROJECT", "PROJECT_EXISTS",
+    "GUIDE_MARKERS", "GUIDE_NOT_A_FILE", "PROJECT_EXISTS",
     "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI", "BAD_EVENT_LOG",
     "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_PROJECT", "UNKNOWN_EVENT",
     # the studio's side of rendering and mutes: fetching a model, keeping a render, claiming or finishing an agent's

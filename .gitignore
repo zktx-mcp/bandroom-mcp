@@ -4,9 +4,10 @@ __pycache__/
 *.egg-info/
 /build/
 /dist/
+/release/
 .venv/
 .pytest_cache/
-# local client configuration (holds a path and a token)
+# local client configuration (holds this computer's paths)
 /.mcp.json
 /.*/launch.json
 /.*/settings*.json

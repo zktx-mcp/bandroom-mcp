@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bandroom import host
 from bandroom.cli import main
 from bandroom.core.project import create_project
 
@@ -31,7 +32,7 @@ def tree(root: Path, skip: Path) -> dict[str, int]:
     return out
 
 
-def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_home: Path, capsys) -> None:
+def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_home: Path, capsys, monkeypatch) -> None:
     folder = tmp_path / "work" / "song"
     folder.parent.mkdir()
     isolated_home.chmod(stat.S_IRUSR | stat.S_IXUSR)  # anything that tries to write to the home folder fails loudly
@@ -49,15 +50,15 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
                 lead = session["store"].state["tracks"]["Lead"]["id"]  # the studio holds a track by its id
                 assert post(server, "/api/selection", {"selection": {"tracks": [lead], "from_bar": 1, "to_bar": 2}})[0] == 200
                 assert post(server, "/api/mix", {"tracks": {str(lead): {"volume": 50}}})[0] == 200
-        assert finished(main(["export", str(folder), "--at-revision", "4"])) == 0
-        assert finished(main(["doctor", str(folder)])) == 0
-        assert finished(main(["connect", str(folder)])) == 0
+        monkeypatch.setattr(host, "cwd", lambda: str(folder))  # the commands, run in the project folder
+        assert finished(main(["export", "--at-revision", "4"])) == 0
+        assert finished(main(["doctor"])) == 0
+        assert finished(main(["connect"])) == 0
         capsys.readouterr()
     finally:
         isolated_home.chmod(stat.S_IRWXU)
     assert tree(tmp_path, folder) == before  # nothing outside the project folder was created or changed
     assert list(isolated_home.iterdir()) == []
     made = {str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()}
-    assert {"Work/work.bandroom", ".bandroom/config.json", ".bandroom/cache/selection.json",
-            "Resources/Default.sf3", "common.mid", "AGENTS.md", ".mcp.json"} <= made
+    assert {"Work/work.bandroom", ".bandroom/cache/selection.json", "Resources/Default.sf3", "common.mid", "AGENTS.md"} <= made
     assert any(name.startswith("exports/") for name in made) and not any(name.startswith(".bandroom/listening/") for name in made)

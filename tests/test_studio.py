@@ -105,7 +105,7 @@ def test_a_missing_soundfont_withholds_the_tracks_that_play_from_it(studio: Stud
     status, body, _ = get(studio, "/api/soundfont")
     assert status == 404
     error = json.loads(body)["error"]
-    assert error["code"] == "NO_SOUNDFONT" and "Resources" in error["hint"] and "bandroom connect" in error["hint"]
+    assert error["code"] == "NO_SOUNDFONT" and "Resources" in error["hint"] and "bandroom-mcp connect" in error["hint"]
     # the status names another performance, so the page reads the song again; its playback says which tracks and why
     assert json.loads(get(studio, "/api/status")[1])["performance"] != before
     unavailable = studio_song(studio)["playback"]["unavailable"]

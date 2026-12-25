@@ -1,4 +1,4 @@
-// The MCP server on stdio (`bandroom mcp`): the protocol is the SDK's low-level Server, every tool and every answer
+// The MCP server on stdio (`bandroom-mcp`, no command): the protocol is the SDK's low-level Server, every tool and every answer
 // Bandroom's Python (bandroom/server.py). A tool call's arguments reach Python as the client wrote them, each number
 // by its own text (73.0 is not 73, and no whole number is rounded), as Bandroom's argument checks take them: that is
 // all the transport below adds to the SDK's stdio framing. Standard output carries protocol messages only.

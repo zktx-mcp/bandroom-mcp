@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The `bandroom` command: Bandroom's Python runs the command (bandroom/cli.py main) with what it prints going to this
-// process's own output and error output. `bandroom mcp` and `bandroom studio` return once their server is set up, and
+// The `bandroom-mcp` command: Bandroom's Python runs the command (bandroom/cli.py main) with what it prints going to this
+// process's own output and error output. `bandroom-mcp` (no command) and `bandroom-mcp studio` return once their server is set up, and
 // it is served from here (src/mcp.mts, src/studio.mts); from then on what Python prints goes to the error output, so an
 // MCP server's standard output carries protocol messages only.
 

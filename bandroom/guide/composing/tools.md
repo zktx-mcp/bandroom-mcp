@@ -29,7 +29,7 @@ Read `words` first if a term here is new to you.
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
 
-**Your role.** `join` returns `role`. Structure, song info, effects and track changes are the main agent's (`NOT_MAIN` for another role). You must own the track for `write_clips`, `write_lyrics`, `set_track` and `delete_track`. The last two also require the `main` role. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. A `player` can read and can write clips on tracks it owns. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `write_lyrics`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 

@@ -1,15 +1,14 @@
-"""A Bandroom project is a folder the user creates. This module owns its layout.
+"""A Bandroom project is a folder the user creates and opens in their AI app. This module owns its layout.
 
 ```
 <project>/
   .bandroom/
-    config.json      machine-local settings: agent tokens
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     cache/           the selection made in the studio, and what each agent last saw
   Library/          the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
-  Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom init downloads the
-                     default soundfont and its license; bandroom connect what is missing of them)
+  Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
+                     the default soundfont and its license; bandroom-mcp connect what is missing of them)
   Work/
     work.bandroom    the active work: the song, its history, the render of each vocal track and the mutes (bandroom/works.py)
     001.work.bak     a backup of a work, numbered; the person may rename the part between the number and .bak
@@ -17,21 +16,28 @@
   common.wav         where the finished song's WAV export goes, written only when one is asked for (bandroom/listening.py)
   exports/          where an export of an earlier revision goes
   AGENTS.md          project instructions for the assistant
-  .mcp.json          tells the MCP client how to start the Bandroom MCP server
 ```
 
 Everything about a song lives in its folder. Bandroom keeps no settings or data anywhere else on the computer. The
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
-active work is backed up, restored or replaced, and is not the project of a copy of the folder.
+active work is backed up, restored or replaced, and is not the project of a copy of the folder. Bandroom's own entries
+there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to
+another place and is not followed, as ``Work/`` and ``Resources/`` are not.
+
+Bandroom acts on one folder only: the one it was started in (``project_in``). The AI app starts the MCP server in the
+folder the person opened, and Bandroom's commands act on the folder they are run in. No folder is looked for above
+it, and no command takes another folder's path: to work on another project, the person opens its folder in the app.
+A server started where there is no project yet keeps that folder by what it is (``waiting_in``), so the project it
+opens later is one made in that folder, never one another folder put at its path brings (``project_made_in``).
 """
 
 from __future__ import annotations
 
-import hmac
+import errno
 import json
 import logging
 import posixpath
-import secrets
+import shlex
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -46,18 +52,19 @@ BANDROOM_DIR = ".bandroom"
 WORK_DIR = "Work"
 RESOURCES_DIR = "Resources"
 LIBRARY_DIR = "Library"
-MAIN_AGENT_ID = "ai.main"
-MCP_SERVER_NAME = "bandroom"
-TOKEN_ENV = "BANDROOM_TOKEN"
+MAIN_AGENT_ID = "ai.main"  # the one agent every MCP call is made as: Bandroom does not tell AI apps apart
+COMMAND = "bandroom-mcp"  # Bandroom's command, as its package installs it
 
 
 @dataclass(frozen=True)
 class Workspace:
     """A project folder (``root``, absolute) and the project it holds (``project``: its ``.bandroom`` folder's device
-    and inode as it was found or made; None when not known)."""
+    and inode as it was found or made; None when not known). ``folder``: the folder's own device and inode, for one
+    that held no project when Bandroom was started in it (``waiting_in``); None otherwise."""
 
     root: PurePosixPath
     project: tuple[str, str] | None = None
+    folder: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "root", PurePosixPath(str(self.root)))
@@ -69,10 +76,6 @@ class Workspace:
     @property
     def gate_path(self) -> PurePosixPath:
         return self.dot / "gate.db"
-
-    @property
-    def config_path(self) -> PurePosixPath:
-        return self.dot / "config.json"
 
     @property
     def cache_dir(self) -> PurePosixPath:
@@ -103,23 +106,20 @@ class Workspace:
         return self.root / "common.wav"
 
     @property
-    def mcp_json(self) -> PurePosixPath:
-        return self.root / ".mcp.json"
-
-    @property
     def agent_guide(self) -> PurePosixPath:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding a ``.bandroom`` folder and a ``Work`` folder: ``bandroom init`` makes them,
-        and the work folder may hold no active work (``bandroom.works``)."""
-        return all(_kind(path) == "dir" for path in (self.dot, self.work_dir))
+        """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``Work`` folder:
+        ``bandroom-mcp init`` makes them, and the work folder may hold no active work (``bandroom.works``, which
+        refuses a ``Work`` that is a link)."""
+        return own_dot(self) is not None and _kind(self.work_dir) == "dir"
 
     def found(self) -> Workspace:
-        """This folder with the project its ``.bandroom`` folder is now."""
-        here = host.stat(self.dot)
-        if here is None or here.kind != "dir":
-            raise _not_a_project(str(self.root))
+        """This folder with the project its own ``.bandroom`` folder is now."""
+        here = own_dot(self)
+        if here is None:
+            raise not_a_project(str(self.root))
         return Workspace(self.root, here.identity)
 
     def contains(self, path: Any) -> bool:
@@ -131,6 +131,25 @@ class Workspace:
 def _kind(path: Any) -> str | None:
     found = host.stat(path)
     return None if found is None else found.kind
+
+
+def own_dot(ws: Workspace) -> host.Stat | None:
+    """The folder's ``.bandroom`` as it is there, when it is a folder of the folder's own: None for nothing there, and
+    for a link (what it leads to is another place's, its gate and cache included) or anything else."""
+    here = host.lstat(ws.dot)
+    return here if here is not None and here.kind == "dir" else None
+
+
+def own_cache(ws: Workspace) -> PurePosixPath:
+    """The project's cache folder (``.bandroom/cache``), where it is or is to be made: refused (an OSError, as the storage
+    refusing it) when something else is there, a link to another place included, so nothing is read or kept through it.
+    What is there is left as it is."""
+    here = host.lstat(ws.cache_dir)
+    if here is not None and here.kind != "dir":
+        link = here.kind == "link"
+        raise OSError(errno.ELOOP if link else errno.ENOTDIR, "it is a link to another place" if link else "it is not a folder",
+                      str(ws.cache_dir))
+    return ws.cache_dir
 
 
 def resolved(path: Any) -> str:
@@ -158,42 +177,77 @@ def check_ascii_path(path: Any) -> None:
         )
 
 
-def _not_a_project(start: str) -> BandroomError:
+def command(*args: str) -> str:
+    """The command line that runs Bandroom's command ``args`` with this installation (the Node.js and the Bandroom this
+    process runs), as a shell takes it: the AI app may have started Bandroom with no ``bandroom-mcp`` on the PATH
+    (``npx``, a plugin)."""
+    return shlex.join([host.node(), f"{host.root()}/dist/main.mjs", *args])
+
+
+def not_a_project(folder: str, init: str = f"{COMMAND} init") -> BandroomError:
+    """NOT_A_PROJECT: ``folder`` holds no Bandroom project; ``init``: the command that makes one there."""
     return BandroomError(
         "NOT_A_PROJECT",
-        f"No Bandroom project found at or above {start}",
-        where=start,
-        hint="Run `bandroom init` in your project folder first.",
+        f"No Bandroom project in {folder}",
+        where=folder,
+        hint=f"Bandroom works only in the folder it was started in. If that is the folder the person opened in the AI app and they "
+             f"ask to use Bandroom there or for a new song, run `{init}` in it, tell them what it printed, and Bandroom's tools then "
+             "work on that project. Otherwise run nothing: the person opens the song's folder in the app; Bandroom never looks in "
+             "another folder by itself.",
     )
 
 
-def find_workspace(start: Any) -> Workspace:
-    """Find the project folder at or above ``start`` (like git does)."""
-    begin = PurePosixPath(resolved(start))
-    for candidate in (begin, *begin.parents):
-        ws = Workspace(candidate)
-        if ws.exists():
-            check_ascii_path(candidate)
-            return ws.found()
-    raise _not_a_project(str(begin))
+def project_in(folder: Any, *, init: str = f"{COMMAND} init") -> Workspace:
+    """The project in ``folder`` itself (NOT_A_PROJECT otherwise, with ``init`` the command that makes one there): no
+    folder above it is looked at, as no other folder is Bandroom's to act on."""
+    root = PurePosixPath(resolved(folder))
+    ws = Workspace(root)
+    if not ws.exists():
+        raise not_a_project(str(root), init)
+    check_ascii_path(root)
+    return ws.found()
 
 
-PROJECT_REPLACED_HINT = ("Projects were moved or swapped while Bandroom had this one open. Nothing was read or changed in the folder's "
-                         "project now. Tell the person: restarting Bandroom (the AI app's server, or the studio) in that folder opens it.")
+def waiting_in(folder: Any) -> Workspace:
+    """The folder ``folder``, which holds no project, kept by what it is now (``Workspace.folder``): the folder a server
+    started there serves once a project is made in it (``project_made_in``)."""
+    root = PurePosixPath(resolved(folder))
+    here = host.stat(root)
+    return Workspace(root, folder=None if here is None else here.identity)
 
 
-def _replaced() -> BandroomError:
-    return BandroomError("PROJECT_REPLACED", "This folder no longer holds the project that was opened here", where="project",
-                         hint=PROJECT_REPLACED_HINT)
+def project_made_in(ws: Workspace) -> Workspace:
+    """The project made in the folder ``ws`` was kept as (``waiting_in``) since: NOT_A_PROJECT while it holds none (with
+    the command that makes one there with this installation); PROJECT_REPLACED when the folder at its path is another
+    one now, moved or swapped in, whose project is not read. The folder is looked at before its project is and again
+    after, so the project found is in the folder kept."""
+    _same_folder(ws)
+    found = project_in(ws.root, init=command("init"))
+    _same_folder(ws)
+    return found
+
+
+def _same_folder(ws: Workspace) -> None:
+    here = host.stat(ws.root)
+    if here is None or here.identity != ws.folder:
+        raise _replaced("The folder Bandroom was started in is no longer at this path")
+
+
+PROJECT_REPLACED_HINT = ("Folders were moved or swapped while Bandroom had this one open. Nothing was read or changed in what the folder "
+                         "holds now. Tell the person: restarting Bandroom (the AI app's server, or the studio) in that folder opens it.")
+
+
+def _replaced(message: str = "This folder no longer holds the project that was opened here") -> BandroomError:
+    return BandroomError("PROJECT_REPLACED", message, where="project", hint=PROJECT_REPLACED_HINT)
 
 
 def project_here(ws: Workspace) -> None:
-    """PROJECT_REPLACED unless the folder's ``.bandroom`` is still the project ``ws`` was found with: what is kept in
-    the folder (the work, settings, the selection, Resources/, exports) is then this project's. A lookup that
-    fails otherwise is raised as it is."""
+    """PROJECT_REPLACED unless the folder's own ``.bandroom`` (``own_dot``) is still the project ``ws`` was found with:
+    what is kept in the folder (the work, settings, the selection, Resources/, exports) is then this project's. A
+    lookup that fails otherwise is raised as it is."""
     if ws.project is None:
         return
-    here = host.stat(ws.dot)
+    here = own_dot(ws)
     if here is None or here.identity != ws.project:
         raise _replaced()
 
@@ -269,133 +323,6 @@ def write_json(path: Any, obj: Any, *, mode: int | None = None) -> None:
     atomic_write_text(path, json_text(obj, indent=2, ensure_ascii=False, end="\n"), mode=mode)
 
 
-# --- config: machine-local settings, never part of the work ----------------
-
-
-def new_token() -> str:
-    return secrets.token_urlsafe(24)
-
-
-CONFIG_HINT = ("The main agent runs `bandroom connect` in the project folder: it writes the settings again. Then ask the person to "
-               "restart the MCP client there.")
-
-
-def usable_token(value: Any) -> bool:
-    """A token of the shape Bandroom gives (``new_token``): text, not empty, ASCII only (``hmac.compare_digest`` compares
-    no other text). Any other value is no agent's token."""
-    return isinstance(value, str) and value != "" and value.isascii()
-
-
-def load_config(ws: Workspace) -> dict[str, Any]:
-    """The machine-local settings: ``{"agents": {agent_id: {"token": ...}}}``."""
-    try:
-        config = read_json(ws.config_path)
-    except FileNotFoundError as exc:
-        raise BandroomError("CONFIG_MISSING", f"{ws.config_path} is missing", hint=CONFIG_HINT) from exc
-    except (OSError, ValueError) as exc:
-        raise BandroomError("BAD_CONFIG", f"{ws.config_path} cannot be read", hint=CONFIG_HINT) from exc
-    if not isinstance(config, dict) or not isinstance(config.get("agents"), dict):
-        raise BandroomError("BAD_CONFIG", f"{ws.config_path} holds no agents", hint=CONFIG_HINT)
-    return config
-
-
-def save_config(ws: Workspace, config: dict[str, Any]) -> None:
-    write_json(ws.config_path, config, mode=0o600)
-
-
-def give_main_agent_token(ws: Workspace, config: dict[str, Any]) -> str:
-    """Give the main agent a new token in the settings ``config`` (any other agent kept as it is) and save them."""
-    token = new_token()
-    config["agents"][MAIN_AGENT_ID] = {"token": token}
-    save_config(ws, config)
-    return token
-
-
-def agent_for_token(config: dict[str, Any], token: Any) -> str | None:
-    """The agent the settings ``config`` give ``token`` to, compared in constant time and only between tokens of the shape
-    Bandroom gives (``usable_token``): a value of another shape, given or kept, names no agent, and an entry of another
-    shape is left as it is."""
-    agents = config.get("agents")
-    if not usable_token(token) or not isinstance(agents, dict):
-        return None
-    for agent_id, entry in sorted(agents.items()):
-        kept = entry.get("token") if isinstance(entry, dict) else None
-        if usable_token(kept) and hmac.compare_digest(kept, token):
-            return agent_id
-    return None
-
-
-def mcp_args(ws: Workspace) -> list[str]:
-    """What a client starts this project's MCP server with, after the Node.js that runs Bandroom: the one place the
-    entry ``bandroom connect`` writes (``mcp_entry``) and the check of it (``doctor``) both take them from."""
-    return [f"{host.root()}/dist/main.mjs", "mcp", "--project", str(ws.root)]
-
-
-def mcp_entry(ws: Workspace, token: str) -> dict[str, Any]:
-    """How a client starts the server: this Node.js, this Bandroom, this project, this agent's token."""
-    return {
-        "type": "stdio",
-        "command": host.node(),
-        "args": mcp_args(ws),
-        "env": {TOKEN_ENV: token},
-    }
-
-
-MCP_JSON_HINT = ("Bandroom changes only its own 'bandroom' entry and keeps the rest of .mcp.json as it is, so it leaves this file "
-                 "alone. Ask the person to correct .mcp.json or remove it, then run the command again.")
-
-
-def read_mcp_json(ws: Workspace) -> dict[str, Any]:
-    """What .mcp.json holds, for its servers (``mcpServers``) to be read or the bandroom entry put among them: none when
-    there is no file. A file that is not a JSON object, or whose ``mcpServers`` is not an object, is BAD_MCP_JSON: what
-    else it holds is the person's, so only they can put it right; ``bandroom connect`` writes the bandroom entry only
-    into an object of servers. A file this computer does not let Bandroom read is BAD_MCP_JSON with why: neither absent
-    nor invalid, and left as it is."""
-    try:
-        data = read_json(ws.mcp_json)
-    except FileNotFoundError:
-        return {}
-    except OSError as exc:
-        raise BandroomError(
-            "BAD_MCP_JSON", f"{ws.mcp_json} cannot be read: {exc.strerror or exc}", where=str(ws.mcp_json),
-            hint="Bandroom left it as it is. Ask the person to check that they can read and write .mcp.json (its permissions), "
-                 "then run the command again.",
-        ) from exc
-    except ValueError as exc:
-        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json} is not valid JSON: {exc}", where=str(ws.mcp_json), hint=MCP_JSON_HINT) from exc
-    if not isinstance(data, dict):
-        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json} must contain a JSON object", where=str(ws.mcp_json), hint=MCP_JSON_HINT)
-    if not isinstance(data.get("mcpServers", {}), dict):
-        raise BandroomError("BAD_MCP_JSON", f"{ws.mcp_json}: mcpServers must be an object of servers", where=str(ws.mcp_json), hint=MCP_JSON_HINT)
-    return data
-
-
-def write_mcp_json(ws: Workspace, token: str, data: dict[str, Any] | None = None) -> None:
-    """Add or update the bandroom entry in .mcp.json, keeping everything else in it: ``data``, what the file holds as
-    ``read_mcp_json`` read it (read now when not given)."""
-    data = read_mcp_json(ws) if data is None else data
-    data.setdefault("mcpServers", {})[MCP_SERVER_NAME] = mcp_entry(ws, token)
-    write_json(ws.mcp_json, data, mode=0o600)
-
-
-def connect(ws: Workspace) -> dict[str, Any]:
-    """Rewrite the main agent's .mcp.json entry for this folder and this Node.js. A .mcp.json Bandroom cannot write its
-    entry into (``read_mcp_json``) is refused before anything is written. Settings that are missing or cannot be read are
-    written again, with a new token for the main agent; so is the main agent's entry when it holds no token of the shape
-    Bandroom gives (``usable_token``). Any other agent's entry is kept as it is."""
-    data = read_mcp_json(ws)
-    try:
-        config = load_config(ws)
-    except BandroomError:
-        config = {"agents": {}}
-    entry = config["agents"].get(MAIN_AGENT_ID)
-    if not isinstance(entry, dict) or not usable_token(entry.get("token")):
-        give_main_agent_token(ws, config)
-    token = config["agents"][MAIN_AGENT_ID]["token"]
-    write_mcp_json(ws, token, data)
-    return mcp_entry(ws, token)
-
-
 # --- what each agent has seen: machine-local, never part of the work -------
 
 
@@ -410,7 +337,7 @@ def seen_revisions(ws: Workspace) -> Iterator[dict[str, Any]]:
     read until the caller has kept what it told (``keep_seen``). A file that cannot be read or holds no object is an
     error, and is left as it is."""
     with gate(ws):
-        host.make_dir(ws.cache_dir, parents=True)
+        host.make_dir(own_cache(ws), parents=True)
         path = _seen_path(ws)
         seen = read_json(path) if host.lstat(path) is not None else {}
         if not isinstance(seen, dict):

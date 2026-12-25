@@ -23,7 +23,7 @@ from bandroom.studio import DEFAULT_PORT
 from bandroom.studio.server import Studio
 
 from ..support import (
-    MAIN, OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, new_occurrences, opened, payload, resources,
+    OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, new_occurrences, opened, payload, resources,
     server_of,
 )
 
@@ -63,7 +63,7 @@ def isolated() -> None:
 
 @asynccontextmanager
 async def project(*, song: bool = False) -> AsyncIterator[Session]:
-    """A new project, Test Song in A minor at 96 bpm, made as ``bandroom init`` makes it, in a folder of its own
+    """A new project, Test Song in A minor at 96 bpm, made as ``bandroom-mcp init`` makes it, in a folder of its own
     (``folder``), as the main agent uses it; with the small song of ``support.build_song`` when ``song``. The folder is
     removed after."""
     folder = Path(tempfile.mkdtemp(prefix="bandroom-waiting-"))
@@ -80,9 +80,9 @@ async def project(*, song: bool = False) -> AsyncIterator[Session]:
 # --- the tools ------------------------------------------------------------------------------------------------------
 
 
-async def tool(session: Session, name: str, args: dict | None = None, *, token: Any = MAIN) -> dict[str, Any]:
-    """A tool call on the project's MCP server (``support.calling``), as the main agent unless another token is given."""
-    return await calling(server_of(session, token), name, args)
+async def tool(session: Session, name: str, args: dict | None = None) -> dict[str, Any]:
+    """A tool call on the project's MCP server (``support.calling``), as the main agent."""
+    return await calling(server_of(session), name, args)
 
 
 async def ask(session: Session, name: str, **args: Any) -> dict[str, Any]:
@@ -115,7 +115,7 @@ async def performed(session: Session, first: int, last: int | None = None) -> di
 
 
 def studio_of(session: Session) -> Studio:
-    """The studio of the project, one for the session, as ``bandroom studio`` serves it."""
+    """The studio of the project, one for the session, as ``bandroom-mcp studio`` serves it."""
     if "studio" not in session:
         session["studio"] = Studio(session["ws"], session["store"], DEFAULT_PORT)
     return session["studio"]

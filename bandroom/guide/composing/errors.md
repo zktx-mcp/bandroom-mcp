@@ -5,7 +5,7 @@ Errors include `code`, `message`, `where` and `hint`. Follow the hint when given
 | Code | Means | Do |
 |---|---|---|
 | `NOT_MAIN` | The action requires the main agent, including `backup`, `restore` and `new_draft`. | See `tools` and `history`. |
-| `NOT_OWNER` | The person locked the track (its owner is `human`), or it belongs to another agent. | Tell the person what you would change, or ask them to unlock it in the studio. |
+| `NOT_OWNER` | The person locked the track (its owner is `human`). | Tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | Call `set_structure` first. |
 | `TRACK_MISSING`, `TRACK_EXISTS` | No track has that name; a track has it already. | Check capitalization (see `words`); `set_track` changes a track, another name makes a second one. |
 | `SECTION_MISSING` | No section with that name. | The hint lists the sections. |
@@ -57,8 +57,8 @@ Errors include `code`, `message`, `where` and `hint`. Follow the hint when given
 | `UNKNOWN_TOOL`, `UNKNOWN_TOPIC` | No tool, or no guide topic, has that name. | The hint lists them. |
 | `TOO_MANY_CALLS` | Calls came too fast. Nothing was done, and no `changes_by_others` was given or used up. | Wait as the hint says, then call again. |
 | `BAD_ARGUMENT` | An argument is missing, of the wrong type (text for an object, an unknown `detail`), or not one a `get_state` `detail` takes. | Give what the tool's description asks for. |
-| `CONFIG_MISSING`, `BAD_CONFIG`, `NO_TOKEN`, `BAD_TOKEN` | Missing or invalid project settings, or a missing or incorrect token. | The main agent runs `bandroom connect` in the project folder. The person reloads that project’s MCP entry and restarts the server. |
-| `INTERNAL_ERROR` | Bandroom failed unexpectedly. | Check with `get_state` whether a change was recorded and tell the person; `bandroom doctor` checks the project. |
+| `NOT_A_PROJECT`, `NON_ASCII_PATH` | The folder Bandroom runs in holds no project, or its path is not all ASCII. | For a new song in the folder the person opened, run the hint's init command; else the person opens the song's folder (ASCII path) in the app. |
+| `INTERNAL_ERROR` | Bandroom failed unexpectedly. | Check with `get_state` whether a change was recorded and tell the person; `bandroom-mcp doctor` checks the project. |
 
 `TOO_MANY_TRACKS`: more than 15 instrument tracks besides the first drum track play. Vocal tracks use no channels. The change is recorded, but `export_midi` and the studio refuse the song until you delete an instrument track (`delete_track`), empty it (`"notes": []`, and `unset` for its automation, kept points past the end included) or combine parts. Tracks that play nothing do not count.
 

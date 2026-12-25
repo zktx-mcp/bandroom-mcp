@@ -1,20 +1,23 @@
-"""The MCP server: the tools in-process, and the stdio process configured in .mcp.json."""
+"""The MCP server: the tools in-process, and the server the AI app starts in the folder the person opened."""
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 import pytest
 
+from bandroom import host, server as mcp_server
 from bandroom.core.history import CHANGES_SHOWN, HISTORY_PAGE, MEMO_TEXT
+from bandroom.core.project import create_project
 from bandroom.core.tracks import set_track
 from bandroom.errors import BandroomError
 from bandroom.mcp_tools import _answer
-from bandroom.server import create_server, resolve_workspace
-from bandroom.workspace import MAIN_AGENT_ID
+from bandroom.server import create_server
+from bandroom.workspace import MAIN_AGENT_ID, command
 
-from .conftest import new_occurrences, REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, multibyte, payload, reference_name, reference_song, registered_tools, tool
+from .conftest import new_occurrences, REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, finished, multibyte, payload, reference_name, reference_song, registered_tools, tool
 
 
 # --- tools ---------------------------------------------------------------
@@ -51,24 +54,55 @@ def test_export_midi(song):
     assert error(tool(song, "export_midi", {"at_revision": 999}))["code"] == "BAD_REVISION"
 
 
-def test_a_server_started_without_a_token_refuses_calls(song):
-    err = error(tool(song, "join", token=None))
-    assert err["code"] == "NO_TOKEN" and "bandroom connect" in err["hint"]
+def test_a_server_started_where_there_is_no_project_says_how_to_make_one_then_serves_the_one_made_there(tmp_path, monkeypatch):
+    """The AI app starts Bandroom in the folder the person opened. Until a project is made there, every call says so,
+    with the command that makes one with this installation; the first call after one is made there is made in it, by
+    the same server, as the main agent."""
+    folder = tmp_path / "song"
+    folder.mkdir()
+    monkeypatch.setattr(host, "cwd", lambda: str(folder))
+    monkeypatch.setattr(host, "serve", lambda kind, settings: None)
+    monkeypatch.setattr(mcp_server, "_served", None)
+    mcp_server.start()
+    served = lambda name: json.loads(finished(mcp_server.call(name, "{}")))  # noqa: E731
+    for name in ("join", "get_guide"):
+        refused = error(served(name))
+        assert (refused["code"], refused["where"]) == ("NOT_A_PROJECT", str(folder.resolve())) and command("init") in refused["hint"]
+    assert list(folder.iterdir()) == []  # nothing made there by the server
+    finished(create_project(folder))
+    joined = payload(served("join"))
+    assert (joined["agent_id"], joined["role"]) == (MAIN_AGENT_ID, "main")
 
 
-def test_a_server_started_with_a_foreign_token_refuses_calls(song):
-    assert error(tool(song, "get_state", token="nope"))["code"] == "BAD_TOKEN"
+def test_a_server_waiting_in_a_folder_never_serves_a_project_another_folder_put_at_its_path(tmp_path, monkeypatch):
+    """The folder the server was started in is moved aside and a song's folder put at its path: that song is not read,
+    listed or told anything, not even once a project is made in the folder the server was started in."""
+    folder = tmp_path / "song"
+    folder.mkdir()
+    monkeypatch.setattr(host, "cwd", lambda: str(folder))
+    monkeypatch.setattr(host, "serve", lambda kind, settings: None)
+    monkeypatch.setattr(mcp_server, "_served", None)
+    mcp_server.start()
+    served = lambda name: json.loads(finished(mcp_server.call(name, "{}")))  # noqa: E731
+    folder.rename(tmp_path / "moved")
+    other = finished(create_project(folder)).workspace  # another song's project, at the path the server was started at
+    mcp_server.tools()
+    for name in ("join", "get_state"):
+        assert error(served(name))["code"] == "PROJECT_REPLACED"
+    assert list(Path(str(other.cache_dir)).iterdir()) == []  # nothing of what it was told is kept there
+    finished(create_project(tmp_path / "moved"))  # the folder it was started in, now at another path
+    assert error(served("join"))["code"] == "PROJECT_REPLACED"
 
 
-# The stdio process, started from .mcp.json, and which folder it serves from its working directory, are the Node
-# host's: test/boundaries.test.mjs.
+# The stdio process, and which folder it serves from its working directory, are the Node host's:
+# test/boundaries.test.mjs.
 
 
 def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
     """Each server is one client's session of an agent: what another session of the same agent read decides nothing
     in it, and a restore or a new draft is a change like any other."""
-    one = create_server(song["store"], song["ws"], song["token"])
-    other = create_server(song["store"], song["ws"], song["token"])
+    one = create_server(song["store"], song["ws"])
+    other = create_server(song["store"], song["ws"])
     payload(call(one, "get_state"))  # this session reads the work
     payload(call(other, "new_draft", {"title": "Next"}))  # the person asks the other session for a new draft
     revision = song["store"].latest_revision()
@@ -125,7 +159,7 @@ def test_calls_faster_than_the_server_takes_them_are_refused_before_anything_is_
     from bandroom import listening, mcp_tools
 
     now = [0.0]
-    server = create_server(song["store"], song["ws"], song["token"])
+    server = create_server(song["store"], song["ws"])
     server.admission = mcp_tools.Admission(clock=lambda: now[0])
     monkeypatch.setattr(listening, "common_audio", lambda *args: pytest.fail("made for a refused call"))
     store, seen = song["store"], Path(str(song["ws"].cache_dir / "seen.json"))

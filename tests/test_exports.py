@@ -12,12 +12,14 @@ import pytest
 from bandroom import host
 from bandroom.core import exports, history
 from bandroom.core.answers import answer_text
+from bandroom.core.events import EventStore
 from bandroom.core.exports import export_project
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
-from bandroom.workspace import keep_seen, read_json, seen_revisions, write_json
+from bandroom.server import create_server
+from bandroom.workspace import Workspace, keep_seen, read_json, seen_revisions, write_json
 
-from .conftest import error, finished, payload, person_answers, tool
+from .conftest import call, error, finished, payload, person_answers, tool
 
 
 def _file(path) -> Path:
@@ -233,8 +235,9 @@ def test_a_refusal_to_the_agent_carries_the_news_and_a_refusal_to_no_one_does_no
     store = song["store"]
     payload(tool(song, "get_state"))  # the first answer tells nothing and begins from here
     store.append("human", "track_updated", {"track": "Piano", "style": "airy"})
-    stranger = error(tool(song, "get_state", token="nope"))
-    assert stranger["code"] == "BAD_TOKEN" and "changes_by_others" not in stranger
+    gone = Workspace(song["ws"].root, ("0", "0"))  # a project the folder no longer holds: no call to its server has a caller
+    stranger = error(call(create_server(EventStore.open(gone), gone), "get_state"))
+    assert stranger["code"] == "PROJECT_REPLACED" and "changes_by_others" not in stranger
     wrong = error(tool(song, "get_state", {"detail": "bogus"}))
     assert wrong["code"] == "BAD_ARGUMENT" and told(wrong) == [("human", "track_updated")]
     assert told(payload(tool(song, "get_state"))) == []  # told once

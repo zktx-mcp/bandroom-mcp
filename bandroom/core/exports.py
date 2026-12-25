@@ -181,7 +181,7 @@ def dialog_command(entry: Any, revision: int, seconds: int) -> list[str]:
 async def run_dialog(command: list[str], timeout: float) -> host.Ran:
     """Show the dialog and await the person's answer apart from this process: nothing reaches its input, its output is
     kept from this process's own (an MCP server's is the protocol), and it is given none of this process's environment
-    (an agent's token is in it)."""
+    (it needs none of it)."""
     return await host.run(command, input=b"", env={}, timeout=timeout)
 
 

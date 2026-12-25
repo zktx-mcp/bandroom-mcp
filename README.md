@@ -2,9 +2,38 @@
 
 Write a song with an AI assistant in plain words. Ask it to arrange the instruments, write or fit lyrics to a melody and revise a passage you mark. Open the studio inside your AI app to hear the instruments and rendered vocals together, change sounds and balance the mix.
 
-- **Your song** lives in one project folder on your computer. You and the assistant work on the same current song, and every edit is recorded with who made it. The assistant uses a local MCP (Model Context Protocol) server started by your AI app.
+- **Your song** lives in one project folder on your computer. You and the assistant work on the same current song, and every edit is recorded with who made it. The assistant uses a local MCP (Model Context Protocol) server that your AI app starts, and that works only in the folder it is started in.
 - **AI listening**: your assistant can request audio of song bars through MCP, and your app may send it to an external model.
 - **Export** a standard MIDI file (`.mid`) with conductor and instrument tracks, or RMIDI (`.rmi`) with instrument sounds. Both carry lyric events; the rendered voice is not in them. You can work further on the MIDI in a digital audio workstation (DAW). The finished song, as the studio plays it with the rendered vocals, exports as a WAV file (`.wav`).
+
+## Getting started
+
+You need macOS, Node.js 22.14.0 or later, and Claude Code or Codex (see [Requirements](#requirements)).
+
+1. **Install Bandroom once.** It then works in any folder you open.
+   - In **Claude Code**, run these two commands in a session. The plugin is installed for your user account, so it is there in every folder:
+
+     ```text
+     /plugin marketplace add zktx-mcp/bandroom-mcp
+     /plugin install bandroom@bandroom-mcp
+     ```
+
+     To install from a copy of this repository on your computer, give its folder in the first command instead: `/plugin marketplace add /path/to/bandroom-mcp`.
+   - In **Codex**, run these two commands in a terminal, or ask Codex to run them for you:
+
+     ```text
+     codex plugin marketplace add zktx-mcp/bandroom-mcp
+     codex plugin add bandroom@bandroom-mcp
+     ```
+
+     To install from a copy of this repository on your computer, give its folder in the first command instead: `codex plugin marketplace add /path/to/bandroom-mcp`.
+
+   Add one marketplace, this repository or your copy, and install the plugin once. Other ways to add Bandroom are under [Other ways to install](#other-ways-to-install); use only one way.
+2. **Open your song's folder** in the app: a new folder for a new song, or the folder of a song you made before. Its full path must use only ASCII characters (letters, digits and common symbols).
+3. **Tell the assistant:** “I want to use Bandroom MCP in this folder.” In a new folder it makes the song's project there, downloading the default soundfont (about 40 MB) into it; in a song's folder it opens the song as it is. If the app asks whether to trust the folder or to allow the `bandroom` server and its tools, allow them.
+4. **Make music:** “Write a gentle piano accompaniment.” Then: “Open the studio.” The assistant opens it in your app's embedded browser, where you hear the song and change it together.
+
+Once Bandroom is installed, you don't run any commands yourself: the assistant runs what Bandroom needs. Bandroom works only in the folder your app starts it in. If that is not the folder you opened, the assistant makes nothing there and asks you to open your song's folder.
 
 ## Words used here
 
@@ -20,7 +49,7 @@ Write a song with an AI assistant in plain words. Ask it to arrange the instrume
 | Voicebank, vocoder | A singing voice, and what turns its output into sound, each a folder in the project's `Resources/` folder. Parts can share them or use different ones. |
 | Automation | Values that change over time while notes sound: MIDI controllers (volume, expression, sustain pedal, ...), pitch bend, channel and per-key pressure, and NRPN parameters. |
 | Revision | The number of a recorded edit in the active work. Mutes and vocal renders are saved separately. |
-| Agent | The assistant connected to the project. The main agent is the one you talk to. Its edits respect track ownership. |
+| Agent | The assistant working on the project. Every call your AI app makes through Bandroom's MCP tools is the main agent's (`ai.main`), the one you talk to; Bandroom does not tell apps apart. Its edits respect track ownership. |
 | Style | A note kept with an instrument track on how it should be played. It does not change the sound. |
 | Studio | The local web page where you see and hear the song and select tracks and bars. It opens in your AI app's embedded browser. |
 | Tag, memo | A name on part of the song and notes under it, for you and the AI to talk about the music. Not in the MIDI file. Each can be deleted and restored on its own. |
@@ -29,42 +58,37 @@ Write a song with an AI assistant in plain words. Ask it to arrange the instrume
 ## Requirements
 
 - macOS
-- An AI app that can run local MCP servers over standard input and output (stdio), with an embedded browser for the studio
-- Node.js 22.14.0 or later (its built-in `node:sqlite` without a flag). Bandroom runs on it; its Python part runs inside it (Pyodide), so no Python installation is needed.
-- An internet connection for the default soundfont (about 40 MB) and its license. If the download fails, the project is still created. `bandroom connect` downloads that soundfont again only when `Resources/` has no default soundfont, and its license whenever that soundfont is there without it. Bandroom does not connect to the internet otherwise.
+- An AI app that can run local MCP servers over standard input and output (stdio) in the folder you open, with an embedded browser for the studio
+- Node.js 22.14.0 or later (its built-in `node:sqlite` without a flag), with npm. Bandroom runs on it; its Python part runs inside it (Pyodide), so no Python installation is needed.
+- An internet connection to install Bandroom from npm, and for the default soundfont (about 40 MB) and its license. If the soundfont download fails, the project is still created. `bandroom-mcp connect` downloads that soundfont again only when `Resources/` has no default soundfont, and its license whenever that soundfont is there without it. Bandroom does not connect to the internet otherwise.
 
-## Install
+## Other ways to install
 
-Install the `bandroom` command once for all your projects. Your assistant can run these commands from a copy of this repository.
+Bandroom is the npm package `bandroom-mcp`. Add it to your AI app once, for your user account, in one of these ways. Nothing is set up per project.
+
+- **Plugin** ([Getting started](#getting-started)). This repository is a plugin marketplace for Claude Code and Codex. Its `bandroom` plugin starts the version of the package named below with `npx`. If you install the plugin, do not also register the server yourself.
+- **npx.** Register a local stdio MCP server named `bandroom` that runs `npx -y bandroom-mcp@0.0.1`.
+- **Installed command.** Run `npm install --global bandroom-mcp`, then register a local stdio MCP server named `bandroom` that runs `bandroom-mcp` with no arguments.
+
+npx, and so the plugin, downloads that version of the package from npm when it is not already on your computer.
+
+## How Bandroom works in a folder
+
+Bandroom works only in the folder your app started it in. It never looks in a folder above it and never switches to another folder by itself: to work on another song, open that song's folder in the app.
+
+When you ask to use Bandroom, the assistant calls `join`. In a folder that holds a project, that opens the song as it is. In a folder without one, Bandroom answers `NOT_A_PROJECT`; when that folder is the one you opened, the assistant makes the project there, then calls `join` again. For a song in A minor, for example, it runs this in that folder:
 
 ```bash
-npm ci
-npm run build
-npm install --global .
+bandroom-mcp init --title "My Song" --key Am --bpm 96
 ```
 
-For each new project folder, `bandroom init` creates the song and writes the MCP settings your AI app uses to open it.
+When `bandroom-mcp` is not on your PATH (npx or the plugin), the assistant uses the command line the server gives in its instructions, which runs the same installation. `init` never makes a project over an existing one, and changes none of the files already in the folder except for writing its own section into an `AGENTS.md` there. An `AGENTS.md` that is a link, or not a plain file, is left as it is, and no project is made.
 
-## Create a project
+Once the song is open, the assistant reads `AGENTS.md`, the project instructions `init` writes, as Bandroom's server instructions tell it to. To open the studio it runs `bandroom-mcp studio` and opens the printed address in your app's embedded browser. The first address it tries is `http://127.0.0.1:8765/`.
 
-Ask your assistant to create a new project in a folder whose full path contains only ASCII characters (letters, digits and common symbols). It can run the following commands for a song in A minor.
+### Move or copy a project
 
-```bash
-mkdir my-song && cd my-song
-bandroom init --title "My Song" --key Am --bpm 96
-```
-
-Open the project folder in your AI app. If the app reads the generated `.mcp.json`, approve the `bandroom` server when prompted. Otherwise, load the command, arguments and environment from this folder’s `bandroom` entry into the app’s local MCP settings for this project. Keep both `.mcp.json` and `.bandroom/config.json` private. They contain the token that identifies the assistant in this project.
-
-Ask the assistant to read `AGENTS.md` and call `join` to check its role and the active work. Reopening a project, starting a new draft and restoring a backup all use that project’s existing connection.
-
-Ask for music, for example “Write an 8-bar piano intro in A minor, slow and quiet.” Then ask the assistant to open the studio. It runs `bandroom studio` and opens the printed address in your app's embedded browser. The first address it tries is `http://127.0.0.1:8765/`.
-
-### Refresh a connection
-
-If you move or copy a project, or change the location of Node.js or Bandroom, ask the assistant to run `bandroom connect` in the project folder. Reload the updated entry in your app and restart the MCP server. Ask the assistant to call `join` again. If the connection fails, the assistant can check the settings with `bandroom doctor` in that folder.
-
-When `bandroom init` or `bandroom connect` writes the entry, it saves the path to the Node.js executable running that command and the path to `dist/main.mjs` in that installation of Bandroom. The server looks for a project in its working directory and then in each parent folder. It uses the `--project` path in the entry only if that search finds no project. Tool calls use the token supplied by the app, so load the entry for the folder you are working in.
+A project is its folder, and nothing outside it names the folder: after you move or copy one, open it where it is now. A copy is a project of its own. If the folder the app has open is moved or swapped while Bandroom works in it, Bandroom stops working there; restart the MCP server in your app. If something fails, the assistant can check the project with `bandroom-mcp doctor` in that folder.
 
 ## Work in the studio
 
@@ -118,25 +142,27 @@ When a request succeeds, the audio goes only in that reply to your AI app. The a
 |---|---|
 | `Work/work.bandroom` | The active song and its edit history, plus the last whole render kept for each vocal track, the resource choices and the current mutes. Keep one file with this name directly in `Work/`. If multiple work files are there, resolve that before editing. |
 | `Work/NNN.name.bak` | A numbered backup of the work, made when you ask for one, and before a restore or a new draft replaces the work. You may rename the part between the number and `.bak`; a backup is found by its number. Sing requests are excluded. Folders in `Work/` are yours and are left alone. |
-| `.bandroom/config.json` | Settings for this computer: the token that tells Bandroom which agent is calling |
 | `Library/` | Reference material you bring in (songs, MIDI files), arranged as you like. Bandroom makes the folder and changes nothing in it. |
 | `Resources/` | Soundfonts, voicebanks, vocoders and pronunciation files, arranged as you like (names not starting with `.`). Bandroom tries to download MuseScore_General (MIT) and its license at setup, checks each download against a fixed size and hash, and never puts one over a file already there. A sound chosen without naming a soundfont comes from the first eligible `.sf2` or `.sf3` file by name directly in this folder; the song keeps the soundfont each sound came from, by path and content, so adding, renaming or replacing files never changes a sound chosen before. If the selected file becomes unavailable, mute the affected track to play the rest. A sound chosen without an available soundfont must be chosen again once a file is available. For voicebanks and vocoders Bandroom reads their configuration files and checks that the model files they name are there; for **Sing** the studio server supplies the chosen files to the embedded studio, which runs the models in a Web Worker. It follows no link and reads nothing outside this folder. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
 | `common.wav` | Where the assistant's WAV export of the finished song goes, written only when asked for. |
 | `exports/` | Where exports of earlier revisions go |
-| `AGENTS.md` | `bandroom init` writes the project instructions for the assistant. `bandroom connect` does not refresh them. Ask the assistant to read this file if your app does not load it automatically. |
-| `.mcp.json` | The project’s [MCP connection](#refresh-a-connection), including the paths to Node.js, Bandroom and the project, and the agent token. Keep `.mcp.json` and `.bandroom/config.json` out of version control. |
+| `AGENTS.md` | `bandroom-mcp init` writes the project instructions for the assistant, in a section of their own; the rest of the file stays as it is. The assistant reads them once the song is open. `bandroom-mcp connect` does not refresh them. |
+
+Bandroom writes no MCP settings in the folder: a `.mcp.json` there is yours, and Bandroom leaves it as it is.
 
 ## Commands
 
+Every command acts on the folder it is run in, and none takes a project's path.
+
 | Command | What it does |
 |---|---|
-| `bandroom init [PATH] [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create a project in a folder with an optional song title, key, tempo and time signature. |
-| `bandroom connect [PATH]` | Refresh only the `bandroom` entry in `.mcp.json`, preserving other entries and leaving an unreadable file alone. Reuse the main agent’s token or create one if the project settings are missing or unusable. Download Bandroom's default soundfont if `Resources/` has no default file, and its license if that soundfont is there without it. |
-| `bandroom export [PATH] [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
-| `bandroom doctor [PATH]` | Check the Python runtime, project, event log, MCP entry and default soundfont list. It does not start the MCP server or test playback. |
-| `bandroom studio [PATH] [--port N]` | Start the studio's server on `127.0.0.1` (first free port from 8765) and print its address, for your AI app's embedded browser. It opens no browser itself. |
-| `bandroom mcp [--project PATH]` | Run the MCP server over stdio. The app supplies the arguments and environment from `.mcp.json` |
+| `bandroom-mcp` | Run the MCP server over stdio for the project in this folder: how your AI app starts Bandroom. Until the folder holds a project, each tool call answers `NOT_A_PROJECT` with the command that makes one; the first call after it is made in this folder opens it. |
+| `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create a project in this folder with an optional song title, key, tempo and time signature. |
+| `bandroom-mcp connect` | Download Bandroom's default soundfont if `Resources/` has no default file, and its license if that soundfont is there without it. |
+| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
+| `bandroom-mcp doctor` | Check the Python runtime, project, event log and default soundfont list. It does not start the MCP server or test playback. |
+| `bandroom-mcp studio [--port N]` | Start the studio's server on `127.0.0.1` (first free port from 8765) and print its address, for your AI app's embedded browser. It opens no browser itself. |
 
 ## Tools the AI uses
 
@@ -177,8 +203,11 @@ python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 node tests/pyodide.mjs .venv/lib/python3.11/site-packages
 node --test test/
+npm run release:check
 ```
+
+`npm run release:check` checks that `server.json`, the plugins, the npx line above and `bandroom/__init__.py` name the version in `package.json`, and, for a GitHub release, that its tag and prerelease flag agree with it, then packs the built package into `release/` with `server.json` beside it. Publishing a GitHub release runs it in `.github/workflows/publish.yml`, which publishes that same package to npm and, for a release that is not a prerelease, registers `server.json` in the MCP Registry.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0), the server reads YAML with yaml (ISC), and the studio sings with ONNX Runtime Web (MIT); their licenses are in `bandroom/studio/static/vendor/`. Its core file is spessasynth_core 4.4.16 as Bandroom changed it; `bandroom/studio/static/vendor/README.md` says which file changed and from what release. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.
+MIT, see [LICENSE](LICENSE). The studio's sound engine is SpessaSynth (Apache-2.0) with fflate (MIT) and stb-vorbis (Apache-2.0), the server reads YAML with yaml (ISC), the studio sings with ONNX Runtime Web (MIT), and Bandroom's Python reads MIDI files with mido (MIT) and packaging (Apache-2.0 or BSD-2-Clause). `THIRD_PARTY_NOTICES.txt` lists them, with their license texts in `LICENSES/`; npm installs Pyodide (MPL-2.0) and Bandroom's other dependencies with their own. Its core file is spessasynth_core 4.4.16 as Bandroom changed it; `bandroom/studio/static/vendor/README.md` says which file changed and from what release. The default soundfont, MuseScore_General (MIT), is downloaded into each project folder with its license.

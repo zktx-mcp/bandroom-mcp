@@ -1,0 +1,13 @@
+{
+  "name": "bandroom-mcp",
+  "owner": {
+    "name": "zktx.io"
+  },
+  "plugins": [
+    {
+      "name": "bandroom",
+      "source": "./plugins/bandroom",
+      "description": "Write songs with your AI app in the folder you open: music, lyrics and vocals in a local studio, exported as MIDI or WAV."
+    }
+  ]
+}

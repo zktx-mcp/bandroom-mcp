@@ -1,4 +1,4 @@
-// The studio's web server (`bandroom studio`): node:http on this computer's own address only. Each request is
+// The studio's web server (`bandroom-mcp studio`): node:http on this computer's own address only. Each request is
 // handed whole to Bandroom's Python (bandroom/studio/server.py handle), which checks its Host and Origin and gives the
 // whole answer: its status, headers and body, sent here as it is.
 

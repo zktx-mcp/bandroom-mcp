@@ -1,0 +1,36 @@
+# Every push and pull request: the build, Bandroom's Python tests under Pyodide (pytest from a fresh environment), the
+# Node tests, and the release check of the versions and the package (nothing is published here).
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.14.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Python tests
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install "pytest>=8"
+          node tests/pyodide.mjs "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+      - name: Node tests
+        run: node --test test/
+      - name: Release check
+        run: npm run release:check

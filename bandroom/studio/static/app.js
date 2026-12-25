@@ -436,7 +436,7 @@ async function poll() {
       answering = false;
       announce();
     }
-    showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom studio` still running?" }, "server");
+    showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom-mcp studio` still running?" }, "server");
   }
 }
 

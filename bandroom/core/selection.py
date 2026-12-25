@@ -20,13 +20,15 @@ from bandroom.core.events import utc_now
 from bandroom.errors import BandroomError, require
 from bandroom.export.smf import Sending, sending
 from bandroom.jsonutil import is_whole
-from bandroom.workspace import Workspace, discard, read_json, write_json
+from bandroom.workspace import Workspace, discard, own_cache, read_json, write_json
 
 FILE = "selection.json"
 
 
 def selection_path(ws: Workspace) -> PurePosixPath:
-    return ws.cache_dir / FILE
+    """Where the selection is kept: in the project's own cache folder (``own_cache``: an OSError when that is a link or
+    anything but a folder)."""
+    return own_cache(ws) / FILE
 
 
 def save_selection(ws: Workspace, state: dict[str, Any], payload: dict[str, Any] | None, work: str) -> dict[str, Any] | None:
@@ -65,9 +67,8 @@ def load_selection(ws: Workspace, state: dict[str, Any], work: str) -> dict[str,
     is saved, or the one saved was made in another work. One saved that cannot be read, or is not what
     ``save_selection`` writes (damaged outside Bandroom), is refused (BAD_SELECTION), not taken for none: the person
     selected something, and what it was is not known. The file is left as it is."""
-    path = selection_path(ws)
     try:
-        selection = read_json(path)
+        selection = read_json(selection_path(ws))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:

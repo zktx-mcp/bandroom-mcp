@@ -20,7 +20,7 @@ from bandroom.core.tracks import create_track
 from bandroom.mcp_tools import BandroomServer
 from bandroom.server import create_server
 from bandroom.studio.server import Studio
-from bandroom.workspace import MAIN_AGENT_ID, Workspace, load_config
+from bandroom.workspace import Workspace
 
 
 def finished(made: Any) -> Any:
@@ -103,8 +103,7 @@ def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] |
 # --- projects and tool calls ---------------------------------------------------------------------------------------
 
 
-Session = dict[str, Any]  # a project as the main agent uses it: {"ws", "store", "token"}
-MAIN = object()  # "use the project's main token"
+Session = dict[str, Any]  # a project as the main agent uses it: {"ws", "store"}
 
 
 @contextmanager
@@ -126,7 +125,7 @@ def fresh_log(path: Any) -> EventStore:
 def opened(ws: Workspace) -> Iterator[Session]:
     store = EventStore.open(ws)
     try:
-        yield {"ws": ws, "store": store, "token": load_config(ws)["agents"][MAIN_AGENT_ID]["token"]}
+        yield {"ws": ws, "store": store}
     finally:
         store.close()
 
@@ -146,9 +145,9 @@ def build_song(store: EventStore) -> None:
     store.append("ai.main", "clips_written", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]})
 
 
-def server_of(session: Session, token: Any = MAIN) -> BandroomServer:
-    """The project's MCP server, as the main agent unless another token is given."""
-    return create_server(session["store"], session["ws"], session["token"] if token is MAIN else token)
+def server_of(session: Session) -> BandroomServer:
+    """The project's MCP server: every call to it is the main agent's."""
+    return create_server(session["store"], session["ws"])
 
 
 async def calling(server: BandroomServer, name: str, args: dict | None = None) -> dict[str, Any]:
@@ -162,9 +161,9 @@ def call(server: BandroomServer, name: str, args: dict | None = None) -> dict[st
     return finished(calling(server, name, args))
 
 
-def tool(session: Session, name: str, args: dict | None = None, *, token: Any = MAIN) -> dict[str, Any]:
-    """Call a tool on the project's MCP server, as the main agent unless another token is given (``call``)."""
-    return call(server_of(session, token), name, args)
+def tool(session: Session, name: str, args: dict | None = None) -> dict[str, Any]:
+    """Call a tool on the project's MCP server, as the main agent (``call``)."""
+    return call(server_of(session), name, args)
 
 
 def payload(result: dict[str, Any]) -> dict[str, Any]:

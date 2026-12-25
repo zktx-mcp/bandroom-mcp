@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import unicodedata
 from pathlib import Path
@@ -15,7 +16,7 @@ from bandroom.export.system_exclusive import PART_SETTINGS
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import INSTRUCTIONS
 
-from .conftest import error, payload, registered_tools, tool
+from .conftest import error, payload, registered_tools, server_of, tool
 
 
 def test_overview_lists_every_topic(song):
@@ -35,10 +36,6 @@ def test_each_topic_reads(song):
 def test_unknown_topic_lists_the_topics(song):
     err = error(tool(song, "get_guide", {"topic": "orchestration"}))
     assert err["code"] == "UNKNOWN_TOPIC" and "performance" in err["hint"]
-
-
-def test_guide_needs_a_valid_token(song):
-    assert error(tool(song, "get_guide", token=None))["code"] == "NO_TOKEN"
 
 
 def test_server_instructions_point_to_the_guide():
@@ -62,19 +59,22 @@ def code_words() -> set[str]:
 
 def test_every_text_an_ai_reads_names_only_what_there_is(song):
     """A name written as code (`set_track`, `set_track(track, ...)`, `changes_by_others`) is a tool, an argument, a guide
-    topic, a JSON literal, or a word Bandroom's code uses. The code's lists of tools name only tools there are, and are
-    not taken for its words: a tool renamed or removed leaves its old name unknown wherever it is still written, the
-    code's lists included, unless the code also writes that word for something else (an answer's field: the backup a
-    restore made)."""
+    topic, a JSON literal, a word Bandroom's code uses, or the command Bandroom's plugin starts it with
+    (``plugins/bandroom/.mcp.json``). The code's lists of tools name only tools there are, and are not taken for its
+    words: a tool renamed or removed leaves its old name unknown wherever it is still written, the code's lists
+    included, unless the code also writes that word for something else (an answer's field: the backup a restore made)."""
+    root = Path(__file__).parent.parent
     tools = registered_tools(song)
     names = {t["name"] for t in tools}
     assert {tool for listing in TOOL_LISTS for tool in getattr(mcp_tools, listing)} <= names
     known = names | {a for t in tools for a in t["inputSchema"].get("properties") or {}}
     known |= {"index", *guide_topics(), "true", "false", "null"} | code_words() | set(PART_SETTINGS)  # GS part settings: some names are composed
+    launchers = json.loads((root / "plugins" / "bandroom" / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    known |= {server["command"] for server in launchers.values()}
     texts = {
-        "the server instructions": INSTRUCTIONS,
+        "the server instructions": server_of(song).instructions,
         "AGENTS.md": guide_text(),
-        "README.md": (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8"),
+        "README.md": (root / "README.md").read_text(encoding="utf-8"),
         **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
         **{f"{t['name']}'s description": t.get("description") or "" for t in tools},
     }

@@ -1,8 +1,8 @@
 """The soundfonts a song plays with: files in the project folder's ``Resources/``.
 
-``bandroom init`` downloads the default soundfont, MuseScore_General (MIT), and its license file from MuseScore's
+``bandroom-mcp init`` downloads the default soundfont, MuseScore_General (MIT), and its license file from MuseScore's
 distribution server straight into the new project's ``Resources/``. Each file must match a fixed size and SHA-256
-hash, or it is not kept, and none is put over a file already there. ``bandroom connect`` downloads them again when the
+hash, or it is not kept, and none is put over a file already there. ``bandroom-mcp connect`` downloads them again when the
 folder has no default soundfont, and the license alone when that very soundfont is there without it. These are the
 only times Bandroom connects to the internet.
 
@@ -323,12 +323,12 @@ class Installed:
 
 
 async def install_default(ws: Workspace) -> Installed:
-    """What ``bandroom init`` downloads: the default soundfont Bandroom names and its license (``_install``)."""
+    """What ``bandroom-mcp init`` downloads: the default soundfont Bandroom names and its license (``_install``)."""
     return await _install(ws, with_bank=True)
 
 
 async def download_if_missing(ws: Workspace) -> Installed:
-    """What ``bandroom connect`` downloads again (``_install``): the default soundfont Bandroom names only when the
+    """What ``bandroom-mcp connect`` downloads again (``_install``): the default soundfont Bandroom names only when the
     project folder has no default soundfont, and its license wherever that soundfont is in the folder's order. A
     folder that cannot be looked into is ``failed``, and nothing is downloaded."""
     try:
@@ -369,7 +369,7 @@ async def _install(ws: Workspace, *, with_bank: bool) -> Installed:
 def missing_hint(ws: Workspace) -> str:
     return (
         f"Put a .sf2 or .sf3 soundfont in {ws.resources_dir}, "
-        "or run `bandroom connect` in the project folder to download the default one again."
+        "or run `bandroom-mcp connect` in the project folder to download the default one again."
     )
 
 
@@ -447,7 +447,7 @@ async def _download(item: Download, target: PurePosixPath) -> bool:
             "SOUNDFONT_DOWNLOAD",
             f"Could not download {item.name} from {item.url}: {exc}",
             where=str(target),
-            hint=f"Check the internet connection, then run `bandroom connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
+            hint=f"Check the internet connection, then run `bandroom-mcp connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
         ) from exc
     except OSError as exc:
         raise _not_saved(target, SHOWN + item.name, exc.strerror or str(exc)) from exc
@@ -458,7 +458,7 @@ async def _download(item: Download, target: PurePosixPath) -> bool:
             "SOUNDFONT_MISMATCH",
             f"{item.name} from {item.url} is not the expected file ({got['size']} bytes)",
             where=str(target),
-            hint="The file on the server changed or the download was cut off. Try `bandroom connect` again later, or put a soundfont in the folder yourself.",
+            hint="The file on the server changed or the download was cut off. Try `bandroom-mcp connect` again later, or put a soundfont in the folder yourself.",
         )
     try:
         put_new(staged, target)  # which removes the staged name, placed or not
@@ -474,7 +474,7 @@ def _not_saved(where: PurePosixPath, shown: str, why: str) -> BandroomError:
     return BandroomError(
         "SOUNDFONT_NOT_SAVED", f"The default soundfont could not be saved at {shown}: {why}", where=str(where),
         hint=f"Nothing there was replaced. Check that {SHOWN} in the project folder is a folder that can be written to, then run "
-             f"`bandroom connect` there; or put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
+             f"`bandroom-mcp connect` there; or put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
     )
 
 
