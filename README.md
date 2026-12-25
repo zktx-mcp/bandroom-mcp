@@ -2,6 +2,8 @@
 
 Write a song with an AI assistant in plain words. Ask it to arrange the instruments, write or fit lyrics to a melody and revise a passage you mark. Open the studio inside your AI app to hear the instruments and rendered vocals together, change sounds and balance the mix.
 
+![Bandroom Studio playing Daybreak with highlighted lyrics, five tracks, a vocal waveform and the piano roll](docs/images/bandroom-studio.jpg)
+
 - **Your song** lives in one project folder on your computer. You and the assistant work on the same current song, and every edit is recorded with who made it. The assistant uses a local MCP (Model Context Protocol) server that your AI app starts, and that works only in the folder it is started in.
 - **AI listening**: your assistant can request audio of song bars through MCP, and your app may send it to an external model.
 - **Export** a standard MIDI file (`.mid`) with conductor and instrument tracks, or RMIDI (`.rmi`) with instrument sounds. Both carry lyric events; the rendered voice is not in them. You can work further on the MIDI in a digital audio workstation (DAW). The finished song, as the studio plays it with the rendered vocals, exports as a WAV file (`.wav`).
