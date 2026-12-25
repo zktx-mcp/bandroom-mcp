@@ -49,7 +49,8 @@ def instructions(ws: Workspace) -> str:
         "gives them), tell the person what it printed, then call `join` again. Never run `init` where a project is, and "
         "tell the person any error as it is, with its hint. Once `join` opens the song, read AGENTS.md in that folder, the "
         "project's instructions (init writes them, so the app may not have loaded them), and follow them. Run Bandroom's "
-        "other commands in that folder the same way, with `connect`, `doctor` or `studio` in place of `init`; `studio` "
+        "other commands in that folder the same way, with `connect`, `doctor`, `studio` or `--version` in place of `init`: "
+        "that command line runs the installation this server runs, which a `bandroom-mcp` on PATH may not be. `studio` "
         "keeps running, so start it in the background, then open the address it prints in the app's embedded browser as "
         "AGENTS.md says."
     )

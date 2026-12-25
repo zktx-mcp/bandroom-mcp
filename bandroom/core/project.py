@@ -54,8 +54,10 @@ def _exists(ws: Workspace, root: str) -> BandroomError:
                              hint="Use this project as it is, or make a new folder for a new song.")
     return BandroomError(
         "PROJECT_EXISTS", f"{root} holds a {BANDROOM_DIR} folder or a work file, but no Bandroom project Bandroom can open", where=root,
-        hint=f"Nothing was written there. Make a new folder for a new song; or, once the person moves {BANDROOM_DIR} (and any "
-             f"{WORK_DIR}/{works.ACTIVE}) out of this folder, init makes one here.",
+        hint=f"Nothing was written there. If this is a copy of a song's folder, part of the project was left behind (the hidden "
+             f"{BANDROOM_DIR} folder, or {WORK_DIR}/): ask the person to copy the whole project folder again, hidden entries "
+             f"included, and to open that copy. For a new song, make a new folder; or, once the person moves {BANDROOM_DIR} (and "
+             f"any {WORK_DIR}/{works.ACTIVE}) out of this folder, init makes one here.",
     )
 
 

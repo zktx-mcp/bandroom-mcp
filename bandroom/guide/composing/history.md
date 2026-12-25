@@ -19,6 +19,8 @@ A restore or new draft first backs up any active work. If that fails, nothing re
 
 Each replacement gives the active work a new ID. The project keeps its connections. Previous bar selections do not carry over. After replacement or a `work_replaced` notice, read the current song with `join` or `get_state` before changing it. A call based on the previous work can fail with `WORK_REPLACED`. Other sessions of the same agent can receive a notice first. Check the work ID even if title and revision look familiar.
 
+`WORK_NEWER` means a newer Bandroom than this one saved the file the message names: the active work, or the backup `restore` named. The song in it was not read or changed. While the active work is such a file, every read and edit of the song is refused, and `backup`, `restore` and `new_draft` put nothing in `Work/`. When it is a backup, only that restore is refused; nothing else is refused for it. Leave the file where it is, under its name: do not move, rename or replace it. Ask the person to update Bandroom in this app, then to restart the app's Bandroom server and the studio. Read the song again after that.
+
 ## What the history says
 
 `get_history` returns `changes`, each with `revision`, `author`, `type`, `target` and `time`, and:

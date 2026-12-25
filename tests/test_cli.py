@@ -11,7 +11,7 @@ from bandroom.dsl import compile_notes
 from bandroom.server import create_server
 from bandroom.workspace import project_in
 
-from .conftest import build_song, call, error, finished, resources
+from .conftest import build_song, call, error, finished, payload, resources
 from .midi_view import written
 
 
@@ -150,6 +150,33 @@ def test_a_log_that_holds_no_song_is_told_and_left_as_it_is(project, cd, capsys)
         work.chmod(0o600)
         assert work.read_bytes() == before, log  # nothing created, set up or repaired in it
         assert not _file(ws.common_mid).exists()
+
+
+def test_a_work_a_newer_bandroom_saved_is_told_and_left_as_it_is(project, cd, capsys):
+    """The song after an update, met by a Bandroom that was not updated (here: its work format raised by one). The
+    doctor, an export and the MCP server started before it, on a read, an edit and each way of replacing the work, all
+    tell it (WORK_NEWER) with what to do, and Work/ keeps every file and byte."""
+    ws = project.workspace
+    work = _file(ws.work_dir) / works.ACTIVE
+    cd(ws.root)
+    server = create_server(EventStore.open(ws), ws)  # the MCP server, started while the work was this Bandroom's
+    payload(call(server, "get_state"))  # and it read the song then
+    assert payload(call(server, "backup"))["backup"] == "001.work.bak"
+    with host.Db.open(work) as conn:
+        conn.script(f"PRAGMA user_version = {db.FORMAT + 1}")
+    before = work.read_bytes()
+    assert run(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "[fail] event log" in out and "was saved by a newer Bandroom" in out and "update Bandroom" in out
+    assert run(["export"]) == 1
+    printed = capsys.readouterr()
+    assert printed.err.startswith("error: WORK_NEWER:") and "\nhint: " in printed.err and printed.out == ""
+    calls = {"get_state": {}, "set_song_info": {"title": "Lost"}, "get_backups": {}, "backup": {}, "restore": {"number": 1}, "new_draft": {}}
+    for name, args in calls.items():
+        assert error(call(server, name, args))["code"] == "WORK_NEWER", name
+    assert work.read_bytes() == before
+    assert sorted(path.name for path in work.parent.iterdir()) == ["001.work.bak", works.ACTIVE]
+    assert not _file(ws.common_mid).exists()
 
 
 def test_a_refused_init_leaves_nothing_and_can_be_run_again(tmp_path, cd, capsys):

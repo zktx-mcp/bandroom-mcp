@@ -72,6 +72,23 @@ Bandroom is the npm package `bandroom-mcp`. Add it to your AI app once, for your
 
 npx, and so the plugin, downloads that version of the package from npm when it is not already on your computer.
 
+## Update Bandroom
+
+An update replaces the Bandroom program your AI app starts. Your songs are not part of it: each stays in its project folder, with its history, backups and resources, and the update changes nothing there.
+
+1. **Let the work in hand finish:** an edit the assistant is making, a vocal render, an export. To keep the song as it is now beside the work, ask the assistant to back up the active work; the backup stays in `Work/`.
+2. **Update Bandroom the way you added it:**
+   - **Claude Code plugin:** choose **Update now** for the installed `bandroom` plugin, or run `claude plugin update bandroom@bandroom-mcp` in a terminal.
+   - **Codex plugin:** run `codex plugin marketplace upgrade bandroom-mcp` in a terminal. It refreshes Codex's copy of the marketplace. After step 3, check the version (step 4); if it is not the new one, install the plugin again with `codex plugin add bandroom@bandroom-mcp`.
+   - **npx:** change the version in the command you registered to the new one.
+   - **Installed command:** run `npm install --global bandroom-mcp` again.
+
+   If you added the marketplace from a copy of this repository, bring that copy up to date first.
+3. **Restart Bandroom:** restart your AI app, or its `bandroom` MCP server, and ask the assistant to stop the studio it started and start it again. A server or studio that was running during the update is not updated, and a studio address opened before the update still shows the earlier one.
+4. **Open your song's folder** and ask to use Bandroom there, as before. Ask the assistant which version your app now runs: it runs `--version` with the command line the restarted server gives, which is the installation the app started. A `bandroom-mcp` typed in a terminal is the installed command, and can be another version than the one a plugin or npx runs. Check the song in the studio.
+
+A work file records the format it was saved in, and a backup keeps the format of the work it is a copy of. An installation older than that format does not use the file: Bandroom answers `WORK_NEWER`, naming the file, and does not read or change the song in it. When the file is the active work (`Work/work.bandroom`), the song is not read or edited there, and no backup, restore or new draft is made. When it is a backup, only restoring that backup is refused. This happens when a project is opened by two installations, in two apps or on two computers, and only one was updated. Update the other one too, and leave the files in `Work/` where they are, under their names.
+
 ## How Bandroom works in a folder
 
 Bandroom works only in the folder your app started it in. It never looks in a folder above it and never switches to another folder by itself: to work on another song, open that song's folder in the app.
@@ -82,13 +99,13 @@ When you ask to use Bandroom, the assistant calls `join`. In a folder that holds
 bandroom-mcp init --title "My Song" --key Am --bpm 96
 ```
 
-When `bandroom-mcp` is not on your PATH (npx or the plugin), the assistant uses the command line the server gives in its instructions, which runs the same installation. `init` never makes a project over an existing one, and changes none of the files already in the folder except for writing its own section into an `AGENTS.md` there. An `AGENTS.md` that is a link, or not a plain file, is left as it is, and no project is made.
+The assistant runs Bandroom's commands with the command line the server gives in its instructions. That is the installation your app started, whether or not a `bandroom-mcp` is on your PATH (with npx or the plugin there may be none, and an installed command can be another version). `init` never makes a project over an existing one, and changes none of the files already in the folder except for writing its own section into an `AGENTS.md` there. An `AGENTS.md` that is a link, or not a plain file, is left as it is, and no project is made.
 
 Once the song is open, the assistant reads `AGENTS.md`, the project instructions `init` writes, as Bandroom's server instructions tell it to. To open the studio it runs `bandroom-mcp studio` and opens the printed address in your app's embedded browser. The first address it tries is `http://127.0.0.1:8765/`.
 
 ### Move or copy a project
 
-A project is its folder, and nothing outside it names the folder: after you move or copy one, open it where it is now. A copy is a project of its own. If the folder the app has open is moved or swapped while Bandroom works in it, Bandroom stops working there; restart the MCP server in your app. If something fails, the assistant can check the project with `bandroom-mcp doctor` in that folder.
+A project is its whole folder, the hidden `.bandroom` folder included, and nothing outside it names the folder: after you move or copy all of it, open it where it is now. A copy is a project of its own. A copy made without `.bandroom` is not a project: Bandroom answers `NOT_A_PROJECT` there and makes no new project over the work file in it. Copy the whole folder again, hidden entries included. If the folder the app has open is moved or swapped while Bandroom works in it, Bandroom stops working there; restart the MCP server in your app. If something fails, the assistant can check the project with `bandroom-mcp doctor` in that folder.
 
 ## Work in the studio
 
@@ -140,9 +157,10 @@ When a request succeeds, the audio goes only in that reply to your AI app. The a
 
 | Path | Purpose |
 |---|---|
+| `.bandroom/` | A hidden folder. With `Work/`, it is what makes the folder a Bandroom project, and it holds Bandroom's own working files: the bars you marked in the studio and what the assistant was last told of others' changes. Leave it as it is, and keep it with the rest when you move or copy the project. |
 | `Work/work.bandroom` | The active song and its edit history, plus the last whole render kept for each vocal track, the resource choices and the current mutes. Keep one file with this name directly in `Work/`. If multiple work files are there, resolve that before editing. |
 | `Work/NNN.name.bak` | A numbered backup of the work, made when you ask for one, and before a restore or a new draft replaces the work. You may rename the part between the number and `.bak`; a backup is found by its number. Sing requests are excluded. Folders in `Work/` are yours and are left alone. |
-| `Library/` | Reference material you bring in (songs, MIDI files), arranged as you like. Bandroom makes the folder and changes nothing in it. |
+| `Library/` | Reference material you bring in (songs, MIDI files), arranged as you like. Bandroom makes the folder and changes nothing in it. It does not import: no MIDI, RMIDI or audio file becomes the song or a track of it. |
 | `Resources/` | Soundfonts, voicebanks, vocoders and pronunciation files, arranged as you like (names not starting with `.`). Bandroom tries to download MuseScore_General (MIT) and its license at setup, checks each download against a fixed size and hash, and never puts one over a file already there. A sound chosen without naming a soundfont comes from the first eligible `.sf2` or `.sf3` file by name directly in this folder; the song keeps the soundfont each sound came from, by path and content, so adding, renaming or replacing files never changes a sound chosen before. If the selected file becomes unavailable, mute the affected track to play the rest. A sound chosen without an available soundfont must be chosen again once a file is available. For voicebanks and vocoders Bandroom reads their configuration files and checks that the model files they name are there; for **Sing** the studio server supplies the chosen files to the embedded studio, which runs the models in a Web Worker. It follows no link and reads nothing outside this folder. |
 | `common.mid` | Where an export of the current song goes. It is written only when you or the assistant export, never by an edit. |
 | `common.wav` | Where the assistant's WAV export of the finished song goes, written only when asked for. |
@@ -163,6 +181,7 @@ Every command acts on the folder it is run in, and none takes a project's path.
 | `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the latest revision or an earlier one. A file already there is replaced only if you choose **Replace** when asked. |
 | `bandroom-mcp doctor` | Check the Python runtime, project, event log and default soundfont list. It does not start the MCP server or test playback. |
 | `bandroom-mcp studio [--port N]` | Start the studio's server on `127.0.0.1` (first free port from 8765) and print its address, for your AI app's embedded browser. It opens no browser itself. |
+| `bandroom-mcp --version` | Print the version of the installation the command is run from. For the one your app runs, the assistant uses the server's command line ([Update Bandroom](#update-bandroom)). |
 
 ## Tools the AI uses
 
@@ -189,6 +208,19 @@ Every command acts on the folder it is run in, and none takes a project's path.
 | `listen` | The audio of some bars, as the studio plays the song (kept vocal renders in, what you switched off out), made by Bandroom's server (no open studio needed) and put in the answer to the AI app |
 
 Errors include `code`, `message`, `where` and `hint`. When present, `where` names the problem area, `hint` suggests a next step and `affected` identifies sections or tracks.
+
+## Troubleshooting
+
+The assistant reads Bandroom's errors and follows their hints. These need something from you:
+
+| What you see | What to do |
+|---|---|
+| The assistant has no `bandroom` tools | Check that Bandroom is added to your app in one way ([Getting started](#getting-started)) and that Node.js 22.14.0 or later is installed. If the app asks whether to allow the `bandroom` server, allow it. Then restart the app. |
+| `NOT_A_PROJECT` | The folder your app started Bandroom in is not a Bandroom project. For a new song, ask the assistant to use Bandroom in this folder. For a song you made before, open its folder in the app. If this is a copy of that folder, it was copied without its hidden `.bandroom` folder: copy the whole folder again ([Move or copy a project](#move-or-copy-a-project)). |
+| `NON_ASCII_PATH` | Move or rename the folder so that its full path uses only ASCII characters, then open it in the app. |
+| `NO_SOUNDFONT` | A sound has no soundfont to play from. Either `Resources/` has no default soundfont now, or a track's sound was chosen while it had none; the message names such tracks. Ask the assistant which soundfonts there are (`get_sounds`). Only if none is directly in `Resources/`, have it run `bandroom-mcp connect` or put an `.sf2` or `.sf3` file there. Then ask it to choose the sound of the named tracks again. |
+| `WORK_NEWER` | A newer Bandroom than the one your app runs saved the file the message names: the song, or a backup you asked to restore. Update the Bandroom your app runs ([Update Bandroom](#update-bandroom)) and leave the files in `Work/` as they are. A refused backup stops nothing else. |
+| Anything else | Ask the assistant to run `bandroom-mcp doctor` in the song's folder ([Commands](#commands)) and to tell you what it reports. |
 
 ## Development
 

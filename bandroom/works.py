@@ -27,6 +27,12 @@ Folders in ``Work/`` and any file not named as a work file or a backup are left 
 directly there (WORK_AMBIGUOUS), one named otherwise or not a plain file (WORK_MISNAMED), or one that cannot be read as
 a work (BAD_EVENT_LOG) stops everything that needs the work, and Bandroom changes none of them: only a new draft or a
 restore, with no work file there at all, makes one.
+
+A work file a newer Bandroom saved (its work format is higher than this Bandroom's: ``db.open_existing``, WORK_NEWER)
+is a song, and is told apart from all of those: once its format is read, nothing of its song is read and nothing is
+written to it. Only what needs that file is refused. As the active work it stops every read and write of the song and
+is not backed up, restored over or replaced by a new draft; as a backup it is not restored, while the work there and
+the other backups are used as before. The work and every backup stay as they were.
 """
 
 from __future__ import annotations
@@ -157,8 +163,9 @@ def _work_of(conn: Db, path: Any) -> WorkFile:
 @contextmanager
 def opened(ws: Workspace, *, expect: str | None = None) -> Iterator[tuple[Db, WorkFile]]:
     """The active work file, open (autocommit: the caller begins its own transactions), with the work it is, inside
-    the project's gate until it is closed. NO_WORK without one; WORK_REPLACED when ``expect`` is given and the work
-    there is another; refused as ``active_path`` and ``not_read`` say."""
+    the project's gate until it is closed. NO_WORK without one; WORK_NEWER when a newer Bandroom saved the one there
+    (``db.open_existing``, on every opening: a work read before is refused once its format is higher); WORK_REPLACED
+    when ``expect`` is given and the work there is another; refused as ``active_path`` and ``not_read`` say."""
     with gate(ws):
         path = active_path(ws)
         if path is None:
@@ -233,20 +240,21 @@ def _backup(ws: Workspace, path: Any) -> str:
     """The work file at ``path`` frozen as the next numbered backup (``NNN.work.bak``), inside the gate: copied with
     ``VACUUM INTO`` to a file of its own, checked to read as the song (``_readable``) before anything of it is changed,
     its sing requests let go there (``engine/work.mjs`` unasked), written to the disk, then linked at its name, never
-    over a file there. Its file name; BACKUP_FAILED when it was not made, or BAD_EVENT_LOG when the work there does not
-    read as a song: then nothing is left of it, and nothing that waits for the backup (a restore, a new draft) replaces
-    that work. Once it is linked it is made (``_published``)."""
+    over a file there. Its file name; BACKUP_FAILED when it was not made, BAD_EVENT_LOG when the work there does not
+    read as a song, or WORK_NEWER when a newer Bandroom saved it (refused as it is opened, before anything is staged):
+    then nothing is left of it, and nothing that waits for the backup (a restore, a new draft) replaces that work. Once
+    it is linked it is made (``_published``)."""
     number = max((n for n, _ in _numbered(ws)), default=0) + 1
     name = f"{number:03d}.{BACKUP_NAME}.bak"
     try:
-        staged = host.stage(ws.work_dir, name)
-    except OSError as exc:
-        raise _not_backed_up(exc.strerror or str(exc)) from exc
-    try:
         with db.open_existing(path) as conn:
-            conn.run("VACUUM INTO ?", [staged])
+            staged = host.stage(ws.work_dir, name)
+            try:
+                conn.run("VACUUM INTO ?", [staged])
+            except BaseException:
+                drop(staged)
+                raise
     except (OSError, DbError) as exc:
-        drop(staged)
         raise _not_backed_up(getattr(exc, "strerror", None) or str(exc)) from exc
     try:
         _readable(staged, f"Work/{ACTIVE}")
@@ -470,8 +478,10 @@ def restore(ws: Workspace, number: int, *, expect: str | None = None) -> dict[st
     """Restore the backup numbered ``number`` (``_backup_numbered``: found before anything is made): a copy of it,
     checked (``_readable``) and stamped as a work of its own (``_stamp``), put in place of the work there after that work
     is backed up (``_backup``), or where there is none; only while the work there is the work ``expect`` when given
-    (``_outgoing``). The backup stays as it is, and holds no sing request to take up again. {work, restored: the
-    backup's file name, backup: the backup made of the work replaced, or None}."""
+    (``_outgoing``). The backup stays as it is, and holds no sing request to take up again. A backup a newer Bandroom
+    saved is refused as it is opened (WORK_NEWER, not RESTORE_FAILED: the file is a song), and so is such a work there
+    (``_backup``); either way nothing is replaced. {work, restored: the backup's file name, backup: the backup made of
+    the work replaced, or None}."""
     with gate(ws):
         source = _backup_numbered(ws, number)
         current_path = _outgoing(ws, expect)

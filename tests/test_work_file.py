@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("bandroom_host")
 
-from bandroom import host, works  # noqa: E402
+from bandroom import db, host, works  # noqa: E402
 from bandroom.core import exports  # noqa: E402
 from bandroom.core.events import EventStore  # noqa: E402
 from bandroom.core.state import NEW_SONG, SONG_INFO_SET  # noqa: E402
@@ -43,6 +43,19 @@ def refused(code: str, action, *args):
 
 def title(store: EventStore) -> str:
     return store.state["song"]["title"]
+
+
+def work_format(path) -> int:
+    with host.Db.open(path, readonly=True) as conn:
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def saved_by_a_newer_bandroom(path) -> bytes:
+    """The work file at ``path`` as a Bandroom one work format ahead leaves it: the same song under the next number
+    (what such a format would hold differently is not made up here). Its bytes, for what must leave it as it is."""
+    with host.Db.open(path) as conn:
+        conn.script(f"PRAGMA user_version = {db.FORMAT + 1}")
+    return host.read_bytes(path)
 
 
 def test_a_project_without_a_work_says_so_and_starts_one(ws):
@@ -215,6 +228,46 @@ def test_a_work_that_does_not_read_back_as_a_song_is_never_replaced(ws):
     for action, args in ((works.new_work, (ws, SONG)), (works.restore, (ws, 1)), (works.backup, (ws,))):
         refused("BAD_EVENT_LOG", action, *args)
     assert names(ws) == ["001.work.bak", "work.bandroom"]  # no backup of it, nothing put in its place, nothing left over
+
+
+def test_a_work_is_made_with_this_bandrooms_work_format_and_its_copies_carry_it(ws):
+    """Only making a work sets the number (``db.create``). A backup and the copy a restore puts in place are copies of
+    the file, its number included, and each was opened by the same check on the way."""
+    works.new_work(ws, SONG)
+    works.backup(ws)
+    works.restore(ws, 1)
+    assert names(ws) == ["001.work.bak", "002.work.bak", "work.bandroom"]
+    assert [work_format(ws.work_dir / name) for name in names(ws)] == [db.FORMAT] * 3
+
+
+def test_a_work_a_newer_bandroom_saved_is_refused_at_every_opening_and_left_as_it_is(ws):
+    """The work format is checked each time the file is opened (``db.open_existing``): a store that read the work
+    before is refused like one that opens it first. What backs up the work there before replacing it (a restore, a new
+    draft) makes nothing: the file keeps every byte, and Work/ holds what it held."""
+    works.new_work(ws, SONG)
+    works.backup(ws)
+    store = EventStore.open(ws)
+    assert title(store) == "Song"  # read, and its state kept, while the work was this Bandroom's
+    saved = saved_by_a_newer_bandroom(ws.work_dir / "work.bandroom")
+    told = refused("WORK_NEWER", lambda: store.state)
+    assert told.where == "work" and "do not move, rename or replace it" in told.hint
+    refused("WORK_NEWER", store.append, "human", SONG_INFO_SET, {"title": "Lost"})
+    refused("WORK_NEWER", lambda: EventStore.open(ws).state)
+    for action, args in ((works.current, (ws,)), (works.backup, (ws,)), (works.new_work, (ws, SONG)), (works.restore, (ws, 1))):
+        refused("WORK_NEWER", action, *args)
+    assert host.read_bytes(ws.work_dir / "work.bandroom") == saved
+    assert names(ws) == ["001.work.bak", "work.bandroom"]
+
+
+def test_a_backup_a_newer_bandroom_saved_is_not_restored(ws):
+    first = works.new_work(ws, SONG)["work"]["id"]
+    works.backup(ws)
+    saved = saved_by_a_newer_bandroom(ws.work_dir / "001.work.bak")
+    told = refused("WORK_NEWER", works.restore, ws, 1)  # not RESTORE_FAILED: the backup is a song, and stays one
+    assert "001.work.bak" in told.message
+    assert host.read_bytes(ws.work_dir / "001.work.bak") == saved
+    assert names(ws) == ["001.work.bak", "work.bandroom"] and works.current(ws).id == first
+    assert title(EventStore.open(ws)) == "Song" and works.backup(ws)["backup"] == "002.work.bak"  # the work there is as usable as before
 
 
 def test_what_is_put_in_place_stays_and_a_failure_after_it_says_so(ws, monkeypatch):

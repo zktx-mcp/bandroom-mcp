@@ -1,6 +1,8 @@
 -- One database per work file: the project's active work (Work/work.bandroom) and each of its backups.
-
-PRAGMA user_version = 1;  -- the schema's version; it starts counting at the first release
+--
+-- The file's work format is its SQLite user_version: one number for everything here, the tables, the events' payloads
+-- and the JSON kept in the rows. It is not set in this file: bandroom/db/__init__.py names the number (FORMAT), gives
+-- it to a work being made (create) and refuses a work that holds a higher one (open_existing).
 
 -- Which work this file is: one row, stamped when the file is put in place as the active work (bandroom/works.py).
 -- A backup keeps the row of the work it was made of; a copy put in place again gets a new one.
@@ -19,7 +21,8 @@ CREATE TABLE events (
   type     TEXT    NOT NULL,
   target   TEXT,                     -- "Drums@A", "Piano", "gm.cello@1", "structure"
   payload  TEXT    NOT NULL,         -- canonical JSON
-  v        INTEGER NOT NULL DEFAULT 1  -- the payload's version; it starts counting at the first release
+  v        INTEGER NOT NULL DEFAULT 1  -- the payload's version: 1 in every row, by this default; no statement writes or
+                                     -- reads it. It decides nothing about opening the file: the work format does (above)
 );
 
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events

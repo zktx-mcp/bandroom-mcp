@@ -707,6 +707,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Restore a backup, only when the person asks for that one: number, its number from get_backups. The work there now is backed up first "
         "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
+        "A backup a newer Bandroom saved is not restored (WORK_NEWER: the person updates Bandroom). "
         "Nothing is replaced when the backup or the copy cannot be made and read "
         "back as a song, or when the work there is not the active work you last read (WORK_REPLACED: read the song again). Once the copy is "
         "in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before are refused "

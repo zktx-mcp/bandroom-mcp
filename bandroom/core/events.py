@@ -2,6 +2,8 @@
 
 The log is the active work's (``bandroom.works``): every read and write opens the active work file inside the
 project's gate and closes it before the gate is left, so a work put in place by another process is the one read next.
+Each opening checks the file's work format (``db.open_existing``): once a newer Bandroom has saved the work, every read
+and write here is refused (WORK_NEWER), the state cached before included.
 Appending validates the event against the current state, records it in a ``BEGIN IMMEDIATE`` transaction with
 ``revision = max + 1`` and applies it to the cached state. Rejected events are never recorded. A track's deletion takes
 the work's rows of that track with it, in the same transaction (``_TRACK_ROWS``).

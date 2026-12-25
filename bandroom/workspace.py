@@ -180,7 +180,7 @@ def check_ascii_path(path: Any) -> None:
 def command(*args: str) -> str:
     """The command line that runs Bandroom's command ``args`` with this installation (the Node.js and the Bandroom this
     process runs), as a shell takes it: the AI app may have started Bandroom with no ``bandroom-mcp`` on the PATH
-    (``npx``, a plugin)."""
+    (``npx``, a plugin), and one that is there may be another installation, of another version."""
     return shlex.join([host.node(), f"{host.root()}/dist/main.mjs", *args])
 
 
