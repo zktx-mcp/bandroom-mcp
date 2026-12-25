@@ -32,10 +32,16 @@ const current = () => studio.isCurrent(studio.song?.project);
 // (its text is no longer the one it opened with, all of it deleted included) or that was sent is not replaced by
 // opening another of its kind: it is brought back to the person as it is, with its text and cursor, and stays listed
 // whatever the filters, until it is saved or cancelled.
+// What a memo or name draft writes to (its tag, and the memo a change is of) can be deleted meanwhile, by the person or
+// the AI. A draft that holds what the person wrote, or was sent, stays as it is, with its tag listed as the song has it
+// now, to be copied or cancelled; it is not sent while that is deleted, and the note under it says why, until a restore
+// brings it back (``deletedWhy``). One opened and left as it opened closes. Another work or project closes every draft
+// (``forgetProject``).
 let editing = null; // a memo: {created, memo} to change one, {created, reply: true} for a new one
 let renaming = null; // a tag's name: {created}
 let creating = null; // a new tag on the selected bars (``tagDraft``)
-const tagNamed = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created && isLive(t))?.tag ?? null;
+// The tag made at revision `created`, as the song shown has it: deleted ones too (the song gives every tag).
+const tagMade = (created) => studio.song?.tags?.find((t) => t.created_at_revision === created) ?? null;
 const draftOn = (draft, tag) => draft?.created === tag.created_at_revision;
 const drafts = () => [creating, editing, renaming].filter(Boolean);
 const partsOf = (draft) => draft.parts ?? [draft]; // the {text, field} a draft is written in
@@ -44,6 +50,29 @@ const typedName = (text) => text.trim();
 
 // Whether a draft holds what the person wrote, or was sent: another opened in its place would lose it.
 const holds = (draft) => !!draft && (!!draft.sending || draft.text !== draft.start);
+
+// Why a memo or name draft cannot be sent: what it writes to is deleted (its tag, or the memo a change is of). Null for
+// a new tag's draft, and while that is in the song.
+function deletedWhy(draft) {
+  if (draft.kind === "tag") return null;
+  const tag = tagMade(draft.created);
+  if (!tag || !isLive(tag)) return "This tag was deleted. Restore it to save what you wrote here, or copy the text and cancel.";
+  const memo = draft.memo == null ? null : tag.memos.find((m) => m.memo === draft.memo);
+  if (memo && !isLive(memo)) return "This memo was deleted. Restore it to save what you wrote here, or copy the text and cancel.";
+  return null;
+}
+
+// Whether a memo or name draft stays when the song is read again: while its tag is in the song, one that holds what
+// the person wrote stays, and one left as it opened stays only while what it writes to is not deleted.
+const stays = (draft) => !!tagMade(draft.created) && (holds(draft) || !deletedWhy(draft));
+
+// The note under a draft that says why it cannot be saved now.
+function draftNote(why) {
+  const note = document.createElement("div");
+  note.className = "draft-note";
+  note.textContent = why;
+  return note;
+}
 
 function openDraft(draft) {
   const open = draft.kind === "name" ? renaming : editing;
@@ -70,7 +99,7 @@ function closeDraft(draft) {
 }
 
 async function submit(draft) {
-  if (draft.sending || draft.held?.()) return;
+  if (draft.sending || draft.held?.() || deletedWhy(draft)) return; // kept as typed; the note under it says why
   const request = draft.request(draft);
   if (!request) return closeDraft(draft);
   if (studio.readiness()) return; // kept as typed; its Save says why it cannot be sent now (Cmd/Ctrl+Enter as Save)
@@ -197,7 +226,7 @@ function draftActions(draft) {
   row.className = "draft-actions";
   const save = button(draft.sending ? "Saving…" : "Save", draft.saveTitle ?? "Save (Cmd/Ctrl+Enter)", () => submit(draft));
   save.className = "primary";
-  offer(save, studio.readiness()); // the draft stays as typed until it can be sent
+  offer(save, studio.readiness() ?? deletedWhy(draft)); // the draft stays as typed until it can be sent
   if (draft.sending || draft.held?.()) save.disabled = true; // "Saving…", or the note under it says why
   const cancel = button("Cancel", draft.cancelTitle ?? "Cancel (Esc)", () => closeDraft(draft));
   cancel.disabled = draft.kind === "tag" && !!draft.sending;
@@ -205,11 +234,14 @@ function draftActions(draft) {
   return row;
 }
 
-// A memo's text field with Save and Cancel.
+// A memo's text field with Save and Cancel, and why it cannot be saved while what it writes to is deleted.
 function editor(draft, placeholder) {
   const box = document.createElement("div");
   box.className = "memo-editor";
-  box.append(memoArea(draft, placeholder), draftActions(draft));
+  box.append(memoArea(draft, placeholder));
+  const why = deletedWhy(draft);
+  if (why) box.append(draftNote(why));
+  box.append(draftActions(draft));
   return box;
 }
 
@@ -249,7 +281,7 @@ function memoView(tag, memo) {
 // A rename draft: the new name of the tag made at revision `created`. The same name, or none, sends nothing.
 function renameDraft(created, name) {
   const request = ({ text }) => {
-    const tag = tagNamed(created);
+    const tag = tagMade(created)?.tag;
     const next = typedName(text);
     if (!next || next === tag) return null;
     return { path: "/api/tags/set", body: { tag: created, new_name: next } };
@@ -265,7 +297,7 @@ function tagName(tag) {
       return made;
     });
     // Enter sends it: while it cannot be sent, the field says why, and keeps what is typed
-    field.title = studio.readiness() ?? "Enter to rename, Esc to keep the name";
+    field.title = studio.readiness() ?? deletedWhy(renaming) ?? "Enter to rename, Esc to keep the name";
     return field;
   }
   const name = document.createElement("span");
@@ -295,6 +327,8 @@ function tagCard(tag) {
     );
   }
   card.append(head);
+  const renameWhy = draftOn(renaming, tag) ? deletedWhy(renaming) : null;
+  if (renameWhy) card.append(draftNote(renameWhy));
   const shown = tag.memos.filter((memo) => shownNow(memo) || isEditing(tag, memo));
   const writing = draftOn(editing, tag);
   const open = expanded.has(tag.created_at_revision) || writing; // a card with an editor in it stays open
@@ -305,13 +339,12 @@ function tagCard(tag) {
     more.textContent = `${shown.length - 1} more`;
     card.append(more);
   }
-  if (!tag.deleted && open) {
-    if (isEditing(tag, null)) {
-      const placeholder = `Write a memo or a reply. #name points at a tag, @${studio.song.main_agent} calls the AI.`;
-      card.append(editor(editing, placeholder));
-    } else {
-      card.append(button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => openDraft(memoDraft(tag.created_at_revision, null))));
-    }
+  // a new memo being written stays under its tag after the tag is deleted; a deleted tag offers no new one
+  if (open && isEditing(tag, null)) {
+    const placeholder = `Write a memo or a reply. #name points at a tag, @${studio.song.main_agent} calls the AI.`;
+    card.append(editor(editing, placeholder));
+  } else if (open && !tag.deleted) {
+    card.append(button(shown.length ? "Reply" : "Write a memo", "Write under this tag", () => openDraft(memoDraft(tag.created_at_revision, null))));
   }
   card.addEventListener("click", () => {
     if (expanded.has(tag.created_at_revision) && studio.focusTag === tag.created_at_revision) expanded.delete(tag.created_at_revision);
@@ -472,12 +505,7 @@ function draftCard(draft) {
 
   card.append(head, title, rule, memo);
   const why = heldBecause(draft);
-  if (why) {
-    const note = document.createElement("div");
-    note.className = "draft-note";
-    note.textContent = why;
-    card.append(note);
-  }
+  if (why) card.append(draftNote(why));
   const actions = draftActions(draft);
   const keys = document.createElement("span");
   keys.className = "hint";
@@ -624,8 +652,8 @@ document.addEventListener("selection", (e) => {
 document.addEventListener("project", forgetProject);
 document.addEventListener("song", () => {
   if (studio.focusTag != null && !(studio.song.tags || []).some((t) => t.created_at_revision === studio.focusTag)) studio.focusTag = null;
-  if (editing && !tagNamed(editing.created)) editing = null; // its tag was deleted
-  if (renaming && !tagNamed(renaming.created)) renaming = null;
+  if (editing && !stays(editing)) editing = null;
+  if (renaming && !stays(renaming)) renaming = null;
   follow();
   render();
 });

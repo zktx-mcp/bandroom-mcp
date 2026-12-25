@@ -1,5 +1,5 @@
 // Bandroom's input and output at its real boundaries, run with Node's test runner on the built command (npm run build;
-// node --test test/): a project made by `bandroom-mcp init`, its MCP servers started as an AI app starts them (the
+// npm run test:node): a project made by `bandroom-mcp init`, its MCP servers started as an AI app starts them (the
 // command with no arguments, in the folder the app opened), each a process of its own, and spoken to through the
 // SDK's client and, where the written form of a number matters, as raw JSON-RPC lines; its studio over HTTP; and the host's download from an HTTP server. What Bandroom's Python decides is
 // checked by the Python tests (tests/); here, that it reaches the wire as decided, that waits on the host (an engine

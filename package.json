@@ -42,6 +42,7 @@
   },
   "scripts": {
     "build": "tsc -p .",
+    "test:node": "node --test --test-concurrency=1 test/waits.test.mjs test/boundaries.test.mjs",
     "release:check": "node scripts/release-check.mjs"
   },
   "dependencies": {

@@ -61,7 +61,7 @@ Tips:
 | Direction | Also said as | How |
 |---|---|---|
 | Staccato | Short, detached | Lengths to 40–60% of the time until the next note; vary a little. |
-| Legato | Smooth, connected | Each note reaches the next note's start, or overlaps it by a few milliseconds. |
+| Legato | Smooth, connected | Each note reaches the next note's start, or overlaps it by a few milliseconds. A note a vocal sings ends at or before the next one it sings starts (see `singing`). |
 | Tenuto | Held, full value | Lengths to about 95–100% of the gap to the next note. |
 | Vibrato | More / less vibrato, wobble | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
 | Scoop, fall, slide | Bend into / out of the note | A `bend` curve: start 0.3–1 semitone below and reach 0 within 60–120 ticks (scoop), or drop at the very end (fall). Within the track's bend range (±2 unless `bend_range` is set; see `mix`). |

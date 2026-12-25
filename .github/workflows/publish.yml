@@ -34,7 +34,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Test the build
-        run: node --test test/
+        run: npm run test:node
       - name: Check the release and pack it
         id: release
         run: npm run release:check

@@ -34,7 +34,7 @@ NOT_MET_BY_TOOLS = {
     "BAD_JSON", "BAD_REQUEST", "FORBIDDEN_ORIGIN", "NOT_FOUND", "PORT_IN_USE",
     "FORBIDDEN", "MAIN_EXISTS", "MAIN_REQUIRED", "NO_MAIN", "UNKNOWN_AGENT",
     "GUIDE_MARKERS", "GUIDE_NOT_A_FILE", "PROJECT_EXISTS",
-    "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI", "BAD_EVENT_LOG",
+    "SOUNDFONT_DOWNLOAD", "SOUNDFONT_MISMATCH", "SOUNDFONT_NOT_SAVED", "BAD_MIDI",
     "BAD_ITEM_ID", "BAD_KIND", "LIBRARY_KIND", "NO_PROJECT", "UNKNOWN_EVENT",
     # the studio's side of rendering and mutes: fetching a model, keeping a render, claiming or finishing an agent's
     # sing request, and setting mutes. The tool sing withdraws its request only while no page claimed it. (listen reads

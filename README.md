@@ -10,7 +10,7 @@ Write a song with an AI assistant in plain words. Ask it to arrange the instrume
 
 ## Getting started
 
-You need macOS, Node.js 22.14.0 or later, and Claude Code or Codex (see [Requirements](#requirements)).
+You need macOS, Node.js 22.14.0 or later, and Claude Code or Codex (see [Requirements](#requirements)). Installing Bandroom and writing the song work wherever the app runs Bandroom's MCP server, a terminal session included. The studio, where you play and mix the song and render its vocals, opens only in an embedded browser of the app: in a session with none, such as one in a terminal, the assistant can still write the song, `listen` to it and export MIDI or WAV, but no vocal is rendered.
 
 1. **Install Bandroom once.** It then works in any folder you open.
    - In **Claude Code**, run these two commands in a session. The plugin is installed for your user account, so it is there in every folder:
@@ -33,7 +33,7 @@ You need macOS, Node.js 22.14.0 or later, and Claude Code or Codex (see [Require
    Add one marketplace, this repository or your copy, and install the plugin once. Other ways to add Bandroom are under [Other ways to install](#other-ways-to-install); use only one way.
 2. **Open your song's folder** in the app: a new folder for a new song, or the folder of a song you made before. Its full path must use only ASCII characters (letters, digits and common symbols).
 3. **Tell the assistant:** “I want to use Bandroom MCP in this folder.” In a new folder it makes the song's project there, downloading the default soundfont (about 40 MB) into it; in a song's folder it opens the song as it is. If the app asks whether to trust the folder or to allow the `bandroom` server and its tools, allow them.
-4. **Make music:** “Write a gentle piano accompaniment.” Then: “Open the studio.” The assistant opens it in your app's embedded browser, where you hear the song and change it together.
+4. **Make music:** “Write a gentle piano accompaniment.” Then: “Open the studio.” The assistant opens it in your app's embedded browser, where you hear the song and change it together. If the app has no embedded browser, the assistant tells you so and does not open an external one.
 
 Once Bandroom is installed, you don't run any commands yourself: the assistant runs what Bandroom needs. Bandroom works only in the folder your app starts it in. If that is not the folder you opened, the assistant makes nothing there and asks you to open your song's folder.
 
@@ -122,11 +122,11 @@ A project is its whole folder, the hidden `.bandroom` folder included, and nothi
 
 ### Hear lyrics sung
 
-1. Put a compatible DiffSinger voicebank, vocoder and any pronunciation files in `Resources/`. You supply these files. Ask the assistant to make a vocal track, check the choices, name its voice and vocoder and fit its words to an instrument's melody. Several vocal tracks can follow the same guide instrument, each with its own words and voice. A locked or muted guide still supplies its melody. Mute the guide to hear the vocal without the instrument.
+1. Put a DiffSinger voicebank, a vocoder and any pronunciation files in `Resources/`. You supply these files; Bandroom neither bundles nor downloads any. Ask the assistant to check them with `get_voices`: it lists each voicebank (a folder whose `dsconfig.yaml` names an acoustic model), what its files say of its languages, and the vocoders (folders with a `vocoder.yaml`) whose settings match it. Ask the assistant to make a vocal track, check the choices, name its voice and vocoder and fit its words to an instrument's melody. Several vocal tracks can follow the same guide instrument, each with its own words and voice. A locked or muted guide still supplies its melody. Mute the guide to hear the vocal without the instrument.
 2. In **Track**, click the vocal track's name or choose its lyrics in the caption selector, even when the caption already shows them. Check the words and guiding melody. A caption by itself does not choose a vocal for rendering. To render, focus the vocal track with a current fit that sings at least one note, a voice and a vocoder.
 3. Press **Sing** with that track's name. A progress dialog blocks studio controls while the studio renders the whole vocal, including rests. It keeps the result in the work file. The track’s lane shows the waveform. Press ⓘ for the inputs to the vocal models. The assistant can also request a render with `sing` while this studio is open. That request returns status without audio. Only you can confirm a change to previously used synthesis files.
 
-The studio uses a pronunciation hint, then a lexicon named for the language, then the voicebank's dictionary. It reports words it cannot pronounce. It uses the voicebank’s duration and pitch models when available. Each vocal track sings one note at a time. Use separate vocal tracks for a choir. A voicebank supports at most one speaker. Its optional variance model must take phoneme durations and predict only breathiness and tension. Without one, the acoustic model must require no variance parameters.
+The studio uses a pronunciation hint, then a lexicon named for the language, then the voicebank's dictionary. It reports words it cannot pronounce. It uses the voicebank’s duration and pitch models when available. Each vocal track sings one note at a time. Use separate vocal tracks for a choir. A voicebank supports at most one speaker. Its optional variance model must take phoneme durations and predict only breathiness and tension. Without one, the acoustic model must require no variance parameters. Its phoneme table must be a JSON object mapping each phoneme to a whole number. A lexicon, like the dictionary step, needs the voicebank's dictionary of that language, `dsdur/dsdict-<language>.yaml`. That dictionary also gives each phoneme's type, such as vowel or consonant, which places each note's start among its syllable's phonemes and shares a word among its syllables. Without one, only a pronunciation hint of a single phoneme says a word, and only on one syllable. The vocoder's sample rate, hop size, window size, FFT size, mel bins, lowest and highest mel frequency and mel scale must equal the voicebank's. When a choice falls short, **Sing** and `sing` render nothing and say what is missing or unreadable (`CANNOT_SING`, `VOICE_UNAVAILABLE`).
 
 A new vocal track starts muted. Use its speaker to switch it on after rendering. Each **Sing** renders the track again. The previous render stays until the new one succeeds. Rendering leaves the mute setting alone. Edits, listening and WAV export never start synthesis. The caption follows the written words, which can differ from the saved render. Even clearing the words or deleting the guide leaves that render at its original time. If an unmuted vocal track has no render, **Play** shows what it needs. Mute those tracks and play, render them and play when ready, or close the dialog to leave things as they are. Deleting a vocal track deletes its render.
 
@@ -228,7 +228,7 @@ The assistant reads Bandroom's errors and follows their hints. These need someth
 
 The Git checkout includes the managed engine source and offline verification instructions in `engine/spessasynth_core/README.md`.
 
-Bandroom's Python runs only in its Node host, and so do its tests: pytest comes from a development environment and runs under Pyodide through `tests/pyodide.mjs`. The Node tests in `test/` check the protocol, the studio's server and every check that waits on the host (`tests/waiting/`).
+Bandroom's Python runs only in its Node host, and so do its tests: pytest comes from a development environment and runs under Pyodide through `tests/pyodide.mjs`. The Node tests in `test/` check the protocol, the studio's server and every check that waits on the host (`tests/waiting/`); `npm run test:node` runs their two files one after the other, as both workflows do.
 
 ```bash
 npm ci
@@ -236,7 +236,7 @@ npm run build
 python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 node tests/pyodide.mjs .venv/lib/python3.11/site-packages
-node --test test/
+npm run test:node
 npm run release:check
 ```
 

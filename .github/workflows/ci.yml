@@ -31,6 +31,6 @@ jobs:
           .venv/bin/pip install "pytest>=8"
           node tests/pyodide.mjs "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
       - name: Node tests
-        run: node --test test/
+        run: npm run test:node
       - name: Release check
         run: npm run release:check

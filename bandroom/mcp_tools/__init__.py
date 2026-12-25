@@ -813,7 +813,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             raise BandroomError(
                 "SING_NOT_CLAIMED", f"Sing request {number} for {name} was kept, then withdrawn: no studio page of this project took it "
                 f"within {CLAIM_SECONDS} seconds. Nothing will be rendered for it.", where="track",
-                hint=f"Ask the person to open the studio for this project ({COMMAND} studio) and keep it open, then ask again.",
+                hint="Start the studio as this project's AGENTS.md says (studio, run with the command line the server's instructions give) "
+                     "and open its address in the app's embedded browser, or open the address of the one already running; keep it open, then ask again.",
             )
         return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}), "phrases": len(planned["phrases"]),
                 "predict": planned["predict"],

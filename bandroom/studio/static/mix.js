@@ -12,9 +12,12 @@
 // The volumes of several parts move together, by one calculation made here for every move: each part's level is its
 // base times one factor, the factor that brings the part moved to the level it is moved to, held so that the highest
 // base comes to 127 at most; a level at 0 stays 0, and any other is at least 1, rounded. The bases are the levels the
-// parts had when they were picked, kept through this page's own saves, so their ratios hold over many moves; they are
-// taken again when other parts are picked, or when a read gives a level other than the one this page wrote or read last
-// (another change, the AI's). A part moved alone moves its volume, its pan, and for an instrument track its reverb, chorus and delay sends.
+// parts had when they were picked, kept through this page's own saves and through picking the same parts again in the
+// same work, so their ratios hold over many moves; they are taken again, as a new group, when other parts or another
+// work's are picked, or when a song read gives a level other than the one this page wrote (a save answered) or read
+// last: another change, the AI's. Only a song read judges levels, and a save answered is of the group its gesture
+// moved: once another group is taken, the read after it takes that group's levels as saved. A part moved alone moves
+// its volume, its pan, and for an instrument track its reverb, chorus and delay sends.
 //
 // A gesture is of the project, the parts picked, the level and the control (pointer or keys) it starts on, whatever
 // song reads and redraws come while it lasts: no other starts until it ends, and it ends on the window, wherever the
@@ -37,12 +40,13 @@ const LABELS = { volume: "Volume", pan: "Pan", reverb: "Reverb", chorus: "Chorus
 
 let picked = { project: null, keys: [] };
 let anchor = null; // the part pressed last, where a Shift range starts
-const base = new Map(); // a picked part's volume when the parts were picked, by key
-const expected = new Map(); // the volume this page last wrote or read of each picked part, by key
+// The parts picked as one group, by key: `base`, each one's volume when the group was taken, and `expected`, the volume
+// this page last wrote (a save of a gesture on this group answered) or read of it. Taken again whole (``rebase``).
+let group = { base: new Map(), expected: new Map() };
 let sends = false; // the one track picked shows its sends
 let info = ""; // why a move moved nothing
-// { project, keys, ref: the part moved, level, input: "pointer" or "keys", base, values: the levels it moves to by key,
-// factor, stop, saving }
+// { project, keys, ref: the part moved, level, input: "pointer" or "keys", group: the group it started on,
+// values: the levels it moves to by key, factor, stop, saving }
 let gesture = null;
 const PREPARING = "The song is being prepared to play. Move levels once it plays, or press Stop.";
 const HEARD_SAVED = "A track's level is heard once you let it go: this song sends system exclusive messages given as bytes, whose effect on the tracks only the synthesizer decides as it plays.";
@@ -69,23 +73,25 @@ function levelOf(key, level) {
   return partOf(key)?.mix[level] ?? 0;
 }
 
-// The parts picked, in head order, with their bases and what this page read of them.
+// The parts picked, in head order, with their bases and what this page read of them. Picking the parts already picked
+// (Select all again, the same range) in the work they were picked in keeps their bases and what this page wrote or
+// read of them; other parts, or another work's, take them again. A pick judges no level: each song read has judged
+// the levels it gave as it came (below), and the song shown can still be the one read before a save this page made.
 function choose(keys) {
   const order = parts().map((p) => p.key);
-  picked = { project: studio.song.project, keys: order.filter((k) => keys.includes(k)) };
-  rebase();
+  const next = order.filter((k) => keys.includes(k));
+  const same = studio.isShown(picked.project) && next.length === picked.keys.length && next.every((k, i) => k === picked.keys[i]);
+  picked = { project: studio.song.project, keys: next };
+  if (!same) rebase();
   sends = false;
   info = "";
   draw();
 }
 
+// The parts picked taken as a new group, at the levels of the song shown.
 function rebase() {
-  base.clear();
-  expected.clear();
-  for (const key of pickedKeys()) {
-    base.set(key, partOf(key).mix.volume);
-    expected.set(key, partOf(key).mix.volume);
-  }
+  const levels = new Map(pickedKeys().map((key) => [key, partOf(key).mix.volume]));
+  group = { base: levels, expected: new Map(levels) };
 }
 
 studio.pickMix = (key, e) => {
@@ -105,7 +111,7 @@ studio.pickMix = (key, e) => {
 // --- gestures ----------------------------------------------------------------------------------------------------------
 
 // A gesture on a part's level from a control (`input`: "pointer" or "keys"): the parts picked (the part alone when it
-// is not picked, which then is), their bases now. A key held moves the gesture it started on that part's level; no
+// is not picked, which then is), of their group now. A key held moves the gesture it started on that part's level; no
 // other gesture starts while one lasts or is being saved, or while a level cannot be moved (``unmovable``).
 function begin(key, level, input) {
   if (gesture) return !gesture.saving && input === "keys" && gesture.input === input && gesture.ref === key && gesture.level === level ? gesture : null;
@@ -118,7 +124,7 @@ function begin(key, level, input) {
   if (!pickedKeys().includes(key)) choose([key]);
   const keys = pickedKeys();
   gesture = { project: studio.song.project, keys: level === "volume" && keys.length > 1 ? [...keys] : [key], ref: key, level, input,
-              base: new Map(base), values: new Map(), factor: null, stop: null, saving: false };
+              group, values: new Map(), factor: null, stop: null, saving: false };
   info = "";
   return gesture;
 }
@@ -149,14 +155,15 @@ function move(value) {
   if (!g || g.saving) return;
   if (g.keys.length === 1) g.values = new Map([[g.ref, Math.round(clamp(value))]]);
   else {
-    const from = g.base.get(g.ref);
+    const { base } = g.group;
+    const from = base.get(g.ref);
     if (!from) {
       info = "A volume of 0 stays 0 when parts move together: move a part whose volume is not 0.";
       return draw();
     }
-    const peak = Math.max(...g.keys.map((k) => g.base.get(k)));
+    const peak = Math.max(...g.keys.map((k) => base.get(k)));
     g.factor = Math.min(clamp(value) / from, MAX / peak);
-    g.values = new Map(g.keys.map((k) => [k, shown(g.base.get(k) * g.factor)]));
+    g.values = new Map(g.keys.map((k) => [k, shown(base.get(k) * g.factor)]));
   }
   studio.previewMix(mixOf(g, g.values));
   draw();
@@ -180,7 +187,11 @@ function mixOf(g, values, { saved = false } = {}) {
 }
 
 // The gesture let go: the levels that differ from the song's saved, shown as they are saved until the song read after,
-// then the preview ends (``studio.endMix``).
+// then the preview ends (``studio.endMix``). The volumes saved are what this page wrote of the group the gesture moved
+// once the save is answered, before the song is read after it (``change`` calls ``wrote`` then), while that group is
+// the one picked; another group taken meanwhile (other parts picked, another work, another change read) is not
+// changed, and the read after takes it again at the levels saved. A read before the answer, or after a save refused or
+// not confirmed, is judged against what this page wrote or read before.
 async function end() {
   const g = gesture;
   if (!g || g.saving) return;
@@ -192,10 +203,11 @@ async function end() {
     return draw();
   }
   g.saving = true;
-  if (g.level === "volume") for (const [key, value] of values) if (expected.has(key)) expected.set(key, value);
-  if (g.keys.length === 1 && g.level === "volume") base.set(g.ref, values.get(g.ref));
+  const wrote = () => {
+    if (g.level === "volume" && g.group === group) for (const [key, value] of values) group.expected.set(key, value);
+  };
   const { tracks } = mixOf(g, values, { saved: true });
-  const failed = await change("/api/mix", { project: g.project, tracks }, "mix", null, "Mix");
+  const failed = await change("/api/mix", { project: g.project, tracks }, "mix", wrote, "Mix");
   if (failed) {
     // refused, or not confirmed: the song as it is now
     try {
@@ -380,6 +392,7 @@ function drawPanel() {
       rows.push(slider(LABELS.volume, one.key, "volume", volume, String(volume)), slider(LABELS.pan, one.key, "pan", pan, panText(pan)));
     } else {
       // the part with the highest base moves the rest; the highest level sets the slider, the others show as dots
+      const { base } = group;
       const ref = keys.reduce((a, k) => ((base.get(k) ?? 0) > (base.get(a) ?? 0) ? k : a));
       const levels = keys.map((k) => levelOf(k, "volume"));
       const peak = Math.max(...levels);
@@ -436,20 +449,20 @@ $("view-mix").addEventListener("click", () => view(true));
 $("mix-all").addEventListener("click", () => choose(parts().map((p) => p.key)));
 $("mix-clear").addEventListener("click", () => choose([]));
 
-// Each song read: the parts it no longer has are let go; the bases are taken again when a level differs from the one
-// this page wrote or read last.
+// Each song read: the parts it no longer has, or all when it is another work's, are let go (``choose``); otherwise the
+// bases are taken again when it gives a level other than the one this page wrote or read last. The one place levels
+// are judged.
 document.addEventListener("song", () => {
   const keys = pickedKeys().filter((k) => partOf(k));
   if (keys.length !== picked.keys.length || !studio.isShown(picked.project)) choose(keys);
-  else if (keys.some((k) => partOf(k).mix.volume !== expected.get(k))) rebase();
+  else if (keys.some((k) => partOf(k).mix.volume !== group.expected.get(k))) rebase();
   draw();
 });
 document.addEventListener("project", () => {
   cancel();
   picked = { project: null, keys: [] };
   anchor = null;
-  base.clear();
-  expected.clear();
+  rebase(); // none picked: an empty group
   draw();
 });
 document.addEventListener("readiness", () => draw());

@@ -2,7 +2,7 @@
 // Python as the tests load it (tests/python.mjs), so every wait on the host (an engine run, the RMIDI check, the common
 // audio output, the clock) runs on this process's event loop as in the product. pytest calls a test synchronously, and
 // a synchronous call in Pyodide cannot wait for the host: these are awaited here instead. Run on the built host
-// (npm run build; node --test test/).
+// (npm run build; npm run test:node).
 
 import fs from "node:fs";
 import path from "node:path";
