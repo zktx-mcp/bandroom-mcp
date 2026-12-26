@@ -1,20 +1,34 @@
 # Bandroom directory listing
 
-**Bandroom** · Make music with AI
+## Claude
 
-## Description
+**Write a song together with Claude.**
 
-Write music with an AI assistant in a local project on your Mac. Start with an idea in plain language. Ask for a melody or accompaniment, open Studio inside your app and press Play. Mark a passage to revise it, leave a memo, lock a track or balance the mix yourself.
+Start with a few words about the mood you want. Ask Claude for a melody and an arrangement, then press Play in Studio. Mark the bars you want to change and leave a note for Claude. Lock the tracks you want to keep while you work on the rest together.
 
-Fit lyrics to a melody and render vocals locally with compatible voice files you supply. The assistant can request audio of any bars while composing. Save the full mix as WAV. Export MIDI to continue in a sequencer.
+### Starter prompts
+
+- Set up Bandroom in this folder and show me the available piano sounds.
+- Write a gentle four-bar piano melody in C major and open Studio.
+- Read my note on the last two bars and revise the ending. Keep the opening as it is.
+
+## Codex
+
+**Your AI can hear what it composes.**
+
+With an audio-capable model, Codex can listen directly to the same mix you hear in Studio. Ask it to listen to a passage, describe what stands out and refine the arrangement. Play the result together and decide what to keep.
+
+### Starter prompts
+
+- Set up Bandroom in this folder and write eight bars for piano and bass.
+- Listen to bars 1–8. Can you hear the piano melody clearly over the bass?
+- Adjust the balance if needed, then listen again and tell me what changed.
+
+## Shared capabilities and requirements
+
+Fit lyrics to a melody and render vocals locally with compatible voice files you supply. Save the full mix as WAV or export MIDI to continue in a sequencer.
 
 Bandroom requires a local session with access to the project folder. The repository plugin runs through Node.js and npm. Studio requires an embedded browser. Bandroom downloads a default instrument soundfont at setup when needed. Singing requires a compatible DiffSinger voicebank, vocoder and sometimes a pronunciation file. Your AI app may pass tool responses and requested audio to its model provider.
-
-## Starter prompts
-
-- Use Bandroom in this folder and check which piano sounds are available.
-- Write a gentle four-bar piano piece in C major and open Studio.
-- Back up the current song and tell me the backup number.
 
 ## Product information
 

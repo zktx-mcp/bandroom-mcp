@@ -1,7 +1,7 @@
 {
   "name": "bandroom",
   "version": "0.0.3",
-  "description": "Write songs with your AI app in the folder you open: music, lyrics and vocals in a local studio, exported as MIDI or WAV.",
+  "description": "With an audio-capable model, Codex can hear the same mix you hear and refine the arrangement by ear.",
   "license": "MIT",
   "homepage": "https://github.com/zktx-mcp/bandroom-mcp",
   "repository": "https://github.com/zktx-mcp/bandroom-mcp",

@@ -7,7 +7,7 @@
     {
       "name": "bandroom",
       "source": "./plugins/bandroom",
-      "description": "Write songs with your AI app in the folder you open: music, lyrics and vocals in a local studio, exported as MIDI or WAV."
+      "description": "Write songs with Claude. Shape a melody, arrange instruments and refine the parts you mark in Studio."
     }
   ]
 }
