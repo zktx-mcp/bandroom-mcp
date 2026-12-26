@@ -90,11 +90,6 @@ class StdioTransport implements Transport {
   }
 }
 
-/** What bandroom.server answers (JSON text), as the SDK sends it. */
-async function answered(pyodide: PyodideInterface, name: string, ...args: unknown[]): Promise<never> {
-  return JSON.parse((await callPython(pyodide, "bandroom.server", name, ...args)) as string) as never;
-}
-
 /** Serve the tools bandroom.server set up (``settings``: the server's name, version and instructions) until the client
  * closes standard input. */
 export async function serveMcp(pyodide: PyodideInterface, settings: Record<string, unknown>): Promise<void> {
@@ -105,9 +100,17 @@ export async function serveMcp(pyodide: PyodideInterface, settings: Record<strin
       instructions: settings.instructions as string,
     },
   );
-  server.setRequestHandler(ListToolsRequestSchema, () => answered(pyodide, "tools"));
-  server.setRequestHandler(CallToolRequestSchema, (request) =>
-    answered(pyodide, "call", request.params.name, JSON.stringify(request.params.arguments ?? {})));
+  server.setRequestHandler(ListToolsRequestSchema, async () => JSON.parse((await callPython(pyodide, "bandroom.server", "tools")) as string));
+  // The work the client decides its changes from, as the last call answered left it (Python says it with each answer:
+  // bandroom.server call). A call takes it as it enters the queue (callPython), so a change waiting there stays decided
+  // from that work, whatever a call before it reads.
+  let decidedFrom: string | undefined;
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const args = JSON.stringify(request.params.arguments ?? {});
+    const [answer, decides] = (await callPython(pyodide, "bandroom.server", "call", request.params.name, args, decidedFrom)) as [string, string | undefined];
+    decidedFrom = decides;
+    return JSON.parse(answer);
+  });
   server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: [] }));
   server.setRequestHandler(ListResourcesRequestSchema, () => ({ resources: [] }));
   server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({ resourceTemplates: [] }));

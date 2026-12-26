@@ -127,7 +127,7 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   for each content it does not hold), and the page answers with
 //   supply {generation, add: {id: bytes}, schedule?, vocals?: {id: Float32Array}}. The sung lines are the ones the
 //   request names and no other: an instance plays the lines it was prepared with, mixed into its own frames
-//   (`mixVocals`), and a change of lines is another preparation (one of their mix alone is adopted: adopt below). A
+//   (`mixVocals`), or the ones it adopted since (adopt below). A
 //   preparation moves the fresh instance with the same dispatcher and actual elapsed samples, rendered into buffers no
 //   one hears, in slices of PREPARE_FRAMES; once it reaches the target the instance takes the place of the one
 //   there was, and plays from there with the one cut at an audio start ("playing"). A bank's content (its SHA-256) is
@@ -153,12 +153,12 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   controller change the engine receives and applies itself (``reconcile``).
 //   A sung line's volume and pan replace its own in its gains. Each level it no longer names goes back to what the
 //   song holds there. Not answered.
-// - adopt {generation, from, performance, schedule, vocals}: another schedule and set of sung lines for the instance
-//   that plays or waits (whose performance is `from`, with no preparation under way), which differ from its own only in
-//   the mix (playback.js ``mixOnly``, asked only where ``mixesLive``): the same instance plays on from where it is
-//   (``ScheduleCursor.continueFrom``),
-//   with every mix level the new schedule holds there set as it holds it, and the lines' gains from their mix.
-//   "playing" or "paused", as it was, with the new performance.
+// - adopt {generation, from, performance, vocals, add?: {sha256: Float32Array}, schedule?}: what the instance that plays
+//   or waits (whose performance is `from`, with no preparation under way) plays on with, from where it is: other sung
+//   lines, with the samples of each content this does not hold, their gains from their mix; and, for another
+//   performance, its schedule, which differs from the one it has only in the mix (playback.js ``mixOnly``, asked only
+//   where ``mixesLive``): every mix level it holds there is set as it holds it (``ScheduleCursor.continueFrom``).
+//   Without one its engine is left as it is. "playing" or "paused", as it was, with the new performance.
 // Answers: {type, generation, performance?, frame?, tick?, finished?, error?}: "need" as above, "position" with each
 // render quantum played, "ended" once the song's last group is delivered (the instance stops), "failed" with what
 // failed. A request older than the newest one taken changes nothing and is not answered; so is a supply for any other
@@ -194,6 +194,20 @@ export function vocalGains(volume, pan) {
 
 /** A sung line as an instance plays it: where and at what rate its samples are, its own mix, and its gains from it. */
 const sungLine = (v, data) => ({ track: v.track, seconds: v.seconds, rate: v.rate, data, volume: v.volume, pan: v.pan, gains: vocalGains(v.volume, v.pan) });
+
+/** The sung lines a request names, as an instance plays them, each with its samples held here by their content. */
+const sungLines = (vocals) => vocals.map((v) => {
+    const data = songVocals.get(v.sha256);
+    if (!data) throw new Error(`The song processor holds no sung line ${v.id}`);
+    return sungLine(v, data);
+});
+
+/** Holds a sung line's samples, by the content its request names, once they are as many as it says. */
+function holdSamples(named, samples) {
+    if (!(samples instanceof Float32Array) || samples.length !== named.samples)
+        throw new Error(`The sung line ${named.id} has ${samples?.length} samples, not ${named.samples}`);
+    songVocals.set(named.sha256, samples);
+}
 
 /**
  * Where a schedule holds its tracks' mix levels: the messages the build marks `mix`, by channel and controller
@@ -384,9 +398,7 @@ class SongProcessor extends AudioWorkletProcessor {
         for (const [id, samples] of Object.entries(m.vocals ?? {})) {
             const named = request.vocals.find((v) => String(v.id) === id);
             if (!named) throw new Error(`The preparation names no sung line ${id}`);
-            if (!(samples instanceof Float32Array) || samples.length !== named.samples)
-                throw new Error(`The sung line ${id} has ${samples?.length} samples, not ${named.samples}`);
-            songVocals.set(named.sha256, samples);
+            holdSamples(named, samples);
         }
         if (m.schedule) this.schedule = { performance: request.performance, messages: m.schedule, places: mixPlaces(m.schedule) };
         this.build(request);
@@ -395,11 +407,7 @@ class SongProcessor extends AudioWorkletProcessor {
     /** A fresh instance of a request's performance, to be prepared through its target. */
     build(request) {
         if (this.schedule?.performance !== request.performance) throw new Error(`The song processor holds no schedule of ${request.performance}`);
-        const sung = request.vocals.map((v) => {
-            const data = songVocals.get(v.sha256);
-            if (!data) throw new Error(`The song processor holds no sung line ${v.id}`);
-            return sungLine(v, data);
-        });
+        const sung = sungLines(request.vocals);
         const synth = new SpessaSynthProcessor(sampleRate);
         try {
             for (const { id, role, sha256 } of request.banks) {
@@ -505,26 +513,26 @@ class SongProcessor extends AudioWorkletProcessor {
     }
 
     /**
-     * Another schedule and set of sung lines, which differ from the live instance's only in the mix, played on by the
-     * same instance from where it is; every level either schedule marks is set to what the new one holds there, so a
-     * level no longer sent (a send no longer set) goes back to what the engine decided itself.
+     * Other sung lines, and another schedule when one is given, which differs from the live instance's only in the mix,
+     * played on by the same instance from where it is; every level either schedule marks is set to what the new one holds
+     * there, so a level no longer sent (a send no longer set) goes back to what the engine decided itself.
      */
     adopt(m) {
         const live = this.live;
         if (!live?.current || live.performance !== m.from || this.candidate || this.pending)
             throw new Error(`The song processor plays no ${m.from} to play ${m.performance} on`);
-        const sung = m.vocals.map((v) => {
-            const data = songVocals.get(v.sha256);
-            if (!data) throw new Error(`The song processor holds no sung line ${v.id}`);
-            return sungLine(v, data);
-        });
-        const schedule = { performance: m.performance, messages: m.schedule, places: mixPlaces(m.schedule) };
-        const cursor = new ScheduleCursor(schedule, sampleRate, live.cursor.host);
-        cursor.continueFrom(live.cursor);
+        for (const [sha256, samples] of Object.entries(m.add ?? {})) holdSamples(m.vocals.find((v) => v.sha256 === sha256), samples);
+        const sung = sungLines(m.vocals);
         const targets = new Map();
-        for (const { marks } of [live.schedule.places, schedule.places]) for (const [key, [mark]] of marks) targets.set(key, mark.origin);
-        Object.assign(live, { generation: m.generation, performance: m.performance, vocals: m.vocals, sung, schedule, cursor });
-        this.schedule = schedule;
+        if (m.schedule) {
+            const schedule = { performance: m.performance, messages: m.schedule, places: mixPlaces(m.schedule) };
+            const cursor = new ScheduleCursor(schedule, sampleRate, live.cursor.host);
+            cursor.continueFrom(live.cursor);
+            for (const { marks } of [live.schedule.places, schedule.places]) for (const [key, [mark]] of marks) targets.set(key, mark.origin);
+            Object.assign(live, { schedule, cursor });
+            this.schedule = schedule;
+        }
+        Object.assign(live, { generation: m.generation, performance: m.performance, vocals: m.vocals, sung });
         this.reconcile(live, previewedOn(live, this.mix, targets));
         this.answer(live.playing ? "playing" : "paused", live);
     }

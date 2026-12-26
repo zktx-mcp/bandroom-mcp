@@ -599,9 +599,11 @@ function renderHeads() {
       const muted = studio.muted.has(id);
       el.classList.toggle("muted", muted);
       el.innerHTML = `<div class="name fits"></div><div class="detail fits"></div>`;
-      el.prepend(headButton("mute", muted ? `Unmute ${name}` : `Mute ${name}: Play and what an AI hears leave it out (the song is not changed)`,
-        muted, () => saveMute([id], !muted, project)));
-      el.querySelector(".mute").innerHTML = SPEAKER;
+      const mute = headButton("mute", muted ? `Unmute ${name}` : `Mute ${name}: Play and what an AI hears leave it out (the song is not changed)`,
+        muted, () => saveMute([id], !muted, project));
+      mute.innerHTML = SPEAKER;
+      mute.dataset.track = id;
+      el.prepend(mute);
       const nameEl = el.querySelector(".name");
       nameEl.textContent = name;
       const locked = t.owner === "human";
@@ -675,22 +677,22 @@ function channelNote(t) {
 // redraw of the heads keeps; the other tracks' stay as they are). Its sound button opens the picker, and a vocal track's
 // ⓘ reads what its render was given (vocals.js), only while the song can be worked on. Each mute is offered by its own
 // rule (``muteWhy``). All drawn here (``offerHeads``), whenever the heads are drawn, the readiness is told
-// (``announce``), or a save is sent or answered.
+// (``announce``), a save is sent or answered, or a render is read (vocals.js).
 const lockSaves = new Set();
 const lockKey = (project, track) => `${JSON.stringify(project ?? null)} ${track}`;
 const lockWhy = (project, track) =>
   studio.readiness() ?? (lockSaves.has(lockKey(project, track)) ? "This track's lock is being saved." : null);
 
-function offerHeads() {
+export function offerHeads() {
   if (!studio.song) return;
   for (const lock of document.querySelectorAll("#heads .lock")) offer(lock, lockWhy(studio.song.project, lock.dataset.track)); // the key reads the id as text either way
   for (const asks of document.querySelectorAll("#heads .instrument, #heads .info")) offer(asks, studio.readiness());
-  const why = muteWhy();
   for (const mute of document.querySelectorAll("#heads .mute")) {
-    offer(mute, why);
+    const id = Number(mute.dataset.track);
+    offer(mute, muteWhy(studio.muted.has(id) ? [id] : []));
     if (!studio.mutesKnown) mute.removeAttribute("aria-pressed"); // not known: said neither on nor off
   }
-  drawMuteAll(why);
+  drawMuteAll();
 }
 
 // --- mutes ---------------------------------------------------------------------
@@ -698,11 +700,20 @@ function offerHeads() {
 // (``adoptMutes``). A mute is offered while the song shown can be worked on, its mutes are known, no mute is being saved
 // and no instance is being prepared to play (playback.js ``studio.playState``: whether it may play is decided by what
 // is switched on before it is asked for, and again while it is prepared); it names the tracks by id, as the song shown has them.
-// Every mute, and the choice before Play to switch vocal tracks off (singing.js), is offered by this one rule.
+// While the song plays, tracks (`on`: the ids a press would switch on) are switched on only when every render among them
+// is read (vocals.js ``studio.renderWhy``): what plays goes on, and the press, for one track or all, is made whole or
+// not at all. Every mute, and the choice before Play to switch vocal tracks off (singing.js), is offered by this one rule.
 let muting = false;
-export const muteWhy = () =>
-  studio.readiness() ?? (!studio.mutesKnown ? "What is switched off cannot be read now." : muting ? "A mute is being saved."
-    : studio.playState?.() === "preparing" ? "The song is being prepared to play. Switch tracks on or off once it plays, or press Stop." : null);
+export function muteWhy(on = []) {
+  const why = studio.readiness();
+  if (why) return why;
+  if (!studio.mutesKnown) return "What is switched off cannot be read now.";
+  if (muting) return "A mute is being saved.";
+  const state = studio.playState?.();
+  if (state === "preparing") return "The song is being prepared to play. Switch tracks on or off once it plays, or press Stop.";
+  const unheard = state === "playing" ? on.map((id) => studio.renderWhy(id)).find(Boolean) : null;
+  return unheard ? `${unheard} Switch it on once it is read, or press Stop first.` : null;
+}
 
 // The one change of the mutes: the song's answer. Every change goes to playback too (``studio.onMute``), so what plays
 // and what the heads show are the same, and is told (a "mutes" event) to what else asks whether they are known. A song
@@ -752,7 +763,7 @@ export async function readAfterWrite(outcome, project) {
 // has others now. A reply lost, or a save the server cannot confirm (WORK_UNCONFIRMED), is not taken as kept or as not
 // kept: the song read after it says what is switched off (``readAfterWrite``).
 export async function saveMute(tracks, muted, project = studio.song?.project, all = false) {
-  if (muteWhy()) return;
+  if (muteWhy(muted ? [] : tracks)) return;
   muting = true;
   offerHeads();
   let failed = null;
@@ -784,7 +795,7 @@ document.addEventListener("transport", offerHeads); // a preparation to play beg
 // Its speaker shows which (``SPEAKER``). Before a song read says the mutes, they are not known, and every mute shows so.
 $("mute-all").innerHTML = SPEAKER;
 document.body.classList.toggle("mutes-unknown", !studio.mutesKnown);
-function drawMuteAll(why = muteWhy()) {
+function drawMuteAll() {
   const button = $("mute-all");
   if (!button || !studio.song) return;
   const tracks = lanes.map((lane) => lane.id);
@@ -796,7 +807,7 @@ function drawMuteAll(why = muteWhy()) {
   const label = pressed ? "Unmute every track" : "Mute every track";
   button.setAttribute("aria-label", label);
   button.dataset.title = label;
-  offer(button, why ?? (tracks.length ? null : "The song has no tracks."));
+  offer(button, muteWhy(pressed ? tracks : []) ?? (tracks.length ? null : "The song has no tracks."));
   button.onclick = () => saveMute(tracks, !pressed, studio.song.project, true);
 }
 

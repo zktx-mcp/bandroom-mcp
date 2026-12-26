@@ -3,7 +3,8 @@
 // command with no arguments, in the folder the app opened), each a process of its own, and spoken to through the
 // SDK's client and, where the written form of a number matters, as raw JSON-RPC lines; its studio over HTTP; and the host's download from an HTTP server. What Bandroom's Python decides is
 // checked by the Python tests (tests/); here, that it reaches the wire as decided, that waits on the host (an engine
-// run, the RMIDI check's child) keep the event loop serving, and that writers in separate processes keep one log.
+// run, the RMIDI check's child) keep the event loop serving, that a call waiting behind another is made on the work it was
+// decided from, and that writers in separate processes keep one log.
 //
 // Offline: the default soundfont's two files are put in Resources/ before init, so init downloads nothing. They are the
 // stand-in server's files (tests/support.py FAKE_SERVER) under the default's names, and the voicebank sing is asked
@@ -409,6 +410,34 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
   } finally {
     studio.kill("SIGINT");
     await client.close();
+  }
+});
+
+test("a queued edit is made on the work its caller had read as it was queued, whatever a call before it reads", async () => {
+  // the song with its vocal track ready to sing (above), in a folder of its own: its work is replaced here
+  const copy = path.join(folder, "replaced");
+  await fs.cp(song, copy, { recursive: true });
+  const [client, other] = await Promise.all([connected(copy), connected(copy)]);
+  try {
+    const edit = { name: "set_song_info", arguments: { title: "Decided before" } }; // valid in every work
+    const refused = (result) => assert.equal(result.isError && JSON.parse(result.content[0].text).code, "WORK_REPLACED", result.content[0].text);
+    told(await client.callTool({ name: "join" }));
+    // no studio page is open for this folder, so sing waits; the read and the edit queue behind it
+    const asking = client.callTool({ name: "sing", arguments: { track: "lead" } });
+    const reading = client.callTool({ name: "get_state" });
+    const editing = client.callTool(edit);
+    await client.ping(); // answered beside the calls: the server has all three, with the first work still in place
+    const { work: second } = told(await other.callTool({ name: "new_draft", arguments: { title: "Second" } }));
+    const asked = await asking;
+    refused(asked); // what it waited on is no longer the active work
+    assert.doesNotMatch(JSON.parse(asked.content[0].text).hint, /detail='lyrics'/); // no read of the new work gives that request
+    assert.equal(told(await reading).work, second.id); // the read before the edit is of the new work, and moves its caller there
+    refused(await editing);
+    assert.equal(told(await other.callTool({ name: "get_state" })).title, "Second");
+    told(await client.callTool(edit)); // the same edit, queued once that read was answered
+    assert.equal(told(await other.callTool({ name: "get_state" })).title, "Decided before");
+  } finally {
+    await Promise.all([client.close(), other.close()]);
   }
 });
 

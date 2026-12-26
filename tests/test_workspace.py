@@ -116,6 +116,30 @@ def test_init_writes_no_agents_md_through_a_link_and_leaves_it_as_it_is(tmp_path
     assert [p.name for p in root.iterdir()] == ["AGENTS.md"]  # no song: nothing was written
 
 
+@pytest.mark.parametrize("kind", ["file", "link to nothing"])
+def test_init_refuses_an_exports_that_is_no_folder_before_writing_anything_then_makes_the_project(tmp_path, kind):
+    root = tmp_path / "song"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("# My notes\n", encoding="utf-8")
+    exports = root / "exports"
+    if kind == "file":
+        exports.write_text("the person's list", encoding="utf-8")
+    else:
+        exports.symlink_to(tmp_path / "gone", target_is_directory=True)
+    with pytest.raises(BandroomError) as exc:
+        made(root)
+    assert exc.value.code == "EXPORTS_NOT_A_FOLDER" and exc.value.where == str(root.resolve() / "exports")
+    assert "init" in exc.value.hint and sorted(p.name for p in root.iterdir()) == ["AGENTS.md", "exports"]  # nothing was written
+    assert (root / "AGENTS.md").read_text(encoding="utf-8") == "# My notes\n"
+
+    exports.rename(root / "kept")  # moved out of the way, as the hint says: init runs again, to its end
+    ws = made(root).workspace
+    assert _file(ws.exports_dir).is_dir() and works.current(ws) is not None
+    guide = (root / "AGENTS.md").read_text(encoding="utf-8")
+    assert guide.startswith("# My notes\n") and GUIDE_BEGIN in guide
+    assert kind != "file" or (root / "kept").read_text(encoding="utf-8") == "the person's list"
+
+
 def test_the_project_is_the_folder_itself_never_one_above_it(project, tmp_path):
     assert project_in(project.workspace.root) == project.workspace
     nested = _file(project.workspace.root) / "a" / "b"

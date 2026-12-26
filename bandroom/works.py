@@ -190,7 +190,7 @@ def replaced_work() -> BandroomError:
     return BandroomError(
         "WORK_REPLACED", "The active work is no longer the one this was made for", where="work",
         hint="Another work was put in place since (a restore or a new draft). Nothing was read from or changed in it for this. "
-             "Read the song again and decide from it.",
+             "Read the song again (join, or get_state's default summary) and decide from it.",
     )
 
 
@@ -226,6 +226,17 @@ def backups(ws: Workspace, *, saved: bool = False) -> list[dict[str, Any]]:
                 when = datetime.fromtimestamp(int(found.mtime_ns) / 1e9, timezone.utc)
                 listed.append({"number": number, "file": name, "saved": when.isoformat(timespec="seconds").replace("+00:00", "Z")})
         return listed
+
+
+def holds(ws: Workspace, folder: host.Stat | None, file: host.Stat) -> bool:
+    """Whether ``file``, found in ``folder``, is the active work or a numbered backup: known by the file itself, not by
+    the path it was found at, which can spell its name another way (the case of a letter on a Mac)."""
+    work_dir = host.stat(ws.work_dir)
+    if folder is None or work_dir is None or folder.identity != work_dir.identity:
+        return False
+    with gate(ws):
+        kept = [name for name, kind in _entries(ws) if kind == "file" and (name == ACTIVE or _BACKUP.fullmatch(name))]
+        return any((found := host.lstat(ws.work_dir / name)) is not None and found.identity == file.identity for name in kept)
 
 
 def _not_backed_up(why: str) -> BandroomError:

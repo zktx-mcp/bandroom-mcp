@@ -339,7 +339,7 @@ def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     return {**song_heading(state, layout), "occurrences": occurrence_list(layout.occurrences), "track_count": len(state["tracks"])}
 
 
-READ_MORE = "get_state detail: 'song' (info, chords, lyrics), 'section' (settings), 'track', 'lyrics', 'melody'. get_tags for tags and memos."
+READ_MORE = "get_state detail: 'song', 'section', 'track', 'lyrics', 'melody'. get_tags for memos."
 
 
 def summary(state: dict[str, Any]) -> dict[str, Any]:

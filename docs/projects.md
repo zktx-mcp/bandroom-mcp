@@ -6,7 +6,7 @@
 
 Open the project folder in your AI app and ask to use Bandroom there. Your assistant calls `join` to open the current song, then reads the project's `AGENTS.md`. Bandroom works only in the folder where the app started its server. It never searches parent folders. The assistant needs a separate request to search elsewhere or move or copy files across the folder boundary. To change songs, open the other folder in your app.
 
-For a new song, `NOT_A_PROJECT` is expected on the first call. Once the assistant confirms this is the folder you opened, it runs `init` and calls `join` again. Other files can stay there. Bandroom refuses to initialize over a project or an existing work file. It adds or updates only its own section in an existing `AGENTS.md`. If that file is a link, is not a plain file or has ambiguous Bandroom markers, setup stops before making a project.
+For a new song, `NOT_A_PROJECT` is expected on the first call. Once the assistant confirms this is the folder you opened, it runs `init` and calls `join` again. Other files can stay there. Bandroom refuses to initialize over a project or an existing work file. It adds or updates only its own section in an existing `AGENTS.md`. If that file is a link, is not a plain file or has ambiguous Bandroom markers, setup stops before making a project. It also stops if `exports` is there but is not a folder. Move or rename it, then run `init` again.
 
 Bandroom leaves your `.mcp.json` alone. It needs no per-project server registration. All connected apps share one main agent identity (`ai.main`) and its editing permissions. See the [project instructions](../bandroom/guide/project.md).
 
@@ -55,7 +55,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | `bandroom-mcp` | Start the MCP server over stdio. |
 | `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create the project. For example, `bandroom-mcp init --title "My Song" --key Am --bpm 96` starts a song in A minor. |
 | `bandroom-mcp connect` | Retry the default soundfont download if there is no default soundfont. Fetch the designated soundfont's missing license when that soundfont is present. |
-| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. |
+| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. The active work and numbered backups in `Work/` are never overwritten. |
 | `bandroom-mcp doctor` | Check the Python runtime, project, event log and default soundfont list. This does not start MCP or test playback. |
 | `bandroom-mcp studio [--port N]` | Start the local server on `127.0.0.1` and print its address. By default it tries ports starting at 8765. The assistant opens that address in your app's embedded browser. |
 | `bandroom-mcp --version` | Show the version of the installation invoked. |

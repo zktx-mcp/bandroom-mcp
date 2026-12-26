@@ -64,7 +64,7 @@ def test_a_server_started_where_there_is_no_project_says_how_to_make_one_then_se
     monkeypatch.setattr(host, "serve", lambda kind, settings: None)
     monkeypatch.setattr(mcp_server, "_served", None)
     mcp_server.start()
-    served = lambda name: json.loads(finished(mcp_server.call(name, "{}")))  # noqa: E731
+    served = lambda name: json.loads(finished(mcp_server.call(name, "{}"))[0])  # noqa: E731
     for name in ("join", "get_guide"):
         refused = error(served(name))
         assert (refused["code"], refused["where"]) == ("NOT_A_PROJECT", str(folder.resolve())) and command("init") in refused["hint"]
@@ -83,7 +83,7 @@ def test_a_server_waiting_in_a_folder_never_serves_a_project_another_folder_put_
     monkeypatch.setattr(host, "serve", lambda kind, settings: None)
     monkeypatch.setattr(mcp_server, "_served", None)
     mcp_server.start()
-    served = lambda name: json.loads(finished(mcp_server.call(name, "{}")))  # noqa: E731
+    served = lambda name: json.loads(finished(mcp_server.call(name, "{}"))[0])  # noqa: E731
     folder.rename(tmp_path / "moved")
     other = finished(create_project(folder)).workspace  # another song's project, at the path the server was started at
     mcp_server.tools()
@@ -115,6 +115,29 @@ def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
     payload(call(one, "get_state"))  # read here, the work there now is the one this session changes
     payload(call(one, "set_song_info", {"title": "New idea"}))
     assert song["store"].state["song"]["title"] == "New idea"
+
+
+def test_only_reading_the_song_anew_moves_a_session_to_the_work_put_in_place(song):
+    """The reads made before an edit (tags, a detail, the selection, the history) are of the work there now, and say
+    it is another one, but an edit decided from the work before stays refused after them. ``join`` and the default
+    ``get_state`` name the work they are of, and the session decides from that one."""
+    one = create_server(song["store"], song["ws"])
+    other = create_server(song["store"], song["ws"])
+    for title, anew in (("Second", "join"), ("Third", "get_state")):
+        edit = {"title": f"{title}, retitled"}  # valid in every work: refused only for the work it was decided from
+        payload(call(one, anew))
+        payload(call(other, "new_draft", {"title": title}))
+        now = payload(call(other, "join"))["work"]["id"]  # the other session is told, and reads it: neither counts here
+        revision = song["store"].latest_revision()
+        for name, args in (("get_tags", {}), ("get_state", {"detail": "song"}), ("get_selection", {}), ("get_history", {})):
+            assert payload(call(one, name, args))["work_replaced"]["work"]["id"] == now, name
+            assert error(call(one, "set_song_info", edit))["code"] == "WORK_REPLACED", name
+        assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == title
+        read = payload(call(one, anew))["work"]
+        assert (read["id"] if anew == "join" else read) == now
+        assert "work_replaced" not in payload(call(one, "get_tags"))
+        payload(call(one, "set_song_info", edit))  # the same edit, once the work there now has been read
+        assert song["store"].state["song"]["title"] == edit["title"]
 
 
 @pytest.mark.parametrize(

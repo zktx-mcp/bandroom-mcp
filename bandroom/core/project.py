@@ -76,9 +76,10 @@ async def create_project(
     downloaded into ``Resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
     there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
     (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an
-    ``AGENTS.md`` Bandroom cannot write its part into (GUIDE_MARKERS, GUIDE_NOT_A_FILE) and a song the write rules refuse
-    (``works.check_song``: a key, a tempo, a time signature), all before anything is written. A project whose init was
-    cut off after its folders were made is a project: with no work there a new draft can be started."""
+    ``AGENTS.md`` Bandroom cannot write its part into (GUIDE_MARKERS, GUIDE_NOT_A_FILE), an ``exports`` that is not a
+    folder (EXPORTS_NOT_A_FOLDER) and a song the write rules refuse (``works.check_song``: a key, a tempo, a time
+    signature), all before anything is written. A project whose init was cut off after its folders were made is a
+    project: with no work there a new draft can be started."""
     text = resolved(root)
     check_ascii_path(text)
     ws = Workspace(PurePosixPath(text))
@@ -87,6 +88,7 @@ async def create_project(
     song = {"title": title or ws.root.name, "key": key, "bpm": bpm, "time_sig": time_sig, "main_app": main_app}
     works.check_song(song)
     guide = guide_written(ws)
+    _check_exports(ws)
     host.make_dir(ws.root, parents=True)
     try:
         host.make_dir(ws.dot)
@@ -101,6 +103,23 @@ async def create_project(
     atomic_write_text(ws.agent_guide, guide)
     works.new_work(ws, song)
     return InitResult(ws, MAIN_AGENT_ID, await install_default(ws))
+
+
+def _check_exports(ws: Workspace) -> None:
+    """EXPORTS_NOT_A_FOLDER when something other than a folder is at ``exports/``, where Bandroom puts its exports: a
+    file, or a link that leads to no folder. A folder there already is used as it is."""
+    found = host.lstat(ws.exports_dir)
+    if found is None:
+        return
+    leads_to = host.stat(ws.exports_dir) if found.kind == "link" else found
+    if leads_to is None or leads_to.kind != "dir":
+        name = ws.exports_dir.name
+        raise BandroomError(
+            "EXPORTS_NOT_A_FOLDER", f"{name} here is " + ("a link that leads to no folder" if found.kind == "link" else "not a folder"),
+            where=str(ws.exports_dir),
+            hint=f"Bandroom needs the name {name} in this folder for the files it exports. Ask the person to move what is there away or to give it "
+                 f"another name, then run {COMMAND} init again. Nothing was changed, and no song was created.",
+        )
 
 
 def guide_path(*parts: str) -> PurePosixPath:

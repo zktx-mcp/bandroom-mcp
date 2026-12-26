@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from bandroom import host
+from bandroom import host, works
 from bandroom.core import exports, history
 from bandroom.core.answers import answer_text
 from bandroom.core.events import EventStore
@@ -122,6 +122,26 @@ def test_a_folder_at_the_name_is_refused_without_asking(song, dialogs):
     common = _file(song["ws"].common_mid)
     common.mkdir()
     assert "is a folder" in refused(song)["message"] and not dialogs and common.is_dir()
+
+
+def test_the_active_work_and_a_numbered_backup_are_never_replaced_nor_asked_about(song, monkeypatch, dialogs):
+    ws, store = song["ws"], song["store"]
+    person_answers(monkeypatch, dialogs)  # whoever is asked would choose Replace
+    folder = _file(ws.work_dir)
+    backup = works.backup(ws)["backup"]
+    (folder / backup).rename(folder / "001.before the bridge.bak")  # the person renames the part between
+    (_file(ws.root) / "linked").symlink_to(folder, target_is_directory=True)
+    names = [works.ACTIVE, "001.before the bridge.bak", *([works.ACTIVE.upper()] if (folder / works.ACTIVE.upper()).exists() else [])]
+    held = {name: (folder / name).read_bytes() for name in names}
+    for name in names:
+        for out in (ws.work_dir / name, ws.root / "linked" / name):
+            no = refused(song, out=out)
+            assert no["code"] == "EXPORT_FAILED" and "active work or one of its numbered backups" in no["message"], out
+    assert not dialogs and {name: (folder / name).read_bytes() for name in names} == held
+    # Another file the person keeps in Work/ is asked about, as anywhere else.
+    (folder / "sketch.mid").write_bytes(b"theirs")
+    finished(export_project(store, ws, out=ws.work_dir / "sketch.mid"))
+    assert len(dialogs) == 1 and (folder / "sketch.mid").read_bytes() == export_bytes(store.state).data
 
 
 def test_a_file_put_at_a_free_name_meanwhile_is_kept(song, monkeypatch, dialogs):

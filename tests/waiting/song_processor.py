@@ -322,6 +322,46 @@ def apart(samples, control, first_quantum, last_quantum):
     return max((abs(a - b) for a, b in zip(samples[first:last], control[first:last])), default=0.0)
 
 
+async def check_a_vocal_track_is_switched_on_and_off_where_the_song_is_without_a_new_preparation():
+    # A vocal track switched off when Play was pressed: the song is prepared and plays without its line. Switched on, its
+    # line is adopted with its samples by the instance that plays; switched off, it is let go; switched on again while
+    # paused, it is adopted there and heard as the song plays on. Against the same frames of the same song played with no
+    # line at all, nothing else that is heard changes.
+    line = {"id": 3, "sha256": "d" * 64, "track": VOCAL_A, "seconds": 0, "rate": 48_000, "samples": 96_000, "volume": 127, "pan": 64}
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 1, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
+
+        def steps(page, sung):
+            performance = page.song["playback"]["performance"]
+            add = {line["sha256"]: [0.25] * line["samples"]}
+
+            def switched(generation, on):  # as the page does with the song read after the switch
+                adopt = {"type": "adopt", "generation": generation, "from": performance, "performance": performance,
+                         "vocals": [line] if on else [], "add": add if on else {}}
+                return [*([{"send": adopt}] if sung else []), {"send": {"type": "mute", "origins": [] if on else [VOCAL_A]}}]
+
+            return [{"send": {"type": "mute", "origins": [VOCAL_A]}}, page.prepare(1, 0), {"supply": True},
+                    {"until": "playing", "limit": 100}, {"quanta": 100},
+                    *switched(2, True), {"quanta": 50}, *switched(3, False), {"quanta": 50},
+                    {"send": {"type": "pause", "generation": 4}}, *switched(5, True), {"send": {"type": "resume", "generation": 6}}, {"quanta": 50}]
+
+        song, out, samples = await scene(empty, "vocal-switched", lambda page: steps(page, True))
+        _, _, control = await scene(empty, "vocal-switched-control", lambda page: steps(page, False))
+        assert not reply(out, 1, "need")["vocals"]
+        on = reply(out, 1, "playing")["quantum"] + 101  # the first quantum after the 100 played on
+        assert out["frames"] == (on + 150) * QUANTUM and window(control, on, on + 150) > 0
+        assert apart(samples, control, 0, on) == 0
+        assert apart(samples, control, on, on + 50) > 0.1
+        assert apart(samples, control, on + 50, on + 100) == 0  # the accompaniment played on as it was
+        assert apart(samples, control, on + 100, on + 150) > 0.1
+        for generation, kind in ((2, "playing"), (3, "playing"), (5, "paused")):  # it answers as it was, playing or paused
+            assert reply(out, generation, kind)["performance"] == song["playback"]["performance"]
+        assert len(out["banks"]) == 1 and not any(a["type"] == "failed" for a in out["answers"])  # one instance throughout
+
+
 async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_never_set():
     # The note's volume is a curve's from the song's start (its point at 1:1:0 takes the place of the track's mix level
     # there): a preview of the volume changes nothing heard, and its end leaves the curve's level as it is. The track

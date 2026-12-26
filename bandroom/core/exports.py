@@ -3,7 +3,8 @@ putting any export's file in the project (``install``: the MIDI file, and the fi
 ``bandroom.listening``).
 
 Nothing writes one otherwise. A file already at the destination is the person's: it is replaced only when they
-confirm it on this computer (``confirm_replace``), and stays as it was in every other case."""
+confirm it on this computer (``confirm_replace``), and stays as it was in every other case. The project's active work
+and its numbered backups are not replaced at all (``install``)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from pathlib import PurePosixPath
 from time import monotonic
 from typing import Any
 
-from bandroom import host
+from bandroom import host, works
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError, require_whole
 from bandroom.export.smf import export_bytes
@@ -71,7 +72,8 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
     """Put the file ``data``, the song at ``revision``, at ``asked``: the file of that name in the folder the path
     actually leads to, which is inside the project. A new file is put there only if no other appeared meanwhile; a file
     already there is replaced only when the person confirms it before ``deadline``, and only if it is still the file
-    they were asked about.
+    they were asked about. The active work and a numbered backup (``works.holds``) are never replaced by an export: they
+    are not asked about.
     The project folder must hold the project ``store`` reads (``EventStore.project_here``) before anything is done in
     it, again before the file is staged (after the person's answer, which can take long) and again inside the project's
     gate when it is put in place, so a song is never written into another project's folder. Inside that gate the work
@@ -94,11 +96,19 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
         host.make_dir(folder, parents=True)
         place = host.stat(folder)
         before = host.lstat(entry)
+        of_works = before is not None and works.holds(ws, place, before)
     except OSError as exc:
         raise _not_written(entry, exc) from exc
     if before is not None:
         if before.kind == "dir":
             raise BandroomError("EXPORT_FAILED", f"{entry} could not be written: it is a folder", where=str(entry), hint="Give a file name.")
+        if of_works:
+            raise BandroomError(
+                "EXPORT_FAILED",
+                f"{entry} was not replaced: it is the project's active work or one of its numbered backups. The file there is as it was.",
+                where=str(entry),
+                hint=f"Export to another name, for example {ws.exports_dir / 'song.mid'}.",
+            )
         refused = await confirm_replace(entry, revision, int(deadline - monotonic()) - ASK_MARGIN)
         if refused is not None:
             raise BandroomError(

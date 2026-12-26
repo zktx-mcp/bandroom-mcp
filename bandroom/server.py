@@ -107,14 +107,20 @@ def tools() -> str:
     return json.dumps({"tools": _server().list_tools()}, ensure_ascii=False)
 
 
-async def call(name: str, arguments: str) -> str:
+async def call(name: str, arguments: str, decided_from: str | None = None) -> tuple[str, str | None]:
     """One tools/call request, answered (an MCP CallToolResult, as JSON text): the tool ``name`` with ``arguments``,
     the JSON object of its arguments with each number as the client wrote it, read here so each value keeps that form
     (73.0 is not 73, and no whole number is rounded). A failure that is not the call's own answer is INTERNAL_ERROR,
     as any unexpected failure of a tool is told: what it was goes to the error output only, since an answer reaches
-    the AI app and this computer's own report can hold its paths."""
+    the AI app and this computer's own report can hold its paths.
+
+    With the answer goes the work the caller decides from after it (``Calls.context``; None while there is none). Calls
+    wait for one another, so the host gives that work back as ``decided_from`` with each call it queues from then on: a
+    change is made on the work that was its caller's as it was queued, not on one a call before it reads meanwhile
+    (``BandroomServer.call_tool``)."""
     try:
-        return json.dumps(await _server().call_tool(name, json.loads(arguments)), ensure_ascii=False)
+        answered = json.dumps(await _server().call_tool(name, json.loads(arguments), decided_from), ensure_ascii=False)
     except Exception as exc:
         logging.getLogger(__name__).error("A tool call could not be answered", exc_info=exc)
-        return json.dumps(unexpected_answer(f"The call to {name}"), ensure_ascii=False)
+        answered = json.dumps(unexpected_answer(f"The call to {name}"), ensure_ascii=False)
+    return answered, None if _served is None else _served.calls.context()

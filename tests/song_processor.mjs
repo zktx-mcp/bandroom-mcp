@@ -29,7 +29,8 @@
 // studio file (/static/...) whose first fetch fails, as a file the server could not give: the worklet module is then
 // asked for once, as a Play whose sound cannot start, and again in the same page, as the next Play.
 // A step is one of:
-// - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute, mix, adopt);
+// - {"send": message}: a page message as playback.js sends it (prepare, pause, resume, mute, mix, adopt: the samples it
+//   adds given here as lists, {sha256: [sample]});
 // - {"supply": true}: the page's answer to the last "need": supply with its generation, the bytes of each bank it
 //   names, the samples of each sung line it names (job "vocals": {id: [sample]}), and the performance's schedule when
 //   it asks for it;
@@ -204,7 +205,9 @@ function render() {
 }
 
 for (const step of job.steps) {
-  if (step.send) send(step.send);
+  if (step.send?.add)
+    send({ ...step.send, add: Object.fromEntries(Object.entries(step.send.add).map(([content, samples]) => [content, Float32Array.from(samples)])) });
+  else if (step.send) send(step.send);
   else if (step.supply) {
     const need = answers.findLast((a) => a.type === "need");
     if (!need) throw new Error("No need to supply");

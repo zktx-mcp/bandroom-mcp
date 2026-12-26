@@ -20,6 +20,7 @@ import math
 import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import groupby
 from time import monotonic
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
@@ -73,6 +74,14 @@ SING_POLL_S = 0.5
 SING_RESERVE_S = 2.0
 
 
+@dataclass(frozen=True)
+class SongRead:
+    """What a tool returns that opens the song anew (``join``, ``get_state``'s summary): its answer names the work it was
+    made from, and that work becomes the one this server's caller decides from (``Calls.answer``)."""
+
+    said: dict[str, Any]
+
+
 class Calls:
     """Who makes each call to this server, and what every answer ends with. Every call is made as the main agent
     (``workspace.MAIN_AGENT_ID``): Bandroom does not tell AI apps apart. ``ws``: the folder this server was started in,
@@ -81,9 +90,10 @@ class Calls:
     def __init__(self, store: EventStore, ws: Workspace) -> None:
         self.store, self.ws = store, ws
         self._calling: contextvars.ContextVar[tuple[str, float, str | None]] = contextvars.ContextVar("calling")
-        # The work this server's last answer made from the work was made from (``answer``): what its caller has read.
-        # Kept by this server alone, for the one client that started it: another server of the same agent reads for
-        # its own client, and what that one read decides nothing here.
+        # The work this server's caller decides from (``answer``): the one its first answer made from the work was made
+        # from, then the one it last read the song of (``SongRead``). Kept by this server alone, for the one client that
+        # started it: another server of the same agent reads for its own client, and what that one read decides
+        # nothing here.
         self._read: str | None = None
 
     def identify(self) -> tuple[str | None, BandroomError | None]:
@@ -136,10 +146,10 @@ class Calls:
         return self._calling.get()[1]
 
     def context(self) -> str | None:
-        """The work this server's last answer made from the work was made from: what a call that changes the work (or
-        backs it up, restores a backup or starts a new draft) is decided from, so it is made only while that work is the
-        active one (``EventStore.expecting``, ``works``). None before this server's first such answer: whichever work is
-        there is then the one the call reads first."""
+        """The work this server's caller decides from after the last answer made (``answer``): a call queued from then on
+        that changes the work (or backs it up, restores a backup or starts a new draft) is made only while that work is
+        the active one (``BandroomServer.call_tool``, ``EventStore.expecting``, ``works``). None before this server's first answer made from the work: whichever work
+        is there is then the one the call reads first."""
         return self._read
 
     def expected(self) -> str | None:
@@ -147,25 +157,32 @@ class Calls:
         return self._calling.get()[2]
 
     def answer(self, agent: str | None, body: dict[str, Any], *, is_error: bool = False, output: Output | None = None,
-               read: works.WorkFile | None = None) -> dict[str, Any]:
+               read: works.WorkFile | None = None, song_read: bool = False) -> dict[str, Any]:
         """Every answer of a call, failure or not; ``read``: the work its body was made from (``decided``), none for
-        one made from no work. An identified caller's carries what others changed after the revision it was last
-        answered at (``changes_by_others``) at its top level, beside everything else it says. One state read after the
-        call's own work, of the work the body was made from while it is the active one, gives both the end of what is
-        told and where tags are now, so whatever is recorded later is told next time; the first answer tells nothing
-        and begins from there. What is seen is kept per work (``bandroom.works``): when the active work is another than
-        the one the caller was last answered in, or than the one the body was made from (a restore or a new draft put
-        it in place, before or after the body was made), the answer says so (``work_replaced``) instead of telling
-        changes, and once a call is answered without failing the news begins again from that work; a failed one leaves
-        what is seen as it was, so the news is told again. Being told is not having read: only an answer made from the
-        work, without failing, keeps that work as the one this server's caller decides from (``context``), so after a
-        replacement its changes are refused until it reads the work there now. The answer is made before its revision
-        is kept as seen, so an answer that cannot be made is not taken as told: that failure is raised as it is. The
-        seen-revision file is the folder's, so it is read and kept only inside the project's gate, while the folder
-        holds the project this server opened (``workspace.gate``): a folder moved or swapped since is one whose file is
-        not read. A seen-revision file that cannot be read or written does not change what the call did: the answer
-        goes out as it is (with the news when only keeping failed), the file is left as it is, and why goes to the
-        error output.
+        one made from no work; ``song_read``: whether it opens the song anew (``SongRead``). An identified caller's
+        carries what others changed after the revision it was last answered at (``changes_by_others``) at its top level,
+        beside everything else it says. One state read after the call's own work, of the work the body was made from
+        while it is the active one, gives both the end of what is told and where tags are now, so whatever is recorded
+        later is told next time; the first answer in a work tells nothing and begins from there (what is seen is kept
+        per work: ``bandroom.works``).
+
+        The work this server's caller decides from (``context``) is the one its first answer made from the work was made
+        from, and then changes only as it reads the song anew: after a restore or a new draft put another work in place,
+        its changes are refused until then. No other read moves it, whatever it was made from, so an edit decided from
+        the work before never becomes one of the work there now because a clip or a tag was read in between. When the
+        active work is another than that one (before there is one: than the one the agent was last answered in), or than
+        the one the body was made from, the answer says so (``work_replaced``). What is seen is the agent's, shared by
+        its servers, and decides only news: it neither hides a replacement from this server's caller nor allows it a
+        change.
+
+        A failed answer leaves the work the agent was last answered in as it was, so a replacement is told again. The
+        answer is made before its revision is kept as seen, so an answer that cannot be made is not taken as told: that
+        failure is raised as it is. The seen-revision file is the folder's, so it is read and kept only inside the
+        project's gate, while the folder holds the project this server opened (``workspace.gate``): a folder moved or
+        swapped since is one whose file is not read. A seen-revision file that cannot be read or written does not change
+        what the call did: the answer goes out without the news of changes (with it when only keeping failed), still
+        saying when its body was made from another work than the one the caller decides from; the file is left as it is,
+        and why goes to the error output.
 
         An answer that gives a common audio output (``output``) is made only as the output is released
         (``Output.release``): with the project folder checked to hold the project it was made in at that moment, on every
@@ -188,24 +205,27 @@ class Calls:
                 work = self.store.work
                 assert work is not None
                 was = seen_work(seen, agent)
-                replaced = (was is not None and was != work.id) or (read is not None and read.id != work.id)
-                if replaced:
-                    told = {**body, "work_replaced": _replaced_news(work)}
-                else:
-                    since = last_seen(seen, agent, work.id)
-                    others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
-                    told = {**body, "changes_by_others": others} if others else body
+                decides = self._read if self._read is not None else was
+                since = last_seen(seen, agent, work.id)
+                others = song_history.changes_by_others(self.store, agent, since, state) if since is not None else None
+                told = body
+                if (decides is not None and decides != work.id) or (read is not None and read.id != work.id):
+                    told = {**told, "work_replaced": _replaced_news(work)}
+                if others:
+                    told = {**told, "changes_by_others": others}
                 made = made_of(told)
-                if not (replaced and is_error):
+                if not (is_error and was is not None and was != work.id):
                     keep_seen(self.ws, seen, agent, work.id, state["revision"])
         except Exception as exc:
             if told is not None and made is None:
                 raise  # the answer itself could not be made
             logging.getLogger(__name__).error("What %s has seen could not be read or kept", agent, exc_info=exc)
-        answered = made if made is not None else made_of(body)
-        if read is not None and not is_error:
-            self._read = read.id  # what this server's caller has read: the work its changes are decided from
-        return answered
+        if made is None:  # nothing of what is seen could be read: what this server knows by itself is still told
+            replaced = read is not None and self._read is not None and read.id != self._read
+            made = made_of({**body, "work_replaced": _replaced_news(read)} if replaced else body)
+        if read is not None and not is_error and (song_read or self._read is None):
+            self._read = read.id
+        return made
 
 
 def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> None:
@@ -217,7 +237,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     def tool(title: str, description: str, *, additive: bool = False) -> Callable[[Callable[..., Any]], Any]:
         """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
         identified. A failure is answered by ``BandroomServer`` the same way. A tool that makes a common audio output
-        returns it (``Output``), and its answer gives it as it is released."""
+        returns it (``Output``), and its answer gives it as it is released; one that opens the song anew says so by
+        what it returns (``SongRead``)."""
 
         def register(fn: Callable[..., Any]) -> Any:
             @functools.wraps(fn)
@@ -229,6 +250,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 of = read[-1] if read else None  # the work the answer is made from
                 if isinstance(made, Output):
                     return calls.answer(caller(), made.said, output=made, read=of)
+                if isinstance(made, SongRead):
+                    return calls.answer(caller(), made.said, read=of, song_read=True)
                 return calls.answer(caller(), made, read=of)
 
             mcp.add_tool(run, title=title, description=description, additive=additive)
@@ -241,17 +264,18 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Confirm who you are in this project (agent id and role) and get a short summary of the song, with the active work it is the song of "
         "(work: its id, when it was put in place and where it came from, as get_backups gives it). Call this first."
     )
-    def join() -> dict[str, Any]:
+    def join() -> SongRead:
         agent_id = caller()
         state = store.state
         assert store.work is not None  # the work this state was read from
         body = agents(state).get(agent_id, {})
-        return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()}
+        return SongRead({"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()})
 
     @tool(
         "Read the song",
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, tracks in order (each instrument track's "
-        "instrument, each vocal track's kind) and owners, agents and counts. "
+        "instrument, each vocal track's kind) and owners, agents and counts, with the id of the work it is of (work). After a restore or a new draft put "
+        "another work in place, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
@@ -277,7 +301,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         section: str | None = None,
         track: str | None = None,
         bars: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | SongRead:
         given = {"section": section, "track": track, "bars": bars}
         view, takes, reads = _GET_STATE[detail]
         for name, value in given.items():
@@ -306,6 +330,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 work = exc  # told as such, never as no line
             return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work,
                         evidence=functools.partial(render_evidence, ws, store, calls.deadline()))
+        if detail == "summary":
+            assert store.work is not None  # the work this state was read from
+            return SongRead({**view(state), "work": store.work.id})
         return view(state, *named)
 
     @tool(
@@ -724,7 +751,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Back up the active work",
         "Back up the active work, only when the person asks for it: the song, its history, tags and memos, the render each vocal track keeps and the "
         "mutes, frozen as the next numbered file in Work/ (NNN.work.bak), checked to read back as the song; sing requests are not part of it. The work itself does not change. As every change, "
-        "it is made only on the active work you last read (WORK_REPLACED otherwise: read the song again). A backup in place whose "
+        "it is made only on the active work you last read the song of (WORK_REPLACED otherwise: read it again with join or get_state's summary). A backup in place whose "
         "completion failed is told as such (WORK_UNCONFIRMED). Main agent only.",
         additive=True,
     )
@@ -738,9 +765,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
         "A backup a newer Bandroom saved is not restored (WORK_NEWER: the person updates Bandroom). "
         "Nothing is replaced when the backup or the copy cannot be made and read "
-        "back as a song, or when the work there is not the active work you last read (WORK_REPLACED: read the song again). Once the copy is "
+        "back as a song, or when the work there is not the one you last read the song of (WORK_REPLACED). Once the copy is "
         "in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before are refused "
-        "(WORK_REPLACED) until the song is read again. Main agent only."
+        "(WORK_REPLACED) until you read the song again with join or get_state's summary. Main agent only."
     )
     def restore(number: int) -> dict[str, Any]:
         _main_only(caller(), "restore a backup")
@@ -752,9 +779,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"default {NEW_SONG['key']}, {NEW_SONG['bpm']} and {NEW_SONG['time_sig']}) becomes the active work, with this project's soundfonts, "
         "voicebanks and settings. The work there now is backed up first (backup in the answer): nothing of it is "
         "carried into the new song, and what the person wants to keep from it is yours to carry on in the conversation. Nothing is replaced "
-        "when the work there cannot be backed up and read back as a song, or when it is not the active work you last read (WORK_REPLACED: "
-        "read the song again). Once the new song is in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes "
-        "decided from the work before are refused (WORK_REPLACED) until the song is read again. Main agent only."
+        "when the work there cannot be backed up and read back as a song, or when it is not the one you last read the song of (WORK_REPLACED). "
+        "Once the new song is in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before "
+        "are refused (WORK_REPLACED) until you read the song again with join or get_state's summary. Main agent only."
     )
     def new_draft(
         title: str | None = None,
@@ -783,19 +810,24 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Request a vocal track render",
         "Have the studio render a vocal track (track: its name) whole, as the person's Sing does: an open studio page of this project takes your request "
-        f"within {CLAIM_SECONDS} seconds and renders, in the page, the whole track as it is now with its voice and vocoder, rests silent; nothing "
+        f"within {CLAIM_SECONDS} seconds and renders, in the page, the whole track as it was when you asked with its voice and vocoder, rests silent; nothing "
         "is rendered on the server, and editing or listening never renders. Each request renders again, the same words included, and the new render "
         "takes the place of the one the track kept. You may ask for a vocal track you own; the instrument track it follows is only read (its owner, "
-        "lock and mute do not matter). It is checked first, and what is asked is what was checked: words that cannot be said (no hint, lexicon or voicebank "
+        "lock and mute do not matter). It is checked first, with the files as they are then: words that cannot be said (no hint, lexicon or voicebank "
         "dictionary says them; lexicons are files the project supplies in Resources/), a fit that does not match a word, or what the voicebank cannot "
-        "do is refused with what is missing or short (CANNOT_SING), and nothing is asked. A request to render asks for no change of the song. "
+        "do is refused with what is missing or short (CANNOT_SING), and nothing is asked. That check promises no render: the page checks the track and "
+        "reads the files again, and the outcome can still be refused (its error says why, such as SUNG_LINE_CHANGED) or failed (its message says why). "
+        "A request to render asks for no change of the song. "
         "When no page takes it, it is withdrawn and nothing is rendered "
         "(SING_NOT_CLAIMED). When the files of the voice, vocoder or a lexicon are not the ones the track was rendered with, or the voicebank lost a "
         "model it was rendered with or has one it was rendered without, the page does not render: only the person confirms that, in the studio "
         "(outcome confirmation_needed). The answer "
         "says how your request stands (request: its last step, claimed or finished with its outcome, and since when; claimed says a page took it, not "
-        "that it is still at it) and what the voicebank predicts (predict); later, get_state(detail='lyrics', track) gives the newest request of the track "
-        "(request, with its id): yours until another is asked for it. No audio is given: listen to "
+        "that it is still at it) and what the check found when you asked (phrases: how many the track has to render; predict: what the voicebank's files would "
+        "predict), which is not what was rendered: how the rendering ended is the request's outcome. Later, get_state(detail='lyrics', track) gives the newest "
+        "request of the track (request: yours only while the same work is active and its id is yours) and what the models of the render it keeps now were given (current: given), "
+        "which the person's Sing may have made after yours. "
+        "No audio is given: listen to "
         "hear it; a vocal track switched on with no render is left out of what you hear, and listen says so "
         "(get_guide('lyrics'))."
     )
@@ -837,10 +869,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                     exc.code, f"Sing request {number} for {name} was kept, then removed with the track: nothing will be rendered for it", where="track",
                     hint="The track was deleted meanwhile, and its name may now be another track's. Read the song again before asking again.",
                 ) from exc
+            # A request is of the work it was asked in, by an id of that work alone: with that work gone, no read gives it
+            gone = exc.code in ("WORK_REPLACED", "PROJECT_REPLACED", "NO_WORK")
+            follow = "" if gone else (f"A studio page may still take it and render: get_state(detail='lyrics', track='{name}') gives the newest request "
+                                      f"of the track, this one while its id is {number}. ")
             raise BandroomError(
-                exc.code, f"Sing request {number} for {name} was kept; then: {exc.message}", where=exc.where,
-                hint=f"A studio page may still take it and render: get_state(detail='lyrics', track='{name}') gives the newest request of the track, "
-                     f"this one while its id is {number}. {exc.hint or ''}".strip(),
+                exc.code, f"Sing request {number} for {name} was kept; then: {exc.message}", where=exc.where, hint=f"{follow}{exc.hint or ''}".strip(),
             ) from exc
         if withdrawn:
             raise BandroomError(
@@ -851,7 +885,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             )
         return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}), "phrases": len(planned["phrases"]),
                 "predict": planned["predict"],
-                "hint": f"get_state(detail='lyrics', track) says how the render stands, and the newest request of the track: this one while its id is {number}."}
+                "hint": "phrases and predict are what the check found when you asked, not what was rendered. get_state(detail='lyrics', track) gives the "
+                        f"newest request of the track, this one only while this work is active and its id is {number}, and the render the track keeps now, "
+                        "which may be a later one than this request's."}
 
 
 def _span(effect: str, setting: str) -> str:
@@ -912,12 +948,13 @@ def _main_only(agent: str, action: str) -> None:
 
 
 def _replaced_news(work: works.WorkFile) -> dict[str, Any]:
-    """What an answer says when the active work is another than the one its caller was last answered in."""
+    """What an answer says when the active work is another than the one its caller decides from (``Calls.answer``)."""
     return {
         "work": work.to_dict(),
-        "hint": "The project's active work is another one than in your last answer: a restore or a new draft put it in place. What you read "
-                "before is of the work that was there then; calls that change the work are refused (WORK_REPLACED) until you read this one "
-                "(get_state). Read the song again before changing it.",
+        "hint": "The project's active work is another one than the one you read the song of: a restore or a new draft put it in place. What you "
+                "decided before is for the work that was there then. Read the song again with join or get_state's default summary, whose answer names "
+                "the work it is of, and decide from it: until one has answered from this work, calls that change the work are refused (WORK_REPLACED), "
+                "whatever else you read.",
     }
 
 
@@ -1176,12 +1213,12 @@ class _Tool:
         }
 
 
-# The tools that change the work, or put another in its place: each is decided from the work this server's caller last
-# read (an answer made from it), so it is made only while that one is the active work (``Calls.context``,
-# ``EventStore.expecting``; for a backup, a restore or a new draft, checked inside the project's gate by ``works``):
-# after a restore or a new draft, one made from what was read of the work before is refused (WORK_REPLACED), never
-# applied to the one there now, until the caller reads the work there now. Being told of the replacement (any answer)
-# is not reading it.
+# The tools that change the work, or put another in its place: each is decided from the work this server's caller had
+# last read the song of as the call was queued (``BandroomServer.call_tool``), so it is made only while that one is the
+# active work (``EventStore.expecting``; for a backup, a restore or a new draft, checked inside the project's gate by
+# ``works``): after a restore or a new draft it is refused (WORK_REPLACED), never applied to the work there now, until
+# the caller has read the song anew (``SongRead``). Being told of the replacement, or reading a clip, a tag or any other
+# part of the work there now, is not that.
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "export_midi", "export_wav", "sing",
@@ -1212,8 +1249,10 @@ class BandroomServer:
         """Every tool, as the server lists them, in the order they were registered."""
         return [tool.listed() for tool in self._tools.values()]
 
-    async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
-        """One call, answered (an MCP CallToolResult, as JSON)."""
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None, decided_from: str | None = None) -> dict[str, Any]:
+        """One call, answered (an MCP CallToolResult, as JSON). ``decided_from``: the work its caller decided from as
+        the call was queued (``bandroom.server.call``), the only one a change is made on, whatever a call before it has
+        read since; None when there was none yet: the one there is as the call is made (``Calls.context``)."""
         deadline = call_deadline()  # as the call is dispatched
         accepted = {tool: registered.arguments.schema["properties"] for tool, registered in self._tools.items()}
         if name in accepted and (wait := self.admission.wait()) > 0:
@@ -1231,7 +1270,7 @@ class BandroomServer:
             values = tool.arguments.values(arguments or {})
             if agent is None:
                 raise unidentified or _unexpected("Identifying the caller")
-            expected = self.calls.context() if name in WORK_WRITES else None
+            expected = (decided_from or self.calls.context()) if name in WORK_WRITES else None
             with self.calls.made_by(agent, deadline, expected):
                 try:
                     return await tool.fn(**values)

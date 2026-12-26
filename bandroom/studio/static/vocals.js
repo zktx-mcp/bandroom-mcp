@@ -9,7 +9,7 @@
 // playback.js copies to the song processor). The page keeps only the renders the song shown plays, and none of a
 // project no longer served. A render whose samples cannot be read says so on its track's head, with what to do.
 
-import { api, projectQuery, request, showError, studio, vocalWithId } from "./app.js";
+import { api, offerHeads, projectQuery, request, showError, studio, vocalWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const STATES = {
@@ -37,8 +37,9 @@ const peaks = new WeakMap();
 
 // A kept line's samples ({id, track, sha256, samples} as the song names it, with its vocal track's id), read once and
 // kept while the song plays it, for the waveform and for Play alike. Every read's outcome is told here, whichever asked
-// for it: a failure on its track's head and in the error line, a success clears both and draws the waveform. A failed
-// read is tried again when asked again (Play, or the next song read).
+// for it: a failure on its track's head and in the error line; a success clears both, draws the waveform and offers the
+// mutes that waited for it (``studio.renderWhy``). A failed read is tried again when asked again (Play, or the next song
+// read).
 studio.vocalSamples = (project, line) => {
   const key = line.sha256;
   if (!samples.has(key)) {
@@ -48,7 +49,10 @@ studio.vocalSamples = (project, line) => {
       if (samples.get(key) !== read) return; // the song no longer plays it, or another project is served
       ready.set(key, data);
       if (unread.delete(key)) told();
-      else studio.redraw?.();
+      else {
+        studio.redraw?.();
+        offerHeads();
+      }
     }, (err) => {
       if (samples.get(key) !== read) return;
       samples.delete(key);
@@ -58,6 +62,15 @@ studio.vocalSamples = (project, line) => {
   }
   return samples.get(key);
 };
+// The samples of a content the song shown keeps, when they are read already; null when they are not.
+studio.vocalRead = (sha256) => ready.get(sha256) ?? null;
+// Why the render the vocal track with this id keeps cannot be heard yet, or null: its samples are read, or it keeps none
+// (Play asks about that first: singing.js ``studio.beforePlay``).
+studio.renderWhy = (id) => {
+  const { track, current } = vocalWithId(id) ?? {};
+  if (!current || ready.has(current.sha256)) return null;
+  return unread.has(current.sha256) ? `The render of ${track} cannot be read.` : `The render of ${track} is still being read.`;
+};
 
 // The lines whose samples cannot be read, as the error line and the heads say them.
 function told() {
@@ -65,7 +78,7 @@ function told() {
   const err = failed?.err;
   const name = failed && vocalWithId(failed.track)?.track;
   showError(failed ? { code: err?.code ?? "RENDER_UNREADABLE", message: `The render of ${name ?? "a vocal track"} cannot be read. ${err?.message ?? err}`,
-                       hint: err?.hint ?? "The studio reads it again with the next song read; Play needs it." } : null, "vocal");
+                       hint: err?.hint ?? "The studio reads it again with the next song read. While the track is switched on, Play needs it." } : null, "vocal");
   studio.render?.();
 }
 

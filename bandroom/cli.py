@@ -73,7 +73,8 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "export",
-        help="write MIDI for the latest revision or an earlier one; a file already there is replaced only if you choose Replace in the dialog that asks",
+        help="write MIDI for the latest revision or an earlier one; a file already there is replaced only if you choose Replace in the dialog that asks, "
+             "and the active work and its numbered backups never are",
     )
     p.add_argument("--at-revision", type=int, help="export the song as it was after this revision")
     p.add_argument("-o", "--output", help="output file inside the project folder (default: common.mid, or exports/at-NNNNNN.mid with --at-revision)")
