@@ -442,10 +442,10 @@ async function claim() {
 // asked again as the song is (``then``): a part that is still not rendered asks again, and nothing renders by itself.
 const dialog = $("render-dialog");
 let chosen = null; // the decision the dialog shows: {parts: [{id, name, input, line, needs, guide}], then, served}
-// The vocal tracks Play waits for, as the song read last decides them (its ``unready``, by id: switched on, with no
-// render, decided by the server, core.vocals ``unready``), each with the row the song reads it with; null while that is
-// not known: the read could not read the work, or a write may have changed it since (``studio.mutesKnown``).
-const unready = () => {
+// The vocal tracks Play and the WAV file wait for, as the song read last decides them (its ``unready``, by id: switched
+// on, with no render, decided by the server, core.vocals ``unready``), each with the row the song reads it with; null
+// while that is not known: the read could not read the work, or a write may have changed it since (``studio.mutesKnown``).
+export const unready = () => {
   const ids = studio.mutesKnown ? studio.song?.unready ?? null : null;
   return ids && ids.map(vocalWithId);
 };

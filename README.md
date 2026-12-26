@@ -214,7 +214,7 @@ Errors include `code`, `message`, `where` and `hint`. When present, `where` name
 
 ## Troubleshooting
 
-The assistant reads Bandroom's errors and follows their hints. These need something from you:
+The assistant reads Bandroom's errors and their hints, carries on with what you asked of it, and asks you about choices beyond that. These need something from you:
 
 | What you see | What to do |
 |---|---|

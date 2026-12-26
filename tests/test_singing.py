@@ -10,7 +10,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import re
 import shutil
 import struct
 from pathlib import Path
@@ -233,29 +232,32 @@ def test_a_consonant_the_songs_start_has_no_room_for_is_sung_inside_the_first_no
     # at 96 BPM a tick is 0.112 frames, each time on its nearest: 54 at tick 480, 55 from 486, 56 from 495, 57 from 504.
     # "la" has its frame in the note, but none is left for the "s" sung before the next one's onset: that one starts later
     ([(480, 10), (490, 400)], "la sun", ["10 ticks (13.0 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:10, and at least 15 ticks "
-                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], "start the note at 1:2:10 5 ticks later, ending where it does now"),
+                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], [[("start", 5)]]),
     ([(480, 10), (491, 400)], "la sun", ["11 ticks (14.3 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:11, and at least 15 ticks "
-                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], "start the note at 1:2:11 4 ticks later, ending where it does now"),
+                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], [[("start", 4)]]),
     ([(480, 10)], "sun", ["10 ticks (13.0 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of syllable 1"],
-     "give the note at 1:2:0 a length of 15 ticks"),
+     [[("length", 15)]]),
     # the note has to end later than the next one starts, which has no sound before its onset: that one starts later too
     ([(480, 10), (490, 400)], "sun la", ["10 ticks (13.0 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of "
-                                         "syllable 1"], "give the note at 1:2:0 a length of 15 ticks and start the note at 1:2:10 5 ticks later, ending where it does now"),
+                                         "syllable 1"], [[("length", 15), ("start", 5)]]),
     # each end has its own least: two sounds in the note, three up to the next one
     ([(480, 14), (495, 400)], "sun sun", ["14 ticks (18.2 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of "
                                           "syllable 1", "15 ticks (19.5 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:15, and at least "
                                           "24 ticks (31.2 ms) needed for en/ah en/n of syllable 1 and en/s of syllable 2"],
-     "give the note at 1:2:0 a length of 15 ticks and start the note at 1:2:15 9 ticks later, ending where it does now"),
+     [[("length", 15), ("start", 9)]]),
     # a syllable held over two notes has the time of both for its sounds and the next one's; each note has its frame
     ([(480, 6), (486, 9), (495, 400)], "sun sun", ["15 ticks (19.5 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:15, and at least "
                                                    "24 ticks (31.2 ms) needed for en/ah en/n of syllable 1 and en/s of syllable 2"],
-     "start the note at 1:2:15 9 ticks later, ending where it does now"),
+     [[("start", 9)]]),
     ([(0, 480), (480, 3)], "sun", ["3 ticks (3.9 ms) from the start to the end of its note at 1:2:0, and at least 6 ticks (7.8 ms) needed for a note"],
-     "give the note at 1:2:0 a length of 6 ticks"),
+     [[("length", 6)]]),
     ([(0, 20)], "sun", ["20 ticks (26.0 ms) from the song's start to the end of its note at 1:1:0, and at least 23 ticks (29.9 ms) needed for en/s en/ah en/n of "
-                        "syllable 1"], "give the note at 1:1:0 a length of 23 ticks, or move it 3 ticks later"),
+                        "syllable 1"], [[("length", 23)], [("move", 3)]]),
 ], ids=["touching", "a small gap", "the last note", "touching a vowel", "both ends", "held", "a held note", "the song's start"])  # fmt: skip
-def test_a_note_too_short_for_what_is_sung_in_it_is_refused_with_the_change_that_gives_it_room(store: EventStore, notes, words, told, ways) -> None:
+def test_a_note_too_short_for_what_is_sung_in_it_is_refused_with_the_time_it_has_and_needs(store: EventStore, notes, words, told, ways) -> None:
+    """The refusal tells the time there is and the least each stretch needs, and leaves the remedy to the person, or
+    whoever they left it to: its hint names no change. ``ways`` are changes made of those numbers, each the
+    least: done exactly so, all else as written, the note is sung; with a tick less in one of them, it is not."""
     read = with_words(with_pitch(with_duration(observed())))
     words = words.split()
     short = len(notes) - len(words)  # the first syllable is held over the notes the others leave: the short one is its last
@@ -274,11 +276,8 @@ def test_a_note_too_short_for_what_is_sung_in_it_is_refused_with_the_change_that
     why = refused.value
     assert (why.code, why.where) == ("CANNOT_SING", "fit.syllables[0]")
     assert why.message == f'There is too little time for syllable 1 ("{words[0]}"): {"; ".join(told)}'
-    assert why.hint == f"Nothing was sung. In the melody the lyrics are fitted to, {ways}."
-    for way in ways.split(", or "):
-        # the edits named, with their ticks: done exactly so, all else as written, the note is sung; with a tick less in one, not
-        edits = [("length", int(n)) for n in re.findall(r"a length of (\d+)", way)] + [("start", int(n)) for n in re.findall(r"(\d+) ticks later, ending", way)]
-        edits += [("move", int(n)) for n in re.findall(r"move it (\d+)", way)]
+    assert why.hint == "Nothing was sung. These times are at the song's tempo now; how to make room is for the person, or whoever they left it to."
+    for edits in ways:
         for less in (None, *range(len(edits))):
             melody = list(notes)
             for n, (edit, ticks) in enumerate(edits):

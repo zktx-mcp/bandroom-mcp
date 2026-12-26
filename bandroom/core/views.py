@@ -423,9 +423,13 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
         out.update({**lyrics_syllables(decided, found), "input": part.input})
     elif "fit" in record:
         out["pieces"] = [piece for piece, _ in pieces(record)]
-        out["hint"] = (f"The melody it was fitted to changed: read get_state(detail='melody', track='{found.track}') and write the fit again with write_lyrics."
+        out["hint"] = (f"The melody it was fitted to changed: until a fit is written again (get_state(detail='melody', track='{found.track}') "
+                       "gives the melody, write_lyrics the fit), its words are not sent or shown in time and the track cannot be rendered; its kept "
+                       "render still plays."
                        if found.track is not None else
-                       "The track it was fitted to is gone: read the melody of an instrument track (get_state(detail='melody', track)) and fit it there with write_lyrics.")
+                       "The track it was fitted to is gone: until a fit to an instrument track's melody is written (get_state(detail='melody', track), "
+                       "write_lyrics), its words are not sent or shown in time and the track cannot be rendered; its kept render still plays. Which melody it follows is "
+                       "the person's choice unless they left it to the AI.")
     if resources is not None and (named := _sung_by(found)):
         try:
             out["resources"] = chosen(record, resources(list(named.values())))
@@ -1025,7 +1029,7 @@ def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
     exact (a read shows them rounded). A song with no bars has none to play (NO_STRUCTURE)."""
     layout = song_layout(state)
     if bars is None:
-        require(layout.total_bars > 0, "NO_STRUCTURE", "The song has no bars yet", where="song", hint="Nothing was made. Call set_structure first.")
+        require(layout.total_bars > 0, "NO_STRUCTURE", "The song has no bars yet", where="song", hint="Nothing was made. set_structure writes the song's sections.")
         first, last = 1, layout.total_bars
     else:
         first, last = _bar_range(bars, layout.total_bars)

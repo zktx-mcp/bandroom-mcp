@@ -375,7 +375,7 @@ def _positioned(
     """
     example = f'{{"bar": 9, "{takes[0]}": ...}}'
     require(isinstance(value, list), code, f"'{field}' must be a list", where=field, hint=f"For example [{example}]; an empty list removes them.")
-    require(layout.total_bars > 0 or not value, "NO_STRUCTURE", f"'{field}' needs the song's structure", where=field, hint="Call set_structure first.")
+    require(layout.total_bars > 0 or not value, "NO_STRUCTURE", f"'{field}' needs the song's structure", where=field, hint="Nothing was written. set_structure writes the song's sections.")
     out: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for i, item in enumerate(value):
         if item is SENT_BACK:
@@ -1607,8 +1607,8 @@ def _check_bends(track_name: str, clips: list[dict[str, Any]], bend_range: int |
             f"{clip_label(track_name, clip['section'])} bends by {widest} semitones, more than {track_name}'s bend range of {bend_range}",
             where=where,
             hint=(
-                f"Keep bends within ±{bend_range} semitones, or widen the track's range first: set_track(track, bend_range=N), up to {MAX_BEND_RANGE}. "
-                "Bends a clip keeps but does not play count too, since they play again."
+                f"Nothing was written. Bends within ±{bend_range} semitones are taken, and wider ones once the track's range is widened "
+                f"(set_track(track, bend_range=N), up to {MAX_BEND_RANGE}). Bends a clip keeps but does not play count too, since they play again."
             ),
         )
 
@@ -1643,7 +1643,7 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
     each occurrence of those sections plays them (transposed)."""
     track_name, track = _owned_track(state, author, p, person_may=False)
     require_kind(track_name, track, vocal=False, doing="plays clips")
-    require(state["structure"] is not None, "NO_STRUCTURE", "Set the song structure before writing clips", hint="Call set_structure first.")
+    require(state["structure"] is not None, "NO_STRUCTURE", "The song has no structure to write clips into", hint="Nothing was written. set_structure writes the song's sections.")
     clips = p.get("clips")
     require(isinstance(clips, list) and clips, "BAD_PAYLOAD", "'clips' must be a non-empty list", where="clips")
     layout = song_layout(state)

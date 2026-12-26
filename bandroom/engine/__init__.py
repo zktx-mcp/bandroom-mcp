@@ -126,12 +126,12 @@ class Performance:
         if not affected:
             return None
         told = "; ".join(f"{entry['track']}: {entry['message']}" for entry in affected)
-        remedy = "putting the soundfont back as it was, or choosing the track's sound again (from a soundfont there now)"
+        remedy = "the soundfont put back as it was, or the track's sound chosen again (from a soundfont there now)"
         return BandroomError(
             affected[0]["code"], f"Tracks play sounds whose soundfont cannot be played now. {told}", where="tracks",
-            hint=(f"Nothing was played or exported. Switching those tracks off plays the rest; {remedy}, plays them." if muted is not None
-                  else f"Nothing was exported: the file embeds every track's soundfont. {remedy[0].upper()}{remedy[1:]} makes it.")
-                 + " get_sounds lists the soundfonts there are.",
+            hint=(f"Nothing was played or exported. With those tracks switched off (the person's mute in the studio) the rest plays; with {remedy}, they play."
+                  if muted is not None else f"Nothing was exported: the file embeds every track's soundfont. With {remedy}, it can be made.")
+                 + " Choosing another sound changes the track: that is the person's choice unless they left it to the AI. get_sounds lists the soundfonts there are.",
             affected=affected,
         )
 

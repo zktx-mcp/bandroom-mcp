@@ -207,7 +207,8 @@ def sending(state: dict[str, Any]) -> Sending:
             "TOO_MANY_TRACKS",
             f"A MIDI file carries {CHANNELS} channels: the first drum track and {len(OTHER_CHANNELS)} others; this song has more tracks that play",
             where=name,
-            hint="Empty a track the song does not need (write its clips with \"notes\": [] and \"unset\" for the automation they hold, points kept past the end included), or move the notes of several tracks onto fewer tracks.",
+            hint="Fewer tracks play once one is emptied (its clips written with \"notes\": [] and \"unset\" for the automation they hold, points kept past "
+                 "the end included), deleted, or combined with another. Which part to leave out or combine is the person's choice unless they left it to the AI.",
         )
         for name, _ in tracks if channels[name] is None and plays[name]
     ), None)

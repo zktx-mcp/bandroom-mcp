@@ -190,12 +190,15 @@ def line(state: dict[str, Any], given: Any) -> Line:
     decided = sending(state)  # one decision for the fit and the time map
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
     if "text" not in record:
-        raise cannot(f"{name} has no lyrics", where="text", hint="Ask your AI to write its lyrics and fit them to the melody it follows.")
+        raise cannot(f"{name} has no lyrics", where="text",
+                     hint="Nothing was sung. A vocal track is rendered from its lyrics fitted to the melody it follows (write_lyrics writes both).")
     if lyrics.state != CURRENT:
-        raise cannot(f"The lyrics of {name} are not fitted to their guide's melody as it is now", where="fit", hint="Ask your AI to fit them.")
+        raise cannot(f"The lyrics of {name} are not fitted to their guide's melody as it is now", where="fit",
+                     hint="Nothing was sung; the lyrics are as written. A render needs them fitted to that melody as it is now (write_lyrics writes the fit).")
     for key in ("voice", "vocoder"):
         if key not in record:
-            raise cannot(f"{name} names no {key}", where=key, hint=f"Ask your AI to name the {key} it is sung with (get_voices lists them).")
+            raise cannot(f"{name} names no {key}", where=key,
+                         hint=f"Nothing was sung. A render needs the {key} it is sung with (get_voices lists them; set_track names one).")
     times = time_map(state, decided.layout)
     found = phrases(lyrics, times)
     if not found:
@@ -399,8 +402,7 @@ def _said(observed: dict[str, Any], line: Line, said: Said, used: set[str]) -> t
     language = word.language
     if word.hint is not None:
         if not said.whole:
-            return None, (f"its hint says all of {said.word.text!r}, and only {word.text!r} of it is sung: mark what is sung with a hint of its own, "
-                          "or sing the whole word")
+            return None, f"its hint says all of {said.word.text!r}, and only {word.text!r} of it is sung"
         sounds = []
         for key in word.hint.split():
             written, mark, phoneme = key.partition(LANGUAGE_MARK)
@@ -425,7 +427,7 @@ def _said(observed: dict[str, Any], line: Line, said: Said, used: set[str]) -> t
         lexicon = observed.get("lexicons", {}).get(language, {"problem": "not read"})
         if "problem" in lexicon:
             raise cannot(f"The lexicon {named[language]} that {line.name} names for {language} cannot be read: {lexicon['problem']}", where=f"lexicons.{language}",
-                         hint="Nothing was sung. Name a lexicon file that is inside Resources/, or none.")
+                         hint="Nothing was sung; the track's lexicons stay as chosen.")
         used.add(f"lexicon {language}")  # looked up: what it has, or lacks, decides how the span is said
         units = _looked_up(lexicon["entries"], word.text)
         if units is not None:
@@ -479,9 +481,9 @@ def _pronounced(line: Line, observed: dict[str, Any]) -> tuple[dict[int, list[So
             sounds[segment.syllable], used[segment.syllable] = here, sources
     if missing:
         raise cannot(f"Words of {line.name}'s lyrics that cannot be said: {'; '.join(missing)}", where="text",
-                     hint="Nothing was rendered. Give such a word a hint (the voicebank's phoneme keys), write its language, or name a lexicon for its "
-                          "language (lexicons: a pronunciation file the person puts in Resources/; Bandroom brings none); get_voices says what the "
-                          "voicebank has.")
+                     hint="Nothing was rendered; the lyrics are as written. A word is said by a hint (the voicebank's phoneme keys) covering "
+                          "all of it, by its language, or by a lexicon for its language (a pronunciation file the person puts in Resources/; "
+                          "Bandroom brings none); get_voices says what the voicebank has.")
     for number, here in sounds.items():
         if not here:
             raise cannot(f"Syllable {number} is sung and says nothing: no word is in it", where=f"fit.syllables[{number - 1}]")
@@ -716,19 +718,15 @@ def _fits(line: Line, sounds: dict[int, list[Sound]], voice: _Voice) -> None:
             to_end = until(note[1], [*(froms if last else []), (note[0], [], False)])
             to_next = until(following[0], [(start, says + after, first) for start, says, first in froms]) if last and after else None
             if to_end.short or to_next and to_next.short:
-                # the song's first note may be moved later as it is instead, when the next one leaves it all its room there
-                later = to_end.least - to_end.end
-                enough = (to_end.first and len(segment.notes) == 1 and room(begins + later, to_end.least) >= len(own) and not (to_next and to_next.short)
-                          and (following is None or to_end.least <= following[0] and room(begins + later, following[0]) >= len(own) + len(after)))
-                raise _too_short(line, segment, note, then, following, to_end, to_next, later if enough else 0)
+                raise _too_short(line, segment, note, then, following, to_end, to_next)
 
 
 def _too_short(line: Line, segment: Segment, note: tuple, then: Segment | None, following: tuple | None,
-               to_end: _Stretch, to_next: _Stretch | None, moved: int) -> BandroomError:
+               to_end: _Stretch, to_next: _Stretch | None) -> BandroomError:
     """The refusal of a syllable's part ``segment`` at its ``note`` (``_fits``), in the song's ticks: each stretch too short
-    for its sounds, with what it has and what it needs, and a change of the melody that gives them room: where the note
-    has to end, where the one ``following`` it (of the part ``then``, when it is the last) has to start (after that end,
-    too), or both; or, when that alone is enough, the note ``moved`` later."""
+    for its sounds, with what it has and what it needs, and whether the time needed runs past the song's end (up to the
+    end of the note, and past it to the one ``following`` it, of the part ``then``, when it is the last), all at the
+    song's tempo now. It names no remedy: how to make room is for the person, or whoever they left it to."""
     def place(tick: int) -> str:
         return format_position(tick, line.bars)
 
@@ -750,14 +748,10 @@ def _too_short(line: Line, segment: Segment, note: tuple, then: Segment | None, 
     short = [told(to_end, f"the end of its note at {place(note[0])}")] if to_end.short else []
     if to_next and to_next.short:
         short.append(told(to_next, f"the note of {named(then)} at {place(following[0])}"))
-    starts = max(to_end.least, to_next.least if to_next else 0)  # the first tick the next note may start at
-    edits = ["add a bar at the end of the song"] if max(to_end.least, starts + 1 if following else 0) > line.times.end else []
-    if to_end.short:
-        edits.append(f"give the note at {place(note[0])} a length of {ticks(to_end.least - note[0])}")
-    if following and following[0] < starts:
-        edits.append(f"start the note at {place(following[0])} {ticks(starts - following[0])} later{', ending where it does now' if starts < following[1] else ''}")
-    return cannot(f"There is too little time for {named(segment)}: {'; '.join(short)}", where=f"fit.syllables[{segment.syllable - 1}]",
-                  hint=f"Nothing was sung. In the melody the lyrics are fitted to, {' and '.join(edits)}{f', or move it {ticks(moved)} later' if moved else ''}.")
+    needed = max(to_end.least, to_next.least if to_next else 0) + (1 if following else 0)  # past the note, the next one has a tick too
+    past = ". The time needed runs past the song's end" if needed > line.times.end else ""
+    return cannot(f"There is too little time for {named(segment)}: {'; '.join(short)}{past}", where=f"fit.syllables[{segment.syllable - 1}]",
+                  hint="Nothing was sung. These times are at the song's tempo now; how to make room is for the person, or whoever they left it to.")
 
 
 def plan(line: Line, observed: dict[str, Any]) -> dict[str, Any]:

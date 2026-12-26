@@ -222,7 +222,8 @@ def not_ready(parts: list[Vocal]) -> BandroomError:
                                           else "not rendered") for part in parts)
     return BandroomError(
         "VOCALS_NOT_RENDERED", f"Vocal tracks switched on have no render. {lacks}", where="tracks",
-        hint="Nothing was exported. Render each of them (Sing in the studio, or the tool sing) or switch it off (mute in the studio), then export again.",
+        hint="Nothing was exported, rendered or switched off. The song exports once each is rendered (Sing in the studio, or the tool sing), or "
+             "without it once the person switches it off in the studio; a request for the file alone asks for neither.",
         affected=[{"track": part.name, "line": part.line, "needs": list(part.needs)} for part in parts],
     )
 
