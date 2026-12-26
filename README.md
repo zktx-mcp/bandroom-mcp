@@ -70,7 +70,7 @@ Once Bandroom is installed, you don't run any commands yourself: the assistant r
 Bandroom is the npm package `bandroom-mcp`. Add it to your AI app once, for your user account, in one of these ways. Nothing is set up per project.
 
 - **Plugin** ([Getting started](#getting-started)). This repository is a plugin marketplace for Claude Code and Codex. Its `bandroom` plugin starts the version of the package named below with `npx`. If you install the plugin, do not also register the server yourself.
-- **npx.** Register a local stdio MCP server named `bandroom` that runs `npx -y bandroom-mcp@0.0.1`.
+- **npx.** Register a local stdio MCP server named `bandroom` that runs `npx -y bandroom-mcp@0.0.2`.
 - **Installed command.** Run `npm install --global bandroom-mcp`, then register a local stdio MCP server named `bandroom` that runs `bandroom-mcp` with no arguments.
 
 npx, and so the plugin, downloads that version of the package from npm when it is not already on your computer.
