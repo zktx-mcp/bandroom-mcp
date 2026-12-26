@@ -20,7 +20,8 @@ from ..authority_support import chunks, events, track_row, unpack_rmidi
 from ..midi_view import song_bytes
 from ..support import chunk, finished, new_occurrences, opened
 from .harness import (
-    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, install, performed, play, project, refusal, request, start, studio, studio_midi, write,
+    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
+    write,
 )
 
 
@@ -161,7 +162,8 @@ async def check_all_routes_share_the_file_for_a_single_bank_without_collisions()
         assert [(t, m.note) for t, m in messages if m.type == "note_on"] == [(0, 61), (BAR, 62)]
         assert await download(empty, "song.mid") == common
         assert await studio_midi(empty) == common
-        midi, headers, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        _, file = await rmidi_file(empty)
+        midi, headers, _ = unpack_rmidi(file)
         assert midi == common and {headers[40, 0], headers[73, 0]} == {"Solo Bow", "Air Flute"}
         await ask(empty, "set_track", track="Lead", instrument=73)
         past = await ask(empty, "export_midi", at_revision=made["revision"])
@@ -173,10 +175,12 @@ async def check_all_routes_share_the_file_for_a_single_bank_without_collisions()
 async def check_only_the_download_checks_setup_and_silent_changes():
     async with project() as empty:
         folder = await install(empty)
-        path = folder / "Second.sf2"
+        path = folder / "二.sf2"
         path.write_bytes(await bank((("Second", 40, 0),)))
+        title = "Test\nうた"  # what is said of the file ends at its line's end, whatever the names in it hold
+        await ask(empty, "set_song_info", title=title)
         await ask(empty, "create_track", track="First", instrument=40)
-        await ask(empty, "create_track", track="Other", instrument=40, soundfont=path.name)
+        await ask(empty, "create_track", track="ピアノ", instrument=40, soundfont=path.name)
         before = await download(empty, "song.mid")
         observe = Mock(wraps=rmidi.performance)
         with patch.object(rmidi, "performance", observe):
@@ -184,18 +188,19 @@ async def check_only_the_download_checks_setup_and_silent_changes():
             assert song["bar_count"] == 0 and "rmidi" not in song
             observe.assert_not_called()
             assert await refusal(empty, "get_state", detail="performed", bars="1")
-            file = await studio(empty, "rmidi")
+            said, file = await rmidi_file(empty)
             midi, headers, _ = unpack_rmidi(file)
             observe.assert_called_once()
-            assert file["revision"] == song["revision"] and file["performance"]
-            move, = file["moves"]
-            assert (move["track"], move["tick"], move["from"]["bank"], move["to"]["bank"]) == ("Other", 0, 0, 1)
+            assert said["revision"] == song["revision"] and said["performance"] and said["title"] == title
+            move, = said["moves"]
+            assert (move["track"], move["soundfont"]) == ("ピアノ", path.name)
+            assert (move["tick"], move["from"]["bank"], move["to"]["bank"]) == (0, 0, 1)
             assert headers[40, 0] == "Solo Bow" and headers[40, 1] == "Second"
             assert max(t for t, _ in events(midi)) == 0 and await download(empty, "song.mid") == before
             await start(empty)
             await ask(empty, "set_track", track="First", instrument_changes=[{"bar": 2, "instrument": 40, "soundfont": path.name}])
-            moves = (await studio(empty, "rmidi"))["moves"]
-            assert [m["tick"] for m in moves] == [0, BAR]
+            said, _ = await rmidi_file(empty)
+            assert [m["tick"] for m in said["moves"]] == [0, BAR]
             before = await download(empty, "song.mid")
             path.unlink()
             song = await ask(empty, "get_state", detail="song")
@@ -221,7 +226,8 @@ async def check_the_download_keeps_the_source_low_bytes_and_does_not_trim_silent
         lists[b"INFO"] = b"".join(chunk(k, v) for k, v in chunks(lists[b"INFO"]) if k != b"DMOD")
         path.write_bytes(chunk(b"RIFF", b"sfbk" + b"".join(chunk(b"LIST", name + block) for name, block in lists.items())))
         await ask(empty, "create_track", track="Lead", instrument={"program": 40, "bank_lsb": 7})
-        midi, headers, blocks = unpack_rmidi(await studio(empty, "rmidi"))
+        _, file = await rmidi_file(empty)
+        midi, headers, blocks = unpack_rmidi(file)
         assert headers[40, 0] == "Solo Bow" and midi == await download(empty, "song.mid")
         assert blocks[b"sdta"] == {b"smpl": high, b"sm24": bytes(low)}
         assert blocks[b"pdta"][b"shdr"] == dict(chunks(lists[b"pdta"]))[b"shdr"]
@@ -231,7 +237,8 @@ async def check_the_download_keeps_the_source_low_bytes_and_does_not_trim_silent
         extra = folder / "Other.sf2"
         extra.write_bytes(await bank((("Other", 73, 0),), generators=None))
         await ask(empty, "create_track", track="Other", instrument=73, soundfont=extra.name)
-        _, _, mixed = unpack_rmidi(await studio(empty, "rmidi"))
+        _, file = await rmidi_file(empty)
+        _, _, mixed = unpack_rmidi(file)
         assert b"DMOD" not in mixed[b"INFO"]
         # Walk actual bag boundaries. A reader can hide an empty global by ignoring it.
         pdta = mixed[b"pdta"]
@@ -261,7 +268,8 @@ async def check_fixed_tone_numbers_keep_the_later_same_tick_selection():
         # Tone Number needs the first bank's 73, despite there being no such written use.
         tone = gs_data((0x40, 0x11, 0), [0, 73])
         await ask(empty, "set_track", track="Other", system_exclusive=[{"bar": 1, "data": tone}])
-        midi, headers, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        _, file = await rmidi_file(empty)
+        midi, headers, _ = unpack_rmidi(file)
         assert {headers[40, 0], headers[73, 0], headers[73, 1]} == {"Solo Bow", "Air Flute", "B73"}
         assert [tuple(m.data) for _, m in events(midi, "Other") if m.type == "sysex"] == [tuple(tone)]
 
@@ -301,9 +309,9 @@ async def check_a_program_move_must_preserve_the_received_key_under_tuning():
         # Only program 1 would turn received key 42 into key 43.
         tuning = [127, 127, 8, 2, 1, 1, 42, 43, 0, 0]
         await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": tuning}])
-        file = await studio(empty, "rmidi")
+        said, file = await rmidi_file(empty)
         midi, headers, _ = unpack_rmidi(file)
-        move, = file["moves"]
+        move, = said["moves"]
         assert move["to"]["program"] == 2 and headers[2, 128] == move["sound"]
         assert any(list(m.data) == tuning for _, m in events(midi) if m.type == "sysex")
 
@@ -318,9 +326,9 @@ async def check_a_bank_move_must_not_change_the_assignable_controller():
         await ask(empty, "create_track", track="Other", instrument=40, soundfont=path.name)
         await ask(empty, "set_track", track="Other", gs={"cc1_controller": 0, "cc1_to_amplitude": -64})
         await write(empty, "Other")
-        file = await studio(empty, "rmidi")
+        said, file = await rmidi_file(empty)
         midi, headers, _ = unpack_rmidi(file)
-        move, = file["moves"]
+        move, = said["moves"]
         assert move["track"] == "First" and headers[40, 0] == "Other"
         assert [m.value for _, m in events(midi, "Other") if m.type == "control_change" and m.control == 0] == [0]
 
@@ -342,11 +350,11 @@ async def check_the_download_bank_and_midi_belong_to_one_read():
             return played
 
         with patch.object(rmidi, "performance", decided_then_changed):
-            result = await studio(empty, "rmidi")
-        data, headers, _ = unpack_rmidi(result)
+            said, file = await rmidi_file(empty)
+        data, headers, _ = unpack_rmidi(file)
         chosen, = [m.program for _, m in events(data, "Lead") if m.type == "program_change"]
         assert chosen == 40 and headers[chosen, 0] == "Solo Bow"
-        assert result["revision"] == original["revision"] < empty["store"].state["revision"]
+        assert said["revision"] == original["revision"] < empty["store"].state["revision"]
 
 
 async def check_a_refused_build_leaves_writing_readable_without_reusing_the_old_performance():
@@ -451,7 +459,8 @@ async def check_download_copies_the_preset_assigned_across_banks_and_refuses_aft
         made = await write(empty)
         original = (await play(empty))[0]["sound"]
         assert original["soundfont"] == path.name
-        _, before, _ = unpack_rmidi(await studio(empty, "rmidi"))
+        _, file = await rmidi_file(empty)
+        _, before, _ = unpack_rmidi(file)
         assert before[73, 0] == "Red Flute"
         path.write_bytes(await bank((("Soft Bow", 40, 0),)))
         # Another file at the path: the track keeps its sound as chosen, and no other bank's preset at its numbers (the

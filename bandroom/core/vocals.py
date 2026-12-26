@@ -91,7 +91,8 @@ def given(row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
                 pitch = phrase["pitch"][a - first : b - first]
                 sounding.append([phoneme, round(a * hop / rate, 3), round(b * hop / rate, 3), round(min(pitch), 2), round(max(pitch), 2)])
             at += frames
-        # not predicted: each phoneme from its note's start to the next onset, a vowel held over notes as one
+        # not predicted: each phoneme from its note's start to the next onset (sooner where the next phrase's first sounds
+        # begin, ``core.singing``), a vowel held over notes as one
         out.append({"duration": "predicted" if phrase["predicted"]["duration"] else "the notes' own",
                     "pitch": "predicted" if phrase["predicted"]["pitch"] else "the notes' own", "phonemes": sounding})
     return {"format": ["phoneme", "start (s)", "end (s)", "lowest pitch given (MIDI)", "highest"], "phrases": out}

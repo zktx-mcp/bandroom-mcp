@@ -1,16 +1,22 @@
 Third-party software in bandroom-mcp
 
 Bandroom itself is under the MIT License (LICENSE). The package also holds the
-third-party files below, each under its own license. The full text of each
-license is in LICENSES/, and beside the files as their package ships it.
+third-party code below, each under its own license. The full text of each
+license is in LICENSES/, and beside each package's own files.
 
 
 In the package
 --------------
 
-spessasynth_lib 4.4.13
+spessasynth_lib 4.4.13, its audio worklet source changed by Bandroom
   License: Apache-2.0
-  Files:   bandroom/studio/static/vendor/spessasynth_lib/
+  Files:   bandroom/studio/static/vendor/spessasynth_lib/,
+           bandroom/studio/static/engine/worklet.js
+           (worklet.js is Bandroom's file, but the code above its heading
+           "the song" is Bandroom's change of the library's
+           src/worklet_processor.ts and
+           src/synthesizer/worklet/worklet_synthesizer_core.ts: written as
+           plain JavaScript, with what they use from its other source files)
   Text:    LICENSES/spessasynth_lib.txt
   Source:  https://github.com/spessasus/spessasynth_lib
 

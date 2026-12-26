@@ -20,7 +20,7 @@
 // server makes the request again from the song and the files as they are then and keeps the part's one waveform only
 // when it is that request. The render is the song's from then on: its lane shows it (vocals.js), Play, an AI's
 // listening and the WAV file mix it, whatever changes after it, until the next render takes its place. A reply lost is not taken as
-// kept or as not kept. While it renders, one dialog holds the page (``hold``, below) and shows each step as it goes;
+// kept or as not kept. While it renders, the progress window holds the page (progress.js) and shows each step as it goes;
 // the line then says how long rendering took (reading the models and running them apart) and what was rendered.
 //
 // One render at a time, and one sing request at a time: taking a request (``POST /api/sing/claim``: the server decides
@@ -32,6 +32,7 @@
 // finishes the request with that, and waits for the person.
 
 import { api, muteWhy, offer, projectQuery, readAfterWrite, request, showError, studio, vocalWithId } from "./app.js";
+import { hold, pageHeld } from "./progress.js";
 import { NEEDS } from "./vocals.js";
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +46,10 @@ let runtime = null; // ONNX Runtime Web, once loaded
 let singing = null; // the render going on, or the sing request being taken: {project, track, name, served, request, taking}
 let told = false; // whether the line says what the last render did
 let choosing = false; // whether the parts chosen before Play are being rendered (``studio.beforePlay``)
+// The page as a render holds it (progress.js ``hold``), whichever started it (Sing, Render and play, an agent's request
+// this page took): from the render's first step after its checks to the render kept or failed, or across all the parts
+// Render and play renders; null while no render holds it.
+let held = null;
 
 // The runtime as every render runs it: one thread, in its proxy worker (set before any session is made). The proxy
 // moves what it is given to that worker: a model's bytes and each input's buffer are given once and not read again.
@@ -69,40 +74,6 @@ function say(text) {
   if (choosing && text) $("render-status").textContent = text;
 }
 
-// While a render goes on, whichever started it (Sing, Render and play, an agent's request this page took): one dialog
-// holds the whole page from the render's first step after its checks to the render kept or failed, and across all the
-// parts Render and play renders. It shows only which part renders, its step, the phrases that step has run and how long
-// the whole has taken, and offers nothing: no control, and Esc does not close it; any other dialog open under it is out
-// of sight meanwhile (studio.css), as it was left. Each render, and Render and play, holds it while it goes on
-// (``hold``) and lets it go when it ends (``release``); it closes when the last lets go. As it opens, the page is told
-// ("rendering"): a gesture pressed before ends there, as each one's own cancel ends it, with nothing saved.
-const holding = $("sing-progress");
-const barEl = $("sing-progress-bar");
-let holds = 0;
-let since = 0; // when the dialog opened
-let ticking = null;
-function tick() {
-  const s = Math.floor((performance.now() - since) / 1000);
-  $("sing-progress-elapsed").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} so far`;
-}
-function hold() {
-  if (holds++) return;
-  since = performance.now();
-  $("sing-progress-step").textContent = "";
-  barEl.removeAttribute("value");
-  tick();
-  ticking = setInterval(tick, 1000);
-  document.dispatchEvent(new CustomEvent("rendering"));
-  holding.showModal();
-}
-function release() {
-  if (--holds) return;
-  clearInterval(ticking);
-  ticking = null;
-  holding.close();
-}
-holding.addEventListener("cancel", (e) => e.preventDefault());
-
 // Each model's step, as a creator reads it.
 const STEPS = {
   duration_linguistic: "Reading the words for timing",
@@ -114,14 +85,6 @@ const STEPS = {
   acoustic: "Making the voice",
   vocoder: "Making the sound",
 };
-// The step of the render of the lyrics `who` names: in the dialog while it holds the page, with the phrases the step has
-// run (`progress`: {done, total}) when it runs phrases; on the line while nothing holds it (the checks before a render).
-function step(who, text, progress) {
-  if (!holds) return say(`${who}: ${text}…`);
-  $("sing-progress-step").textContent = progress ? `${text}: ${progress.done} of ${plural(progress.total, "phrase")}` : `${text}…`;
-  if (progress) Object.assign(barEl, { max: progress.total, value: progress.done });
-  else barEl.removeAttribute("value"); // a step that runs no phrases: it shows going on, not how far
-}
 
 // Why Sing cannot be pressed now, or null: the song cannot be worked on, the work kept with it is not known (it could
 // not be read, or a write to it has not been read back: app.js ``adoptMutes``), or a render is going on or a sing
@@ -207,14 +170,19 @@ async function render(target, claimed) {
   draw();
   const live = () => singing === ours && ours.served === studio.projectsServed();
   const who = claimed ? `${target.name} (sing request ${claimed})` : target.name;
-  $("sing-progress-title").textContent = `Rendering ${who}${target.of ? ` (${target.of})` : ""}`;
+  const title = `Rendering ${who}${target.of ? ` (${target.of})` : ""}`;
+  // The step it is at: in the progress window while a render holds the page, with the phrases the step has run
+  // (`progress`: {done, total}) when it runs phrases; on the line until then (the checks before a render).
+  const step = (text, progress) => held
+    ? held.show(title, progress ? `${text}: ${progress.done} of ${plural(progress.total, "phrase")}` : `${text}…`, progress)
+    : say(`${who}: ${text}…`);
   const began = performance.now();
   let reading = 0;
   let running = 0;
   let sent = false; // whether the render was sent to be kept: then the keep itself finishes a request, or is unknown
-  let held = false; // whether this render holds the page (``hold``)
+  let holds = false; // whether this render took hold of the page itself, not Render and play for it
   try {
-    step(who, "Reading the lyrics and voice files");
+    step("Reading the lyrics and voice files");
     // the track as shown (or as asked for): rendered as that and nothing else
     const asked = await api(`/api/sing?${query}&input=${encodeURIComponent(target.input)}${asking}`);
     if (!live()) return false; // an answer for a project no longer served tells and sets nothing
@@ -235,11 +203,13 @@ async function render(target, claimed) {
       return false;
     }
     confirmed = null;
-    hold();
-    held = true;
-    say(""); // the line, under the dialog, says what the render did once it is done
+    if (!held) {
+      held = hold(title);
+      holds = true;
+    }
+    say(""); // the line, under the window, says what the render did once it is done
     const todo = asked.phrases; // every phrase: the track is rendered whole
-    step(who, "Starting the singing engine");
+    step("Starting the singing engine");
     const ort = await onnx();
     const make = tensors(ort);
 
@@ -250,13 +220,13 @@ async function render(target, claimed) {
     const runAll = async (name, phrases, given) => {
       if (!live()) throw { code: "SING_STOPPED", message: "Another project is served now" };
       const label = STEPS[name];
-      step(who, `${label}: loading`);
+      step(`${label}: loading`);
       const t0 = performance.now();
       const res = await request(`/api/sing/model?${query}&model=${name}&sha256=${asked.models[name].sha256}`, { cache: "no-store" });
       const bytes = new Uint8Array(await res.arrayBuffer());
       const t1 = performance.now();
       reading += t1 - t0;
-      step(who, label, { done: 0, total: phrases.length });
+      step(label, { done: 0, total: phrases.length });
       const session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       try {
         const outs = [];
@@ -270,7 +240,7 @@ async function render(target, claimed) {
             if (!(output in out)) throw { code: "CANNOT_SING", message: `The ${name} model gives ${session.outputNames.join(", ")}, not ${output}` };
             return out[output];
           });
-          step(who, label, { done: i + 1, total: phrases.length });
+          step(label, { done: i + 1, total: phrases.length });
         }
         running += performance.now() - t1;
         return outs;
@@ -367,7 +337,7 @@ async function render(target, claimed) {
                 + `waveform of ${expected} samples`, hint: "This vocoder is not one this track can be sung with. Nothing was kept." };
       return waveform.data.subarray(s.crop.offset * asked.hop, (s.crop.offset + s.crop.frames) * asked.hop);
     });
-    step(who, "Saving the render");
+    step("Saving the render");
     const parts = cut.map(littleEndian);
     const header = JSON.stringify({
       identity: asked.identity,
@@ -416,7 +386,10 @@ async function render(target, claimed) {
     if (choosing) $("render-status").textContent = `${failure.code}: ${failure.message}${failure.hint ? ` — ${failure.hint}` : ""}`;
     return false;
   } finally {
-    if (held) release();
+    if (holds) {
+      held.release();
+      held = null;
+    }
     if (singing === ours) singing = null;
     draw();
     claim(); // a pending request waits for the page to be free
@@ -424,14 +397,14 @@ async function render(target, claimed) {
 }
 
 // An agent's sing request the song shows pending: taken once by this page, when it can render and no render holds the
-// page (``holds``: any render, or the parts chosen before Play, until it ends, also one of a project no longer served),
+// page (``held``: any render, or the parts chosen before Play, until it ends, also one of a project no longer served),
 // then rendered. The page is held from before the claim is asked (``singing``, ``taking``), so nothing else renders
 // meanwhile. The server decides whether it may be taken (``POST /api/sing/claim``); one another page took, or too old
 // to take, is left alone.
 const claims = new Set(); // the requests this page asked to claim, by project and id: each once
 async function claim() {
   const song = studio.song;
-  if (!song || singing || holds || notSingable()) return;
+  if (!song || singing || held || notSingable()) return;
   const project = JSON.stringify(song.project);
   const asked = (song.vocals ?? []).map((v) => v.request).find((r) => r?.state === "pending" && !claims.has(`${project}|${r.id}`));
   if (!asked) return;
@@ -508,11 +481,11 @@ function redecide() {
   if (!decide(chosen.then)) dialog.close();
 }
 
-// While a render holds the page, Play is decided as ever (nothing plays while a vocal track switched on has no render,
-// or while that is not known: what plays stops), but no choice opens over the render; Play pressed once it is done
-// offers it.
+// While the page is held (progress.js: by a render or a file being made), Play is decided as ever (nothing plays while a
+// vocal track switched on has no render, or while that is not known: what plays stops), but no choice opens over the
+// progress window; Play pressed once it has closed offers it.
 studio.beforePlay = (then) => {
-  if (holds) return unready()?.length !== 0;
+  if (pageHeld()) return unready()?.length !== 0;
   if (!decide(then)) return false;
   $("render-status").textContent = "";
   if (chosen && !dialog.open) dialog.showModal(); // none while what Play waits for is not known: nothing plays
@@ -534,11 +507,11 @@ $("render-mute").addEventListener("click", async () => {
 $("render-play").addEventListener("click", async () => {
   const made = chosen;
   if (!made || choosing) return;
-  // the parts render one after another under the dialog holding the page, held once for all of them: rendering is not
+  // the parts render one after another under the progress window, the page held once for all of them: rendering is not
   // stopped half way
   choosing = true;
   $("render-status").textContent = ""; // what a part not rendered says, for this choice
-  hold();
+  held = hold(`Rendering ${plural(made.parts.length, "vocal track")}`);
   let stopped = null;
   try {
     for (const [i, part] of made.parts.entries()) {
@@ -555,7 +528,8 @@ $("render-play").addEventListener("click", async () => {
     }
   } finally {
     choosing = false;
-    release();
+    held.release();
+    held = null;
   }
   if (stopped) {
     // what it said stays on the dialog, over the decision as it is now: pressing Render and play again renders again,

@@ -1,8 +1,9 @@
 # Publishing a GitHub release publishes Bandroom: the package is built, tested and checked once (npm run
 # release:check), then that very tarball goes to npm, and for a release that is not a prerelease, the checked
-# server.json to the MCP Registry once npm serves the version. npm: NPM_TOKEN only while the repository has no trusted
-# publisher on npm (the first release); with none set, npm takes the workflow's GitHub OIDC identity (Trusted
-# Publishing).
+# server.json to the MCP Registry once npm serves the version. npm takes a version once and scans it before serving it,
+# so publishing, waiting and registering are jobs of their own: "Re-run failed jobs" goes on from the one that failed,
+# and a version npm took is not published again. npm: NPM_TOKEN only while the repository has no trusted publisher on
+# npm (the first release); with none set, npm takes the workflow's GitHub OIDC identity (Trusted Publishing).
 
 name: Publish
 
@@ -63,28 +64,52 @@ jobs:
         with:
           name: release
           path: release
+      # The path starts with ./ because npm reads release/<file> as a GitHub repository. When this very package is on npm
+      # already (an earlier attempt failed after npm took it), there is nothing to publish.
       - name: Publish it as it was checked
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          TARBALL: release/${{ needs.check.outputs.tarball }}
+          TARBALL: ./release/${{ needs.check.outputs.tarball }}
+          VERSION: ${{ needs.check.outputs.version }}
           DIST_TAG: ${{ needs.check.outputs.dist_tag }}
-        run: npm publish "$TARBALL" --provenance --access public --tag "$DIST_TAG"
-      - name: Wait until npm serves it
+        run: |
+          checked="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)"
+          if [ "$(npm view "bandroom-mcp@$VERSION" dist.integrity 2>/dev/null)" = "$checked" ]; then
+            echo "npm already serves this package as bandroom-mcp@$VERSION: nothing to publish"
+            exit 0
+          fi
+          npm publish "$TARBALL" --provenance --access public --tag "$DIST_TAG" || {
+            echo "::error::npm publish failed for bandroom-mcp@$VERSION: npm's reason is in this step's log. If npm took the version all the same, wait until npm shows it; otherwise correct what npm names. Then re-run the failed jobs."
+            exit 1
+          }
+
+  served:
+    name: Wait until npm serves the package
+    needs: [check, npm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.18.0
+      # npm's scan typically takes about 5 minutes and can take 15 or more, with no promised limit (GitHub changelog,
+      # July 28, 2026).
+      - name: Wait up to an hour
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          for attempt in $(seq 1 30); do
-            if [ "$(npm view "bandroom-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
-              exit 0
+          until [ "$(npm view "bandroom-mcp@$VERSION" version 2>npm-error.txt)" = "$VERSION" ]; do
+            if [ "$SECONDS" -ge 3600 ]; then
+              cat npm-error.txt >&2
+              echo "::error::npm took bandroom-mcp@$VERSION, but it was not found there within an hour (npm's last answer is in this step's log). npm's scan can take longer, and npm may hold or block a version. Once npm shows it, re-run the failed jobs: they publish nothing to npm again."
+              exit 1
             fi
-            sleep 10
+            sleep 30
           done
-          echo "npm does not serve bandroom-mcp@$VERSION five minutes after it was published" >&2
-          exit 1
 
   registry:
     name: Register the server in the MCP Registry
-    needs: npm
+    needs: served
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     permissions:

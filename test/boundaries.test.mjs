@@ -262,9 +262,16 @@ test("the studio answers over HTTP: the song with its engine run, its files whol
     assert.deepEqual(shown.project, project);
     assert.equal(shown.playback.unavailable, undefined, JSON.stringify(shown.playback.unavailable));
     const rmidi = await fetch(new URL(`/api/rmidi?project=${encodeURIComponent(JSON.stringify(project))}`, url));
-    const checked = await rmidi.json();
-    assert.equal(rmidi.status, 200, JSON.stringify(checked.error));
-    assert.equal(Buffer.from(checked.data, "base64").subarray(0, 4).toString("latin1"), "RIFF");
+    const answer = Buffer.from(await rmidi.arrayBuffer());
+    const end = answer.indexOf("\n");
+    assert.equal(rmidi.status, 200, answer.toString("utf8"));
+    // what is said of the file in one line, then the file as its own bytes, whole: as long as its RIFF header says. A
+    // file of a soundfont's size put in the JSON as text ends the page that has to turn it back into bytes
+    const said = JSON.parse(answer.subarray(0, end).toString("utf8"));
+    assert.deepEqual([said.revision, said.title, said.moves], [shown.revision, shown.info.title, []]);
+    const file = answer.subarray(end + 1);
+    assert.deepEqual([file.toString("latin1", 0, 4), file.toString("latin1", 8, 12)], ["RIFF", "RMID"]);
+    assert.equal(file.length, 8 + file.readUInt32LE(4));
   } finally {
     studio.kill("SIGINT");
   }

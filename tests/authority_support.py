@@ -5,7 +5,6 @@ independent player are checked there."""
 
 from __future__ import annotations
 
-import base64
 import io
 import struct
 
@@ -70,8 +69,8 @@ def chunks(data):
     assert at == len(data)
 
 
-def unpack_rmidi(answer):
-    (kind, file), = chunks(base64.b64decode(answer["data"]))
+def unpack_rmidi(data):
+    (kind, file), = chunks(data)
     assert kind == b"RIFF" and file[:4] == b"RMID"
     (first, midi), (info, meta), (bank, sf) = chunks(file[4:])
     assert first == b"data" and midi[:4] == b"MThd"

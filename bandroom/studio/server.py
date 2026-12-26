@@ -31,9 +31,9 @@ The page renders a vocal track whole in the browser when the person asks (Sing, 
 agent's sing request it claimed asks (``static/singing.js``), each vocal track named by its id: the server hands it the
 track's render request and the render it keeps (``/api/sing``: ``core.singing.plan`` over the files the Node reader
 reads, ``engine.singing_inputs``, and ``core.singing.marked``), the bytes of each model, as that plan named them
-(``/api/sing/model``: ``engine.singing_model``), and each phrase's next step from what its models predicted (``POST
-/api/sing/phrases``: ``core.singing.staged``). It runs no model itself and reads only the files the track's own voice,
-vocoder and lexicons name, never a path a request gives. The page sends every phrase it rendered back together (``POST
+(``/api/sing/model``: ``engine.singing_model``), and every phrase's next step, together, from what the models predicted
+for them (``POST /api/sing/phrases``: ``core.singing.staged``). It runs no model itself and reads only the files the
+track's own voice, vocoder and lexicons name, never a path a request gives. The page sends every phrase it rendered back together (``POST
 /api/sing/render``): the server makes the track's request again from the song and the files as they are, and keeps
 the one waveform of the track they make with the work, in place of the one the track kept, only when the page rendered
 that very request (``core.singing.kept``, ``engine.keep_render``). A render is fetched by its id (``GET
@@ -270,8 +270,8 @@ class Handling:
         if path == "/api/rmidi":
             self._made_in(_query_project(query))
             self._folder()
-            result = await rmidi(self.ws, self.store.state)
-            return self._json(result, 400 if "error" in result else 200)
+            said, file = await rmidi(self.ws, self.store.state)
+            return self._json(said, 400) if file is None else self._said_with(said, file)
         if path == "/api/soundfonts":
             self._made_in(_query_project(query))  # what the sound picker offers for a track of the song the page shows
             self._folder()
@@ -569,11 +569,10 @@ class Handling:
         asked = body.get("phrases")
         if not (isinstance(asked, list) and len(asked) == len(made["phrases"]) and all(isinstance(p, dict) for p in asked)):
             raise BandroomError("BAD_ARGUMENT", f"'phrases' must be the {len(made['phrases'])} phrases' predictions, in order: {{durations, pitch}} each", where="phrases")
-        out = []
-        for phrase, given in zip(made["phrases"], asked):
+        for given in asked:
             check_argument_names("phrase", given, ("durations", "pitch"))
-            out.append({"phrase": phrase["phrase"], **singing.staged(phrase, given.get("durations"), given.get("pitch"))})
-        return {"project": self._project(), "identity": made["identity"], "phrases": out}
+        steps = singing.staged(made["phrases"], asked)
+        return {"project": self._project(), "identity": made["identity"], "phrases": [{"phrase": p["phrase"], **step} for p, step in zip(made["phrases"], steps)]}
 
     def _keep(self, query: dict[str, str]) -> dict[str, Any]:
         """Keep the render the page made of the vocal track ``track`` (its id): the body one line of JSON {identity,
@@ -724,6 +723,11 @@ class Handling:
     def _midi(self, built: ExportResult) -> Answer:
         """MIDI bytes with the revision they were built from (``X-Revision``), so the page knows which song it plays."""
         return self._bytes(built.data, "audio/midi", headers={"X-Revision": str(built.revision)})
+
+    def _said_with(self, said: dict[str, Any], file: bytes) -> Answer:
+        """A file with what is said of it, in one answer of one read: one line of JSON, then the file's bytes as they are
+        (as the page sends a render, ``_keep``). What is said can be any length and hold names in any script."""
+        return self._bytes(json_text(said, ensure_ascii=False).encode("utf-8") + b"\n" + file, "application/octet-stream")
 
     def _json(self, data: Any, status: int = 200) -> Answer:
         return self._bytes(json_text(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)

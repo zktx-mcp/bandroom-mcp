@@ -1,6 +1,8 @@
-// The file and the assessment belong to one request. The browser passes on
-// exactly the buffer the receiver checked. Only the person knows where it was saved.
-import { api, askedOf, fromBase64, offer, projectQuery, saveFile, showError, studio } from "./app.js";
+// The file and the assessment belong to one request, and come in one answer: a line of JSON (the assessment), then the
+// file's own bytes, which are never read as text. The browser passes on exactly the bytes the receiver checked. Only the
+// person knows where they were saved.
+import { askedOf, bytes, offer, projectQuery, saveFile, showError, studio } from "./app.js";
+import { hold } from "./progress.js";
 
 const button = document.getElementById("download-rmidi");
 const result = document.getElementById("rmidi-result");
@@ -25,10 +27,9 @@ function report(revision, lines, heading, earlier) {
 
 // A request is of the song shown, and is asked for only while the studio can work on it (app.js ``studio.readiness``:
 // a song read, its project the one served, the server answering): otherwise the button is off and says why, so a
-// request's project and the projects served when it was asked (``asked``) are of the same song. One at a time.
-let asking = false;
-const why = () => (asking ? "The RMIDI file is being checked." : studio.readiness());
-const offerButton = () => offer(button, why());
+// request's project and the projects served when it was asked (``asked``) are of the same song. One at a time: the page is
+// held until the file is handed over or refused (progress.js), and says so there.
+const offerButton = () => offer(button, studio.readiness());
 
 // The assessment shown and its error are of the song of the project served: another project served lets them go.
 document.addEventListener("project", () => {
@@ -40,24 +41,23 @@ document.addEventListener("readiness", offerButton);
 // The file asked for is delivered whenever its answer comes: the person asked for it, and the server checked it. Its
 // assessment, or its failure, is shown as the song's it was asked for.
 button.addEventListener("click", async () => {
-  if (why()) return;
-  const label = button.textContent;
-  asking = true;
-  offerButton();
-  button.textContent = "Checking RMIDI…";
+  if (studio.readiness()) return;
   const asked = askedOf("RMIDI");
+  const work = hold(`Making the RMIDI file of "${asked.title}"`);
   try {
-    const { data, title, moves, revision } = await api(`/api/rmidi?${projectQuery(studio.song?.project)}`); // the song shown
-    saveFile(fromBase64(data), "audio/rmid", `${title.replace(/[\\/:*?"<>|]/g, "_") || "song"}.rmi`);
+    const answer = new Uint8Array(await bytes(`/api/rmidi?${projectQuery(studio.song?.project)}`)); // the song shown
+    const end = answer.indexOf(10); // the line's end: JSON keeps no line end of its own in it
+    const { title, moves, revision } = JSON.parse(new TextDecoder().decode(answer.subarray(0, end)));
+    saveFile(answer.subarray(end + 1), "audio/rmid", `${title.replace(/[\\/:*?"<>|]/g, "_") || "song"}.rmi`);
     showError(null, "rmidi");
     report(revision, moves, "Numbers changed in this file only", asked.earlier());
   } catch (err) {
     showError(asked.failed(err), "rmidi");
-    report(err.revision, err.affected, "Affected sounds", asked.earlier());
+    // The rows of a refusal are sounds, each with the numbers it asks for (core/rmidi.py), which are listed, or tracks
+    // whose soundfont cannot be played (engine Performance.withheld), which the error already names, each with its reason.
+    report(err.revision, err.affected?.filter((entry) => entry.from), "Affected sounds", asked.earlier());
   } finally {
-    button.textContent = label;
-    asking = false;
-    offerButton();
+    work.release();
   }
 });
 offerButton(); // the first status check and song read come before this script runs (index.html has the button off)

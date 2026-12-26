@@ -92,8 +92,8 @@ async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["
     store = session["store"]
     await write_line(session, mix, name=name, track=track, voice=voice, vocoder=vocoder)
     made = singing.plan(singing.line(store.state, name), read or observed())
-    [phrase] = made["phrases"]
-    count = singing.staged(phrase, None, None)["crop"]["frames"] * made["hop"]
+    [step] = singing.staged(made["phrases"], [{}])  # one phrase
+    count = step["crop"]["frames"] * made["hop"]
     data = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * hz * i / made["rate"]) for i in range(count)))
     row, waveform = singing.kept(made, made["identity"], [{}], [data])
     assert waveform == data  # one phrase: the track's waveform is its cut

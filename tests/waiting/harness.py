@@ -139,6 +139,12 @@ async def download(session: Session, path: str) -> bytes:
     return data
 
 
+async def rmidi_file(session: Session) -> tuple[dict[str, Any], bytes]:
+    """The RMIDI download as the page reads it: the line of JSON that says what it is, and the file after it."""
+    said, _, file = (await download(session, "rmidi")).partition(b"\n")
+    return json.loads(said), file
+
+
 async def studio_midi(session: Session) -> bytes:
     """The MIDI the studio plays: the one in its performance."""
     return base64.b64decode((await studio(session))["playback"]["midi"])

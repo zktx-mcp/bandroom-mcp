@@ -21,7 +21,6 @@ from bandroom.core.state import library_body, patch_numbers, track_names_by_id, 
 from bandroom.engine import FileCheck, Performance, file_check, performance
 from bandroom.errors import BandroomError
 from bandroom.export.smf import InstrumentUse, Patch, export_bytes
-from bandroom.jsonutil import base64_text
 from bandroom.midi.numbers import DATA_BYTES
 from bandroom.workspace import Workspace
 
@@ -245,7 +244,8 @@ def _placements(selections: list[RequiredSound], sources: list[dict[str, Any]], 
 
 
 async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, evidence: dict[str, Any],
-                  deadline: float) -> dict[str, Any]:
+                  deadline: float) -> tuple[list[dict[str, Any]], bytes]:
+    """The numbers changed (``moves``) in the first candidate the receiver matched, and that file."""
     sources = evidence["sources"]
     selections = _selections(played, evidence)
     written = {s.use: written_patch(library_body(state, s.use.instrument)) for s in selections if s.use}
@@ -311,7 +311,7 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
         answer = await check.check(played, built, copies)
         if answer.get("matched"):
             reported = [{**describe(s), "to": patch_numbers(moves[s.use])} for s in selections if s.use in moves]
-            return {"moves": reported, "data": base64_text(answer["data"])}
+            return reported, answer["data"]
         if "incomplete" in answer:
             incomplete = answer["incomplete"]
         else:
@@ -327,21 +327,22 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
     raise conflict(blocked[0], reason)
 
 
-async def rmidi(ws: Workspace, state: dict[str, Any]) -> dict[str, Any]:
-    """Check the whole song and return the verified file for this download."""
-    result: dict[str, Any] = {"revision": state["revision"]}
+async def rmidi(ws: Workspace, state: dict[str, Any]) -> tuple[dict[str, Any], bytes | None]:
+    """Check the whole song for this download: what is said of it (the numbers changed in the file, ``moves``, or why
+    there is none, ``error``), and the verified file, None when there is none."""
+    said: dict[str, Any] = {"revision": state["revision"]}
     title = (state.get("song") or {}).get("title") or ws.root.name
     deadline = monotonic() + 120
     try:
         played = performance(ws, state)
-        result["performance"] = played.id
+        said["performance"] = played.id
         if (why := played.withheld()) is not None:  # the file carries every track's soundfont, switched off or not
             raise why
         async with file_check(ws, played, title, deadline) as (check, evidence):
-            assessed = await _assess(check, state, played, evidence, deadline)
-        return {**result, **assessed, "title": title}
+            moves, file = await _assess(check, state, played, evidence, deadline)
+        return {**said, "moves": moves, "title": title}, file
     except BandroomError as exc:
-        return {**result, "error": exc.to_dict()}
+        return {**said, "error": exc.to_dict()}, None
     except Exception:
         traceback.print_exc(file=sys.stderr)
-        return {**result, "error": BandroomError("INTERNAL_ERROR", "The RMIDI check failed.", where="rmidi").to_dict()}
+        return {**said, "error": BandroomError("INTERNAL_ERROR", "The RMIDI check failed.", where="rmidi").to_dict()}, None

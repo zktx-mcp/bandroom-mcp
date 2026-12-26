@@ -134,11 +134,12 @@ function loaded(): Engine {
   return engine;
 }
 
-/** A child process talked to in turns (bandroom/host.py Exchange): what it wrote not yet taken, what it said on its
- * error output, whether its output closed, how it ended, and why it could not be started or written to. */
+/** A child process talked to in turns (bandroom/host.py Exchange): what it wrote not yet taken, in the pieces it came
+ * in, what it said on its error output, whether its output closed, how it ended, and why it could not be started or
+ * written to. */
 interface Session {
   child: ChildProcessWithoutNullStreams;
-  out: Buffer;
+  out: Buffer[];
   err: Buffer[];
   ended: boolean;
   exit: { status: number | null; signal: string | null } | null;
@@ -159,6 +160,31 @@ function woken(session: Session): void {
   const wake = session.waiting;
   session.waiting = null;
   wake?.();
+}
+
+/** How many bytes the session's child wrote that are not yet taken. */
+function written(session: Session): number {
+  return session.out.reduce((sum, piece) => sum + piece.length, 0);
+}
+
+/** How many of them its next line takes, the newline included; null while no newline came. */
+function lineSize(session: Session): number | null {
+  let before = 0;
+  for (const piece of session.out) {
+    const at = piece.indexOf(0x0a);
+    if (at >= 0) return before + at + 1;
+    before += piece.length;
+  }
+  return null;
+}
+
+/** The next ``size`` of them, or all there are when fewer. The pieces are joined here, as they are taken, and not as
+ * they come: that would copy all that came of a large file again for each of its pieces. */
+function taken(session: Session, size: number): Uint8Array {
+  if (session.failed !== null && written(session) === 0) throw session.failed;
+  const out = Buffer.concat(session.out);
+  session.out = [out.subarray(size)];
+  return out.subarray(0, size);
 }
 
 /** Until ``ready`` holds for the session, or its output closed. */
@@ -414,7 +440,7 @@ const OPS: Record<string, Op> = {
     const [command, ...rest] = argv as string[];
     const child = spawn(command, rest, { stdio: ["pipe", "pipe", "pipe"] });
     const id = nextSession++;
-    const session: Session = { child, out: Buffer.alloc(0), err: [], ended: false, exit: null, failed: null, waiting: null };
+    const session: Session = { child, out: [], err: [], ended: false, exit: null, failed: null, waiting: null };
     sessions.set(id, session);
     child.on("error", (error) => {
       session.failed ??= error; // it could not be started: told by the turn that waits on it
@@ -422,7 +448,7 @@ const OPS: Record<string, Op> = {
       woken(session);
     });
     child.stdout.on("data", (chunk: Buffer) => {
-      session.out = Buffer.concat([session.out, chunk]);
+      session.out.push(chunk);
       woken(session);
     });
     child.stdout.on("close", () => {
@@ -512,21 +538,14 @@ const ASYNC_OPS: Record<string, AsyncOp> = {
    * nothing is left. */
   session_line: async ({ id, timeout }) => {
     const session = sessionOf(id);
-    await within(timeout, until(session, () => session.out.includes(0x0a)));
-    if (session.failed !== null && session.out.length === 0) throw session.failed;
-    const end = session.out.indexOf(0x0a);
-    const taken = end < 0 ? session.out : session.out.subarray(0, end + 1);
-    session.out = session.out.subarray(taken.length);
-    return new Uint8Array(taken);
+    await within(timeout, until(session, () => lineSize(session) !== null));
+    return taken(session, lineSize(session) ?? written(session));
   },
   /** Its next ``size`` bytes, fewer only when its output closed first. */
   session_read: async ({ id, size, timeout }) => {
     const session = sessionOf(id);
-    await within(timeout, until(session, () => session.out.length >= (size as number)));
-    if (session.failed !== null && session.out.length === 0) throw session.failed;
-    const taken = session.out.subarray(0, Math.min(size as number, session.out.length));
-    session.out = session.out.subarray(taken.length);
-    return new Uint8Array(taken);
+    await within(timeout, until(session, () => written(session) >= (size as number)));
+    return taken(session, size as number);
   },
   /** Its input closed, and how it ended once it did: {status, signal, stderr}. */
   session_close: async ({ id, timeout }) => {

@@ -47,7 +47,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 
 ## 4. Lengths (articulation)
 
-- **Legato lines** (strings, winds, melody): each note reaches the next note's start, or overlaps it by a few milliseconds. Gaps between legato notes sound like a keyboard player lifting a hand. On a track that guides a vocal, end each note a vocal sings at or before the next one that vocal sings starts: a vocal sings one note at a time, and its overlapping notes are refused when it is rendered (`CANNOT_SING`; see `singing`). Notes it does not sing, and another vocal's, may overlap.
+- **Legato lines** (strings, winds, melody): each note reaches the next note's start, or overlaps it by a few milliseconds. Gaps between legato notes sound like a keyboard player lifting a hand. On a track that guides a vocal, end each note a vocal sings at or before the next one that vocal sings starts: a vocal sings one note at a time, and its overlapping notes are refused when it is rendered (`CANNOT_SING`; see `singing`). Notes it does not sing, and another vocal's, may overlap. A small gap between two notes it sings is not heard as a rest when the next syllable begins with a consonant, which is sung in it: leave more for a breath, and time before the song's first sung note when its beat has to be exact (`singing`).
 - **Common tones:** when a sustained instrument keeps the same pitch across a chord change, make it one long note instead of restarting it. A string section does not re-bow every chord.
 - **Repeated notes:** shorten each by about 10–20% of a short note so the repeats are heard as separate.
 - **Staccato and detached notes:** 40–60% of the written value, varied a little.

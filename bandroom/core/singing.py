@@ -48,9 +48,9 @@ with what the project can supply: a hint, a written language, or a lexicon in ``
 language's data). A span sung over several syllables gives each one vowel (the dictionary's symbol types tell vowels),
 the consonants before a vowel going with it and those after the last with the last; another count of vowels than of
 its sung syllables is refused, as a fit that does not match it. A syllable's onset is its first vowel, or the glide
-before it after a consonant (types ``semivowel``, ``liquid``); its note starts there, and what comes before it falls in
-the time before. A syllable split by a gap (``core.phrases``) is sung with its onset first, its vowel in between, its
-end last.
+before it after a consonant (types ``semivowel``, ``liquid``); its note starts there, and what comes before it (its first
+sounds) is sung before the note, in a gap or in the end of the note before. A syllable split by a gap (``core.phrases``)
+is sung with its onset first, its vowel in between, its end last.
 
 Where each number comes from, on one grid of frames of ``hop_size`` samples at ``sample_rate`` from the song's start (a
 time is on the frame nearest it, a half rounding up):
@@ -58,18 +58,30 @@ time is on the frame nearest it, a half rounding up):
 - the phonemes: by their ids in the phoneme table of the config of each model given them and, when that config's
   models take language ids (``use_lang_id``), their language's id in its language table (a key with no language: 0);
   a phrase is given with ``SP`` before and after it, ``PAD_FRAMES`` frames each;
-- durations: each onset on its note's start frame and the phrase's end on its last note's end frame, as written. The
-  frames from one onset to the next go to the phonemes from the one to the next: when more than one, as the voicebank's
-  duration model (``dsdur``) shares them, scaled to those frames with the rounding carried over, a frame each at least.
-  It is given the phrase's groups (``word_div``) with their frames (``word_dur``), the first group ``SP`` and the
-  phonemes before the first onset with ``LEAD_SECONDS`` of frames (``context``). Those phonemes are given what it
+- durations: each onset on its note's start frame. Within a phrase, the frames from one onset to the next, and from
+  the last to the end of its last note, go to the phonemes from the one to the next: when more than one, as the
+  voicebank's duration model (``dsdur``) shares them, scaled to those frames with the rounding carried over, a frame
+  each at least. It is given the phrase's groups (``word_div``) with their frames (``word_dur``), the first group ``SP``
+  and the phonemes before the first onset with ``LEAD_SECONDS`` of frames (``context``). Those phonemes want what it
   predicts, at most that context and a frame each at least. A phrase that needs it, with no duration model, is refused;
+- the first sounds of a phrase (those before its first onset) are sung right before that onset, in the gap after the
+  phrase before. As far as the gap is too short for them they are sung in the time of that phrase's last onset, which
+  then ends sooner, as a consonant between notes that touch takes its time from the note before. Before the song's
+  first phrase the gap is the time from the song's start, and as far as that is too short they are sung in the time of
+  the phrase's own first onset, which is then late by that much. No other onset moves, and no note's end is later than
+  written: a gap longer than the sounds in it is silent for the rest;
+- the sounds sung in one onset's time, its own and those that have no room before the next (``_sung_in``), keep what they
+  want when they all fit; otherwise the longest give way, down to one length, a frame for each phoneme at least
+  (``_give_way``). So a note gives another's first sounds all they lack until its own longest sound would be shorter than
+  what they take; then they give way too. Decided once for the whole track, when every phrase's durations are predicted
+  and before any pitch (``_timed``);
 - pitch: what the voicebank's pitch model (``dspitch``) predicts, in MIDI numbers, given the phrase's notes and their
-  frames, all of it retaken from MIDI ``PITCH_START``, expression 1, ``PITCH_STEPS`` steps. The frames before the
-  first note (the ``SP`` and the sounds before its onset) and the ``SP`` after the last go with those notes, or, for a
-  pitch model that takes note rests (``use_note_rest``), are given as rests of their own, each at the pitch of the
-  note beside it. With no pitch model, each frame's note, as ``plan`` says (``predict``). In Hz for the acoustic model
-  and the vocoder (equal temperament, A4 = 440 Hz);
+  frames, all of it retaken from MIDI ``PITCH_START``, expression 1, ``PITCH_STEPS`` steps. Each note is where it is
+  written, whatever is sung in it, and ends with the phrase where that ends sooner; one the phrase ends before is not
+  given. The frames before the first note (the ``SP`` and the sounds before it) and the ``SP`` after the last go with
+  those notes, or, for a pitch model that takes note rests (``use_note_rest``), are given as rests of their own, each at
+  the pitch of the note beside it. With no pitch model, each frame's note, as ``plan`` says (``predict``). In Hz for the
+  acoustic model and the vocoder (equal temperament, A4 = 440 Hz);
 - breathiness and tension: what the voicebank's variance model (``dsvariance``) predicts, given zeros where it takes
   them and asked to predict both (``retake``) over the whole phrase. A voicebank with none gives none; one whose
   acoustic config writes any of the variance parameters' ``use_<parameter>_embed`` true and has no variance model is
@@ -78,14 +90,12 @@ time is on the frame nearest it, a half rounding up):
   acoustic model's ``steps`` (``ACOUSTIC_STEPS``), gender 0, velocity 1, and ``depth`` full (``FULL_DEPTH``) as far as
   the voicebank's ``max_depth`` allows.
 
-Each phrase's waveform is cut to what is kept of it (``crop``): from its first sound to its last note's end, never
-before the end of the phrase before on the same grid (the song's start for the first), so no two phrases sound in the
-same frame; what the models were given before that, and the ``SP`` frames, are context, not kept, and nothing is
-moved. The render is those cuts in their places, silence between them: one waveform from the first phrase's first
-sound to the last phrase's end.
+Each phrase's waveform is cut to its sounds (``crop``): the ``SP`` frames before and after them are context, not kept,
+and nothing is moved. No two phrases sound in the same frame, as their times are decided. The render is those cuts in
+their places, silence between them: one waveform from the first phrase's first sound to the last phrase's end.
 
 What else a phrase must be, refused otherwise (CANNOT_SING): its notes do not overlap and none lasts less than a frame;
-each onset has a frame for every phoneme up to the next; the voicebank and the vocoder hold the
+each onset's time has a frame for every phoneme sung in it (``_fits``); the voicebank and the vocoder hold the
 ``core.resources.SETTINGS`` alike (``core.resources.settings_compared``), and every model config holds the same
 sample rate and hop size; the variance model, when there, takes phoneme durations (``predict_dur`` not written true)
 and predicts breathiness and tension, nothing more (``predict_<parameter>`` written true for those two only); each
@@ -106,6 +116,7 @@ silently takes the place of one the person chose: the person confirms first.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 import re
 import struct
@@ -114,11 +125,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.lyrics import CURRENT, fitted, is_language, vocal_named
-from bandroom.core.phrases import FIRST, MIDDLE, WHOLE, Phrase, Said, Word, line_input, phrases
+from bandroom.core.phrases import FIRST, MIDDLE, WHOLE, Phrase, Said, Segment, Word, line_input, phrases
 from bandroom.core.resources import DSCONFIG, VOCODER_CONFIG, settings_compared, voice_setting
+from bandroom.dsl.parse import Grid, format_position
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
-from bandroom.export.tempo import time_map
+from bandroom.export.tempo import TimeMap, time_map
 from bandroom.jsonutil import canonical_json, sha256_hex
 
 # What runs the models: part of a request's identity, so a phrase sung by another engine is another phrase.
@@ -133,7 +145,7 @@ PITCH_STEPS = 10
 PITCH_START = 60  # the MIDI number the pitch model starts from where it retakes everything
 FULL_DEPTH = 1.0
 PAD_FRAMES = 8  # the SP frames given before and after a phrase: context, cut away
-LEAD_SECONDS = 0.5  # the context a phrase's duration model is given before its first onset, and the most its first sounds take
+LEAD_SECONDS = 0.5  # the context a phrase's duration model is given before its first onset, and the most its first sounds want
 A4, A4_HZ = 69, 440.0
 # What a variance model can predict, in the order it takes them (``retake``), and what a phrase takes from it.
 VARIANCE_PARAMETERS = ("energy", "breathiness", "voicing", "tension")
@@ -156,13 +168,15 @@ _ENDING_DIGITS = re.compile("[0-9]+$")
 @dataclass(frozen=True)
 class Line:
     """A vocal track to render: its name as the song keeps it, what it holds, its id (what the render is kept by), its
-    phrases and the identity of what they are rendered from (``core.phrases.line_input``)."""
+    phrases, the identity of what they are rendered from (``core.phrases.line_input``), and the song's time and bars."""
 
     name: str
     record: dict[str, Any]
     track: int
     phrases: tuple[Phrase, ...]
     input: str
+    times: TimeMap
+    bars: Grid
 
 
 def cannot(message: str, *, where: str | None = None, hint: str | None = None) -> BandroomError:
@@ -182,10 +196,11 @@ def line(state: dict[str, Any], given: Any) -> Line:
     for key in ("voice", "vocoder"):
         if key not in record:
             raise cannot(f"{name} names no {key}", where=key, hint=f"Ask your AI to name the {key} it is sung with (get_voices lists them).")
-    found = phrases(lyrics, time_map(state, decided.layout))
+    times = time_map(state, decided.layout)
+    found = phrases(lyrics, times)
     if not found:
         raise cannot("No syllable of these lyrics is sung: none has notes", where="fit.syllables")
-    return Line(name, record, record["id"], tuple(found), line_input(record, found))
+    return Line(name, record, record["id"], tuple(found), line_input(record, found), times, decided.layout.song_grid)
 
 
 def configs(record: dict[str, Any]) -> dict[str, list[str]]:
@@ -589,10 +604,9 @@ def _read(config: dict[str, Any], speaker: dict[str, Any] | None) -> dict[str, s
             **({SPEAKERS: speaker["sha256"]} if speaker else {})}
 
 
-def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice, floor: int) -> tuple[dict[str, Any], list[str]]:
+def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice) -> tuple[dict[str, Any], list[str]]:
     """Everything decided for one phrase before a model predicts (nothing of where it is in the part: its number and
-    its syllables' are not what it is made from), with ``floor``, the frame the phrase before ends on (0 for the first):
-    and the roles of the configs it is rendered with."""
+    its syllables' are not what it is made from), and the roles of the configs it is rendered with."""
     rate, hop = voice.rate, voice.hop
     notes = [(segment, note) for segment in phrase.segments for note in segment.notes]
     for (_, a), (after, b) in zip(notes, notes[1:]):
@@ -602,10 +616,6 @@ def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice, floor
     starts = [_frame(note[3], rate, hop) for _, note in notes]
     end = _frame(phrase.end, rate, hop)
     lengths = [b - a for a, b in zip(starts, [*starts[1:], end])]
-    for (segment, note), length in zip(notes, lengths):
-        if length < 1:
-            raise cannot(f"A note of syllable {segment.syllable} (tick {note[0]}) lasts less than one frame ({hop} samples at {rate} Hz)",
-                         where=f"fit.syllables[{segment.syllable - 1}]")
     keys: list[Sound] = []
     owners: list[Any] = []
     onsets = []
@@ -618,9 +628,6 @@ def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice, floor
     groups = [b - a for a, b in zip(onsets, [*onsets[1:], len(keys)])]
     onset_frames = [_frame(segment.notes[0][3], rate, hop) for segment in phrase.segments]
     intervals = [b - a for a, b in zip(onset_frames, [*onset_frames[1:], end])]
-    for segment, size, frames in zip(phrase.segments, groups, intervals):
-        if frames < size:
-            raise cannot(f"Syllable {segment.syllable} has {frames} frames to the next onset and {size} phonemes to say in them", where=f"fit.syllables[{segment.syllable - 1}]")
     timed = lead > 0 or any(size > 1 for size in groups)
     if timed and "duration" not in voice.configs:
         raise cannot(f"Phrase {phrase.number} says more than one phoneme on a note, or before its first ({' '.join(s.key for s in keys)}), and the voicebank has "
@@ -631,7 +638,7 @@ def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice, floor
     max_depth = voice_setting(voice.configs["acoustic"]["content"], "max_depth")
     context = _frame(LEAD_SECONDS, rate, hop)
     made: dict[str, Any] = {
-        "onset": onset_frames[0], "end": end, "floor": floor, "context": context,
+        "onset": onset_frames[0], "end": end, "context": context,
         "phonemes": [s.key for s in keys], "lead": lead, "groups": groups, "intervals": intervals,
         "notes": [[note[2], length] for (_, note), length in zip(notes, lengths)],
         "duration": {
@@ -647,6 +654,112 @@ def _phrase(phrase: Phrase, sounds: dict[int, list[Sound]], voice: _Voice, floor
     return made, roles
 
 
+def _gaps(phrases_made: list[dict[str, Any]]) -> list[int]:
+    """The frames free before each phrase's first onset: from the end of the phrase before it, or from the song's start."""
+    return [made["onset"] - end for made, end in zip(phrases_made, [0, *(made["end"] for made in phrases_made)])]
+
+
+def _sung_in(phrases_made: list[dict[str, Any]]) -> dict[tuple[int, int], list[int]]:
+    """In which onset's time (its phrase, its place in it) each phrase's first sounds are sung as far as the gap before
+    them is too short (the module's rules), with the phrases whose sounds they are: the last onset of the phrase before,
+    or for the song's first phrase its own first onset."""
+    found: dict[tuple[int, int], list[int]] = {}
+    for n in range(len(phrases_made)):
+        found.setdefault((n - 1, len(phrases_made[n - 1]["groups"]) - 1) if n else (0, 0), []).append(n)
+    return found
+
+
+@dataclass(frozen=True)
+class _Stretch:
+    """A time of the song, from one tick to another, with the sounds sung in it ([syllable's number, key] each; none for a
+    note's own time) and the first tick it may end at for them to have a frame each, or the note one (``least``: ``end``
+    itself when that is enough). It starts with a note, or for the song's first syllable, with the sounds before its
+    onset, at the song's start (``first``)."""
+
+    start: int
+    end: int
+    said: list[tuple[int, str]]
+    least: int
+    first: bool
+
+    @property
+    def short(self) -> bool:
+        return self.least > self.end
+
+
+def _fits(line: Line, sounds: dict[int, list[Sound]], voice: _Voice) -> None:
+    """Refused when a note, as written, has less than a frame, or an onset's time less than one for each phoneme sung in
+    it. The melody sets two ends to that time, each apart from the other: where the last of the syllable's notes that touch
+    ends, for its sounds there, and where the next sung note starts, for these and that one's sounds before its onset. For
+    the song's first syllable both are counted from the song's start too, with the sounds before its onset. So the first
+    sounds of a phrase that have no room in the gap have it there (``_sung_in``)."""
+    def room(start: int, end: int) -> int:
+        """The frames from one tick to another."""
+        return _frame(line.times.seconds(end), voice.rate, voice.hop) - _frame(line.times.seconds(start), voice.rate, voice.hop)
+
+    def named(segment: Segment, sounds: list[Sound]) -> list[tuple[int, str]]:
+        return [(segment.syllable, s.key) for s in sounds]
+
+    def until(end: int, froms: list[tuple[int, list[tuple[int, str]], bool]]) -> _Stretch:
+        """Of the stretches to tick ``end`` ([start, sounds, whether from the song's start] each), the one that asks the most of it."""
+        return max((_Stretch(start, end, said, next(tick for tick in itertools.count(end) if room(start, tick) >= max(1, len(said))), first)
+                    for start, said, first in froms), key=lambda stretch: stretch.least)
+
+    parts = [(segment, *_part(sounds[segment.syllable], segment.role, segment.syllable)) for phrase in line.phrases for segment in phrase.segments]
+    for n, (segment, said, onset) in enumerate(parts):
+        then, next_said, next_onset = parts[n + 1] if n + 1 < len(parts) else (None, [], 0)
+        begins, own, after = segment.notes[0][0], named(segment, said[onset:]), named(then, next_said[:next_onset])
+        froms = [(begins, own, False), *([(0, named(segment, said), True)] if n == 0 and onset else [])]
+        for at, note in enumerate(segment.notes):
+            last = at == len(segment.notes) - 1
+            following = segment.notes[at + 1] if not last else then.notes[0] if then else None
+            to_end = until(note[1], [*(froms if last else []), (note[0], [], False)])
+            to_next = until(following[0], [(start, says + after, first) for start, says, first in froms]) if last and after else None
+            if to_end.short or to_next and to_next.short:
+                # the song's first note may be moved later as it is instead, when the next one leaves it all its room there
+                later = to_end.least - to_end.end
+                enough = (to_end.first and len(segment.notes) == 1 and room(begins + later, to_end.least) >= len(own) and not (to_next and to_next.short)
+                          and (following is None or to_end.least <= following[0] and room(begins + later, following[0]) >= len(own) + len(after)))
+                raise _too_short(line, segment, note, then, following, to_end, to_next, later if enough else 0)
+
+
+def _too_short(line: Line, segment: Segment, note: tuple, then: Segment | None, following: tuple | None,
+               to_end: _Stretch, to_next: _Stretch | None, moved: int) -> BandroomError:
+    """The refusal of a syllable's part ``segment`` at its ``note`` (``_fits``), in the song's ticks: each stretch too short
+    for its sounds, with what it has and what it needs, and a change of the melody that gives them room: where the note
+    has to end, where the one ``following`` it (of the part ``then``, when it is the last) has to start (after that end,
+    too), or both; or, when that alone is enough, the note ``moved`` later."""
+    def place(tick: int) -> str:
+        return format_position(tick, line.bars)
+
+    def named(part: Segment) -> str:
+        return f'syllable {part.syllable} ("{" ".join(said.pieces[said.at] for said in part.said)}")'
+
+    def ticks(count: int) -> str:
+        return f"{count} tick{'' if count == 1 else 's'}"
+
+    def told(stretch: _Stretch, to: str) -> str:
+        def long(end: int) -> str:
+            return f"{ticks(end - stretch.start)} ({1000 * (line.times.seconds(end) - line.times.seconds(stretch.start)):.1f} ms)"
+
+        sounds = [f"{' '.join(key for _, key in said)} of syllable {number}" for number, said in itertools.groupby(stretch.said, key=lambda one: one[0])]
+        whole = stretch is to_end and stretch.start == note[0]  # one note, from its start to its end
+        start = "the song's start" if stretch.first else "the start" if whole else f"the start of its note at {place(stretch.start)}"
+        return f"{long(stretch.end)} from {start} to {to}, and at least {long(stretch.least)} needed for {' and '.join(sounds) or 'a note'}"
+
+    short = [told(to_end, f"the end of its note at {place(note[0])}")] if to_end.short else []
+    if to_next and to_next.short:
+        short.append(told(to_next, f"the note of {named(then)} at {place(following[0])}"))
+    starts = max(to_end.least, to_next.least if to_next else 0)  # the first tick the next note may start at
+    edits = ["add a bar at the end of the song"] if max(to_end.least, starts + 1 if following else 0) > line.times.end else []
+    if to_end.short:
+        edits.append(f"give the note at {place(note[0])} a length of {ticks(to_end.least - note[0])}")
+    if following and following[0] < starts:
+        edits.append(f"start the note at {place(following[0])} {ticks(starts - following[0])} later{', ending where it does now' if starts < following[1] else ''}")
+    return cannot(f"There is too little time for {named(segment)}: {'; '.join(short)}", where=f"fit.syllables[{segment.syllable - 1}]",
+                  hint=f"Nothing was sung. In the melody the lyrics are fitted to, {' and '.join(edits)}{f', or move it {ticks(moved)} later' if moved else ''}.")
+
+
 def plan(line: Line, observed: dict[str, Any]) -> dict[str, Any]:
     """Everything the page needs to render ``line`` with the files ``observed`` (``engine.singing_inputs``, as
     ``inputs`` asks), or why it cannot be rendered now (CANNOT_SING, VOICE_UNAVAILABLE): the request (each phrase's
@@ -657,13 +770,13 @@ def plan(line: Line, observed: dict[str, Any]) -> dict[str, Any]:
     voice = _voice(observed)
     sounds, used = _pronounced(line, observed)
     record = line.record
-    made, roles, sources, floor = [], [], set(), 0
+    made, roles, sources = [], [], set()
     for phrase in line.phrases:
-        one, its = _phrase(phrase, sounds, voice, floor)
+        one, its = _phrase(phrase, sounds, voice)
         made.append(one)
         roles += its
         sources |= set().union(*(used[segment.syllable] for segment in phrase.segments))
-        floor = one["end"]
+    _fits(line, sounds, voice)
     roles = list(dict.fromkeys(role for role in ("acoustic", *PREDICTORS, "vocoder") if role in roles))
     read = {role: _read(voice.configs[role], voice.speakers.get(role)) for role in roles}
     for source in sorted(sources):
@@ -726,57 +839,100 @@ def _spread(total: int, weights: list[float]) -> list[int]:
     return out
 
 
-def _timing(made: dict[str, Any], durations: Any) -> tuple[list[int], int]:
-    """Each token's frames ([SP], the phonemes, [SP]) from the durations the duration model predicted (the module's
-    rules), and the frames before the first onset."""
+def _give_way(frames: int, wanted: list[int], least: list[int]) -> list[int]:
+    """``frames`` shared by sounds that want ``wanted`` frames each and are given ``least`` in any case (``frames`` holds
+    those): each what it wants when they all fit; otherwise the longest give way, down to one length above their least
+    (where it does not come out even, the later of them a frame longer), and the shorter ones keep what they want."""
+    out, left = list(least), frames - sum(least)
+    order = sorted(range(len(wanted)), key=lambda i: wanted[i] - least[i])
+    for done, i in enumerate(order):
+        more = min(wanted[i] - least[i], left // (len(order) - done))
+        out[i] += more
+        left -= more
+    return out
+
+
+def _wanted(made: dict[str, Any], durations: Any) -> list[list[int]]:
+    """The frames a phrase's phonemes want, from the durations the duration model predicted for it (the module's rules):
+    those before its first onset, then those of each onset, which fill the time to the next one or to the phrase's end
+    as written."""
     lead, groups, intervals = made["lead"], made["groups"], made["intervals"]
     if made["duration"] is None:
         if durations is not None:
             raise _bad("durations", "this phrase's durations are not predicted")
-        return [PAD_FRAMES, *intervals, PAD_FRAMES], 0
+        return [[], *([frames] for frames in intervals)]
     predicted = _numbers(durations, 1 + lead + sum(groups), "durations")
-    middle: list[int] = []
-    before = 0
-    if lead:
-        before = max(lead, min(math.floor(sum(predicted[1 : 1 + lead]) + 0.5), made["context"]))
-        middle += _spread(before, predicted[1 : 1 + lead])
-    at = 1 + lead
+    before = max(lead, min(math.floor(sum(predicted[1 : 1 + lead]) + 0.5), made["context"]))
+    out, at = [_spread(before, predicted[1 : 1 + lead])], 1 + lead
     for size, frames in zip(groups, intervals):
-        middle += _spread(frames, predicted[at : at + size])
+        out.append(_spread(frames, predicted[at : at + size]))
         at += size
-    return [PAD_FRAMES, *middle, PAD_FRAMES], before
+    return out
 
 
-def staged(made: dict[str, Any], durations: Any, pitch: Any) -> dict[str, Any]:
-    """A phrase's next step from what the page's models predicted for it (``made``: its request made again now): with
-    no pitch yet and a pitch model, what the pitch model is given (``next`` "pitch": each token's frames, the frames in
-    all, each note's MIDI number and frames, and for a model that takes note rests which notes are rests:
-    ``note_rest``); otherwise what the variance and acoustic models and the vocoder are given (``next`` "final": each
-    token's frames, each frame's pitch in MIDI numbers and Hz, the frame the kept waveform starts at, and the cut: from
-    which frame of the waveform, for how many: from its first sound, never before the phrase's ``floor``, to its end).
-    BAD_PREDICTION when what was sent is not what this phrase takes."""
-    timed, before = _timing(made, durations)
-    frames = sum(timed)
-    notes = [list(note) for note in made["notes"]]
+def _timed(phrases_made: list[dict[str, Any]], durations: list[Any]) -> list[tuple[int, list[int]]]:
+    """When every phrase of the track is sung, decided once for all of them (the module's rules): the frame each
+    phrase's first sound starts on, from the song's start, and its phonemes' frames, one after another from there. No
+    phrase starts before the one before it ends."""
+    sounds = [_wanted(made, given) for made, given in zip(phrases_made, durations)]
+    gaps = _gaps(phrases_made)
+    inside = [0] * len(sounds)  # of each phrase's first sounds, the frames sung in an onset's time (``_sung_in``)
+    for (n, at), others in _sung_in(phrases_made).items():
+        own = sounds[n][1 + at]
+        shared = _give_way(sum(own), [*own, *(max(0, sum(sounds[k][0]) - gaps[k]) for k in others)],
+                         [*(1 for _ in own), *(max(0, len(sounds[k][0]) - gaps[k]) for k in others)])
+        sounds[n][1 + at] = shared[: len(own)]
+        for k, frames in zip(others, shared[len(own) :]):
+            inside[k] = frames
+    out = []
+    for n, (made, (first, *rest)) in enumerate(zip(phrases_made, sounds)):
+        before = min(sum(first), gaps[n] + inside[n])
+        onset = made["onset"] + (inside[n] if n == 0 else 0)  # only the song's first onset is late
+        out.append((onset - before, [*_give_way(before, first, [1] * len(first)), *(frames for part in rest for frames in part)]))
+    return out
+
+
+def staged(phrases_made: list[dict[str, Any]], predicted: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each phrase's next step from what the page's models predicted for the track (``phrases_made``: its request's
+    phrases, made again now; ``predicted``: for each, {durations, pitch}, one a model has not predicted yet or does not
+    predict left out). With no pitch yet and a pitch model, what the pitch model is given (``next`` "pitch": each token's
+    frames, the frames in all, each note's MIDI number and frames, and for a model that takes note rests which notes are
+    rests: ``note_rest``); otherwise what the variance and acoustic models and the vocoder are given (``next`` "final":
+    each token's frames, each frame's pitch in MIDI numbers and Hz, the frame the kept waveform starts at, and the cut:
+    from which frame of the waveform, for how many: its sounds, without the ``SP`` around them). Every phrase's times are
+    those of ``_timed``. BAD_PREDICTION when what was sent is not what a phrase takes."""
+    timed = _timed(phrases_made, [given.get("durations") for given in predicted])
+    return [_step(made, start, sounds, given.get("pitch")) for made, (start, sounds), given in zip(phrases_made, timed, predicted)]
+
+
+def _step(made: dict[str, Any], start: int, sounds: list[int], pitch: Any) -> dict[str, Any]:
+    """A phrase's next step (``staged``), sung from the frame ``start`` with its phonemes' frames ``sounds``."""
+    length = sum(sounds)
+    durations, frames = [PAD_FRAMES, *sounds, PAD_FRAMES], PAD_FRAMES + length + PAD_FRAMES
+    before = made["onset"] - start  # what is sung before the first note as written
+    notes, at = [], before
+    for midi, count in made["notes"]:  # as written, as far as the phrase is sung
+        if at < length:
+            notes.append([midi, min(count, length - at)])
+        at += count
     rests = made["pitch"] is not None and made["pitch"].get("rests") is True
+    sung = len(notes)
     if rests:  # the frames before the first note and after the last, as rests at the pitch of the note beside each
         notes = [[notes[0][0], PAD_FRAMES + before], *notes, [notes[-1][0], PAD_FRAMES]]
     else:
         notes[0][1] += PAD_FRAMES + before
         notes[-1][1] += PAD_FRAMES
     if made["pitch"] is not None and pitch is None:
-        return {"next": "pitch", "durations": timed, "frames": frames, "note_midi": [float(p) for p, _ in notes], "note_dur": [n for _, n in notes],
-                **({"note_rest": [True, *(False for _ in made["notes"]), True]} if rests else {})}
+        return {"next": "pitch", "durations": durations, "frames": frames, "note_midi": [float(p) for p, _ in notes], "note_dur": [n for _, n in notes],
+                **({"note_rest": [True, *([False] * sung), True]} if rests else {})}
     if made["pitch"] is None:
         if pitch is not None:
             raise _bad("pitch", "this phrase's pitch is not predicted")
-        sung = [float(p) for p, n in notes for _ in range(n)]
+        curve = [float(p) for p, n in notes for _ in range(n)]
     else:
-        sung = _numbers(pitch, frames, "pitch")
-    start = made["onset"] - before - PAD_FRAMES  # the waveform's first frame, from the song's start
-    keep = max(made["floor"], made["onset"] - before)
-    return {"next": "final", "durations": timed, "frames": frames, "pitch": sung, "f0": [hertz(p) for p in sung],
-            "start": keep, "crop": {"offset": keep - start, "frames": made["end"] - keep}}
+        curve = _numbers(pitch, frames, "pitch")
+    return {"next": "final", "durations": durations, "frames": frames, "pitch": curve, "f0": [hertz(p) for p in curve],
+            "start": start, "crop": {"offset": PAD_FRAMES, "frames": length}}
 
 
 def rendering(made: dict[str, Any], identity: Any) -> dict[str, Any]:
@@ -802,9 +958,8 @@ def kept(made: dict[str, Any], identity: Any, predicted: list[dict[str, Any]], s
     if len(predicted) != len(phrases_made) or len(samples) != len(phrases_made):
         raise _bad("phrases", f"not the {len(phrases_made)} phrases of the track")
     hop = made["hop"]  # a whole number above zero (``_settings``)
-    finals = []
-    for phrase, given, data in zip(phrases_made, predicted, samples):
-        final = staged(phrase, given.get("durations"), given.get("pitch"))
+    finals = staged(phrases_made, predicted)
+    for phrase, final, data in zip(phrases_made, finals, samples):
         if final["next"] != "final":
             raise _bad("pitch", f"none was sent for phrase {phrase['phrase']}, and the voicebank predicts it")
         count = final["crop"]["frames"] * hop
@@ -813,7 +968,6 @@ def kept(made: dict[str, Any], identity: Any, predicted: list[dict[str, Any]], s
                                 hint=f"Send its samples as float32, little-endian ({count * SAMPLE_BYTES} bytes). Nothing was kept.")
         if not all(math.isfinite(x) for (x,) in struct.iter_unpack("<f", data)):
             raise BandroomError("BAD_SAMPLES", f"A sample sent for phrase {phrase['phrase']} is not a finite number", where="samples", hint="Nothing was kept.")
-        finals.append(final)
     start = finals[0]["start"]
     frames = phrases_made[-1]["end"] - start
     waveform = bytearray(frames * hop * SAMPLE_BYTES)  # zeros: silence where no phrase is

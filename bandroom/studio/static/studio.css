@@ -59,14 +59,15 @@ button:hover, .button:hover { background: #333944; }
 /* a link styled as a button is off while it has no address: the MIDI download before the first song is read (app.js load) */
 button:disabled, a.button:not([href]) { opacity: .45; cursor: default; }
 
-/* the dialogs of the choice before Play, of a render going on and of what a render was given (singing.js, vocals.js) */
+/* the dialogs of the choice before Play, of the progress of what is being made and of what a render was given
+   (singing.js, progress.js, vocals.js) */
 dialog.choice { width: min(640px, 92vw); padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
 dialog.choice::backdrop { background: rgba(0, 0, 0, .5); }
 .choice-about { margin: 10px 14px; color: var(--dim); }
-#sing-progress progress { display: block; width: calc(100% - 28px); margin: 6px 14px 0; }
-#sing-progress-elapsed { font-variant-numeric: tabular-nums; }
-/* while a render holds the page, only its dialog is seen: one open under it stays as it was, out of sight */
-body:has(#sing-progress[open]) dialog[open]:not(#sing-progress) { visibility: hidden; }
+#progress-bar { display: block; width: calc(100% - 28px); margin: 6px 14px 0; }
+#progress-elapsed { font-variant-numeric: tabular-nums; }
+/* while the page is held, only the progress window is seen: a dialog open under it stays as it was, out of sight */
+body:has(#progress-dialog[open]) dialog[open]:not(#progress-dialog) { visibility: hidden; }
 .choice-list { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 0 14px; }
 .position { font-variant-numeric: tabular-nums; min-width: 64px; }
 

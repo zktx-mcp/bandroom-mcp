@@ -121,7 +121,7 @@ export async function api(path, body, signal) {
   return (await request(path, { ...init, signal })).json();
 }
 
-// The bytes of a file the studio server makes (the song's MIDI, a soundfont).
+// The bytes of an answer that carries a file the server made for the person (the WAV file, the RMIDI file).
 export async function bytes(path) {
   return (await request(path, { cache: "no-store" })).arrayBuffer();
 }
@@ -155,9 +155,6 @@ export async function bankBytes(bank, progress = () => {}, signal) {
   }
   return buffer.buffer;
 }
-
-// Bytes the server sent inside a JSON answer (base64), so that they belong to that answer's one read.
-export const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
 
 // A file the server made for the person (the RMIDI file, the WAV file), handed to the browser to save as `name`, of
 // MIME type `type`: where it goes is the person's and their browser's, and the page never learns it. The temporary
@@ -281,13 +278,15 @@ let served;
 let projectsServed = 0;
 studio.projectsServed = () => projectsServed;
 // What a request of the song shown, `what` ("RMIDI", "WAV"), is said to be of when its answer comes (rmidi.js,
-// wav.js): ``earlier()`` is null while no other project has been served since it was asked, else the title of the song
-// it was asked for; ``failed(err)`` is its failure as shown, named as that song's then, not taken for the song shown now.
+// wav.js): ``title``, the title of the song it was asked for; ``earlier()``, null while no other project has been served
+// since it was asked, else that title; ``failed(err)``, its failure as shown, named as that song's then, not taken for the
+// song shown now.
 export function askedOf(what) {
   const asked = projectsServed;
   const title = studio.song?.info.title ?? "";
   const earlier = () => (asked === projectsServed ? null : title);
   return {
+    title,
     earlier,
     failed: (err) => (earlier() == null ? err : { ...err, message: `${what} of "${title}", the song of a project served before: ${err.message ?? err}` }),
   };
@@ -1675,9 +1674,9 @@ function retireSelecting() {
   endGesture();
   if (drew) drawArrange();
 }
-// A render now holds the page (singing.js): a gesture pressed before ends as above, whatever it is, and its release
+// The page is held now (progress.js): a gesture pressed before ends as above, whatever it is, and its release
 // does nothing (its box is never sent).
-document.addEventListener("rendering", () => {
+document.addEventListener("page-held", () => {
   const drew = !!gesture?.box;
   endGesture();
   if (drew) drawArrange();

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import shutil
 import struct
 from pathlib import Path
@@ -44,6 +45,9 @@ PIECES = [("la ", [1]), ("li ", [2]), ("lu\n", [3, 4])]
 SPLIT = [("la ", [1]), ("li ", [3]), ("lu\n", [4])]
 MARKS = [{"from": 0, "to": 2, "hint": "en/aa"}, {"from": 3, "to": 5, "hint": "en/iy"}, {"from": 6, "to": 8, "hint": "en/uw"}]
 
+# "la" in a ko mark (a meaningless syllable), said by a vowel alone, before "sun" in en, whose lexicon is named.
+LA_SUN = {"marks": [{"from": 0, "to": 2, "language": "ko"}], "lexicons": {"en": "lexicons/en.dict"}}
+
 # A duration model in the voicebank's dsdur folder, as the Node reader tells it (``with_duration``).
 DURATION_PHONEMES = {"SP": 0, "en/s": 1, "en/ah": 2, "en/n": 3, "ko/a": 4}
 
@@ -75,7 +79,7 @@ def with_pitch(read: dict[str, Any]) -> dict[str, Any]:
                     "sample_rate": 44100, "hop_size": 512, "use_lang_id": True},
         "files": {"linguistic": model("linguistic"), "pitch": model("pitch"),
                   "phonemes": {"path": "singer/dspitch/phonemes.json", "sha256": "9" * 64, "table": VARIANCE_PHONEMES},
-                  "languages": {"path": "singer/dspitch/languages.json", "sha256": "a" * 64, "table": {"en": 1}}},
+                  "languages": {"path": "singer/dspitch/languages.json", "sha256": "a" * 64, "table": {"en": 1, "ko": 2}}},
     }
     return read
 
@@ -84,6 +88,15 @@ def dictionary(language: str, entries: dict[str, list[str]], symbols: dict[str, 
     """The voicebank's phoneme dictionary of ``language`` as the Node reader tells it."""
     return {"path": f"singer/dsdur/dsdict-{language}.yaml", "file": f"dsdict-{language}.yaml", "sha256": sha(language.encode()), "entries": entries,
             "symbols": symbols}
+
+
+def with_words(read: dict[str, Any]) -> dict[str, Any]:
+    """``read`` with what says "sun" in en (the lexicon ``LA_SUN`` names, through the voicebank's dictionary: s, a vowel
+    and n) and "la" in ko (the dictionary: a vowel alone)."""
+    read["dictionaries"] = {"en": dictionary("en", {"s": ["en/s"], "ah": ["en/ah"], "n": ["en/n"]}, {"en/s": "fricative", "en/ah": "vowel", "en/n": "nasal"}),
+                            "ko": dictionary("ko", {"la": ["ko/a"]}, {"ko/a": "vowel"})}
+    read["lexicons"] = {"en": {"path": LA_SUN["lexicons"]["en"], "sha256": sha(b"lexicon"), "entries": {"SUN": ["S", "AH1", "N"]}}}
+    return read
 
 
 def write_lead(store: EventStore, pieces: list[tuple[str, list[int]]] = PIECES, **more: Any) -> None:
@@ -111,21 +124,21 @@ def test_a_phrase_is_given_in_frames_of_its_notes_with_its_phonemes_in_each_mode
     [made] = planned["phrases"]  # the notes follow one another: one phrase
     # one grid of 512-sample frames at 44100 Hz from the song's start: a quarter at 96 BPM is 0.625 s, and each time is on
     # its nearest frame (0, 54, 108, 161, 215: 1.875 s is frame 161.499), so the held syllable's two notes add up to its frames
-    assert (made["phrase"], made["onset"], made["end"], made["floor"], made["lead"], made["intervals"]) == (1, 0, 215, 0, 0, [54, 54, 107])
+    assert (made["phrase"], made["onset"], made["end"], made["lead"], made["intervals"]) == (1, 0, 215, 0, [54, 54, 107])
     assert made["notes"] == [[60, 54], [62, 54], [64, 53], [65, 54]]
     assert made["phonemes"] == ["en/aa", "en/iy", "en/uw"]
     # each phrase with SP before and after it, each phoneme by its id in each model's own tables
     assert made["variance"] == {"tokens": [0, 2, 3, 4, 0], "languages": [0, 1, 1, 1, 0], "steps": 40, "retake": 2}
     assert made["acoustic"] == {"tokens": [0, 10, 11, 12, 0], "languages": [0, 3, 3, 3, 0], "steps": 20, "gender": 0, "velocity": 1, "depth": 0.3}
     assert (made["duration"], made["pitch"], list(planned["models"]), planned["lost"]) == (None, None, ["linguistic", "variance", "acoustic", "vocoder"], ["pitch"])
-    final = singing.staged(made, None, None)
+    [final] = singing.staged([made], [{}])
     assert (final["next"], final["durations"], final["frames"]) == ("final", [8, 54, 54, 107, 8], 231)
     assert final["pitch"] == [60] * 62 + [62] * 54 + [64] * 53 + [65] * 62  # the notes', the SP frames on the first and last
     assert final["f0"][0] == pytest.approx(261.6256, abs=1e-4) and final["f0"][-1] == pytest.approx(349.2282, abs=1e-4)
     assert (final["start"], final["crop"]) == (0, {"offset": 8, "frames": 215})  # the SP frames are cut away
     # what a model sends that this phrase does not take is refused
     with pytest.raises(BandroomError) as bad:
-        singing.staged(made, [1, 2, 3, 4], None)
+        singing.staged([made], [{"durations": [1, 2, 3, 4]}])
     assert bad.value.code == "BAD_PREDICTION"
     # the same part read from the same files is the same request; another file read is another, from the same input
     again = plan_of(store)
@@ -148,43 +161,149 @@ def test_a_phrase_is_given_in_frames_of_its_notes_with_its_phonemes_in_each_mode
 def test_a_rest_ends_a_phrase_and_each_is_placed_at_its_own_frames(store: EventStore) -> None:
     write_lead(store, SPLIT)
     first, second = plan_of(store)["phrases"]
-    # the phrases are how the models are run; each is kept no earlier than the end of the one before (``floor``)
-    assert (first["phrase"], first["onset"], first["end"], first["floor"]) == (1, 0, 54, 0)
-    assert (second["phrase"], second["onset"], second["end"], second["floor"], second["context"]) == (2, 108, 215, 54, 43)
-    final = singing.staged(second, None, None)
-    assert (final["start"], final["crop"]) == (108, {"offset": 8, "frames": 107})
+    # the phrases are how the models are run. The second begins with a vowel, so it takes nothing from the note before,
+    # and the rest between them (frames 54 to 108) is silent
+    assert (first["phrase"], first["onset"], first["end"]) == (1, 0, 54)
+    assert (second["phrase"], second["onset"], second["end"], second["context"]) == (2, 108, 215, 43)
+    finals = singing.staged([first, second], [{}, {}])
+    assert [(final["start"], final["crop"]) for final in finals] == [(0, {"offset": 8, "frames": 54}), (108, {"offset": 8, "frames": 107})]
 
 
-def test_a_phrase_after_a_short_rest_keeps_nothing_of_the_one_before(store: EventStore) -> None:
-    # at 180 BPM a quarter is 1/3 s: "la" on note 1 ends on frame 29, "sun" on note 3 starts on frame 57; the duration
-    # model is given half a second before it (43 frames), and says "s" takes 30 of them, more than the rest has
-    lexicons = {"en": "lexicons/en.dict"}
-    write_lead(store, [("la ", [1]), ("sun\n", [3])], marks=[{"from": 0, "to": 2, "language": "ko"}], lexicons=lexicons)
+def sung_as(made: list[dict[str, Any]], *durations: list[float] | None) -> list[tuple[int, list[int], list[list[float]]]]:
+    """Each phrase of a request as it is sung when its duration model predicts ``durations``: the frame it starts on, its
+    phonemes' frames, and the notes its pitch is predicted from, [MIDI number, frames] each."""
+    predicted = [{} if given is None else {"durations": given} for given in durations]
+    steps = singing.staged(made, predicted)
+    finals = singing.staged(made, [{**given, "pitch": [60.0] * step["frames"]} for given, step in zip(predicted, steps)])
+    for step, final in zip(steps, finals):  # one timing for every step, and every sound is kept, without the SP around them
+        assert (step["next"], final["next"], step["durations"]) == ("pitch", "final", final["durations"])
+        assert final["crop"] == {"offset": 8, "frames": sum(final["durations"]) - 16} and sum(step["note_dur"]) == step["frames"]
+    return [(final["start"], final["durations"][1:-1], [list(note) for note in zip(step["note_midi"], step["note_dur"])]) for step, final in zip(steps, finals)]
+
+
+def test_a_consonant_a_short_rest_cannot_hold_is_sung_from_the_end_of_the_note_before(store: EventStore) -> None:
+    # at 180 BPM a quarter is 1/3 s, 28.7 frames: "la" on note 1 ends on frame 29; "sun" on note 3, its vowel on the note,
+    # starts on frame 57 and ends on 86. The duration model is given half a second before it (43 frames)
+    write_lead(store, [("la ", [1]), ("sun\n", [3])], **LA_SUN)
     store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bpm": 180}]})  # the fit stays
-    read = with_duration(observed())
-    read["dictionaries"] = {"en": dictionary("en", {"s": ["en/s"], "ah": ["en/ah"], "n": ["en/n"]}, {"en/s": "fricative", "en/ah": "vowel", "en/n": "nasal"}),
-                            "ko": dictionary("ko", {"la": ["ko/a"]}, {"ko/a": "vowel"})}
-    read["lexicons"] = {"en": {"path": "lexicons/en.dict", "sha256": sha(b"lexicon"), "entries": {"SUN": ["S", "AH1", "N"]}}}
-    first, second = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
-    assert (first["end"], second["floor"], second["onset"], second["end"], second["lead"]) == (29, 29, 57, 86, 1)
-    final = singing.staged(second, [3, 30, 10, 5], None)
-    # the "s" sounds its 30 frames in the model's run, and what is kept starts where the phrase before ends
-    assert final["durations"] == [8, 30, 19, 10, 8]
-    assert (final["start"], final["crop"]) == (29, {"offset": 10, "frames": 57})
+    read = with_words(with_pitch(with_duration(observed())))
+    made = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
+    first, second = made
+    assert (first["end"], first["duration"], second["onset"], second["end"], second["lead"]) == (29, None, 57, 86, 1)
+    # an "s" of 28 frames or fewer has room in the rest: the note before keeps its end, and the rest left is silent
+    assert sung_as(made, None, [3, 10, 10, 5]) == [(0, [29], [[60, 45]]), (47, [10, 19, 10], [[64, 55]])]
+    assert sung_as(made, None, [3, 28, 10, 5]) == [(0, [29], [[60, 45]]), (29, [28, 19, 10], [[64, 73]])]
+    # one of 30 lacks two: the note before ends two sooner, the "s" is whole and the vowel still on its note
+    assert sung_as(made, None, [3, 30, 10, 5]) == [(0, [27], [[60, 43]]), (27, [30, 19, 10], [[64, 75]])]
+    # one of 43, the most it can want, lacks 15 of that note's 29, more than its vowel would keep: both give way (the
+    # vowel its frame, then the 28 others in half), and neither is dropped
+    assert sung_as(made, None, [3, 60, 10, 5]) == [(0, [15], [[60, 31]]), (15, [42, 19, 10], [[64, 87]])]
+
+
+def test_a_syllable_held_over_notes_gives_the_next_consonant_the_end_of_them(store: EventStore) -> None:
+    # at 96 BPM a tick is 0.112 frames: "la" is held over C4 (frames 0 to 54) and a D4 of 40 ticks (to 58), and "sun" is
+    # on E4, from tick 530 (59) to 960 (108)
+    notes = [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}, {"position": "1:2:0", "pitch": "D4", "duration": 40}, {"position": "1:2:50", "pitch": "E4", "duration": 430}]
+    with_melody(store, notes)
+    rewrite_lead(store, [("la ", [1, 2]), ("sun\n", [3])], **LA_SUN)
+    read = with_words(with_pitch(with_duration(observed())))
+    made = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
+    # an "s" of 10 has one frame of rest: "la" ends nine sooner, within C4, and its pitch is given C4 alone
+    assert sung_as(made, None, [3, 10, 10, 5]) == [(0, [49], [[60, 65]]), (49, [10, 32, 17], [[64, 75]])]
+
+
+def test_a_consonant_the_songs_start_has_no_room_for_is_sung_inside_the_first_note(store: EventStore) -> None:
+    # at 96 BPM: E4 from tick 40 (frame 4) to 480 (54), its 50 frames shared by the vowel and the "n" as 33 and 17
+    notes = [{"position": "1:1:40", "pitch": "E4", "duration": 440}]
+    with_melody(store, notes)
+    more = {"marks": [], "lexicons": LA_SUN["lexicons"]}
+    rewrite_lead(store, [("sun\n", [1])], **more)
+    read = with_words(with_pitch(with_duration(observed())))
+    made = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
+    assert sung_as(made, [3, 3, 10, 5]) == [(1, [3, 33, 17], [[64, 69]])]  # room for three: the vowel is on its note
+    # an "s" of 10 has four frames before the note: six are in it, from the vowel, and the note ends where it is written
+    assert sung_as(made, [3, 10, 10, 5]) == [(0, [10, 27, 17], [[64, 70]])]
+    # what is sung before the note is a rest for a pitch model that takes them; what is sung in it is the note
+    read["configs"]["pitch"]["content"]["use_note_rest"] = True
+    made = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
+    assert sung_as(made, [3, 10, 10, 5]) == [(0, [10, 27, 17], [[64, 12], [64, 50], [64, 8]])]
+
+
+@pytest.mark.parametrize(("notes", "words", "told", "ways"), [
+    # at 96 BPM a tick is 0.112 frames, each time on its nearest: 54 at tick 480, 55 from 486, 56 from 495, 57 from 504.
+    # "la" has its frame in the note, but none is left for the "s" sung before the next one's onset: that one starts later
+    ([(480, 10), (490, 400)], "la sun", ["10 ticks (13.0 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:10, and at least 15 ticks "
+                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], "start the note at 1:2:10 5 ticks later, ending where it does now"),
+    ([(480, 10), (491, 400)], "la sun", ["11 ticks (14.3 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:11, and at least 15 ticks "
+                                         "(19.5 ms) needed for ko/a of syllable 1 and en/s of syllable 2"], "start the note at 1:2:11 4 ticks later, ending where it does now"),
+    ([(480, 10)], "sun", ["10 ticks (13.0 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of syllable 1"],
+     "give the note at 1:2:0 a length of 15 ticks"),
+    # the note has to end later than the next one starts, which has no sound before its onset: that one starts later too
+    ([(480, 10), (490, 400)], "sun la", ["10 ticks (13.0 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of "
+                                         "syllable 1"], "give the note at 1:2:0 a length of 15 ticks and start the note at 1:2:10 5 ticks later, ending where it does now"),
+    # each end has its own least: two sounds in the note, three up to the next one
+    ([(480, 14), (495, 400)], "sun sun", ["14 ticks (18.2 ms) from the start to the end of its note at 1:2:0, and at least 15 ticks (19.5 ms) needed for en/ah en/n of "
+                                          "syllable 1", "15 ticks (19.5 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:15, and at least "
+                                          "24 ticks (31.2 ms) needed for en/ah en/n of syllable 1 and en/s of syllable 2"],
+     "give the note at 1:2:0 a length of 15 ticks and start the note at 1:2:15 9 ticks later, ending where it does now"),
+    # a syllable held over two notes has the time of both for its sounds and the next one's; each note has its frame
+    ([(480, 6), (486, 9), (495, 400)], "sun sun", ["15 ticks (19.5 ms) from the start of its note at 1:2:0 to the note of syllable 2 (\"sun\") at 1:2:15, and at least "
+                                                   "24 ticks (31.2 ms) needed for en/ah en/n of syllable 1 and en/s of syllable 2"],
+     "start the note at 1:2:15 9 ticks later, ending where it does now"),
+    ([(0, 480), (480, 3)], "sun", ["3 ticks (3.9 ms) from the start to the end of its note at 1:2:0, and at least 6 ticks (7.8 ms) needed for a note"],
+     "give the note at 1:2:0 a length of 6 ticks"),
+    ([(0, 20)], "sun", ["20 ticks (26.0 ms) from the song's start to the end of its note at 1:1:0, and at least 23 ticks (29.9 ms) needed for en/s en/ah en/n of "
+                        "syllable 1"], "give the note at 1:1:0 a length of 23 ticks, or move it 3 ticks later"),
+], ids=["touching", "a small gap", "the last note", "touching a vowel", "both ends", "held", "a held note", "the song's start"])  # fmt: skip
+def test_a_note_too_short_for_what_is_sung_in_it_is_refused_with_the_change_that_gives_it_room(store: EventStore, notes, words, told, ways) -> None:
+    read = with_words(with_pitch(with_duration(observed())))
+    words = words.split()
+    short = len(notes) - len(words)  # the first syllable is held over the notes the others leave: the short one is its last
+    pieces = [(f"{word}{' ' if n < len(words) else chr(10)}", [short + n] if n > 1 else [*range(1, short + 2)]) for n, word in enumerate(words, 1)]
+    marks = [{"from": at, "to": at + 2, "language": "ko"} for at, word in ((sum(len(w) + 1 for w in words[:n]), word) for n, word in enumerate(words)) if word == "la"]
+    with_melody(store)
+
+    def sung(melody: list[tuple[int, int]]) -> list[dict[str, Any]]:
+        written = [{"position": f"1:{1 + at // 480}:{at % 480}", "pitch": "C4", "duration": long} for at, long in melody]
+        store.append("ai.main", "clips_written", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": written}]})
+        rewrite_lead(store, pieces, marks=marks, lexicons=LA_SUN["lexicons"])
+        return singing.plan(singing.line(store.state, "lead"), read)["phrases"]
+
+    with pytest.raises(BandroomError) as refused:
+        sung(notes)
+    why = refused.value
+    assert (why.code, why.where) == ("CANNOT_SING", "fit.syllables[0]")
+    assert why.message == f'There is too little time for syllable 1 ("{words[0]}"): {"; ".join(told)}'
+    assert why.hint == f"Nothing was sung. In the melody the lyrics are fitted to, {ways}."
+    for way in ways.split(", or "):
+        # the edits named, with their ticks: done exactly so, all else as written, the note is sung; with a tick less in one, not
+        edits = [("length", int(n)) for n in re.findall(r"a length of (\d+)", way)] + [("start", int(n)) for n in re.findall(r"(\d+) ticks later, ending", way)]
+        edits += [("move", int(n)) for n in re.findall(r"move it (\d+)", way)]
+        for less in (None, *range(len(edits))):
+            melody = list(notes)
+            for n, (edit, ticks) in enumerate(edits):
+                ticks -= n == less
+                (at, long), (after, longer) = notes[short], notes[-1]
+                if edit == "start":
+                    melody[-1] = (after + ticks, longer - ticks)
+                else:
+                    melody[short] = (at, ticks) if edit == "length" else (at + ticks, long)
+            if less is None:
+                assert edits and sung(melody)
+            else:
+                with pytest.raises(BandroomError):
+                    sung(melody)
 
 
 def test_words_are_said_by_the_lexicon_named_for_their_language_through_the_voicebanks_dictionary(store: EventStore) -> None:
     # "la" in a ko mark (a meaningless syllable) and "sun" in en, on notes 1 and 2: one phrase in two languages
-    lexicons = {"en": "lexicons/en.dict"}
-    write_lead(store, [("la ", [1]), ("sun\n", [2])], marks=[{"from": 0, "to": 2, "language": "ko"}], lexicons=lexicons)
+    lexicons = LA_SUN["lexicons"]
+    write_lead(store, [("la ", [1]), ("sun\n", [2])], **LA_SUN)
     line = singing.line(store.state, "lead")
     asked = singing.inputs(line)
     assert (asked["dictionaries"], asked["lexicons"], asked["words"]) == (
         {"ko": ["singer/dsdur", "dsdict-ko.yaml"], "en": ["singer/dsdur", "dsdict-en.yaml"]}, lexicons, {"en": ["sun", "SUN"]})
-    read = with_duration(observed())
-    read["dictionaries"] = {"en": dictionary("en", {"s": ["en/s"], "ah": ["en/ah"], "n": ["en/n"]}, {"en/s": "fricative", "en/ah": "vowel", "en/n": "nasal"}),
-                            "ko": dictionary("ko", {"la": ["ko/a"]}, {"ko/a": "vowel"})}
-    read["lexicons"] = {"en": {"path": "lexicons/en.dict", "sha256": sha(b"lexicon"), "entries": {"SUN": ["S", "AH1", "N"]}}}
+    read = with_words(with_duration(observed()))
     planned = singing.plan(line, read)
     [made] = planned["phrases"]
     assert made["phonemes"] == ["ko/a", "en/s", "en/ah", "en/n"]
@@ -196,16 +315,17 @@ def test_words_are_said_by_the_lexicon_named_for_their_language_through_the_voic
     assert planned["read"]["lexicon en"] == {"file": sha(b"lexicon")} and {"dictionary en", "dictionary ko"} <= set(planned["read"])
     assert list(planned["models"]) == ["duration_linguistic", "duration", "linguistic", "variance", "acoustic", "vocoder"]
     assert planned["lost"] == ["pitch"]  # what it would be given if the voicebank had it
-    final = singing.staged(made, [3, 30, 10, 5, 20], None)
+    [final] = singing.staged([made], [{"durations": [3, 30, 10, 5, 20]}])
     assert (final["durations"], final["start"], final["crop"]) == ([8, 40, 14, 11, 43, 8], 0, {"offset": 8, "frames": 108})
-    # a consonant before the song's first note: the models are given the 5 frames predicted for it (within the 43 of
-    # context), and what falls before the song's start is cut: from 13 frames into the waveform (8 SP and those 5)
+    # a consonant before a note on the song's first beat: nothing is before it, so the 5 frames predicted for it are sung
+    # inside the note's 54, its vowel after them, and the note ends where it is written. The vowel gives them: the model
+    # shares 54 as 32 and 22, and the longest gives way
     plain = {"language": "en", "voice": "singer", "vocoder": "vocoder", "lexicons": lexicons}  # no marks
     write(store, "lead", [("sun\n", [1])], **plain)
     [made] = singing.plan(singing.line(store.state, "lead"), read)["phrases"]
     assert (made["lead"], made["groups"], made["duration"]["word_div"]) == (1, [2], [2, 2])
-    final = singing.staged(made, [10, 5, 30, 20], None)
-    assert (final["durations"], final["start"], final["crop"]) == ([8, 5, 32, 22, 8], 0, {"offset": 13, "frames": 54})
+    [final] = singing.staged([made], [{"durations": [10, 5, 30, 20]}])
+    assert (final["durations"], final["start"], final["crop"]) == ([8, 5, 27, 22, 8], 0, {"offset": 8, "frames": 54})
     # a lexicon looked up is a file the part is rendered with also when it does not have the word and the dictionary says
     # it: another lexicon could say it otherwise
     read["dictionaries"]["en"]["entries"]["sun"] = ["en/s", "en/ah", "en/n"]
@@ -230,12 +350,8 @@ def test_a_voicebank_is_sung_with_what_its_configs_hold_where_they_leave_keys_ou
     # no model takes language ids (the acoustic config names no language table; those of dsdur and dspitch name one,
     # without the lyrics' languages); the acoustic config leaves out hidden_size, its speaker as long as the format's
     # own; the pitch model takes note rests
-    lexicons = {"en": "lexicons/en.dict"}
-    write_lead(store, [("la ", [1]), ("sun\n", [2])], marks=[{"from": 0, "to": 2, "language": "ko"}], lexicons=lexicons)
-    read = with_pitch(with_duration(observed()))
-    read["dictionaries"] = {"en": dictionary("en", {"s": ["en/s"], "ah": ["en/ah"], "n": ["en/n"]}, {"en/s": "fricative", "en/ah": "vowel", "en/n": "nasal"}),
-                            "ko": dictionary("ko", {"la": ["ko/a"]}, {"ko/a": "vowel"})}
-    read["lexicons"] = {"en": {"path": "lexicons/en.dict", "sha256": sha(b"lexicon"), "entries": {"SUN": ["S", "AH1", "N"]}}}
+    write_lead(store, [("la ", [1]), ("sun\n", [2])], **LA_SUN)
+    read = with_words(with_pitch(with_duration(observed())))
     read["configs"]["variance"] = {"path": "singer/dsvariance", "file": "dsconfig.yaml", "problem": "missing"}
     acoustic = read["configs"]["acoustic"]
     for key in ("languages", "use_lang_id", "hidden_size"):
@@ -261,10 +377,11 @@ def test_a_voicebank_is_sung_with_what_its_configs_hold_where_they_leave_keys_ou
     read["configs"]["pitch"]["files"]["languages"]["sha256"] = "b" * 64
     assert singing.plan(line, read)["identity"] == planned["identity"]
     # the frames before the first note and after the last are given to the pitch model as rests, at the pitch beside each
-    step = singing.staged(made, [3, 30, 10, 5, 20], None)
+    durations = [3, 30, 10, 5, 20]
+    [step] = singing.staged([made], [{"durations": durations}])
     assert (step["next"], step["note_midi"], step["note_dur"], step["note_rest"]) == ("pitch", [60.0, 60.0, 62.0, 62.0], [8, 54, 54, 8], [True, False, False, True])
     assert sum(step["note_dur"]) == step["frames"] == sum(step["durations"])
-    assert singing.staged(made, [3, 30, 10, 5, 20], [61.0] * step["frames"])["next"] == "final"
+    assert singing.staged([made], [{"durations": durations, "pitch": [61.0] * step["frames"]}])[0]["next"] == "final"
     # a part rendered with a variance model the voicebank no longer has is told before a new render is made without it
     before = copy.deepcopy(singing.provenance(planned))
     before["read"]["variance"], before["lost"] = {"config": "1" * 64}, []

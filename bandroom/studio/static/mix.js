@@ -466,9 +466,9 @@ document.addEventListener("project", () => {
   draw();
 });
 document.addEventListener("readiness", () => draw());
-// A render now holds the page (singing.js): a gesture under way ends with nothing saved, and its preview with it, as
+// The page is held now (progress.js): a gesture under way ends with nothing saved, and its preview with it, as
 // Escape ends it; one being saved goes on.
-document.addEventListener("rendering", cancel);
+document.addEventListener("page-held", cancel);
 // A part focused in the Track view is the one picked.
 document.addEventListener("track-selected", () => {
   if (!studio.mixView) pickFocused();

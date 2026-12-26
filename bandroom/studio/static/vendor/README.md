@@ -13,7 +13,7 @@ Release files, pinned, and one file Bandroom changed (below). The screen loads t
 
 No voicebank or vocoder is shipped: Sing uses only those in the project's `Resources/` folder.
 
-Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses. Check playback in the studio after any update.
+Each folder keeps the package's `LICENSE`. To update Core, follow `engine/spessasynth_core/README.md` in the Bandroom Git checkout. For other packages, replace the listed release files and their licenses; for spessasynth_lib, also carry over the release's audio worklet source, which `../engine/worklet.js` holds as plain JavaScript changed by Bandroom. Check playback in the studio after any update.
 
 ## Changed file: `spessasynth_core/index.js`
 

@@ -1,12 +1,15 @@
-// The studio's audio worklet, over the vendored engine files, unchanged, so the sound comes from the same
-// spessasynth_core file the server's engine run loads, not from a copy bundled into a processor. engine.js loads it (a
-// worklet takes no import map, so the loader points these import names at the files the page's import map names).
+// Modified by Bandroom from spessasynth_lib 4.4.13 (Apache-2.0, ../vendor/spessasynth_lib/LICENSE): the code above the
+// heading "the song" is Bandroom's change of the library's src/worklet_processor.ts and
+// src/synthesizer/worklet/worklet_synthesizer_core.ts (as its processor's source map gives them), written as plain
+// JavaScript, with what they use from its other source files. The rest of this file is Bandroom's.
+//
+// The studio's audio worklet, over the vendored engine files, so the sound comes from the same spessasynth_core file the
+// server's engine run loads, not from a copy bundled into a processor. engine.js loads it (a worklet takes no import map,
+// so the loader points these import names at the files the page's import map names).
 // It registers two processors:
 // - the song processor (below): the song as the studio performs it, on instances of the engine of its own, driven by
 //   the one dispatcher (dispatcher.js) the server's engine run uses too;
-// - the worklet side of spessasynth_lib 4.4.13 (its src/worklet_processor.ts and
-//   src/synthesizer/worklet/worklet_synthesizer_core.ts, as its processor's source map gives them) written as plain
-//   JavaScript: the synthesizer the sound picker's preview plays on, and the library's offline path.
+// - the worklet side of the library: the synthesizer the sound picker's preview plays on, and the library's offline path.
 import { BasicMIDI, BasicSoundBank, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
 import { BasicSynthesizerCore, DEFAULT_SEQUENCER_OPTIONS } from "spessasynth_lib";
 import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine } from "./dispatcher.js";
