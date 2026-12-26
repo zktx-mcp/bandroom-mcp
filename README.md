@@ -69,7 +69,7 @@ To try a change, **Shift+click** the last bar in the piano lane. Tell the assist
 
 ## Other ways to install
 
-Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.2` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
+Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.3` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
 
 ## Reference
 

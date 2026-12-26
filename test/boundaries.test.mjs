@@ -100,6 +100,22 @@ test("an MCP client lists the tools and writes a song through them", async () =>
   try {
     const { tools } = await client.listTools();
     const named = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    const reads = [
+      "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_backups", "listen",
+    ];
+    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "backup"];
+    const changes = [
+      "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "sing",
+      "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "restore", "new_draft",
+    ];
+    assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());
+    for (const { name, title, annotations } of tools) {
+      assert.ok(title?.trim() && title !== name, name);
+      assert.equal(annotations?.title, title, name);
+      assert.equal(annotations.readOnlyHint, reads.includes(name), name);
+      assert.equal(annotations.destructiveHint, changes.includes(name), name);
+      assert.equal(annotations.openWorldHint, false, name);
+    }
     assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
     told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], occurrences: [{ section: "A", id: null }] } }));
     told(await client.callTool({ name: "create_track", arguments: { track: "Piano", instrument: "Acoustic Grand Piano" } }));

@@ -1,8 +1,16 @@
 {
   "name": "bandroom",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Write songs with your AI app in the folder you open: music, lyrics and vocals in a local studio, exported as MIDI or WAV.",
   "license": "MIT",
+  "author": {
+    "name": "zktx.io"
+  },
+  "icon": "./assets/bandroom.png",
+  "documentationUrl": "https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/README.md",
+  "privacyPolicyUrl": "https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/privacy.md",
+  "termsOfServiceUrl": "https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/directory/terms.md",
+  "supportUrl": "https://github.com/zktx-mcp/bandroom-mcp/issues",
   "homepage": "https://github.com/zktx-mcp/bandroom-mcp",
   "repository": "https://github.com/zktx-mcp/bandroom-mcp"
 }

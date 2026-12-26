@@ -3,7 +3,7 @@ once per call, and ``Calls.answer`` finishes every answer, failure or not; the t
 
 The protocol itself is the Node host's (``src/mcp.mts``): it hands each call here with its arguments as the client
 wrote them, read by Python's JSON reader (``bandroom.server``), and sends back what ``call_tool`` answers. A tool is
-registered with its description and signature (``BandroomServer.add_tool``): its JSON schema, how its argument values
+registered with its title, description and signature (``BandroomServer.add_tool``): its JSON schema, how its argument values
 are read and how a refusal names what an argument takes are one reading of that signature (``ToolArguments``,
 ``Takes``). A tool that waits on the host (an engine run, the person's answer, a studio page) is a coroutine, and so is
 every call."""
@@ -214,7 +214,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     calls = mcp.calls = Calls(store, ws)
     caller = calls.caller
 
-    def tool(description: str) -> Callable[[Callable[..., Any]], Any]:
+    def tool(title: str, description: str, *, additive: bool = False) -> Callable[[Callable[..., Any]], Any]:
         """Register a tool: its answer is finished by ``Calls.answer``, as the agent ``BandroomServer.call_tool``
         identified. A failure is answered by ``BandroomServer`` the same way. A tool that makes a common audio output
         returns it (``Output``), and its answer gives it as it is released."""
@@ -231,12 +231,13 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                     return calls.answer(caller(), made.said, output=made, read=of)
                 return calls.answer(caller(), made, read=of)
 
-            mcp.add_tool(run, description=description)
+            mcp.add_tool(run, title=title, description=description, additive=additive)
             return run
 
         return register
 
     @tool(
+        "Check the active song and your role",
         "Confirm who you are in this project (agent id and role) and get a short summary of the song, with the active work it is the song of "
         "(work: its id, when it was put in place and where it came from, as get_backups gives it). Call this first."
     )
@@ -248,6 +249,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return {"agent_id": agent_id, "role": body.get("role"), "song": views.song_brief(state, song_layout(state)), "work": store.work.to_dict()}
 
     @tool(
+        "Read the song",
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, tracks in order (each instrument track's "
         "instrument, each vocal track's kind) and owners, agents and counts. "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
@@ -307,6 +309,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return view(state, *named)
 
     @tool(
+        "Edit song structure",
         "Edit shared sections, the order of occurrences, or settings for an occurrence. "
         "sections: rows with name and optional bars, written_bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
         "occurrences: the whole playing order, with section and id (null inserts a visit). "
@@ -326,6 +329,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return write_answer(store.append(caller(), STRUCTURE_SET, supplied(given)))
 
     @tool(
+        "Edit song info",
         "Change the song's title, bpm, key, time_sig or MIDI metadata. Give only what should change. "
         "bpm and key are fallbacks where sections supply no value. time_sig is the default for new sections. "
         "The reply shows how the song opens and starting_values shows the stored bpm, key and time_sig. "
@@ -361,6 +365,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return write_answer(store.append(caller(), SONG_INFO_SET, supplied(given)))
 
     @tool(
+        "Change song effects",
         "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
         "these are Roland GS effects. Give only what should change. "
         f"reverb: {{'type': {_choices('reverb', 'type')}, 'time': {_span('reverb', 'time')} (length), 'level': {_span('reverb', 'level')}, "
@@ -386,6 +391,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return write_answer(store.append(caller(), EFFECTS_SET, payload))
 
     @tool(
+        "Add a track",
         "Add a track. track: its name, any text but empty and not another track's; a short one such as Piano, Drums or Lead Vocal is easiest to call it by. "
         f"kind: '{INSTRUMENT}' (the default) or '{VOCAL}'. A vocal track sings words (write_lyrics) with a voice in the studio: it takes only mix "
         "({'volume', 'pan'}) and what sings it, voice, vocoder and lexicons (as set_track takes them), and starts muted until the person switches it on. "
@@ -400,7 +406,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "asked for at full modulation; the synthesizer decides how far the pitch moves) tune the track's channel. "
         "gs: settings a Roland GS synthesizer keeps for the track's part (get_guide('channel')), e.g. {'scale_tuning': [0, -10, ...], 'eq': false}. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
-        "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only."
+        "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only.",
+        additive=True,
     )
     def create_track(
         track: str,
@@ -426,6 +433,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return made
 
     @tool(
+        "Write notes and automation",
         "Write notes: one clip per section on one track; a clip replaces that track's earlier clip for the section, except the notes and points it "
         "keeps on bars or beats the section does not have now (not_played), which stay. "
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
@@ -439,6 +447,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return write_answer(store.append(caller(), CLIPS_WRITTEN, {"track": track, "clips": clips}))
 
     @tool(
+        "Write or clear lyrics",
         "Write a vocal track's words (track: its name; create_track(kind='vocal') makes one), kept apart from the notes, written whole each time; "
         "give only the track (no text) to clear them: the track, its voice, mix and kept audio stay. "
         "text: the words as they are sung and shown, line ends included. language: a BCP 47 tag for the whole text (en, ja, ko). "
@@ -462,6 +471,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return write_answer(store.append(caller(), LYRICS_WRITTEN, supplied(given)))
 
     @tool(
+        "Edit track settings",
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
         f"mix: any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right); null for a setting returns it to the instrument's default. "
@@ -520,6 +530,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         )
 
     @tool(
+        "Delete a track",
         "Delete a track: an instrument track with all its clips, a vocal track with its words and the audio it keeps. A vocal track that "
         "followed a deleted instrument track keeps its words and audio; its fit is stale. "
         "Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
@@ -528,6 +539,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return remove_track(store, caller(), track)
 
     @tool(
+        "Browse soundfonts and sounds",
         "List the soundfonts in the project's Resources/ folder (subfolders too) "
         "and the sounds one of them offers beyond the " f"{DATA_BYTE_VALUES}" " General MIDI ones: variations of a program "
         "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which a sound chosen without naming one is taken from, "
@@ -546,6 +558,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return {"soundfonts": soundfont_list(ws, folder), "soundfont": name, **sound_list(listed, program=program, search=search)}
 
     @tool(
+        "List voicebanks and vocoders",
         "List the voicebanks and vocoders in the project's Resources/ folder (subfolders too), each by its folder's path there, as a vocal track "
         "takes them for voice and vocoder (create_track, set_track). A voicebank is a folder whose dsconfig.yaml declares an acoustic model, a vocoder a folder with a vocoder.yaml. "
         "Each voicebank gives whether its acoustic model file is there (acoustic: 'file', or why not) and the languages its files name, each list by "
@@ -560,13 +573,15 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return voices_view(observe_resources(ws, store, calls.deadline()))
 
     @tool(
+        "Add a tag",
         "Put a tag on part of the song, or on the whole song, with a first memo under it when you give text. tracks and from_bar/to_bar "
         "(bars over the whole song, as get_selection gives them) say where; leave all three out for the whole song. tag: its name, which the "
         "studio shows as a memo's title (#name), such as bass_hook: letters, digits, _ or -, no spaces, not one already used (made from the track "
         "and section when left out). text: optional, the first memo, free text of any length but not blank; write #name to point at another tag "
         "and @agent_id to call an agent. Without text the tag has no memos yet. status: 'open' or 'done', belongs to that memo, so give it only with "
         "text, when the memo asks for something. Tags and memos are not part of the music: they are not in the MIDI file. "
-        "Read get_guide('tags')."
+        "Read get_guide('tags').",
+        additive=True,
     )
     def create_tag(
         text: str | None = None,
@@ -579,6 +594,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return tagging.create_tag(store, caller(), text=text, tag=tag, tracks=tracks, from_bar=from_bar, to_bar=to_bar, status=status)
 
     @tool(
+        "Rename or move a tag",
         "Change a tag you made: new_name, or where it is (tracks, from_bar, to_bar; whole_song=true to take it off the bars). "
         "The person may change any tag; an agent only its own (NOT_AUTHOR)."
     )
@@ -593,17 +609,19 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return tagging.set_tag(store, caller(), tag, new_name=new_name, tracks=tracks, from_bar=from_bar, to_bar=to_bar, whole_song=whole_song)
 
     @tool(
+        "Delete a tag and its memos",
         "Delete a tag you made, with its memos. It keeps its name and restore_tag brings it back. "
         "Not one holding a memo the person wrote, deleted or not (NOT_AUTHOR): ask the person. The person may delete any tag."
     )
     def delete_tag(tag: str) -> dict[str, Any]:
         return tagging.delete_tag(store, caller(), tag)
 
-    @tool("Bring back a deleted tag with its memos.")
+    @tool("Restore a tag and its memos", "Bring back a deleted tag with its memos.", additive=True)
     def restore_tag(tag: str) -> dict[str, Any]:
         return tagging.restore_tag(store, caller(), tag)
 
     @tool(
+        "Add or edit a memo",
         "Write a memo (text) under a tag. Without memo: a new memo (a reply to the ones above it); anyone may reply. "
         "With memo (its number): change a memo whose text you wrote; once the person rewrites it, only they change it (NOT_AUTHOR), so reply. "
         "status: 'open' or 'done'. Write #name to point at a tag and @agent_id to call an agent."
@@ -611,15 +629,16 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     def write_memo(tag: str, text: str, memo: int | None = None, status: str | None = None) -> dict[str, Any]:
         return tagging.write_memo(store, caller(), tag, text, memo=memo, status=status)
 
-    @tool("Delete a memo whose text you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
+    @tool("Delete a memo", "Delete a memo whose text you wrote: tag and memo (its number). restore_memo brings it back. The person may delete any memo.")
     def delete_memo(tag: str, memo: int) -> dict[str, Any]:
         return tagging.delete_memo(store, caller(), tag, memo)
 
-    @tool("Bring back a deleted memo: tag and memo (its number).")
+    @tool("Restore a memo", "Bring back a deleted memo: tag and memo (its number).", additive=True)
     def restore_memo(tag: str, memo: int) -> dict[str, Any]:
         return tagging.restore_memo(store, caller(), tag, memo)
 
     @tool(
+        "Read tags and memos",
         "Read tags and their memos. Without tag: the live tags; track: those on that track; author: those with something by that author; "
         "deleted=true includes deleted tags and memos. tag: that one tag by its name, deleted or not (marked deleted; track and author do not apply; "
         "its deleted memos only with deleted=true). Each tag gives where it is in the song now (bars and labels), or missing=true "
@@ -633,6 +652,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return {"tags": tags.listing(state, song_layout(state), track=track, author=author, with_deleted=deleted)}
 
     @tool(
+        "Read the Studio selection",
         "Read what the person selected in the studio: tracks and bars. "
         "Call this when they say 'this part', 'here' or 'the selected part'. "
         "Returns selection=null when nothing is selected."
@@ -649,6 +669,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return {"selection": selection}
 
     @tool(
+        "Read song history",
         "List the latest changes to the song, newest first: revision, author (your agent id, 'human' for the person, 'system' for the main agent's registration when the project was created), type and target. "
         f"Every change stays recorded; the song is changed by new writes only. limit: how many to list (default {song_history.HISTORY_PAGE}; 0 lists all). "
         "before: list only changes before that revision, to read on from where a page or changes_by_others left off. "
@@ -658,6 +679,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return song_history.history(store, limit, before, reader=caller())
 
     @tool(
+        "Read the composing guide",
         "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
         "notes sound played rather than mechanical. Without topic: the overview and the list of topics. "
         "Read it before writing or changing music."
@@ -666,6 +688,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return guide(topic)
 
     @tool(
+        "Save a MIDI file",
         "Export MIDI when the person asks for a file. Without at_revision, writes the latest state to common.mid in the project folder. "
         "With at_revision, writes the song as it was after that revision to exports/at-NNNNNN.mid. The answer's revision is the one the file holds. "
         "A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
@@ -674,6 +697,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return await export_project(store, ws, at_revision=at_revision)
 
     @tool(
+        "Save the mix as a WAV file",
         "Export the finished song as a WAV file when the person asks for one: the whole song as the studio plays it (the common audio output: "
         "from its beginning to its end, with the render each vocal track keeps and without the tracks switched off), 48 kHz stereo 16-bit "
         "PCM, written to common.wav in the project folder. The file is not in the answer: the answer gives its path and what it was made of, as "
@@ -687,6 +711,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return await listening.export_wav(ws, store)
 
     @tool(
+        "List work backups",
         "List the backups of the project's work, in Work/: each by its number (the file NNN.name.bak; the person may rename the part between "
         "the number and .bak), its file name and when it was saved; and the active work (work): when it was put in place and where it came from "
         "(origin: new, a new draft, or restored from a backup), or null when there is none. Changes nothing."
@@ -696,16 +721,19 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return {"work": None if current is None else current.to_dict(), "backups": works.backups(ws, saved=True)}
 
     @tool(
+        "Back up the active work",
         "Back up the active work, only when the person asks for it: the song, its history, tags and memos, the render each vocal track keeps and the "
         "mutes, frozen as the next numbered file in Work/ (NNN.work.bak), checked to read back as the song; sing requests are not part of it. The work itself does not change. As every change, "
         "it is made only on the active work you last read (WORK_REPLACED otherwise: read the song again). A backup in place whose "
-        "completion failed is told as such (WORK_UNCONFIRMED). Main agent only."
+        "completion failed is told as such (WORK_UNCONFIRMED). Main agent only.",
+        additive=True,
     )
     def backup() -> dict[str, Any]:
         _main_only(caller(), "back up the work")
         return works.backup(ws, expect=calls.expected())
 
     @tool(
+        "Restore a work backup",
         "Restore a backup, only when the person asks for that one: number, its number from get_backups. The work there now is backed up first "
         "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
         "A backup a newer Bandroom saved is not restored (WORK_NEWER: the person updates Bandroom). "
@@ -719,6 +747,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return works.restore(ws, number, expect=calls.expected())
 
     @tool(
+        "Start a new draft",
         "Start a new draft, only when the person asks for one: a new song (title, default the project folder's name; key, bpm and time_sig, "
         f"default {NEW_SONG['key']}, {NEW_SONG['bpm']} and {NEW_SONG['time_sig']}) becomes the active work, with this project's soundfonts, "
         "voicebanks and settings. The work there now is backed up first (backup in the answer): nothing of it is "
@@ -738,6 +767,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return works.new_work(ws, song, expect=calls.expected())
 
     @tool(
+        "Request audio of song bars",
         "Listen to song bars ('9' or '9-12'). The answer gives the common audio output: the song as the studio plays it "
         "from its beginning, with the render each vocal track keeps and without the tracks switched off, cut to those bars, "
         "as WAV audio after the JSON, which names the work it is of (work), its revision, bars and seconds, the tracks switched off (muted), how "
@@ -751,6 +781,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return await common_output(ws, store, bars)
 
     @tool(
+        "Request a vocal track render",
         "Have the studio render a vocal track (track: its name) whole, as the person's Sing does: an open studio page of this project takes your request "
         f"within {CLAIM_SECONDS} seconds and renders, in the page, the whole track as it is now with its voice and vocoder, rests silent; nothing "
         "is rendered on the server, and editing or listening never renders. Each request renders again, the same words included, and the new render "
@@ -1116,9 +1147,10 @@ def _too_many(wait: float) -> BandroomError:
 
 @functools.total_ordering
 class _Tool:
-    """A registered tool: its name, description, how its arguments are read (``ToolArguments``) and its function."""
+    """A registered tool: its name, title, description, effects, how its arguments are read (``ToolArguments``) and its function."""
 
-    def __init__(self, fn: Callable[..., Any], description: str) -> None:
+    def __init__(self, fn: Callable[..., Any], title: str, description: str, *, additive: bool) -> None:
+        self.title, self.additive = title, additive
         self.name, self.description, self.fn = fn.__name__, description, fn
         self.arguments = ToolArguments(fn)
 
@@ -1130,7 +1162,18 @@ class _Tool:
 
     def listed(self) -> dict[str, Any]:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
-        return {"name": self.name, "description": self.description, "inputSchema": self.arguments.schema}
+        # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
+        # an export or backup. All tools stay within Bandroom and the project. Only setup can download sounds.
+        read_only = self.name not in WORK_WRITES
+        return {
+            "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": read_only,
+                "destructiveHint": not read_only and not self.additive,
+                "openWorldHint": False,
+            },
+        }
 
 
 # The tools that change the work, or put another in its place: each is decided from the work this server's caller last
@@ -1160,10 +1203,10 @@ class BandroomServer:
         self._tools: dict[str, _Tool] = {}
         self.admission = Admission()
 
-    def add_tool(self, fn: Callable[..., Any], *, description: str) -> None:
+    def add_tool(self, fn: Callable[..., Any], *, title: str, description: str, additive: bool) -> None:
         """Register a tool, with how its argument values are read (``ToolArguments``): the one reading Bandroom checks
         them by and calls the tool with."""
-        self._tools[fn.__name__] = _Tool(fn, description)
+        self._tools[fn.__name__] = _Tool(fn, title, description, additive=additive)
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Every tool, as the server lists them, in the order they were registered."""

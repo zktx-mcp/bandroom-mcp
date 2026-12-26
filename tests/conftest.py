@@ -128,7 +128,7 @@ def song(empty: Session) -> Session:
 
 
 def registered_tools(session: Session) -> list[dict[str, Any]]:
-    """The tools the MCP server lists ({name, description, inputSchema}), in the order they are listed."""
+    """The tools the MCP server lists, in the order they are listed."""
     return server_of(session).list_tools()
 
 
