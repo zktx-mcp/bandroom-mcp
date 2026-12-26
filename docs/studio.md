@@ -1,0 +1,54 @@
+# Work in Studio
+
+[Getting Started](../README.md#getting-started) · [Projects and updates](projects.md) · [Glossary](../bandroom/guide/composing/words.md)
+
+## Choose a sound or mark a passage
+
+**Track** and **Mix** show the same arrangement. Each instrument or vocal has a unique name and one row in creation order. Renaming it keeps its place and settings. Click a lane to jump to a bar or drag to move the playhead. Switching views keeps your position and mutes.
+
+- In **Track**, click an instrument name to see its notes and automation. Click its sound to preview a different starting instrument. Later instrument changes stay in place. If the soundfont has changed since you opened the list, reopen it before choosing.
+- Click the padlock in **Track** to prevent the assistant from editing that track's contents. Click again to unlock it. You can still mix a locked track, and changes to the arrangement can affect how it plays.
+- **Shift+drag** across bars and lanes to mark a passage. The assistant can read these marks with `get_selection`. Focusing a track or picking names in Mix keeps your marks and does not tell the assistant which bars you mean.
+- In **Memos**, enter a title, a note or both. Press **Save** or **Cmd/Ctrl+Enter**. **Cancel** leaves the selection in place. The assistant can read and reply to [tags and memos](../bandroom/guide/composing/tags.md).
+
+### Instrument files
+
+Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. These downloads are Bandroom's only runtime internet access.
+
+You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track. If a selected file is missing, unreadable or replaced, restore it, choose a sound again or mute that track to hear the rest. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
+
+## Balance the mix
+
+In **Mix**, pick one name for **Volume** and **Pan**, plus **FX sends** on instruments. Pick several names for **Linked volume**. Drag the slider or drag a picked row's volume sideways. Start with a nonzero part. Dragging an unpicked row's volume picks just that part. **Select all** and **Clear** affect Mix picks only.
+
+Release to save one edit or press **Escape** during the adjustment to cancel. Instrument automation can override a base level, even zero. See the [mix guide](../bandroom/guide/composing/mix.md#mixing-in-the-studio) for range selection, scaling limits and when you'll hear changes.
+
+A crossed-out speaker means the track is muted. The top speaker controls all tracks. It shows one wave for a partial mute and a question mark when Studio cannot read the mute state. Mutes persist across sessions and apply to playback, AI listening and WAV export.
+
+## Add singing
+
+1. Put your DiffSinger voicebank, compatible vocoder and any pronunciation files inside `Resources/`. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
+2. Ask the assistant to check the available voices and matching vocoders with `get_voices`. Choose both, then ask it to create a vocal track, write the lyrics and fit them to a melody on an instrument track. That instrument is the guide. You can mute or lock it without stopping the vocal. For a choir, use separate vocal tracks.
+3. In **Track**, click the vocal track's name or choose its lyrics in the caption selector. Check the words and guide notes. A visible caption alone does not select a vocal for rendering. A current fit must include at least one sung note.
+4. Press **Sing** with the intended track's name. Keep Studio open while it renders the whole track. The progress dialog blocks Studio controls and the render cannot be paused or canceled. It may take several times the length of the part. If the vocal inputs change during rendering, Studio discards the result. Only you can confirm changed synthesis files.
+5. Look for the waveform, then click the vocal track's speaker to unmute it. New vocals start muted. Mute the guide to hear the vocal without its guide instrument. Press **ⓘ** to inspect what the models received.
+
+After changing the melody, ask the assistant to refit the words. Press **Sing** again to hear changes. The caption follows the written words, while playback keeps the previous recording until a new render succeeds. The assistant can also request a render with Studio open. See [Singing](../bandroom/guide/composing/singing.md) for render requests, pronunciation, timing and what happens if a vocal has no recording.
+
+### Check voice files
+
+The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it matches the eight acoustic settings. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What the voicebank needs](../bandroom/guide/composing/singing.md#what-the-voicebank-needs).
+
+The phoneme table must map each phoneme to an integer in a JSON object. An optional variance model must accept phoneme durations and predict only breathiness and tension. The embedded Studio runs the models locally in a Web Worker. If it reports `CANNOT_SING` or `VOICE_UNAVAILABLE`, check the named words or files with the assistant before trying again.
+
+## Export your song
+
+| Format | How to save it | What you get |
+|---|---|---|
+| MIDI | **Download MIDI** or ask for `common.mid`. The assistant can also export a past revision to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
+| RMIDI | **Download RMIDI** in Studio. | MIDI with a sound bank. Even muted tracks need their soundfonts. Studio reports any bank or kit number changes. Check playback in your target player and the licenses before sharing. |
+| WAV | **Download WAV** or ask for `common.wav`. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
+
+Both MIDI formats carry lyric events, without the recorded vocals. Studio downloads use your app's browser save controls. Assistant exports go into the project. Only **Replace** in the local dialog permits overwriting an existing file. A switch of active work during confirmation stops that export.
+
+An assistant can request a passage without exporting a file. Bandroom keeps no copy of the audio it returns. [AI listening](../bandroom/guide/composing/listening.md) explains what the app receives, which parts are included and why delivery alone cannot establish what the assistant heard.

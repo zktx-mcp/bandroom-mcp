@@ -74,7 +74,7 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
     texts = {
         "the server instructions": server_of(song).instructions,
         "AGENTS.md": guide_text(),
-        "README.md": (root / "README.md").read_text(encoding="utf-8"),
+        **{name: (root / name).read_text(encoding="utf-8") for name in ("README.md", "docs/projects.md", "docs/studio.md")},
         **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
         **{f"{t['name']}'s description": t.get("description") or "" for t in tools},
     }
@@ -94,9 +94,10 @@ def test_the_guide_names_what_the_export_adds():
         assert f"CC{number}" in text
 
 
-def test_the_readme_lists_every_tool(song):
+def test_the_readme_links_to_the_tools_page():
     readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    assert [t["name"] for t in registered_tools(song) if f"`{t['name']}`" not in readme] == []
+    links = re.findall(r"(?<!!)\[[^\]\n]+\]\(([^)\s]+)\)", readme)
+    assert "https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/tools.md" in links
 
 
 def test_tools_page_lists_exactly_the_registered_tools(song):
