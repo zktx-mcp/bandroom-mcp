@@ -36,18 +36,27 @@ _served: BandroomServer | None = None  # the tools this process serves, once ``s
 
 def instructions(ws: Workspace) -> str:
     """What the server tells the AI app as it starts, with a project in its folder or none yet (``INSTRUCTIONS``): the
-    folder it acts on, how the person's asking to use Bandroom there opens the project or makes one (only in the folder
-    the person opened), that the project's instructions (``AGENTS.md``, which a new project's init writes during the
-    session) are read once the song is open, and how to run Bandroom's commands there with this installation
+    folder it acts on and that no other is searched or copied from unasked, how the person's asking to use Bandroom
+    there opens the project or makes one (only in the folder the person opened, whatever else is in it), that the song
+    is read and changed only with the tools, also when one fails, what to do when an error is not resolved and what a
+    check of a problem shows, that the project's instructions (``AGENTS.md``, which a new project's init writes during
+    the session) are read once the song is open, and how to run Bandroom's commands there with this installation
     (``workspace.command``), the studio opened as those instructions say."""
     return (
-        f"{INSTRUCTIONS} Bandroom works only in the folder it was started in, {ws.root}, never in another. When the person "
-        "asks to use Bandroom there, call `join`: in a folder that holds a project it opens the song as it is. If it answers "
-        "NOT_A_PROJECT, the folder has no project yet. Make one only in the folder the person opened in the app, your "
-        f"working folder: if that is not {ws.root}, run nothing and ask the person to open the song's folder in the app. "
-        f"Otherwise run `{command('init')}` in that folder (with --title, --key, --bpm or --time-sig only when the person "
-        "gives them), tell the person what it printed, then call `join` again. Never run `init` where a project is, and "
-        "tell the person any error as it is, with its hint. Once `join` opens the song, read AGENTS.md in that folder, the "
+        f"{INSTRUCTIONS} Bandroom works only in the folder it was started in, {ws.root}, never in another. Do not look in "
+        "other folders for a song or a project, or copy or move files into or out of this one, unless the person asks you "
+        "to. When the person asks to use Bandroom there, call `join`: in a folder that holds a project it opens the song as "
+        "it is. If it answers NOT_A_PROJECT, the folder has no project yet. Make one only in the folder the person opened "
+        f"in the app, your working folder: if that is not {ws.root}, run nothing and ask the person to open the song's "
+        f"folder in the app. Otherwise run `{command('init')}` in that folder (with --title, --key, --bpm or --time-sig "
+        "only when the person gives them), tell the person what it printed, then call `join` again. Files the person "
+        "already has in the folder are no reason to hold back: `init` leaves them as they are, apart from its own section "
+        "in an AGENTS.md, and says so when it cannot make the project. Never run `init` where a project is, and tell the "
+        "person any error as it is, with its hint. Read and change the song only with Bandroom's tools: when one fails, do not "
+        "read or edit the files in Work/ or .bandroom/ in its place. Follow an error's hint within what the person asked "
+        "of you; if neither the hint nor `doctor` resolves it, stop that task and tell the person what is needed. When "
+        "you check a problem, report only the facts it needs: never show a whole settings file, a token or any other "
+        "credential. Once `join` opens the song, read AGENTS.md in that folder, the "
         "project's instructions (init writes them, so the app may not have loaded them), and follow them. Run Bandroom's "
         "other commands in that folder the same way, with `connect`, `doctor`, `studio` or `--version` in place of `init`: "
         "that command line runs the installation this server runs, which a `bandroom-mcp` on PATH may not be. `studio` "

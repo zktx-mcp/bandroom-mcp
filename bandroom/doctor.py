@@ -50,8 +50,14 @@ def _project(folder: Any) -> list[Check]:
         checks.append(Check("event log", OK, f"{state['revision']} events, state {state_hash(state)[:12]}"))
     except BandroomError as exc:
         checks.append(Check("event log", FAIL, f"{exc.message}. {exc.hint or ''}".strip()))
-    except Exception as exc:  # report, don't crash the doctor
-        checks.append(Check("event log", FAIL, str(exc)))
+    except Exception:  # report, don't crash the doctor
+        # a failure Bandroom does not recognize: its text is no diagnosis, so the check neither shows it nor guesses a
+        # cause, and says what is known and what to do
+        checks.append(Check(
+            "event log", FAIL,
+            "Bandroom could not read the song of the active work, for a reason it does not recognize. Stop the work that "
+            "needs the song and tell the person what this check says; leave the files in Work/ as they are.",
+        ))
     checks.append(_soundfonts(ws))
     return checks
 

@@ -633,7 +633,7 @@ $("memos-deleted").addEventListener("change", filtered);
 
 // The memo bar, off in the page until this script runs it (index.html): Hide only hides the pad, and stays; the filters
 // and Expand all look at the memos of the song shown, so they are offered while that song is the project served (also
-// while the server does not answer), else off with why (none read yet, or another project's being read).
+// while the server's status cannot be checked), else off with why (none read yet, or another project's being read).
 function offerBar() {
   const why = current() ? null : studio.readiness() ?? "The studio is reading the song of the project it has open now.";
   for (const id of ["memos-author", "memos-deleted", "memos-collapse"]) offer($(id), why);

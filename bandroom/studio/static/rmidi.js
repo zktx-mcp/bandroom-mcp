@@ -26,7 +26,7 @@ function report(revision, lines, heading, earlier) {
 }
 
 // A request is of the song shown, and is asked for only while the studio can work on it (app.js ``studio.readiness``:
-// a song read, its project the one served, the server answering): otherwise the button is off and says why, so a
+// a song read, its project the one served, the server's status checked): otherwise the button is off and says why, so a
 // request's project and the projects served when it was asked (``asked``) are of the same song. One at a time: the page is
 // held until the file is handed over or refused (progress.js), and says so there.
 const offerButton = () => offer(button, studio.readiness());

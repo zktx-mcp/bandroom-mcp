@@ -45,7 +45,7 @@ export async function serveStudio(pyodide: PyodideInterface, settings: Record<st
       } catch (error) {
         process.stderr.write(`studio: ${request.method} ${request.url}: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
         status = 500;
-        body = Buffer.from(JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "The studio server failed to answer", where: null, hint: null } }));
+        body = Buffer.from(JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "The studio server could not complete the request", where: null, hint: "Reload the page; `bandroom-mcp doctor` checks the project." } }));
         headers = { "Content-Type": "application/json; charset=utf-8", "Content-Length": String(body.length), "Cache-Control": "no-store" };
       }
       response.writeHead(status, headers);

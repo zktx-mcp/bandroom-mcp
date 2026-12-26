@@ -246,7 +246,7 @@ class Handling:
             return self._error(400, exc)
         except Exception:
             traceback.print_exc(file=sys.stderr)
-            return self._error(500, BandroomError("INTERNAL_ERROR", "The studio server failed to answer", hint="Reload the page; `bandroom-mcp doctor` checks the project."))
+            return self._error(500, BandroomError("INTERNAL_ERROR", "The studio server could not complete the request", hint="Reload the page; `bandroom-mcp doctor` checks the project."))
 
     async def _get(self, path: str, query: dict[str, str]) -> Answer:
         if path in ("/", "/index.html"):

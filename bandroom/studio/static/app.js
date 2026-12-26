@@ -112,7 +112,7 @@ export async function request(path, init) {
   if (res.ok) return res;
   const body = await res.json().catch(() => null);
   if (body?.error) throw { ...body.error, refused: res.status === 400, revision: body.revision };
-  throw { code: `HTTP_${res.status}`, message: res.statusText || "The studio server failed to answer" };
+  throw { code: `HTTP_${res.status}`, message: res.statusText || `The request to the studio server failed (HTTP ${res.status})` };
 }
 
 // A GET without a body, a POST with one: its JSON answer.
@@ -306,21 +306,21 @@ studio.isCurrent = (project) => studio.isShown(project) && JSON.stringify(projec
 
 // --- readiness -----------------------------------------------------------------
 // The one decision of whether what is done to the song shown can be done now (``studio.readiness``): null when it can,
-// else why not, which a control that is off for it shows as its title. It can when the last status check was answered
-// (``answering``), a song is shown, and its project is the one the server names (``studio.isCurrent``). So nothing is
+// else why not, which a control that is off for it shows as its title. It can when the last status check succeeded
+// (``checked``), a song is shown, and its project is the one the server names (``studio.isCurrent``). So nothing is
 // done to a song before one is read, after the first read failed, while the server names another project and its
-// song is not read (also when that read failed), or while the server does not answer: a request then would go to a
-// server that may no longer have the song shown, or none. What only looks at the song shown does not ask this, and
-// stays while the server does not answer: what is done on the picture shown (scrolling, moving the playhead, choosing
+// song is not read (also when that read failed), or while the status cannot be checked (no answer, an error answer or
+// one that cannot be read): a request then would go to a server that may no longer have the song shown, or none.
+// What only looks at the song shown does not ask this, and stays while the status cannot be checked: what is done on the picture shown (scrolling, moving the playhead, choosing
 // the track shown, Stop, typing in a draft) asks nothing of the project, and ``load`` puts it back when another
 // project's song is drawn; what points at that project's own things (picking a tag, the memos' filters) asks that the
 // song shown is the project served (``studio.isCurrent``). A song of the same project read again,
 // or a read of it that failed, changes nothing here: the server still has that project, and says so in each answer.
 // Each control that does such a thing is also off for its own reasons (a save of it waiting, no tracks), in its own
 // code, which draws it from this and those together.
-let answering = false;
+let checked = false;
 studio.readiness = () =>
-  !answering ? "The studio server is not answering. This comes back once it does."
+  !checked ? "The studio could not check its server's status. This comes back once a check succeeds."
   : !studio.song ? "The studio has not read the song yet."
   : !studio.isCurrent(studio.song.project) ? "The studio is reading the song of the project it has open now."
   : null;
@@ -364,7 +364,7 @@ function offerDownload(why) {
 // The status checks asked so far: what one says is known to be read after everything answered before it was asked.
 let statusAsked = 0;
 
-// The newest status check whose answer, or the lack of one, set ``answering``: an earlier one coming later says nothing.
+// The newest status check whose outcome set ``checked``: an earlier one coming later says nothing.
 let decided = 0;
 
 // Which project folder and active work the server has open, where that work came from, and the numbered backups in Work/,
@@ -401,13 +401,13 @@ function drawWork() {
 
 async function poll() {
   const asked = ++statusAsked;
-  let answered = false;
+  let statusRead = false;
   try {
     const { project, revision, performance, unavailable, work, active_work, backups } = await api("/api/status");
-    answered = true;
+    statusRead = true;
     if (asked > decided) {
       decided = asked;
-      answering = true; // the server answers, whatever its song's read does below (``studio.readiness``)
+      checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
     }
     serving(project); // announces
     showWork(project, active_work, backups); // beside the title once the song shown is of that work
@@ -428,14 +428,15 @@ async function poll() {
     showError(null, "server");
   } catch (err) {
     setLive(false);
-    // the status check itself not answered: the server does not answer now (a failed read of the song after an answer
-    // is said, and changes nothing here)
-    if (!answered && asked > decided) {
+    // the status itself not read (no answer, an error answer or one that cannot be read): what the server has now is
+    // not known (a failed read of the song after the status was read is said, and changes nothing here)
+    if (!statusRead && asked > decided) {
       decided = asked;
-      answering = false;
+      checked = false;
       announce();
     }
-    showError(err.code ? err : { code: "OFFLINE", message: "Cannot reach the studio server", hint: "Is `bandroom-mcp studio` still running?" }, "server");
+    // the server's own error as it answered it; else what is known: the studio did not get its update
+    showError(err.code ? err : { code: "NOT_SYNCED", message: "The studio could not update from its server", hint: "Is `bandroom-mcp studio` still running?" }, "server");
   }
 }
 
@@ -1664,7 +1665,7 @@ function endGesture() {
   view.canvas.style.cursor = cursorOf(null);
 }
 
-// A selecting gesture that can no longer select (the server stopped answering, or named another project) ends at once,
+// A selecting gesture that can no longer select (the status could not be checked, or named another project) ends at once,
 // and its box with it: what is drawn is again the selection the server holds, which the AI reads. Nothing it drew is
 // sent later, also when the server answers again before the release; the press stays the canvas's until the browser
 // lets it go (``endGesture``), so its release and click do nothing more. A new press selects once it can.

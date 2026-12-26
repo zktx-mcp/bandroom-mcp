@@ -100,7 +100,7 @@ function status(text) {
 }
 
 // Why Play cannot start the song shown now, or null when it can: the song shown cannot be worked on (app.js
-// ``studio.readiness``: none read, another project served and its song not read, or the server not answering, which
+// ``studio.readiness``: none read, another project served and its song not read, or no status checked of the server
 // the soundfonts are read from), it has no track of either kind (``studio.lanes``), or what is switched off in it is not
 // known (a muted track would otherwise be heard). The one rule for the button and for Play by button or key (``toggle``).
 const notPlayable = () =>
@@ -308,7 +308,7 @@ function pause() {
 }
 
 // Play is of the song shown while it can be played (``notPlayable``, which the button shows): while another project's
-// song is being read, or the server does not answer, nothing starts. A Play waiting for sound to start does nothing
+// song is being read, or the server's status cannot be checked, nothing starts. A Play waiting for sound to start does nothing
 // once another project is served (app.js ``studio.projectsServed``), also when sound failed to start (the next Play tries again and says so).
 async function toggle() {
   if (transport.playing) return pause(); // what plays or is being prepared stops, whatever the song has now

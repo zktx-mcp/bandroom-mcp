@@ -152,6 +152,21 @@ def test_a_log_that_holds_no_song_is_told_and_left_as_it_is(project, cd, capsys)
         assert not _file(ws.common_mid).exists()
 
 
+def test_a_log_that_fails_unexpectedly_is_told_without_the_failure_text(project, cd, capsys, monkeypatch):
+    """Reading the song fails in a way Bandroom does not recognize (here a bare KeyError): the doctor fails the check
+    with something to go on, and the exception's own text is shown nowhere."""
+    def broken(store):
+        raise KeyError("track")
+
+    monkeypatch.setattr(EventStore, "state", property(broken))
+    cd(project.workspace.root)
+    assert run(["doctor"]) == 1
+    printed = capsys.readouterr()
+    line = next(row for row in printed.out.splitlines() if "event log" in row)
+    assert line.startswith("[fail] event log") and line.removeprefix("[fail] event log").strip()
+    assert "'track'" not in printed.out + printed.err
+
+
 def test_a_work_a_newer_bandroom_saved_is_told_and_left_as_it_is(project, cd, capsys):
     """The song after an update, met by a Bandroom that was not updated (here: its work format raised by one). The
     doctor, an export and the MCP server started before it, on a read, an edit and each way of replacing the work, all

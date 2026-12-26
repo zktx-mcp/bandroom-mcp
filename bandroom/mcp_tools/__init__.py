@@ -1205,7 +1205,8 @@ def _unexpected(what: str) -> BandroomError:
     return BandroomError(
         "INTERNAL_ERROR",
         f"{what} failed unexpectedly",
-        hint=f"Tell the person. The main agent can run `{COMMAND} doctor` in the project folder to check the project. Other tools still work.",
+        hint=f"What this call did is not known: tell the person. The main agent can run `{COMMAND} doctor` in the project "
+             "folder to check the project; if that does not resolve it, stop this task.",
     )
 
 

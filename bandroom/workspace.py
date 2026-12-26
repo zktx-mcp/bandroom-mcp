@@ -173,7 +173,8 @@ def check_ascii_path(path: Any) -> None:
             "NON_ASCII_PATH",
             f"The project path contains non-ASCII characters: {text}",
             where=text,
-            hint="Move the project to a folder whose full path uses only ASCII characters, then run the command again.",
+            hint="Run nothing here. Ask the person to move or rename the folder so that its full path uses only ASCII "
+                 "characters, then to open it in the app.",
         )
 
 
