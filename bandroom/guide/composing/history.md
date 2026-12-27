@@ -21,6 +21,8 @@ Each replacement gives the active work a new ID. The project keeps its connectio
 
 `WORK_NEWER` means a newer Bandroom than this one saved the file the message names: the active work, or the backup `restore` named. The song in it was not read or changed. While the active work is such a file, every read and edit of the song is refused, and `backup`, `restore` and `new_draft` put nothing in `Work/`. When it is a backup, only that restore is refused; nothing else is refused for it. Leave the file where it is, under its name: do not move, rename or replace it. Ask the person to update Bandroom in this app, then to restart the app's Bandroom server and the studio. Read the song again after that.
 
+`WORK_OLDER` means the same for a file an older Bandroom saved in a work format this one no longer reads, and the same is refused. Updating does not help: Bandroom does not convert it. Leave the file where it is and tell the person that the Bandroom version it was made with still opens it, and that this version works in a project of its own.
+
 ## What the history says
 
 `get_history` returns `changes`, each with `revision`, `author`, `type`, `target` and `time`, and:
@@ -36,7 +38,7 @@ Each replacement gives the active work a new ID. The project keeps its connectio
 | `song_info_set` | Title, starting values and song metadata (`set_song_info`). | `song_info` |
 | `structure_set` | Sections, order, occurrence settings and signature resolutions (`set_structure`). | `structure` |
 | `effects_set` | The song's effects: reverb, chorus, delay, equalizer. | `effects` |
-| `track_created`, `track_updated` | A new track, instrument or vocal; a track's instrument, style, mix, bend range, voice, vocoder, lexicons, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
+| `track_created`, `track_updated` | A new track, instrument or vocal; a track's instrument, style, mix, bend range, what sings it, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track removed: an instrument track with its clips, a vocal track with its words and the audio it keeps. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
 | `lyrics_written` | A vocal track's words written whole, or cleared (`write_lyrics`). | the vocal track |

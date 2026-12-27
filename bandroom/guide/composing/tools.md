@@ -14,8 +14,8 @@ Read `words` first if a term here is new to you.
 | `set_song_info` | Change the title, the starting tempo, key and time signature, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
-| `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `vocoder` and `lexicons`. Both take `mix` (see `lyrics`). |
-| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `vocoder` and `lexicons`. Notes and kept audio stay. |
+| `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
+| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
 | `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
 | `write_lyrics` | Write a vocal track's words apart from the notes and fit them to one instrument track's melody. See `lyrics`. |

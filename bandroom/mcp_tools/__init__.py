@@ -41,7 +41,7 @@ from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
 from bandroom.core.rules import require_sings
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
-from bandroom.engine import ask_sing, held as engine_held, observe_resources, render_evidence, sing_step, sing_steps, singing_inputs, work_read
+from bandroom.engine import ask_sing, held as engine_held, observe_resources, render_evidence, sing_step, sing_steps, work_read
 from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
@@ -279,7 +279,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
-        "owner, mix, voice, vocoder and lexicons (needs track). "
+        "owner, mix and what sings it (needs track). "
         "detail='section': grid, chords, defaults, clips and occurrence_settings in one section (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
         "detail='clip': that clip exactly as written, with note lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
@@ -287,11 +287,12 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
         "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
         "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed')). "
-        "detail='lyrics': a vocal track whole (needs track): text, language, marks, voice, vocoder, lexicons, owner, how its fit stands (state: current, stale or none) "
+        "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
         "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
-        "and plays it whatever changed since: words, fit, voice, notes or tempo), none, or unreadable; the render it plays (current: its place, and given: what its "
-        "models were given, each phoneme sounding with its time and pitch, not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
+        "and plays it whatever changed since: words, fit, voice, notes or tempo), none, or unreadable; the render it plays (current: its place, and given: the voice, "
+        "vocoder (null for a Classic voicebank's), methods and color it was made with, the engine's remarks, and each phoneme with its time and pitch as the engine's score had them, "
+        "not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
         "apart from what it needs before it can be rendered (needs: fit, voice, vocoder). "
         "detail='melody': the notes an instrument track plays, numbered in the order it plays them over the whole song, with the melody identity a fit is "
         "written with and what the vocal tracks that follow it sing on them (needs track; get_guide('lyrics'))."
@@ -421,7 +422,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Add a track",
         "Add a track. track: its name, any text but empty and not another track's; a short one such as Piano, Drums or Lead Vocal is easiest to call it by. "
         f"kind: '{INSTRUMENT}' (the default) or '{VOCAL}'. A vocal track sings words (write_lyrics) with a voice in the studio: it takes only mix "
-        "({'volume', 'pan'}) and what sings it, voice, vocoder and lexicons (as set_track takes them), and starts muted until the person switches it on. "
+        "({'volume', 'pan'}) and what sings it, voice, voice_color, vocoder, pronunciation and lexicons (as set_track takes them), and starts muted until the person switches it on. "
         "An instrument track needs instrument: a General MIDI program number (" f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" ") or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
@@ -449,13 +450,15 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         gs: dict[str, Any] | None = None,
         soundfont: str | None = None,
         voice: str | None = None,
+        voice_color: str | None = None,
         vocoder: str | None = None,
+        pronunciation: dict[str, dict[str, str]] | None = None,
         lexicons: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         made = add_track(
             store, caller(), track, instrument, style, kind=kind, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
-            modulation_depth_range=modulation_depth_range, gs=gs, soundfont=soundfont, voice=voice, vocoder=vocoder, lexicons=lexicons,
-            sounds=request_sounds(ws),
+            modulation_depth_range=modulation_depth_range, gs=gs, soundfont=soundfont, voice=voice, voice_color=voice_color,
+            vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
         )
         return made
 
@@ -485,7 +488,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "characters (code points) from 0. The guide is only read: its owner, lock and mute do not matter. "
         "A change to the melody leaves the lyrics as they are and their fit stale (write answers list lyrics_stale): read the melody again and write the fit again. "
         "Neither the words nor the fit change the audio the track keeps: it plays its last render until it is rendered again (sing). "
-        "What sings them (voice, vocoder, lexicons) and the track's mix are set_track's. Only the vocal track's owner writes its words. Read get_guide('lyrics')."
+        "What sings them and the track's mix are set_track's. Only the vocal track's owner writes its words. Read get_guide('lyrics')."
     )
     def write_lyrics(
         track: str,
@@ -518,9 +521,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "The notes stay as they are. "
         "A vocal track takes only new_name, mix ({'volume', 'pan'}, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}; default volume {VOCAL_MIX['volume']}, "
         f"pan {VOCAL_MIX['pan']} center; no part of what is rendered) and what sings it: voice, the voicebank, and vocoder, each by its folder's path inside the "
-        "project's Resources/ folder as get_voices lists them (kept as given, whether or not it is there; no vocoder is chosen unless you give one); "
+        "project's Resources/ folder as get_voices lists them (kept as given, whether or not it is there; a DiffSinger voicebank is sung with a vocoder, and none is chosen unless you give one; "
+        "a Classic UTAU one is sung without); "
+        "voice_color: one of the voicebank's voice_colors (its first when left out); pronunciation: by language tag, the singing engine's method that says the "
+        "language, one for the voicebank's type, and the pronunciation data the method reads, a file or a folder inside Resources/ ({'en': {'method': '...', 'data': '...'}}, as get_voices lists the methods); "
         "lexicons: pronunciation lexicons the project supplies, by language tag, each a file's path inside Resources/ ({'en': 'lexicons/en.dict'}), "
-        f"looked up before the voicebank's own dictionary (none is guessed for a language you do not name); unset: any of {either(VOCAL_SETTINGS)}. "
+        "looked up before the method. pronunciation and lexicons are each written whole; a method left out is the voicebank's own or the only one there is for "
+        "the language, and no file is guessed; "
+        f"unset: any of {either(VOCAL_SETTINGS)}. "
         "None of these changes the audio it keeps. "
         "Only the main agent may call this, on tracks it owns (a track the person locked is refused with NOT_OWNER)."
     )
@@ -545,7 +553,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         sequencer_specific: list[dict[str, Any]] | None = None,
         unset: list[str] | None = None,
         voice: str | None = None,
+        voice_color: str | None = None,
         vocoder: str | None = None,
+        pronunciation: dict[str, dict[str, str]] | None = None,
         lexicons: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         return change_track(
@@ -553,7 +563,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, new_name=new_name,
             instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
             device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset,
-            voice=voice, vocoder=vocoder, lexicons=lexicons, sounds=request_sounds(ws),
+            voice=voice, voice_color=voice_color, vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
         )
 
     @tool(
@@ -587,17 +597,27 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "List voicebanks and vocoders",
         "List the voicebanks and vocoders in the project's Resources/ folder (subfolders too), each by its folder's path there, as a vocal track "
-        "takes them for voice and vocoder (create_track, set_track). A voicebank is a folder whose dsconfig.yaml declares an acoustic model, a vocoder a folder with a vocoder.yaml. "
-        "Each voicebank gives whether its acoustic model file is there (acoustic: 'file', or why not) and the languages its files name, each list by "
+        "takes them for voice and vocoder (create_track, set_track). A voicebank is a folder with a character.txt, of one type (type): 'utau', a Classic UTAU one, sung from its recordings "
+        "with no vocoder; or 'diffsinger', whose dsconfig.yaml declares an acoustic model, sung with a vocoder, a folder with a vocoder.yaml. "
+        "Each voicebank gives whether its character.txt is there (character: 'file', or why not; the singing engine takes none without it) and the voice_colors it names. "
+        "A DiffSinger one also gives whether its acoustic model file is there (acoustic) and the languages its files name, each list by "
         "where it is written: language_ids (its language table) and dictionaries, with num_lang, use_lang_id and the vocoder its config names "
-        "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those whose eight acoustic settings hold the same as "
-        "the voicebank's and whose models are there (of the eight, only the voicebank's hop size and lowest and highest mel frequency have a "
-        "value when left out, the DiffSinger format's 512 samples, 40 Hz and 16000 Hz, named in settings_defaulted; any other setting left out "
-        "has none and matches nothing). None of this says how well a language is sung. problems: what could not be read, and what was not looked into "
+        "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those the engine takes its output to and whose models are there. "
+        "A setting a config leaves out holds the engine's own value and is named in settings_defaulted; without the engine it is not known and matches nothing. "
+        "None of this says how well a language is sung. pronunciation_methods: the engine's ways to say a language (set_track's "
+        "pronunciation), each for one type of voicebank (voice), with the pronunciation data it reads (data; null for none), which the project supplies "
+        "under any name: a file, by the name OpenUtau gives it, or for a Chinese method the folder of csharp-pinyin's dictionaries, dict/mandarin or dict/cantonese, "
+        "needed for lyrics in Chinese characters only; and the dictionary it reads in a DiffSinger voicebank's dsdur folder (dsdict.yaml when that one is not there). engine: null when this installation has none for this computer: "
+        "nothing can be sung on it. problems: what could not be read, and what was not looked into "
         "(a link is never followed). Read get_guide('lyrics')."
     )
     def get_voices() -> dict[str, Any]:
-        return voices_view(observe_resources(ws, store, calls.deadline()))
+        observed = observe_resources(ws, store, calls.deadline())
+        found, engine = voices_view(observed), observed["engine"]  # what the project holds is told without an engine too
+        if engine is None:
+            return {**found, "engine": None}
+        methods = [{"method": m["name"], "voice": m["voice"], "language": m["language"], "data": m["pack"], "dictionary": m["dictionary"]} for m in engine["methods"]]
+        return {**found, "engine": singing.ENGINE, "pronunciation_methods": methods}
 
     @tool(
         "Add a tag",
@@ -763,7 +783,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Restore a work backup",
         "Restore a backup, only when the person asks for that one: number, its number from get_backups. The work there now is backed up first "
         "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
-        "A backup a newer Bandroom saved is not restored (WORK_NEWER: the person updates Bandroom). "
+        "A backup a newer Bandroom saved (WORK_NEWER: the person updates Bandroom) or an older one saved (WORK_OLDER) is not restored. "
         "Nothing is replaced when the backup or the copy cannot be made and read "
         "back as a song, or when the work there is not the one you last read the song of (WORK_REPLACED). Once the copy is "
         "in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before are refused "
@@ -810,22 +830,21 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Request a vocal track render",
         "Have the studio render a vocal track (track: its name) whole, as the person's Sing does: an open studio page of this project takes your request "
-        f"within {CLAIM_SECONDS} seconds and renders, in the page, the whole track as it was when you asked with its voice and vocoder, rests silent; nothing "
-        "is rendered on the server, and editing or listening never renders. Each request renders again, the same words included, and the new render "
+        f"within {CLAIM_SECONDS} seconds and the studio renders the whole track as it was when you asked, with its voice and, for a DiffSinger one, its vocoder, rests silent; "
+        "editing or listening never renders. Each request renders again, the same words included, and the new render "
         "takes the place of the one the track kept. You may ask for a vocal track you own; the instrument track it follows is only read (its owner, "
-        "lock and mute do not matter). It is checked first, with the files as they are then: words that cannot be said (no hint, lexicon or voicebank "
-        "dictionary says them; lexicons are files the project supplies in Resources/), a fit that does not match a word, or what the voicebank cannot "
-        "do is refused with what is missing or short (CANNOT_SING), and nothing is asked. That check promises no render: the page checks the track and "
-        "reads the files again, and the outcome can still be refused (its error says why, such as SUNG_LINE_CHANGED) or failed (its message says why). "
+        "lock and mute do not matter). The song is checked first: a track with no current fit or voice, or a sung word with neither a language nor a "
+        "hint, is refused (CANNOT_SING), and nothing is asked. What the voicebank and the singing engine can do is found as it is rendered: words they "
+        "cannot say, a note too short for its sounds, a DiffSinger voice with no vocoder named, a missing file, dictionary, method or color fail the "
+        "request, and its outcome's message says which. "
         "A request to render asks for no change of the song. "
         "When no page takes it, it is withdrawn and nothing is rendered "
-        "(SING_NOT_CLAIMED). When the files of the voice, vocoder or a lexicon are not the ones the track was rendered with, or the voicebank lost a "
-        "model it was rendered with or has one it was rendered without, the page does not render: only the person confirms that, in the studio "
-        "(outcome confirmation_needed). The answer "
+        "(SING_NOT_CLAIMED). When a voice, vocoder, pronunciation data or lexicon the track was rendered with has other files now, "
+        "or the singing engine is another version, nothing is rendered: only the person confirms that, in the studio (outcome confirmation_needed). The answer "
         "says how your request stands (request: its last step, claimed or finished with its outcome, and since when; claimed says a page took it, not "
-        "that it is still at it) and what the check found when you asked (phrases: how many the track has to render; predict: what the voicebank's files would "
-        "predict), which is not what was rendered: how the rendering ended is the request's outcome. Later, get_state(detail='lyrics', track) gives the newest "
-        "request of the track (request: yours only while the same work is active and its id is yours) and what the models of the render it keeps now were given (current: given), "
+        "that it is still at it): the track may still be rendering when the call answers. Later, get_state(detail='lyrics', track) gives the newest "
+        "request of the track (request: yours only while the same work is active and its id is yours) and what the render it keeps now was made with (current: given: "
+        "its voice and vocoder, which the track may name otherwise since, its color, and the engine's remarks, such as sounds cut short for want of time), "
         "which the person's Sing may have made after yours. "
         "No audio is given: listen to "
         "hear it; a vocal track switched on with no render is left out of what you hear, and listen says so "
@@ -838,8 +857,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             state = store.state
             name, found = require_sings(state, agent, track if target is None else track_named(state, target))
             target = found["id"]
-            line = singing.line(state, name)
-            planned = singing.plan(line, singing_inputs(ws, store, deadline, **singing.inputs(line)))  # what cannot be rendered is refused before it is asked
+            line = singing.line(state, name)  # what the song cannot have sung is refused before it is asked
             number = ask_sing(ws, store, deadline, state["revision"], {"track": line.track, "input": line.input, "agent": agent, "made": utc_now()})
             if number is not None:
                 break
@@ -883,9 +901,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 hint="Start the studio as this project's AGENTS.md says (studio, run with the command line the server's instructions give) "
                      "and open its address in the app's embedded browser, or open the address of the one already running; keep it open, then ask again.",
             )
-        return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}), "phrases": len(planned["phrases"]),
-                "predict": planned["predict"],
-                "hint": "phrases and predict are what the check found when you asked, not what was rendered. get_state(detail='lyrics', track) gives the "
+        return {"track": name, "request": request_state({**told["request"], "steps": told["steps"]}),
+                "hint": "get_state(detail='lyrics', track) gives the "
                         f"newest request of the track, this one only while this work is active and its id is {number}, and the render the track keeps now, "
                         "which may be a later one than this request's."}
 

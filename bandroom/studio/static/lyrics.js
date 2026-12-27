@@ -9,7 +9,7 @@
 // their track) and changes nothing else but what this page shows, so it is open whenever a song is shown, also while
 // the studio is not ready to change the song (``studio.readiness``). The vocal track focused, when the caption shows it
 // and it needs nothing more before it can be rendered (its ``needs``, decided in core.vocals: a fit current to its
-// guide's melody that sings a note, a voice and a vocoder), is the one Sing sings (``studio.lyricsShown``, singing.js).
+// guide's melody that sings a note, a voice, and a vocoder for a DiffSinger one), is the one Sing sings (``studio.lyricsShown``, singing.js).
 // Whether it plays its render is not this: a vocal track plays the render it keeps whatever its fit.
 
 import { studio, trackWithId, vocalWithId } from "./app.js";

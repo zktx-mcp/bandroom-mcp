@@ -1,6 +1,6 @@
 # Instruments
 
-An instrument track starts with one instrument and may switch instruments during the song. For a vocal track, choose a voicebank and vocoder instead (see `lyrics`). For General MIDI, give `create_track` or `set_track` a program number or the full name below. Capitalization and punctuation do not matter. For example, `electric bass finger` matches the full name. For drums give `"drums"`.
+An instrument track starts with one instrument and may switch instruments during the song. For a vocal track, choose a voicebank instead (see `lyrics`). For General MIDI, give `create_track` or `set_track` a program number or the full name below. Capitalization and punctuation do not matter. For example, `electric bass finger` matches the full name. For drums give `"drums"`.
 
 | Family | Programs (number and name) |
 |---|---|

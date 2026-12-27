@@ -213,6 +213,11 @@ def make_dir(path: Any, *, parents: bool = False) -> None:
     _call("mkdir", {"path": _text(path), "parents": parents})
 
 
+def remove_tree(path: Any) -> None:
+    """The folder ``path`` and all in it removed (a link in it is removed, not followed); nothing when it is not there."""
+    _call("rmtree", {"path": _text(path)})
+
+
 def stage(folder: Any, name: str, data: bytes = b"", *, mode: int | None = None) -> str:
     """``data`` in a new temporary file of its own in ``folder``, named after ``name`` (hidden), written to the disk,
     owner-only unless ``mode`` is given: for the caller to put in place. A staging that fails leaves no file."""
@@ -263,6 +268,12 @@ def root() -> str:
     return _call("root")
 
 
+def vocal_engine() -> dict[str, str]:
+    """The build of the singing engine for this computer (``engine/vocal/system.mjs``), whether it is there or not: its
+    ``system``, as .NET names it (``osx-arm64``), its ``folder`` and its ``program``."""
+    return _call("vocal_engine")
+
+
 def strerror(code: str) -> str:
     """What this computer says of a system error, by its code (EADDRINUSE: "Address already in use")."""
     number = getattr(errno, code, None)
@@ -299,11 +310,22 @@ class Exchange:
     """A child process talked to in turns (``argv``, started at once): what is sent to its input, and its output read a
     line or a number of bytes at a time, each turn awaited for up to ``timeout`` seconds (TimeoutError when they run
     out; None waits as long as it takes). ``close`` ends its input and awaits its end: (exit status, its error output);
-    ``kill`` stops it wherever it is. OSError when it cannot be started or written to."""
+    ``kill`` stops it wherever it is. OSError when it cannot be started or written to. It has this process's
+    environment unless ``env`` is given.
 
-    def __init__(self, argv: Sequence[str]) -> None:
-        self.id = _call("session_start", {"argv": list(argv)})
+    With ``quiet`` it is a child no request waits on: the host tells what serves the requests when it wrote or ended
+    (``src/studio.mts``), which takes what there is (``take``), and stops one that writes nothing for ``quiet`` seconds;
+    its error output goes to this process's own as it comes, however it ends."""
+
+    def __init__(self, argv: Sequence[str], *, env: dict[str, str] | None = None, cwd: Any = None, quiet: float | None = None) -> None:
+        self.id = _call("session_start", {"argv": list(argv), "env": env, "cwd": None if cwd is None else _text(cwd), "quiet": quiet})
         self._open = True
+
+    def take(self) -> dict[str, Any]:
+        """What it wrote that is not yet taken, now: {lines, ended, status, failed}: its whole lines, whether it ended,
+        and then its exit status (None: stopped by a signal) and why it could not run on (``failed``, None when it
+        could)."""
+        return _call("session_take", {"id": self.id})
 
     async def write(self, data: bytes, timeout: float | None) -> None:
         await _awaited("session_write", {"id": self.id, "timeout": timeout}, data)
@@ -343,9 +365,9 @@ def serve(kind: str, settings: dict[str, Any]) -> None:
 
 
 def engine_read(reader: str, job: dict[str, Any]) -> Any:
-    """One job of an engine reader the host runs in its own process: ``resources`` (``engine/resources.mjs``
-    observe), ``soundfonts`` (its walk of Resources/ for soundfonts) or ``singing`` (``engine/singing.mjs``): what it
-    gave, JSON or bytes."""
+    """One job of the reader of Resources/ the host runs in its own process: ``resources`` (``engine/resources.mjs``
+    observe), ``soundfonts`` (its walk of Resources/ for soundfonts) or ``voice`` (what one voicebank's type is taken
+    from): what it gave, as JSON."""
     return _call(reader, {"job": job})
 
 

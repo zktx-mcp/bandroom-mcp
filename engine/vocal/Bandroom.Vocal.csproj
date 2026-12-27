@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Given to the build with -p (build.mjs), and so to every project of it: OpenUtauSource and PinyinSource, the
+       absolute paths of the unmodified checkouts; System, the system the engine is for, as .NET names it (osx-arm64);
+       MethodTables, the copy of OpenUtau's methods' tables without their word lists; and OpenUtau.Core.targets, what is
+       left out of OpenUtau's projects. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>$(System)</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>packages.$(System).lock.json</NuGetLockFilePath>
+    <!-- dist/ is this project's own output, bin/ and obj/ its intermediate files, and pinyin/ a project of its own. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;pinyin/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- OpenUtau finds the methods that say the words of a Classic voice in its Builtin assembly, beside the engine. -->
+  <ItemGroup>
+    <ProjectReference Include="$(OpenUtauSource)/OpenUtau.Core/OpenUtau.Core.csproj;$(OpenUtauSource)/OpenUtau.Plugin.Builtin/OpenUtau.Plugin.Builtin.csproj" />
+    <!-- Compiled into OpenUtau.Core by OpenUtau.Core.targets. -->
+    <Compile Remove="G2pResources.cs" />
+  </ItemGroup>
+
+  <!-- OpenUtau's own library that makes a Classic voice's sound, as its app takes it from its source tree: one for every
+       Mac, and one for each other system. -->
+  <PropertyGroup>
+    <NativeSystem>$(System)</NativeSystem>
+    <NativeSystem Condition="$(System.StartsWith('osx-'))">osx</NativeSystem>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(OpenUtauSource)/runtimes/$(NativeSystem)/native/*worldline*" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

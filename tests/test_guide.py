@@ -27,10 +27,12 @@ def test_overview_lists_every_topic(song):
         assert f"`{topic}`" in overview["text"]
 
 
-def test_each_topic_reads(song):
-    for topic in guide_topics():
+def test_each_topic_reads_whole_in_one_call(song):
+    folder = Path(bandroom.__file__).parent / "guide" / "composing"
+    for topic in ["index", *guide_topics()]:
         page = payload(tool(song, "get_guide", {"topic": topic}))
         assert page["topic"] == topic and page["text"].startswith("# ")
+        assert page["text"] == (folder / f"{topic}.md").read_text(encoding="utf-8")
 
 
 def test_unknown_topic_lists_the_topics(song):
@@ -43,12 +45,15 @@ def test_server_instructions_point_to_the_guide():
 
 
 TOOL_LISTS = ("WORK_WRITES",)  # the code's own lists of tools by name (``mcp_tools``): references to tools, not words of the code
+CS_STRING = re.compile(r'//.*|"((?:[^"\\\n]|\\.)*)"')  # a string C# code writes; a comment is passed over whole, quotes included
 
 
 def code_words() -> set[str]:
-    """Every string Bandroom's code writes: field names, setting values, event types and the rest; not what its lists of
-    tools (``TOOL_LISTS``) name."""
-    words: set[str] = set()
+    """Every string Bandroom's code writes, in Python and in its caller of the singing engine (``engine/vocal/*.cs``, which
+    opens a voicebank's files by the engine's own names of them): field names, setting values, event types and the rest;
+    not what its lists of tools (``TOOL_LISTS``) name."""
+    caller = Path(bandroom.__file__).parent.parent / "engine" / "vocal"
+    words = {word for path in caller.glob("*.cs") for word in CS_STRING.findall(path.read_text(encoding="utf-8"))}
     for path in Path(bandroom.__file__).parent.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         listed = {id(node) for assign in ast.walk(tree) if isinstance(assign, ast.Assign)
@@ -106,11 +111,6 @@ def test_tools_page_lists_exactly_the_registered_tools(song):
     listed = {name for cell in first_cells for name in re.findall(r"`(\w+)`", cell)}
 
     assert listed == {t["name"] for t in registered_tools(song)}
-
-
-def test_guide_pages_stay_readable_in_one_call():
-    for topic in ["index", *guide_topics()]:
-        assert len(guide(topic)["text"].encode("utf-8")) < 12_000
 
 
 def test_the_guide_is_written_in_english():

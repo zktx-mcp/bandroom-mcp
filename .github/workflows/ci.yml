@@ -1,5 +1,6 @@
-# Every push and pull request: the build, Bandroom's Python tests under Pyodide (pytest from a fresh environment), the
-# Node tests, and the release check of the versions and the package (nothing is published here).
+# Every push and pull request, on macOS: the build, the singing engine of every system a release is for (its build runs
+# the Mac's alone), Bandroom's Python tests under Pyodide (pytest from a fresh environment), the Node tests, and the
+# release check of the versions and the package that holds it all, as publish.yml makes it (nothing is published here).
 
 name: CI
 
@@ -11,20 +12,40 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  package:
+    runs-on: macos-15
     steps:
       - name: Check out
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
+      - name: Check out OpenUtau 0.1.576
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: stakira/OpenUtau
+          ref: bc194b6fe4897427a73066390b286e11205fd10f
+          path: openutau
+          persist-credentials: false
+      - name: Check out csharp-pinyin
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: wolfgitpr/csharp-pinyin
+          ref: 217de636b0223bb4c60b7f0b9d107d288303fed5
+          path: csharp-pinyin
           persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.14.0
           cache: npm
+      - name: Set up .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: engine/vocal/global.json
       - run: npm ci
       - run: npm run build
+      - name: Build the singing engine
+        run: node engine/vocal/build.mjs openutau csharp-pinyin
       - name: Python tests
         run: |
           python3 -m venv .venv

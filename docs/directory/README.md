@@ -20,9 +20,9 @@ The [review cases](review-cases.json) also cover requests the assistant should d
 
 ## Optional vocals
 
-Bring a compatible DiffSinger voicebank, matching vocoder and any necessary pronunciation files. Ask the assistant to list them with `get_voices`, choose a pair, and fit original words to a melody that plays one note at a time. Open Studio and press **Sing** on the vocal track, or ask the assistant to request the render. The voice models run locally. Keep Studio open until the waveform appears. Unmute the vocal, mute its guide if desired, and play the mix.
+Bring a Classic UTAU voicebank, or a DiffSinger one with a matching vocoder, and any necessary pronunciation files. Ask the assistant to list them with `get_voices`, choose one, and fit original words to a melody that plays one note at a time. Open Studio and press **Sing** on the vocal track, or ask the assistant to request the render. The voice is made locally. Keep Studio open until the waveform appears. Unmute the vocal, mute its guide if desired, and play the mix.
 
-Bandroom does not supply or download these models. A missing voicebank does not prevent instrumental composition. MIDI carries no recorded vocals. [Vocal instructions and limits](../studio.md#add-singing)
+Bandroom does not supply or download these files. A missing voicebank does not prevent instrumental composition. MIDI carries no recorded vocals. [Vocal instructions and limits](../studio.md#add-singing)
 
 ## Control and support
 

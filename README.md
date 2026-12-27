@@ -64,15 +64,17 @@ To try a change, **Shift+click** the last bar in the piano lane. Tell the assist
 ## Keep making music
 
 - [Work in Studio](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md) to choose sounds, mark passages and balance the mix. **Download WAV** saves the mix with any unmuted rendered vocals. MIDI and RMIDI carry lyric events without recorded voices.
-- [Add singing](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#add-singing) with your own DiffSinger voicebank, matching vocoder and any needed pronunciation files. You can write lyrics without them.
+- [Add singing](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#add-singing) with your own Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any needed pronunciation files. You can write lyrics without them.
 - [Manage projects and updates](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md) or [troubleshoot a project](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#troubleshooting).
 
 ## Other ways to install
 
-Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.3` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
+Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.4` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
 
 ## Reference
 
 [Composing guide](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/index.md) · [MCP tools](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/tools.md) · [Glossary](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/words.md) · [Commands](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#commands) · [Development](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/development.md)
 
-[MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE) · [Third-party notices](https://github.com/zktx-mcp/bandroom-mcp/blob/main/THIRD_PARTY_NOTICES.txt) · [License texts](https://github.com/zktx-mcp/bandroom-mcp/tree/main/LICENSES)
+Bandroom's own code is under the [MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE). The package also brings third-party parts under their own terms. Among them is the singing engine's library worldline, under GPL-2.0-or-later, and other code under the LGPL and MPL. [Their source for version 0.0.4](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.4/bandroom-mcp-0.0.4-source.tar.gz) is free to download.
+
+[Source and rebuilding](https://github.com/zktx-mcp/bandroom-mcp/blob/main/SOURCE-AVAILABILITY.md) · [Third-party notices](https://github.com/zktx-mcp/bandroom-mcp/blob/main/THIRD_PARTY_NOTICES.txt) · [License texts](https://github.com/zktx-mcp/bandroom-mcp/tree/main/LICENSES)

@@ -24,7 +24,7 @@ from .support import work_file
 
 SAMPLES = struct.pack("<4f", 0.0, 0.5, -0.5, 0.25)
 # facts of what a vocal track was rendered with, by name, as ``core.singing.known`` names them: the store keeps them as given
-SINGER, TENOR, VOCODER = '["voice","singer","engine"]', '["voice","tenor","engine"]', '["vocoder","vocoder","models","vocoder"]'
+SINGER, TENOR, VOCODER = '["voice","singer"]', '["voice","tenor"]', '["vocoder","vocoder"]'
 
 
 def deadline() -> float:
@@ -33,7 +33,7 @@ def deadline() -> float:
 
 def render_row(made_from: str = "a" * 64, samples: bytes = SAMPLES) -> dict:
     """A whole vocal track's render as ``core.singing.kept`` makes one (``samples``: its waveform), of the track with id 2."""
-    return {"track": 2, "input": made_from, "identity": "b" * 64, "rate": 44100, "hop": 2, "start": 3, "frames": 2,
+    return {"track": 2, "input": made_from, "identity": "b" * 64, "rate": 44100, "length": 4,
             "sha256": hashlib.sha256(samples).hexdigest(), "provenance": {"engine": "test", "voice": "singer", "vocoder": "vocoder"},
             "known": {SINGER: '"test"', VOCODER: '"one"'}, "evidence": {"phrases": []}, "made": "2026-12-01T00:00:00.000Z"}
 
@@ -56,7 +56,7 @@ def test_a_render_and_a_mute_are_kept_only_at_the_revision_they_were_decided_on(
     other = struct.pack("<4f", 0.25, 0.0, 0.0, 0.0)
     assert keep_render(ws, store, deadline(), revision, {**render_row("c" * 64, other), "known": {VOCODER: '"two"', TENOR: '"test"'}}, other) == 2
     read = work_read(ws, store, deadline())
-    assert [(r["id"], r["track"], r["input"], r["frames"]) for r in read.renders] == [(2, 2, "c" * 64, 2)]
+    assert [(r["id"], r["track"], r["input"], r["length"]) for r in read.renders] == [(2, 2, "c" * 64, 4)]
     # what it was made with is kept with the waveform, and only the row is read with the song
     assert not {"samples", "provenance", "evidence"} & set(read.renders[0]) and read.changes == changes(2)
     with work_file(ws) as conn:
@@ -69,7 +69,7 @@ def test_a_render_and_a_mute_are_kept_only_at_the_revision_they_were_decided_on(
     # a render's row and evidence grow with the track, past what a process argument holds: they go with the samples
     long = {**render_row(), "evidence": {"phrases": [{"pitch": [60.25] * 250_000}]}}
     assert keep_render(ws, store, deadline(), revision, long, SAMPLES) == 3
-    assert render_evidence(ws, store, deadline(), 3) == long["evidence"]
+    assert render_evidence(ws, store, deadline(), 3) == {"provenance": long["provenance"], "evidence": long["evidence"]}
 
     # the events moved on since it was decided: nothing is kept, and it says so
     assert keep_render(ws, store, deadline(), revision - 1, render_row("c" * 64), SAMPLES) is None

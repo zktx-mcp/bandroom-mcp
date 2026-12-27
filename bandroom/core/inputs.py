@@ -55,7 +55,7 @@ def require_kind(track_name: str, track: dict[str, Any], *, vocal: bool, doing: 
         raise BandroomError("NOT_VOCAL", f"{track_name} is an instrument track: only a vocal track {doing}", where=where,
                             hint="create_track(track, kind='vocal') makes a vocal track; a vocal track names the instrument it follows in its fit.")
     raise BandroomError("NOT_INSTRUMENT", f"{track_name} is a vocal track: only an instrument track {doing}", where=where,
-                        hint="A vocal track sings its own words (write_lyrics) with its voice (set_track voice, vocoder); its melody comes from the instrument track its fit names.")
+                        hint="A vocal track sings its own words (write_lyrics) with its voice (set_track); its melody comes from the instrument track its fit names.")
 
 
 def track_named(state: dict[str, Any], track_id: Any, *, where: str = "track") -> str:

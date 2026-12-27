@@ -13,9 +13,10 @@ from bandroom.core.lyrics import VOCAL_MIX, fitted, vocal_mix
 from bandroom.core.phrases import line_input, phrases
 from bandroom.core.views import timeline
 from bandroom.core.vocals import LINE_NONE, RENDERED, UNREADABLE, Work, mute_rows, muted, not_ready, unready, vocals
+from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
-from bandroom.export.tempo import time_map
+from bandroom.export.tempo import TimeMap, time_map
 
 from .conftest import nothing_held
 from .test_lyrics import write
@@ -27,13 +28,40 @@ def input_now(store: EventStore, name: str = "lead") -> str:
     state = store.state
     decided = sending(state)
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
-    return line_input(lyrics.record, phrases(lyrics, time_map(state, decided.layout)))
+    times = time_map(state, decided.layout)
+    return line_input(lyrics.record, phrases(lyrics, times), times)
+
+
+def times_of(changes: list[tuple[int, int]]) -> TimeMap:
+    """The time of a song whose tempo changes are ``changes`` ([tick, microseconds a quarter note] each)."""
+    out: list[tuple[int, float, int, float]] = []
+    for tick, micros in changes:
+        seconds = out[-1][1] + (tick - out[-1][0]) * out[-1][2] / 1_000_000 / PPQ if out else 0.0
+        out.append((tick, seconds, micros, 60_000_000 / micros))
+    return TimeMap(tuple(out), 100_000)
+
+
+def test_what_is_sung_is_told_apart_by_the_time_inside_its_notes(store: EventStore) -> None:
+    """The engine is given the notes' ticks and the song's tempo, so a tempo that moves the middle of a note and neither
+    of its ends is another render to ask for, and one after the last note is not."""
+    write_lead(store, SPLIT)
+    lyrics = next(found for found in fitted(store.state, sending(store.state)) if found.name == "lead")
+    even = times_of([(0, 500_000)])
+    sung = phrases(lyrics, even)
+    start, end = sung[0].segments[0].notes[0][:2]
+    bent = times_of(sorted({0: 500_000, start: 600_000, (start + end) // 2: 400_000, end: 500_000}.items()))
+    placed = [round(second, 9) for phrase in phrases(lyrics, bent) for segment in phrase.segments for note in segment.notes for second in note[3:]]
+    assert placed == [round(second, 9) for phrase in sung for segment in phrase.segments for note in segment.notes for second in note[3:]]
+    assert line_input(lyrics.record, phrases(lyrics, bent), bent) != line_input(lyrics.record, sung, even)
+    last = sung[-1].segments[-1].notes[-1][1]
+    after = times_of([(0, 500_000), (last, 400_000)])
+    assert line_input(lyrics.record, phrases(lyrics, after), after) == line_input(lyrics.record, sung, even)
 
 
 def row(id_: int, track: int, made_from: str) -> dict[str, Any]:
     """A render as the work gives it (``engine/work.mjs``): the one a vocal track (``track``, its id) keeps."""
-    return {"id": id_, "track": track, "input": made_from, "identity": f"{id_:064x}", "rate": 44100, "hop": 512, "start": 54,
-            "frames": 10, "sha256": f"{id_:064x}", "made": "2026-12-01T00:00:00.000Z"}
+    return {"id": id_, "track": track, "input": made_from, "identity": f"{id_:064x}", "rate": 44100,
+            "length": 5120, "sha256": f"{id_:064x}", "made": "2026-12-01T00:00:00.000Z"}
 
 
 def work_of(store: EventStore, renders: list[dict[str, Any]], mutes: dict[int, bool] | None = None) -> Work:
@@ -77,7 +105,8 @@ def test_a_vocal_track_plays_the_render_it_keeps_and_no_other_tracks(store: Even
     # its own render: never another track's (4), though it is newer and of the same input
     assert (found.line, found.current["id"], found.input, found.needs) == (RENDERED, 3, now, ())
     summary = found.summary()
-    assert (summary["current"]["id"], summary["current"]["seconds"], summary["current"]["samples"]) == (3, 54 * 512 / 44100, 5120)
+    # one waveform from the song's start
+    assert (summary["current"]["id"], summary["current"]["seconds"], summary["current"]["end"], summary["current"]["samples"]) == (3, 0.0, 5120 / 44100, 5120)
     assert (summary["track"], summary["id"], summary["guide"], summary["input"], summary["mix"], summary["own_mix"]) == ("lead", lead, "Vocal", now, VOCAL_MIX, [])
     # a render of what the track was before plays on as it was kept; none at all: none; the work not read: not known,
     # never none

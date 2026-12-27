@@ -31,11 +31,8 @@ finished song's WAV file (``bandroom.listening``): not another renderer, but the
 
 The host also reads the project's ``Resources/`` folder for the voicebanks and vocoders vocal tracks name
 (``observe_resources``: ``resources.mjs``), because their configurations are YAML and its YAML reader is a Node one.
-It finds and parses only. What they declare is judged in ``core.resources``. By the same rules it reads the files one
-line of lyrics is sung with, and the bytes of each model, for the studio's page, which sings the line in the browser
-(``singing_inputs``, ``singing_model``: ``singing.mjs``); what is sung with them is decided in ``core.singing``. The
-server sings nothing. Each read is of the project the caller reads: the folder must hold it before the read and after
-(``_project_read``).
+It finds and parses only. What they declare is judged in ``core.resources``. A vocal track is sung by the singing engine
+(``engine.vocal``), which reads the files it sings with itself.
 
 The work kept beside the events, as it is now and with no history of it (the render each vocal track keeps, what each
 was rendered with, each mute setting, and agents' sing requests with their steps while they are of use), is in
@@ -63,8 +60,10 @@ from bandroom import host
 from bandroom.core.events import utc_now
 from bandroom.core.exports import CALL_SECONDS
 from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
+from bandroom.core.resources import voice_type
 from bandroom.core.state import library_body, state_hash, track_names_by_id
 from bandroom.core.vocals import Work
+from bandroom.engine import vocal
 from bandroom.errors import BandroomError
 from bandroom.export.automation import holds_mix_level
 from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_bytes
@@ -438,61 +437,29 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     return made["frames"], samples, made["sung"]
 
 
-# --- the readers of Resources/ (resources.mjs, singing.mjs) -----------------------------------------------------------
-
-
-def _project_read(ws: Workspace, store: EventStore, deadline: float, reader: str, job: dict[str, Any], what: str, failed: str) -> Any:
-    """One job of the reader ``reader`` (``host.engine_read``) on the project ``store`` reads: the folder must hold it
-    before the read and again before what was read is used (``EventStore.project_here``: PROJECT_REPLACED otherwise,
-    and nothing read is used). ENGINE_FAILED when no time is left in the call (``_time_left``, ``what`` names it) or the
-    read fails (``failed`` says what; why goes to the log only)."""
-    _time_left(deadline, what)
-    store.project_here()
-    try:
-        told = host.engine_read(reader, {"root": str(ws.root), **job})
-    except (OSError, HostError) as exc:
-        logging.getLogger(__name__).error("%s", failed, exc_info=exc)
-        raise BandroomError("ENGINE_FAILED", failed, hint="What went wrong is in Bandroom's log on this computer.") from exc
-    store.project_here()
-    return told
+# --- the reader of Resources/ (resources.mjs) -------------------------------------------------------------------------
 
 
 def observe_resources(ws: Workspace, store: EventStore, deadline: float, requested: Iterable[str] = ()) -> dict[str, Any]:
     """What the project's ``Resources/`` folder holds for singing, as the Node reader observed it (``resources.mjs``):
     every voicebank and vocoder configuration, with the files each names, and how each ``requested`` folder (a
-    lyrics' voice or vocoder) stands, for ``core.resources`` to judge. Only what is inside the folder is read, and no
-    link is followed. Of the project ``store`` reads, refused as ``_project_read`` says."""
-    return _project_read(ws, store, deadline, "resources", {"requested": list(requested)}, "the reader of Resources/",
-                         "Reading the voicebanks and vocoders in Resources/ failed")
-
-
-def singing_inputs(ws: Workspace, store: EventStore, deadline: float, configs: dict[str, list[str]], *,
-                   dictionaries: dict[str, list[str]] | None = None, lexicons: dict[str, str] | None = None,
-                   words: dict[str, list[str]] | None = None) -> dict[str, Any]:
-    """The files one line of lyrics is sung with, as the Node reader read them (``singing.mjs``): each configuration of
-    ``configs`` (by role, [folder inside Resources/, file name], as ``core.singing.configs`` gives them for the lyrics),
-    with the models it names by SHA-256 and size, its phoneme and language tables and its speakers' vectors; each
-    phoneme dictionary of ``dictionaries`` (by language, [folder, file]) with its entries and symbols; and each lexicon
-    of ``lexicons`` (by language, its path inside Resources/) with the pronunciations it gives of that language's
-    ``words``; or why each could not be read, for ``core.singing`` to judge (``core.singing.inputs`` gives all three).
-    Refused as ``_project_read`` says."""
-    job = {"configs": configs, "dictionaries": dictionaries or {}, "lexicons": lexicons or {}, "words": words or {}}
-    return _project_read(ws, store, deadline, "singing", job, "the reader of Resources/", "Reading the voicebank and vocoder files of these lyrics failed")
-
-
-def singing_model(ws: Workspace, store: EventStore, deadline: float, configs: dict[str, list[str]], name: str, model: tuple[str, str], sha256: str) -> bytes:
-    """The bytes of one model a line is sung with (``name``): the file the configuration of role ``model[0]`` in
-    ``configs`` names under the key ``model[1]``, read by ``singing.mjs`` and given only when its SHA-256 is ``sha256``,
-    the content the line's inputs were made with (``singing_inputs``). VOICE_CHANGED when it is not there as it was, or
-    its content is another; otherwise refused as ``_project_read`` says."""
-    config, key = model
-    job = {"configs": configs, "model": {"config": config, "key": key}, "sha256": sha256}
-    told = _project_read(ws, store, deadline, "singing", job, "the reader of Resources/", "Reading a model of these lyrics' voicebank or vocoder failed")
-    if isinstance(told, dict):
-        raise BandroomError(
-            "VOICE_CHANGED", f"The {name} model is not the one this line was read with ({told['problem']})", where="model",
-            hint="Its file changed, or a file on its way, since the line was read. Sing again: it is read as it is now.",
-        )
+    lyrics' voice or vocoder) stands, for ``core.resources`` to judge; and, as ``engine``, what the singing engine says of
+    itself (``engine.vocal.about``: what it takes a configuration to hold where a key is left out), None when this
+    installation has none for this computer. Only what is inside the folder is read, and no
+    link is followed. It is of the project ``store`` reads: the folder must hold it before the read and again before
+    what was read is used (``EventStore.project_here``: PROJECT_REPLACED otherwise, and nothing read is used).
+    ENGINE_FAILED when no time is left in the call (``_time_left``) or the read fails (why goes to the log only)."""
+    failed = "Reading the voicebanks and vocoders in Resources/ failed"
+    _time_left(deadline, "the reader of Resources/")
+    store.project_here()
+    try:
+        engine = vocal.about()
+        defaults = {} if engine is None else {"dsconfig.yaml": engine["dsconfig"], "vocoder.yaml": engine["vocoder"]}
+        told = {**host.engine_read("resources", {"root": str(ws.root), "requested": list(requested), "defaults": defaults}), "engine": engine}
+    except (OSError, HostError) as exc:
+        logging.getLogger(__name__).error("%s", failed, exc_info=exc)
+        raise BandroomError("ENGINE_FAILED", failed, hint="What went wrong is in Bandroom's log on this computer.") from exc
+    store.project_here()
     return told
 
 
@@ -572,16 +539,30 @@ def work_read(ws: Workspace, store: EventStore, deadline: float) -> Work:
         told["revision"], tuple(told["renders"]),
         {row["track"]: bool(row["muted"]) for row in told["mutes"]}, told["changes"],
         tuple({**row, "steps": _steps(row["steps"])} for row in told["requests"]), store.work.id if store.work else None, known,
+        lambda voice: _voice_type(ws, store, voice),
     )
 
 
+def _voice_type(ws: Workspace, store: EventStore, voice: str) -> str | None:
+    """The type of the voicebank in the folder ``voice`` of ``Resources/`` (``core.resources.voice_type``), read of the
+    project ``store`` reads only; None when none is there or it cannot be read now: what else is read stands without it."""
+    try:
+        store.project_here()
+        observed = host.engine_read("voice", {"root": str(ws.root), "voice": voice})
+        store.project_here()
+    except (BandroomError, OSError, HostError) as exc:
+        logging.getLogger(__name__).warning("The type of the voicebank %s could not be read", voice, exc_info=exc)
+        return None
+    return voice_type(observed)
+
+
 def render_evidence(ws: Workspace, store: EventStore, deadline: float, render: int) -> dict[str, Any]:
-    """What the kept render ``render`` was made with, phrase by phrase (its evidence, ``core.singing.kept``);
-    NO_SUCH_RENDER when it is not kept (``_not_kept``)."""
+    """What the kept render ``render`` was made with and what was sung (its ``provenance`` and ``evidence``,
+    ``core.singing.kept``); NO_SUCH_RENDER when it is not kept (``_not_kept``)."""
     told, outcome = _work(store, deadline, {"action": "evidence", "renders": [render]}, "Reading a vocal render kept with the song failed", told=(WORK_MISSING,))
     if outcome == WORK_MISSING:
         raise _not_kept()
-    return json.loads(told["renders"][0]["evidence"])
+    return {name: json.loads(told["renders"][0][name]) for name in ("provenance", "evidence")}
 
 
 def _not_kept() -> BandroomError:

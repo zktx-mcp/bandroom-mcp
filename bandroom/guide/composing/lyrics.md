@@ -11,10 +11,12 @@ The caption follows the written words. A current fit times the sung syllables in
 ```
 
 - A track is an instrument track (`kind` `"instrument"`, the default) or a vocal track (`kind` `"vocal"`), fixed when it is made. Names are unique across both kinds. A vocal track has no channel, instrument or clips (`NOT_INSTRUMENT`); words are written only to a vocal track (`NOT_VOCAL`).
-- `voice` is the voicebank that sings the track and `vocoder` the vocoder it is sung with, each by its folder's path inside `Resources/`: folder names with `/` between them, none empty or starting with `.` (`"choir/soprano"`). `get_voices` lists them. Each is kept as written, whether or not it is there. Without `vocoder` none is chosen, not even the voicebank's own; tracks may share one.
-- `lexicons`: a language's pronunciation lexicon, a file inside `Resources/`: `{"en": "lexicons/en.dict"}`. None is guessed. Another path, or a language tag that is not one, is refused (`BAD_VOCAL_SETTING`), as for `voice` and `vocoder`.
+- `voice` is the voicebank that sings the track, a Classic UTAU or a DiffSinger one; each track has its own, and one song may use both types. `vocoder` is what a DiffSinger voicebank is sung with; a Classic one is sung without, and a `vocoder` the track names is then kept and not used. Each is given by its folder's path inside `Resources/`: folder names with `/` between them, none empty or starting with `.` (`"choir/soprano"`). `get_voices` lists them. Each is kept as written, whether or not it is there. Without `vocoder` none is chosen, not even the voicebank's own; tracks may share one.
+- `voice_color`: one of the voicebank's colors, by its name in `get_voices` (`voice_colors`). Left out, its first is sung.
+- `pronunciation`: how each language is said, by the engine's `method` and the `data` it reads, a file or folder inside `Resources/`: `{"en": {"method": "...", "data": "pronunciation/..."}}`. `get_voices` lists the methods; see `singing`.
+- `lexicons`: a language's pronunciation lexicon, a file inside `Resources/`: `{"en": "lexicons/en.dict"}`. None is guessed. Another path, or a language tag that is not one, is refused (`BAD_VOCAL_SETTING`), as for the other settings.
 - `mix`: `{"volume": 90, "pan": 40}`, each 0–127 (default volume 100, pan 64 center; 0 left, 127 right). It has no effect sends (`BAD_MIX`) and is not rendered: changing it needs no new render. The person can set it in the studio too (`mix_set` in the history).
-- `set_track` changes `voice`, `vocoder`, `lexicons`, `mix` and the name (`new_name`), and `unset` takes away `voice`, `vocoder` or `lexicons`. None of these changes the audio the track keeps.
+- `set_track` changes these settings and the name (`new_name`); `pronunciation` and `lexicons` are each written whole. `unset` takes away any of them but `mix`. None of these changes the audio the track keeps.
 - `delete_track` deletes a vocal track with its words and the audio it keeps. A new track made later under the same name inherits nothing.
 - A new vocal track starts muted in the studio until the person switches it on.
 
@@ -33,12 +35,18 @@ A vocal track can be made and written before there is any instrument track, and 
 
 ## Voicebanks and vocoders
 
-`get_voices` reads `Resources/` and its subfolders. A voicebank is a folder whose `dsconfig.yaml` declares an acoustic model; another `dsconfig.yaml`, such as a duration or pitch model's, is not one. A vocoder is a folder with a `vocoder.yaml`. Each voicebank gives:
+`get_voices` reads `Resources/` and its subfolders. A voicebank is a folder with a `character.txt`. Its `type` is `"utau"` for a Classic UTAU one, sung from its recordings, or `"diffsinger"` for one whose `dsconfig.yaml` declares an acoustic model; another `dsconfig.yaml`, such as a duration or pitch model's, is not one. A voicebank of any other type is not sung (`"other_type"` in `problems`). A vocoder is a folder with a `vocoder.yaml`. Each voicebank gives:
+
+- `character`: `"file"` when its `character.txt` is there, else why not: without it the engine does not sing it;
+- `voice_colors`, when it names any (`character_yaml_problem` when its `character.yaml` could not be read).
+
+A DiffSinger one also gives:
 
 - `acoustic`: `"file"` when its acoustic model file is there, else why not;
 - its languages as its files write them: `language_ids` (the keys of its language table) and `dictionaries`, with `num_lang` and `use_lang_id`. These can differ, and none says whether or how well a language is sung: ask the person;
 - `vocoder_name`, the vocoder its config names (a name, not a folder), and `bundled_vocoder`, its own `dsvocoder` folder when that vocoder's config could be read;
-- `matching_vocoders`: the vocoders whose models are there and whose eight acoustic settings (sample rate, hop, window, FFT size, mel bins, lowest and highest mel frequency, mel scale) equal the voicebank's. Only the voicebank's hop size and lowest and highest mel frequency have a value when left out: 512 samples, 40 Hz and 16000 Hz (`settings_defaulted` names those). No other key stands in for them; any other setting left out or written otherwise has none and never matches.
+- `matching_vocoders`: the vocoders whose models are there and which the engine takes this voicebank's output to: sample rate, hop, window, FFT size, mel bins, lowest and highest mel frequency and mel scale equal, and a mel base it takes on both sides (it converts one to the other);
+- `settings_defaulted`: which of those settings its config leaves out, so that the engine's own value holds. A vocoder says the same of its own. Without the engine on this computer such a value is not known, and never matches.
 
 Bandroom never follows a link and reads nothing outside `Resources/`. `problems` lists what it could not read or look into, by path (`""` is `Resources/` itself): `"link"`, `"unreadable"`, `"invalid"` (not YAML or JSON of the right shape), `"not_file"` (a config's name on a folder). A path a config names, or a track's voice or vocoder, is checked part by part and may also be `"outside"` (absolute, or leaving `Resources/`), `"not_folder"` (a part on the way, or the folder, is not one), `"not_file"` or `"missing"`. Only `"missing"` says that a thing is not there.
 
@@ -65,13 +73,13 @@ A write with a `melody` that is not the guide's now is refused (`BAD_LYRICS`, `w
 
 ## Reading lyrics
 
-`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix` lists the keys the track sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, `vocoder`): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `detail="song"` summarizes each vocal track’s fit `state`, with `guide` for a fit and `voice` and `vocoder` when chosen. Read the words in `detail="lyrics"`. The melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
+`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix` lists the keys the track sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, and `vocoder` with a DiffSinger voicebank): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `detail="song"` summarizes each vocal track’s fit `state`, with `guide` for a fit and `voice` and `vocoder` when chosen. Read the words in `detail="lyrics"`. The melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
 
 With a voice or vocoder, `detail="lyrics"` also reads `Resources/` and gives `resources`:
 
 - `voice`: what `get_voices` gives for it, or its `problem`;
-- `vocoder`: its `model`, or its `problem`; with the voice there too, how the two compare: `settings_matched`, `settings_differ` (each `[voicebank's, vocoder's]`), `settings_unknown` (those either has no value for), `settings_defaulted` (as `get_voices` gives it), and `agrees` when all eight match and both models are there;
-- `languages`: for each language tag of the words, the whole text's and each mark's, whether it is among the voicebank's `language_ids` and its `dictionaries`, letter for letter (`true` or `false`, `null` when that list is not known).
+- `vocoder`: its `model` and `settings_defaulted`, or its `problem` (`"none_named"`: the voice is a DiffSinger one and the track names no vocoder, so it cannot be sung). With a Classic voice, `used` is false. With a DiffSinger voice there, how the two compare: `settings_matched`, `settings_differ` (each `[voicebank's, vocoder's]`), `settings_converted` (a mel base the engine converts), `settings_not_taken` (a value the engine does not take), `settings_unknown`, and `agrees` when none differs, is not taken or is unknown and both models are there;
+- `languages`, but for a Classic voice, whose files name none: for each language tag of the words, the whole text's and each mark's, whether it is among the voicebank's `language_ids` and its `dictionaries`, letter for letter (`true` or `false`, `null` when that list is not known).
 
 If the resource reader fails, `resources_unavailable` says why, and the rest of the read is as usual.
 

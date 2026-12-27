@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- csharp-pinyin, the library OpenUtau's Chinese methods read characters with, compiled from its own unmodified source
+       (PinyinSource, the checkout build.mjs is given) without the dictionaries its own project embeds: Dictionaries.cs
+       has it read the ones a Bandroom project names. OpenUtau.Core.targets puts it in the place of the package. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- What C# is where its own project compiles it, for .NET 6. -->
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(PinyinSource)/Pinyin/**/*.cs" Exclude="$(PinyinSource)/Pinyin/bin/**;$(PinyinSource)/Pinyin/obj/**" />
+  </ItemGroup>
+
+</Project>

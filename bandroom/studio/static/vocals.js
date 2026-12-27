@@ -1,7 +1,7 @@
 // What a vocal track's head and lane show of its render (song.vocals: its guide, its mix, how its render stands and
 // the render it keeps). Its head and lane are among the tracks', in track order (app.js ``renderHeads``,
 // ``drawArrange``): its name, mute and lock are drawn there with every track's; here its head says how its render
-// stands, with an ⓘ button for what its render's models were given (``studio.vocalHead``), and its lane shows that
+// stands, with an ⓘ button for what its render was sung from (``studio.vocalHead``), and its lane shows that
 // render's waveform where it is in the song (``studio.drawVocalLane``).
 //
 // The samples of a render are read by its id, checked against the SHA-256 the song names for it, kept by that content
@@ -26,7 +26,7 @@ const REQUESTS = {
 
 // What a vocal track needs before it can be rendered at all (song.vocals ``needs``), as the heads and the choice before
 // Play (singing.js) name it.
-export const NEEDS = { fit: "lyrics fitted to its guide's melody as it is that sing a note", voice: "a voice", vocoder: "a vocoder" };
+export const NEEDS = { fit: "lyrics fitted to its guide's melody as it is that sing a note", voice: "a voice", vocoder: "a vocoder for its DiffSinger voice" };
 
 const samples = new Map(); // a line's content (its SHA-256) -> a promise of its samples (Float32Array)
 const ready = new Map(); // the same key -> the samples, once read
@@ -117,7 +117,7 @@ document.addEventListener("project", () => {
 });
 
 // A vocal track's head (app.js ``renderHeads`` calls this as it draws it): how its render stands, or what it needs
-// before it can be rendered, its hover text, and an ⓘ button for what the models of the render it plays were given.
+// before it can be rendered, its hover text, and an ⓘ button for what the render it plays was sung from.
 studio.vocalHead = (el, v, project) => {
   const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
   const failed = v.current && unread.get(v.current.sha256)?.err;
@@ -133,7 +133,7 @@ studio.vocalHead = (el, v, project) => {
     info.className = "info";
     info.textContent = "ⓘ";
     info.setAttribute("aria-label", `Render details of ${v.track}`);
-    info.title = `Render ${v.current.id} of ${v.track}: what its models were given`;
+    info.title = `Render ${v.current.id} of ${v.track}: what it was sung from`;
     info.onclick = (e) => {
       e.stopPropagation(); // its own action: the track is not focused or picked by it
       showGiven(project, v);
@@ -153,10 +153,10 @@ studio.vocalHead = (el, v, project) => {
   ].filter(Boolean).join("\n");
 };
 
-// What the models of the render a vocal track plays were given (``/api/sing/given``: core.vocals ``told_given``, the
-// same as an AI's lyrics read gives it), read only when the person asks on the track's head, never with a song read:
-// each phrase's phonemes as they sound in the render, with their times on the song and the pitch they were given, and
-// whether durations and pitch were predicted. What the models were given, not what is heard.
+// What the render a vocal track plays was sung from (``/api/sing/given``: core.vocals ``told_given``, the same as an
+// AI's lyrics read gives it), read only when the person asks on the track's head, never with a song read: its voice and
+// any vocoder, how its words were said, whether its pitch was predicted, the engine's remarks, and each phrase's phonemes
+// with their times on the song and their pitch. What the engine's score had, not what is heard.
 const givenDialog = $("given-dialog");
 let givenAsked = 0; // the newest ask: an answer to an older one, or of a project no longer served, says nothing
 async function showGiven(project, v) {
@@ -175,14 +175,19 @@ async function showGiven(project, v) {
   if (asked !== givenAsked) return;
   $("given-title").textContent = `${told.name}: render ${told.render}`;
   if (told.given_unavailable) {
-    $("given-status").textContent = `What its models were given cannot be read now: ${told.given_unavailable.message}`;
+    $("given-status").textContent = `What it was sung from cannot be read now: ${told.given_unavailable.message}`;
     return;
   }
-  $("given-status").textContent = "What its models were given, not what is heard.";
-  $("given-text").replaceChildren(...told.given.phrases.map((phrase, i) => {
+  const { voice, vocoder, methods, voice_color: color, pitch, remarks, phrases } = told.given;
+  $("given-status").textContent = `What it was sung from, not what is heard. Voice ${voice}${vocoder ? ` with the vocoder ${vocoder}` : ""}`
+    + `${color ? `, color ${color}` : ""}; words said by ${[...new Set(Object.values(methods))].join(", ")}; pitch: ${pitch}.`;
+  $("given-text").replaceChildren(...[
+    ...remarks,
+    ...phrases.map((phonemes, i) => `Phrase ${i + 1}: ` + phonemes.map(([phoneme, start, end, low, high]) =>
+      `${phoneme} ${start.toFixed(3)}–${end.toFixed(3)} s, MIDI ${low === high ? low : `${low}–${high}`}`).join(" · ")),
+  ].map((text) => {
     const row = document.createElement("div");
-    row.textContent = `Phrase ${i + 1} (durations: ${phrase.duration}; pitch: ${phrase.pitch}): ` + phrase.phonemes.map(([phoneme, start, end, low, high]) =>
-      `${phoneme} ${start.toFixed(3)}–${end.toFixed(3)} s, MIDI ${low === high ? low : `${low}–${high}`}`).join(" · ");
+    row.textContent = text;
     return row;
   }));
 }

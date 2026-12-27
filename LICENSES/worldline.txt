@@ -1,0 +1,72 @@
+worldline, the native library of OpenUtau 0.1.576
+=================================================
+
+Files in the package bandroom-mcp:
+
+  engine/vocal/dist/osx-arm64/libworldline.dylib
+  engine/vocal/dist/win-x64/worldline.dll
+  engine/vocal/dist/linux-x64/libworldline.so
+
+Each is one library compiled from OpenUtau's own C++ source and the sources
+below. One of them, spline, is under the GNU General Public License, version 2
+or, at your option, any later version. The combined library is conveyed under
+those terms: GPL-2.0-or-later. You may redistribute it and modify it under them.
+It comes WITHOUT ANY WARRANTY, without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full texts are beside
+this file: version 2 in LICENSES/spline.txt, version 3 in LICENSES/GPL-3.0.txt.
+
+The source of each part keeps its own notices and terms:
+
+  OpenUtau's cpp/worldline
+    LICENSES/openutau.txt
+    https://github.com/stakira/OpenUtau
+    commit bc194b6fe4897427a73066390b286e11205fd10f
+  spline, Copyright (C) 2011, 2014, 2016, 2021 Tino Kluge
+    LICENSES/spline.txt
+    https://github.com/ttk592/spline
+    commit 5894beaf91e9adbfdbe5c6c9a1c60770e380e8e8
+  WORLD
+    LICENSES/world.txt
+    LICENSES/WORLD-macrodefinitions.txt, for src/world/macrodefinitions.h, which
+    has a notice of its own
+    https://github.com/mmorise/World
+    commit f8dd5fb289db6a7f7f704497752bf32b258f9151
+  libpyin
+    LICENSES/libpyin.txt
+    https://github.com/Sleepwalking/libpyin
+    commit b38135390b335c3e8cea6ef35cf5093789b36dac
+  libgvps
+    LICENSES/libgvps.txt
+    https://github.com/Sleepwalking/libgvps
+    commit 2f1b4106d72f8f8138dc447bf0123820c0772cbd
+  libnpy 1.0.1
+    LICENSES/libnpy.txt
+    LICENSES/libnpy-header.txt, for include/npy.hpp, the file compiled, which
+    has a notice of its own
+    https://github.com/llohse/libnpy
+  miniaudio 0.11.21
+    LICENSES/miniaudio.txt
+    https://github.com/mackron/miniaudio
+  xxHash 0.8.2
+    LICENSES/xxHash.txt
+    https://github.com/Cyan4973/xxHash
+
+Changes: OpenUtau builds spline, WORLD and libpyin with changes of its own, the
+patches in its cpp/third_party/. The one for spline, dated 2024-03-27, comments
+out two compiler directives (#pragma GCC diagnostic) and gives pi as a constant
+of its own in the place of M_PI. Bandroom changes none of this source, and the
+three files are the ones OpenUtau keeps in runtimes/ at the commit above.
+
+Source: the complete corresponding source of the three files, with the patches
+and the build files, is free to download at
+
+  https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.4/bandroom-mcp-0.0.4-source.tar.gz
+
+The package is downloaded from npm and the source from GitHub. For that, Bandroom
+conveys the library by version 3 of the license, whose section 6(d) lets the
+source be on another server, with this notice beside the library saying where.
+What you may do with the library stays as above, under version 2 or any later
+version.
+
+SOURCE-AVAILABILITY.md, at the top of the package, says what it holds and how to
+build the library from it.

@@ -13,8 +13,8 @@
 //   those tables (an id is never used again, so a row put in place of another changes it; what a track was rendered
 //   with changes only with its render): what a poll compares, nothing more;
 // - read: in one read transaction, the newest events revision with what is kept at it: the render of each vocal track
-//   ({id, track, input, identity, rate, hop, start, frames, sha256, made}: no provenance, evidence or samples, which no
-//   read of the song uses); what each track was rendered with ({track, fact, value}, both JSON text, as kept); each
+//   ({id, track, input, identity, rate, length, sha256, made}: no provenance, evidence or samples, which no read of
+//   the song uses); what each track was rendered with ({track, fact, value}, both JSON text, as kept); each
 //   mute setting ({track, muted}); of the sing requests, the newest of each vocal track with its steps ({id, track,
 //   input, agent, made, revision, steps: {step: {detail (JSON text), made}}}); and the changes as `look` gives them.
 //   What the rows mean, and which mutes apply, is decided in Python from the state at that revision (core/vocals.py);
@@ -114,7 +114,7 @@ function look(db) {
 function read(db) {
   return reading(db, () => {
     const revision = revisionOf(db);
-    const renders = db.prepare("SELECT id, track, input, identity, rate, hop, start, frames, sha256, made FROM renders ORDER BY id").all();
+    const renders = db.prepare("SELECT id, track, input, identity, rate, length, sha256, made FROM renders ORDER BY id").all();
     const known = db.prepare("SELECT track, fact, value FROM rendered_with ORDER BY id").all();
     const mutes = db.prepare("SELECT track, muted FROM mutes ORDER BY id").all();
     const requests = db.prepare(
@@ -141,12 +141,12 @@ function samples(db, job) {
 
 function evidence(db, job) {
   return reading(db, () => {
-    const query = db.prepare("SELECT evidence FROM renders WHERE id = ?");
+    const query = db.prepare("SELECT provenance, evidence FROM renders WHERE id = ?");
     return {
       renders: job.renders.map((id) => {
         const row = query.get(id);
         if (!row) throw new WorkExit(MISSING);
-        return { id, evidence: row.evidence };
+        return { id, provenance: row.provenance, evidence: row.evidence };
       }),
     };
   });
@@ -170,14 +170,14 @@ function store(db, job, input) {
   if (end < 0) throw new Error("The render's row is not in the input");
   const { revision, render: r, finished = null } = JSON.parse(Buffer.from(bytes.subarray(0, end)).toString("utf8"));
   const samples = bytes.subarray(end + 1);
-  if (samples.length !== r.frames * r.hop * 4) throw new Error("The samples are not as many as the row names");
+  if (samples.length !== r.length * 4) throw new Error("The samples are not as many as the row names");
   return writing(db, revision, () => {
     if (finished) open(db, finished.request, ["claimed"], ["finished"]);
     const render = Number(db.prepare(
-      "INSERT OR REPLACE INTO renders (track, input, identity, rate, hop, start, frames, sha256, provenance, evidence, made, revision, samples) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO renders (track, input, identity, rate, length, sha256, provenance, evidence, made, revision, samples) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
-      r.track, r.input, r.identity, r.rate, r.hop, r.start, r.frames, r.sha256, r.provenance, r.evidence, r.made, revision, samples,
+      r.track, r.input, r.identity, r.rate, r.length, r.sha256, r.provenance, r.evidence, r.made, revision, samples,
     ).lastInsertRowid);
     const fact = db.prepare("INSERT OR REPLACE INTO rendered_with (track, fact, value) VALUES (?, ?, ?)");
     for (const [name, value] of Object.entries(r.known)) fact.run(r.track, name, value);

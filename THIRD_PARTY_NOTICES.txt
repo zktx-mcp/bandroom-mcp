@@ -2,7 +2,8 @@ Third-party software in bandroom-mcp
 
 Bandroom itself is under the MIT License (LICENSE). The package also holds the
 third-party code below, each under its own license. The full text of each
-license is in LICENSES/, and beside each package's own files.
+license named for it is in LICENSES/, and beside each package's own files, but
+for what the singing engine brings with it (OpenUtau, below).
 
 
 In the package
@@ -48,12 +49,90 @@ yaml 2.9.1
   Text:    LICENSES/yaml.txt
   Source:  https://www.npmjs.com/package/yaml
 
-onnxruntime-web 1.31.1
+OpenUtau 0.1.576 (OpenUtau.Core and OpenUtau.Plugin.Builtin), built by
+Bandroom without the pronunciation packs, the word lists of its methods'
+tables, and the Vogen, Crepe and WORLDLINE-R2 models its source embeds
   License: MIT
-  Files:   bandroom/studio/static/vendor/onnxruntime-web/
-  Text:    LICENSES/onnxruntime-web.txt, and the notices it ships for the
-           software it holds: LICENSES/onnxruntime-web-ThirdPartyNotices.txt
-  Source:  https://www.npmjs.com/package/onnxruntime-web
+  Files:   engine/vocal/dist/, a folder for each system it is built for
+           (Bandroom's own caller of it, Bandroom.Vocal, is there too, and so
+           are the .NET runtime, the NuGet packages it is built with, and the
+           library csharp-pinyin, built by Bandroom from its source at commit
+           217de636b0223bb4c60b7f0b9d107d288303fed5 without the dictionaries
+           that source embeds, to read a project's instead
+           (https://github.com/wolfgitpr/csharp-pinyin); each is under its own
+           terms: licenses/packages.json in each folder names them all, with
+           the license a package declares where it declares one, and the texts
+           a package brings, if any, are beside it; the text of one that
+           brings none is LICENSES/<package>.txt)
+  Text:    LICENSES/openutau.txt
+  Source:  https://github.com/stakira/OpenUtau
+           (commit bc194b6fe4897427a73066390b286e11205fd10f)
+
+Parts of OpenUtau that come from other projects, compiled into its two .NET
+libraries, OpenUtau.Core.dll and OpenUtau.Plugin.Builtin.dll
+  In OpenUtau.Core/, as folders and files of OpenUtau's source:
+    Analysis/LfModel.cs, from ciglet
+      Copyright 2016-2019 Kanru Hua; the terms are in its text
+      Text:    LICENSES/ciglet.txt
+    Analysis/Crepe/, OpenUtau's code for the pitch model CREPE, a folder with
+    a license text of its own (the model is not in the package)
+      License: that text is MIT, Copyright (c) 2018 Jong Wook Kim
+      Text:    LICENSES/Crepe.txt
+    Classic/Hifisampler/, from hifisampler
+      License: Apache-2.0
+      Text:    LICENSES/Hifisampler.txt
+      Source:  https://github.com/openhachimi/hifisampler
+    ThirdParty/F0Smoother.cs, from SimpleEnunu's f0_smoother.py
+      License: MIT, Copyright (c) 2023 oatsu; the file itself says
+               Copyright (c) 2022 oatsu
+      Text:    LICENSES/SimpleEnunu.txt
+      Source:  https://github.com/oatsu-gh/SimpleEnunu
+    Voicevox/VoicevoxConfig.cs, VoicevoxUtils.cs and VoicevoxRenderer.cs,
+    partly based on the VOICEVOX engine
+      License: LGPL-3.0
+      Text:    LICENSES/VOICEVOX-LGPL.txt, LICENSES/GPL-3.0.txt
+      Source:  SOURCE-AVAILABILITY.md names the download, and how to change
+               these parts and build them again
+               (https://github.com/VOICEVOX/voicevox_engine)
+  In OpenUtau.Plugin.Builtin/EnunuOnnx/:
+    HTS.cs, after utaupy's hts.py, by oatsu
+      License: "THE SUSHI-WARE LICENSE", as its text is headed
+      Text:    LICENSES/utaupy.txt
+      Source:  https://github.com/oatsu-gh/utaupy
+    HTSLabelFile.cs and Merlin.cs, after nnmnkwii's hts.py and merlin.py, which
+    are both adapted from Merlin
+      License: nnmnkwii: MIT; Merlin: the University of Edinburgh's own terms,
+               as those two files of nnmnkwii give them
+      Text:    LICENSES/nnmnkwii.txt, LICENSES/Merlin.txt
+      Source:  https://github.com/r9y9/nnmnkwii
+
+BunLabs.NAudio.Flac 2.0.1 and Concentus.Oggfile 1.0.6, .NET libraries OpenUtau
+reads FLAC and Ogg Opus files with
+  License: MS-PL
+  Files:   in each folder of engine/vocal/dist/, each a file of its own; neither
+           is compiled into worldline
+  Text:    LICENSES/BunLabs.NAudio.Flac.txt, LICENSES/Concentus.Oggfile.txt
+  Source:  https://github.com/BunLabs/NAudio.Flac,
+           https://github.com/lostromb/concentus.oggfile
+
+worldline, OpenUtau's native library, compiled by OpenUtau from its own
+source (MIT) with spline, WORLD, libpyin, libgvps, libnpy, miniaudio and
+xxHash
+  License: GPL-2.0-or-later for the library as a whole, as spline is under it
+  Files:   libworldline.dylib, worldline.dll or libworldline.so in each folder
+           of engine/vocal/dist/
+  Text:    LICENSES/worldline.txt, which names the text of each part;
+           LICENSES/spline.txt (GPL version 2), LICENSES/GPL-3.0.txt
+  Source:  SOURCE-AVAILABILITY.md names the download and how to build it
+
+NetMQ 4.0.1.13, AsyncIO 0.1.69, NaCl.Net 0.1.13 and UTF.Unknown 2.5.1, .NET
+libraries OpenUtau uses, each a file of its own that can be replaced
+  License: NetMQ: LGPL-3.0 with its linking exception; AsyncIO and NaCl.Net:
+           MPL-2.0; UTF.Unknown: MPL-1.1, one of the licenses it offers
+  Files:   in each folder of engine/vocal/dist/
+  Text:    LICENSES/NetMQ.txt and LICENSES/GPL-3.0.txt, LICENSES/AsyncIO.txt,
+           LICENSES/NaCl.Net.txt, LICENSES/UTF.Unknown.txt
+  Source:  SOURCE-AVAILABILITY.md names the download
 
 mido 1.3.3 (Python)
   License: MIT

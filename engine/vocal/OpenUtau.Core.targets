@@ -1,0 +1,33 @@
+<Project>
+
+  <!-- Imported at the end of every project of the build (build.mjs names it as CustomAfterMicrosoftCommonTargets, which
+       reaches a restore as well), for OpenUtau's own, whose files stay unmodified. What a project brings itself is left
+       out of its assemblies. -->
+
+  <!-- The pronunciation packs, read from the project's files instead (G2pResources.cs). The Vogen resource also holds
+       that engine's pitch and timing models, so Vogen voices cannot be sung with this build. The Crepe resource is a
+       pitch detector's model, which only OpenUtau's own window runs. The Classic resource is the model of WORLDLINE-R2,
+       a renderer this build never chooses: it sings a Classic voice with OpenUtau's default one, WORLDLINE-R. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core'">
+    <EmbeddedResource Remove="G2p/Data/Resources.resx;Vogen/Data/VogenRes.resx;Analysis/Crepe/Resources.resx;Classic/Data/Resources.resx" />
+    <Compile Remove="G2p/Data/Resources.Designer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)G2pResources.cs" />
+    <InternalsVisibleTo Include="Bandroom.Vocal" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core'">
+    <!-- The dictionaries of Chinese characters, inside this package: the same library is compiled without them. -->
+    <PackageReference Remove="csharp-pinyin" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)pinyin/Pinyin.csproj" />
+    <!-- SDL's own libraries, by which OpenUtau's window plays sound on a device (SDL3AudioOutput). -->
+    <PackageReference Remove="SDL3-CS.Linux;SDL3-CS.MacOS;SDL3-CS.Windows" />
+  </ItemGroup>
+
+  <!-- The methods' own tables, without the word lists that follow them (build.mjs writes this copy), under the name
+       OpenUtau's generated class asks for. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Plugin.Builtin'">
+    <EmbeddedResource Remove="Data/Resources.resx" />
+    <EmbeddedResource Include="$(MethodTables)" ManifestResourceName="OpenUtau.Plugin.Builtin.Data.Resources" />
+  </ItemGroup>
+
+</Project>

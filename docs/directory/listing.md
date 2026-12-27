@@ -28,7 +28,7 @@ With an audio-capable model, Codex can listen directly to the same mix you hear 
 
 Fit lyrics to a melody and render vocals locally with compatible voice files you supply. Save the full mix as WAV or export MIDI to continue in a sequencer.
 
-Bandroom requires a local session with access to the project folder. The repository plugin runs through Node.js and npm. Studio requires an embedded browser. Bandroom downloads a default instrument soundfont at setup when needed. Singing requires a compatible DiffSinger voicebank, vocoder and sometimes a pronunciation file. Your AI app may pass tool responses and requested audio to its model provider.
+Bandroom requires a local session with access to the project folder. The repository plugin runs through Node.js and npm. Studio requires an embedded browser. Bandroom downloads a default instrument soundfont at setup when needed. Singing requires a Classic UTAU voicebank, or a compatible DiffSinger voicebank and vocoder, and sometimes a pronunciation file. Your AI app may pass tool responses and requested audio to its model provider.
 
 ## Product information
 

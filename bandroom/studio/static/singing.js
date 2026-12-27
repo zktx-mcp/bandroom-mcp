@@ -1,37 +1,25 @@
 // Sing: the vocal track focused, as the caption shows it (lyrics.js ``studio.lyricsShown``: it needs nothing more,
 // core.vocals), the vocal tracks the person chose to render before Play, or the vocal track of an agent's sing request
-// this page claimed, each by its id, rendered whole by its voicebank here in this page and kept with the song's work.
+// this page claimed, each by its id, rendered whole by the studio's server and kept with the song's work.
 // Every Sing renders, the same words included. Nothing else renders: an edit, an AI listening or a WAV export never does.
 //
-// The server gives the track's render request and the render it keeps (``/api/sing``, decided in
-// bandroom/core/singing.py: each phrase's phonemes by id, its groups and frames, its notes, the speakers, the settings,
-// each model by its SHA-256, the request's ``identity``, and ``render``), each model's bytes as that
-// answer named them (``/api/sing/model``, read once for a render), and each phrase's next step from what its models
-// predicted (``POST /api/sing/phrases``: the frames of each phoneme, then each frame's pitch). This page runs the
-// models with ONNX Runtime Web (vendor/onnxruntime-web, loaded from this server when a render first starts, one thread,
-// in the runtime's own Web Worker, its proxy, so the page goes on drawing and checking the song while the models run)
-// on every phrase of the part (the phrases are how the models are run, not what is kept),
-// each model once for all the phrases it is run on, in order: the voicebank's duration models (only for phrases that
-// need them), its pitch models (when it has them), then its linguistic and variance models (breathiness and tension,
-// when it has them), the acoustic model (a mel spectrogram) and the vocoder (the waveform). Each is given only the
-// inputs it names, and a model that names one a phrase does not give (language ids, note rests, breathiness or tension
-// the request has none of) is refused with its name. Each waveform is cut as the
-// server says (``crop``), and all of them are sent back together with what was predicted (``/api/sing/render``): the
-// server makes the request again from the song and the files as they are then and keeps the part's one waveform only
-// when it is that request. The render is the song's from then on: its lane shows it (vocals.js), Play, an AI's
-// listening and the WAV file mix it, whatever changes after it, until the next render takes its place. A reply lost is not taken as
-// kept or as not kept. While it renders, the progress window holds the page (progress.js) and shows each step as it goes;
-// the line then says how long rendering took (reading the models and running them apart) and what was rendered.
+// The page asks for the render (``POST /api/sing``: the track as shown, by its input) and then how it goes (``GET
+// /api/sing``) until it has ended; the server renders it with the singing engine and keeps it itself, whether this page
+// stays open or not (bandroom/studio/rendering.py). So a page opened or read again while one goes on follows it, and a
+// reply lost is not taken as kept or as not kept: the song read next says it. While it renders, the progress window holds
+// the page (progress.js) and shows each step as it goes; the line then says how long it took. The render is the song's
+// from then on: its lane shows it (vocals.js), Play, an AI's listening and the WAV file mix it, whatever changes after it,
+// until the next render takes its place.
 //
 // One render at a time, and one sing request at a time: taking a request (``POST /api/sing/claim``: the server decides
 // whether it may) takes ``singing`` as a render does, from before the claim is asked, so a person's Sing waits for it, and
-// the page renders the vocal track the request names, as asked, whatever the caption shows; it tells how it ended when
-// no render was kept (``POST /api/sing/outcome``). A pending request is looked for with every song read (the first one,
+// the page has the vocal track the request names rendered, as asked, whatever the caption shows; the server finishes the
+// request with how that ended. A pending request is looked for with every song read (the first one,
 // read before this module runs, included) and whenever the page can render again. Files changed since the track was
-// rendered are never confirmed for a request: the page says so, names the track the person would show and Sing,
-// finishes the request with that, and waits for the person.
+// rendered are never confirmed for a request: the page says so, names the track the person would show and Sing, and
+// waits for the person.
 
-import { api, muteWhy, offer, projectQuery, readAfterWrite, request, showError, studio, vocalWithId } from "./app.js";
+import { api, muteWhy, offer, projectQuery, readAfterWrite, showError, studio, vocalWithId } from "./app.js";
 import { hold, pageHeld } from "./progress.js";
 import { NEEDS } from "./vocals.js";
 
@@ -39,32 +27,16 @@ const $ = (id) => document.getElementById(id);
 const singEl = $("lyrics-sing");
 const sungEl = $("lyrics-sung");
 
-const RUNTIME = new URL("./vendor/onnxruntime-web/ort.wasm.bundle.min.mjs", import.meta.url);
-const WASM = new URL("./vendor/onnxruntime-web/ort-wasm-simd-threaded.wasm", import.meta.url);
+const ASK_MS = 500; // how often the page asks how a render goes
 
-let runtime = null; // ONNX Runtime Web, once loaded
 let singing = null; // the render going on, or the sing request being taken: {project, track, name, served, request, taking}
 let told = false; // whether the line says what the last render did
 let choosing = false; // whether the parts chosen before Play are being rendered (``studio.beforePlay``)
+let lost = null; // the render this page could no longer ask about (the server did not answer): {id}, null for none
 // The page as a render holds it (progress.js ``hold``), whichever started it (Sing, Render and play, an agent's request
-// this page took): from the render's first step after its checks to the render kept or failed, or across all the parts
-// Render and play renders; null while no render holds it.
+// this page took): from the render asked for to it kept or failed, or across all the parts Render and play renders; null
+// while no render holds it.
 let held = null;
-
-// The runtime as every render runs it: one thread, in its proxy worker (set before any session is made). The proxy
-// moves what it is given to that worker: a model's bytes and each input's buffer are given once and not read again.
-function onnx() {
-  runtime ??= import(RUNTIME.href).then((ort) => {
-    ort.env.wasm.numThreads = 1;
-    ort.env.wasm.wasmPaths = { wasm: WASM.href };
-    ort.env.wasm.proxy = true;
-    return ort;
-  }).catch((err) => {
-    runtime = null;
-    throw err;
-  });
-  return runtime;
-}
 
 // What a render did, or why it does not render: on the line, and in the choice before Play while that renders (what it
 // last said stays there when a part is not rendered).
@@ -74,16 +46,12 @@ function say(text) {
   if (choosing && text) $("render-status").textContent = text;
 }
 
-// Each model's step, as a creator reads it.
+// Each step of the engine, as a creator reads it.
 const STEPS = {
-  duration_linguistic: "Reading the words for timing",
-  duration: "Timing the syllables",
-  pitch_linguistic: "Reading the words for pitch",
+  files: "Reading the lyrics and voice files",
+  phonemes: "Timing the words",
   pitch: "Shaping the pitch",
-  linguistic: "Reading the words for expression",
-  variance: "Adding breath and tension",
-  acoustic: "Making the voice",
-  vocoder: "Making the sound",
+  render: "Making the voice",
 };
 
 // Why Sing cannot be pressed now, or null: the song cannot be worked on, the work kept with it is not known (it could
@@ -103,273 +71,69 @@ function draw() {
   redecide();
 }
 
-// Samples as the work keeps them: float32, little-endian.
-function littleEndian(samples) {
-  const view = new DataView(new ArrayBuffer(samples.length * 4));
-  samples.forEach((x, i) => view.setFloat32(i * 4, x, true));
-  return new Uint8Array(view.buffer);
-}
-
-const seconds = (ms) => (ms / 1000).toFixed(1);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-// What a person was told (``changed_from``): that this render request, for this vocal track as shown in this project,
-// would be made with other files than the track was rendered with for the same voice, vocoder or lexicon, without a
-// model it had or with one it lacked (the evidence the server used). Rendering it again goes on only for that very same
-// telling; another project served, another track or input, another request, or other files told ask again. A sing
-// request never confirms it.
-let confirmed = null;
-const telling = (shown, asked) => JSON.stringify([shown.project, shown.track, shown.input, asked.identity, asked.changed_from]);
-
-// Inputs: each a tensor, or null where a phrase has none to give; `n` is how many tokens or frames it spans.
-function tensors(ort) {
-  const int64 = (values) => values == null ? null : new ort.Tensor("int64", BigInt64Array.from(values, (v) => BigInt(v)), [1, values.length]);
-  const flags = (values) => values == null ? null : new ort.Tensor("bool", Uint8Array.from(values, (v) => (v ? 1 : 0)), [1, values.length]);
-  const floats = (values) => new ort.Tensor("float32", Float32Array.from(values), [1, values.length]);
-  const filled = (value, n) => new ort.Tensor("float32", new Float32Array(n).fill(value), [1, n]);
-  const all = (n, k) => new ort.Tensor("bool", new Uint8Array(n * (k ?? 1)).fill(1), k == null ? [1, n] : [1, n, k]);
-  const speaker = (vector, n) => {
-    if (!vector) return null;
-    const data = new Float32Array(n * vector.length);
-    for (let i = 0; i < n; i++) data.set(vector, i * vector.length);
-    return new ort.Tensor("float32", data, [1, n, vector.length]);
-  };
-  const steps = (n) => new ort.Tensor("int64", BigInt64Array.of(BigInt(n)), []);
-  const scalar = (x) => new ort.Tensor("float32", Float32Array.of(x), []);
-  return { int64, flags, floats, filled, all, speaker, steps, scalar };
-}
-// A model's output as plain numbers, as the server takes what was predicted.
-const numbers = (tensor) => Array.from(tensor.data, Number);
-
-// How a sing request this page claimed ended when nothing was kept for it, kept for the agent that asked.
-async function finish(target, request, outcome, message) {
-  try {
-    await api("/api/sing/outcome", { project: target.project, request, outcome, message: message.slice(0, 2000) });
-  } catch (err) {
-    showError({ code: err?.code ?? "SING_FAILED", message: `How sing request ${request} ended could not be kept. ${err?.message ?? err}`,
-                hint: `The track's head names its newest request: this one while it names request ${request}.` }, Symbol("request"));
-  }
-}
+// What a person was told (``confirmation_needed``): the files the vocal track, as shown in this project, would be rendered
+// with, which are not the ones it was rendered with ({shown, files}). Rendering it again confirms those files; another
+// project served, another track or input, or other files found ask again. A sing request never confirms them.
+let confirming = null;
+const showing = (target) => JSON.stringify([target.project, target.track, target.input]);
 
 // The person's render of the vocal track `target` names ({project, track: its id, name, input}: the caption's, or a
 // track chosen to render before Play): true once its render is kept; false otherwise (the line says why).
 async function sing(target = studio.lyricsShown) {
   if (!target || notSingable()) return false;
   singing = { ...target, served: studio.projectsServed(), request: null };
-  return render(target, null);
+  return render(target);
 }
 
-// Render the vocal track `target` names whole, while this page holds ``singing`` for it (``sing``, ``claim``);
-// `claimed`: the id of the sing request this page claimed for it. True once its render is kept.
-// `target.of`: which of the tracks Render and play renders it is ("2 of 3").
-async function render(target, claimed) {
+// Have the vocal track `target` names rendered whole, while this page holds ``singing`` for it (``sing``, ``claim``,
+// ``attend``). True once its render is kept. `target.request`: the sing request this page claimed for it; `target.of`:
+// which of the tracks Render and play renders it is ("2 of 3"); `target.run`: the render going on already (``attend``).
+async function render(target) {
   const ours = singing;
-  const query = `${projectQuery(target.project)}&track=${target.track}`;
-  const asking = claimed ? `&request=${claimed}` : "";
   told = false;
   showError(null, "sing");
   draw();
   const live = () => singing === ours && ours.served === studio.projectsServed();
-  const who = claimed ? `${target.name} (sing request ${claimed})` : target.name;
+  const who = target.request ? `${target.name} (sing request ${target.request})` : target.name;
   const title = `Rendering ${who}${target.of ? ` (${target.of})` : ""}`;
-  // The step it is at: in the progress window while a render holds the page, with the phrases the step has run
-  // (`progress`: {done, total}) when it runs phrases; on the line until then (the checks before a render).
-  const step = (text, progress) => held
-    ? held.show(title, progress ? `${text}: ${progress.done} of ${plural(progress.total, "phrase")}` : `${text}…`, progress)
-    : say(`${who}: ${text}…`);
   const began = performance.now();
-  let reading = 0;
-  let running = 0;
-  let sent = false; // whether the render was sent to be kept: then the keep itself finishes a request, or is unknown
-  let holds = false; // whether this render took hold of the page itself, not Render and play for it
+  const holds = !held; // whether this render takes hold of the page itself, not Render and play for it
+  if (holds) held = hold(title);
+  let run = target.run;
   try {
-    step("Reading the lyrics and voice files");
-    // the track as shown (or as asked for): rendered as that and nothing else
-    const asked = await api(`/api/sing?${query}&input=${encodeURIComponent(target.input)}${asking}`);
-    if (!live()) return false; // an answer for a project no longer served tells and sets nothing
-    if (asked.changed_from && (claimed || confirmed !== telling(target, asked))) {
-      // the track was rendered with other files for this voice, vocoder or lexicon, or a model it no longer has: say
-      // which, and render with these only when the person asks again
-      const text = `${target.name} would be rendered with other files than it was rendered with before: ${asked.changed_from.join(", ")}`;
-      const stays = asked.render ? ` Render ${asked.render} stays as it is.` : "";
+    if (!run) {
+      say("");
+      held.show(title, `${STEPS.files}…`);
+      const confirmed = !target.request && confirming?.shown === showing(target) ? confirming.files : null;
+      confirming = null;
+      ({ run } = await api("/api/sing", {
+        project: target.project, track: target.track, input: target.input,
+        ...(target.request ? { request: target.request } : {}), ...(confirmed ? { confirmed } : {}),
+      }));
+    }
+    while (!run.outcome) {
+      if (!live()) return false; // an answer for a project no longer served tells and sets nothing
+      const percent = Math.floor(run.percent);
+      held.show(title, percent ? `${STEPS[run.stage]}: ${percent}%` : `${STEPS[run.stage]}…`, percent ? { done: percent, total: 100 } : null);
+      await new Promise((resolve) => setTimeout(resolve, ASK_MS));
+      const { id } = run;
+      ({ run } = await api(`/api/sing?${projectQuery(target.project)}`));
+      if (run?.id !== id) throw { code: "UNCONFIRMED", message: "The studio was started again, or renders another track now" };
+    }
+    if (!live()) return false;
+    if (run.outcome === "confirmation_needed") {
       told = true;
-      confirmed = telling(target, asked); // what the person sees on the line now, which their next render of it confirms
-      if (claimed) {
-        say(`${who}: ${text}.${stays} To render with the files as they are now, show ${target.name} in the caption and press Sing.`);
-        await finish(target, claimed, "confirmation_needed",
-          `${text}. Only the person confirms rendering with them: they show ${target.name} in the studio's caption and press Sing.`);
-        return false;
+      if (target.request) say(`${who}: ${run.message}. To render with the files as they are now, show ${target.name} in the caption and press Sing.`);
+      else {
+        confirming = { shown: showing(target), files: run.files }; // what the person sees on the line now, which their next render of it confirms
+        say(`${who}: ${run.message}. Nothing was rendered. Render it again to render with the files as they are now.`);
       }
-      say(`${who}: ${text}.${stays} Render it again to render with the files as they are now.`);
       return false;
     }
-    confirmed = null;
-    if (!held) {
-      held = hold(title);
-      holds = true;
-    }
-    say(""); // the line, under the window, says what the render did once it is done
-    const todo = asked.phrases; // every phrase: the track is rendered whole
-    step("Starting the singing engine");
-    const ort = await onnx();
-    const make = tensors(ort);
-
-    // One model, run on each of `phrases` (its inputs from `given(phrase, i)`: only those it names), then let go: its
-    // outputs, phrase by phrase. Each model runs once in a render, so its bytes, as the answer named them, are read
-    // once and given to the runtime's worker once; every input is made for its run or is an output of an earlier
-    // model given to this one only.
-    const runAll = async (name, phrases, given) => {
-      if (!live()) throw { code: "SING_STOPPED", message: "Another project is served now" };
-      const label = STEPS[name];
-      step(`${label}: loading`);
-      const t0 = performance.now();
-      const res = await request(`/api/sing/model?${query}&model=${name}&sha256=${asked.models[name].sha256}`, { cache: "no-store" });
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const t1 = performance.now();
-      reading += t1 - t0;
-      step(label, { done: 0, total: phrases.length });
-      const session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
-      try {
-        const outs = [];
-        for (const [i, phrase] of phrases.entries()) {
-          if (!live()) throw { code: "SING_STOPPED", message: "Another project is served now" };
-          const feeds = given(phrase, i);
-          const missing = session.inputNames.filter((input) => feeds[input] == null);
-          if (missing.length) throw { code: "CANNOT_SING", message: `The ${name} model takes ${missing.join(", ")}, which phrase ${phrase.phrase} does not give` };
-          const out = await session.run(Object.fromEntries(session.inputNames.map((input) => [input, feeds[input]])));
-          outs.push((output) => {
-            if (!(output in out)) throw { code: "CANNOT_SING", message: `The ${name} model gives ${session.outputNames.join(", ")}, not ${output}` };
-            return out[output];
-          });
-          step(label, { done: i + 1, total: phrases.length });
-        }
-        running += performance.now() - t1;
-        return outs;
-      } finally {
-        await session.release();
-      }
-    };
-    // What the models predicted for each phrase ({durations, pitch}), and each phrase's next step as the server makes it
-    // from that, for the request with the identity the page renders (by the phrase's number in it).
-    const predicted = new Map(todo.map((p) => [p.phrase, {}]));
-    const stepped = async () => {
-      const answer = await api(`/api/sing/phrases?${query}`, { identity: asked.identity, phrases: todo.map((p) => predicted.get(p.phrase)) });
-      return new Map(answer.phrases.map((p) => [p.phrase, p]));
-    };
-    const { speakers } = asked;
-
-    // the frames of each phoneme, for the phrases that say more than one phoneme on a note or before their first
-    const timed = todo.filter((p) => p.duration);
-    if (timed.length) {
-      const encoded = await runAll("duration_linguistic", timed, (p) => ({
-        tokens: make.int64(p.duration.tokens), languages: make.int64(p.duration.languages),
-        word_div: make.int64(p.duration.word_div), word_dur: make.int64(p.duration.word_dur),
-      }));
-      const spans = await runAll("duration", timed, (p, i) => ({
-        encoder_out: encoded[i]("encoder_out"), x_masks: encoded[i]("x_masks"), ph_midi: make.int64(p.duration.ph_midi),
-        spk_embed: make.speaker(speakers.duration, p.duration.tokens.length),
-      }));
-      timed.forEach((p, i) => { predicted.get(p.phrase).durations = numbers(spans[i]("ph_dur_pred")); });
-    }
-    let next = await stepped();
-    if (!live()) return false;
-    // the pitch of each frame, when the voicebank predicts it
-    const pitched = todo.filter((p) => next.get(p.phrase).next === "pitch");
-    if (pitched.length) {
-      const encoded = await runAll("pitch_linguistic", pitched, (p) => ({
-        tokens: make.int64(p.pitch.tokens), languages: make.int64(p.pitch.languages), ph_dur: make.int64(next.get(p.phrase).durations),
-      }));
-      const curves = await runAll("pitch", pitched, (p, i) => {
-        const s = next.get(p.phrase);
-        return {
-          encoder_out: encoded[i]("encoder_out"), ph_dur: make.int64(s.durations), note_midi: make.floats(s.note_midi), note_dur: make.int64(s.note_dur),
-          note_rest: make.flags(s.note_rest), pitch: make.filled(p.pitch.start, s.frames), expr: make.filled(p.pitch.expr, s.frames), retake: make.all(s.frames),
-          spk_embed: make.speaker(speakers.pitch, s.frames), steps: make.steps(p.pitch.steps),
-        };
-      });
-      pitched.forEach((p, i) => { predicted.get(p.phrase).pitch = numbers(curves[i]("pitch_pred")); });
-      next = await stepped();
-      if (!live()) return false;
-    }
-    // then the waveform: what each phrase's final step gives
-    const final = (p) => next.get(p.phrase);
-    // breathiness and tension, when the voicebank has a variance model
-    const expressed = todo.filter((p) => p.variance);
-    const varied = new Map();
-    if (expressed.length) {
-      const linguistic = await runAll("linguistic", expressed, (p) => ({
-        tokens: make.int64(p.variance.tokens), languages: make.int64(p.variance.languages), ph_dur: make.int64(final(p).durations),
-      }));
-      const outs = await runAll("variance", expressed, (p, i) => {
-        const s = final(p);
-        return {
-          encoder_out: linguistic[i]("encoder_out"), ph_dur: make.int64(s.durations), pitch: make.floats(s.pitch),
-          breathiness: make.filled(0, s.frames), tension: make.filled(0, s.frames), retake: make.all(s.frames, p.variance.retake),
-          spk_embed: make.speaker(speakers.variance, s.frames), steps: make.steps(p.variance.steps),
-        };
-      });
-      expressed.forEach((p, i) => varied.set(p.phrase, outs[i]));
-    }
-    const mels = await runAll("acoustic", todo, (p) => {
-      const s = final(p);
-      const v = varied.get(p.phrase);
-      return {
-        tokens: make.int64(p.acoustic.tokens), languages: make.int64(p.acoustic.languages), durations: make.int64(s.durations),
-        f0: make.floats(s.f0), breathiness: v ? v("breathiness_pred") : null, tension: v ? v("tension_pred") : null,
-        gender: make.filled(p.acoustic.gender, s.frames), velocity: make.filled(p.acoustic.velocity, s.frames),
-        spk_embed: make.speaker(speakers.acoustic, s.frames), depth: p.acoustic.depth == null ? null : make.scalar(p.acoustic.depth),
-        steps: make.steps(p.acoustic.steps),
-      };
-    });
-    const waves = await runAll("vocoder", todo, (p, i) => ({ mel: mels[i]("mel"), f0: make.floats(final(p).f0) }));
-    const elapsed = performance.now() - began;
-
-    // Kept only as the request asked for: the server makes it again from the song and the files as they are.
-    if (!live()) return false;
-    // the vocoder's output of a phrase is one float32 waveform, mono (one axis longer than 1), of its frames' samples,
-    // cut where the server says: the context before and after it is not kept, and nothing is moved
-    const cut = todo.map((p, i) => {
-      const s = final(p);
-      const waveform = waves[i]("waveform");
-      const expected = s.frames * asked.hop;
-      const long = waveform.dims.filter((n) => n !== 1);
-      if (waveform.type !== "float32" || long.length !== 1 || long[0] !== expected || !(waveform.data instanceof Float32Array))
-        throw { code: "CANNOT_SING", message: `The vocoder gave ${waveform.type} of ${waveform.dims.join(" × ")} for phrase ${p.phrase}, not one mono float32 `
-                + `waveform of ${expected} samples`, hint: "This vocoder is not one this track can be sung with. Nothing was kept." };
-      return waveform.data.subarray(s.crop.offset * asked.hop, (s.crop.offset + s.crop.frames) * asked.hop);
-    });
-    step("Saving the render");
-    const parts = cut.map(littleEndian);
-    const header = JSON.stringify({
-      identity: asked.identity,
-      phrases: todo.map((p, i) => ({ ...predicted.get(p.phrase), bytes: parts[i].byteLength })),
-    });
-    let kept;
-    try {
-      sent = true;
-      kept = await (await request(`/api/sing/render?${query}${asking}`, {
-        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: new Blob([header, "\n", ...parts]),
-      })).json();
-    } catch (err) {
-      if (err?.refused && err.code !== "WORK_UNCONFIRMED") {
-        sent = false; // refused: nothing was kept
-        throw err;
-      }
-      // not known whether it was kept: from now the work read before is no evidence, so nothing is sung or played on it,
-      // until a read of this project says its work (app.js ``readAfterWrite``)
-      const unread = await readAfterWrite("unconfirmed", target.project);
-      throw { code: "UNCONFIRMED", message: `The render of ${target.name} may have been kept. ${err?.message ?? err}`,
-              hint: unread ? `The song could not be read again (${unread.message ?? unread}); Sing and Play wait until it is. The studio reads it again on its next check.`
-                : !studio.mutesKnown ? "What the work keeps cannot be read now; Sing and Play wait until the studio reads it."
-                : "Its head names the render that plays and when it was kept; check it before rendering again." };
-    }
-    const length = cut.reduce((n, samples) => n + samples.length, 0);
-    const text = `${who}: rendered whole, ${plural(todo.length, "phrase")} sung, ${(length / asked.rate).toFixed(2)} s of voice at ${asked.rate} Hz `
-      + `· rendered in ${seconds(elapsed)} s: models read in ${seconds(reading)} s, run in ${seconds(running)} s `
-      + `· ONNX Runtime Web ${ort.env.versions?.web ?? ""} · kept as render ${kept.render}`;
-    sungEl.title = `Durations: ${asked.predict.duration}\nPitch: ${asked.predict.pitch}\nBreathiness and tension: ${asked.predict.variance}\nThe render request: ${asked.identity}\nThe track's input: ${asked.input}`;
-    if (!live()) return false;
+    if (run.outcome === "failed") throw { ...run.error, refused: true };
     told = true;
-    say(text);
+    say(`${who}: rendered whole${target.run ? "" : ` in ${((performance.now() - began) / 1000).toFixed(1)} s`} · kept as render ${run.render}`);
     const unread = await readAfterWrite("saved", target.project);
     if (unread)
       showError({ code: "REFRESH_FAILED", message: `The render was kept. Could not read the song again. ${unread.message ?? unread}`,
@@ -377,10 +141,19 @@ async function render(target, claimed) {
     // a read whose work could not be read: the lanes' heads say so, and Sing and Play say why they wait
     return true;
   } catch (err) {
-    // a request is told how it ended unless the keep itself told it, or whether it did is not known
-    if (claimed && !sent && ours.served === studio.projectsServed()) await finish(target, claimed, "failed", `${err?.code ?? "SING_FAILED"}: ${err?.message ?? err}`);
     if (!live()) return false;
-    const failure = err?.code ? err : { code: "SING_FAILED", message: `Rendering ${target.name} failed: ${err?.message ?? err}` };
+    let failure = err;
+    if (!err?.refused || err.code === "WORK_UNCONFIRMED") {
+      // not known whether it was or will be kept: from now the work read before is no evidence, so nothing is sung or
+      // played on it, until a read of this project says its work (app.js ``readAfterWrite``)
+      lost = { id: run?.id };
+      const unread = await readAfterWrite("unconfirmed", target.project);
+      if (!live()) return false;
+      failure = { code: "UNCONFIRMED", message: `The render of ${target.name} may have been kept. ${err?.message ?? err}`,
+        hint: unread ? `The song could not be read again (${unread.message ?? unread}); Sing and Play wait until it is. The studio reads it again on its next check.`
+          : !studio.mutesKnown ? "What the work keeps cannot be read now; Sing and Play wait until the studio reads it."
+          : "Its head names the render that plays and when it was kept; check it before rendering again." };
+    }
     say("");
     showError(failure, "sing");
     if (choosing) $("render-status").textContent = `${failure.code}: ${failure.message}${failure.hint ? ` — ${failure.hint}` : ""}`;
@@ -392,8 +165,30 @@ async function render(target, claimed) {
     }
     if (singing === ours) singing = null;
     draw();
-    claim(); // a pending request waits for the page to be free
+    attend(); // a render still going on, whose answer was lost, or a pending request waits for the page to be free
   }
+}
+
+// What the server renders already, followed as if this page had asked for it: as the page opens, and once the server
+// answers again after a render was lost; else a pending request (``claim``).
+let opening = true;
+async function attend() {
+  const song = studio.song;
+  if (!song || singing || held || notSingable()) return;
+  if (!opening && !lost) return claim();
+  let run;
+  try {
+    ({ run } = await api(`/api/sing?${projectQuery(song.project)}`));
+  } catch {
+    return; // asked again with the next song read
+  }
+  if (singing || held || !studio.isShown(song.project)) return;
+  const known = lost?.id;
+  opening = false;
+  lost = null;
+  if (!run || (run.outcome && run.id !== known)) return claim();
+  singing = { project: song.project, track: run.track, name: run.name, served: studio.projectsServed(), request: run.request };
+  await render({ project: song.project, track: run.track, name: run.name, input: vocalWithId(run.track)?.input, request: run.request, run });
 }
 
 // An agent's sing request the song shows pending: taken once by this page, when it can render and no render holds the
@@ -425,7 +220,7 @@ async function claim() {
   }
   if (singing !== ours) return; // another project is served: the request it took stays claimed, as its head says
   Object.assign(ours, { track: claimed.track, name: claimed.name, taking: false });
-  await render({ project: song.project, track: claimed.track, name: claimed.name, input: claimed.input }, claimed.request);
+  await render({ project: song.project, track: claimed.track, name: claimed.name, input: claimed.input, request: claimed.request });
 }
 
 // --- before Play ---------------------------------------------------------------------------------------------------------
@@ -536,20 +331,20 @@ $("render-play").addEventListener("click", async () => {
     // as Sing does, and Mute them and play is of the parts still shown
     $("render-status").textContent = `${stopped} is not rendered, so nothing plays. ${$("render-status").textContent}`;
     redecide();
-    claim();
+    attend();
     return;
   }
   const open = chosen === made; // a dialog closed meanwhile plays nothing
   dialog.close();
-  claim();
+  attend();
   if (open) playAgain(made);
 });
 
 singEl.addEventListener("click", () => sing());
 document.addEventListener("lyrics-shown", draw);
 // whether the page can render: the readiness, and whether the work is known
-for (const event of ["readiness", "mutes"]) document.addEventListener(event, () => { draw(); claim(); });
-document.addEventListener("song", () => { redecide(); claim(); });
+for (const event of ["readiness", "mutes"]) document.addEventListener(event, () => { draw(); attend(); });
+document.addEventListener("song", () => { redecide(); attend(); });
 // a preparation to play begins or ends: whether the choice may switch parts off (app.js ``muteWhy``); the choice opened
 // while one was prepared, which Play then stops, offers it once stopped
 document.addEventListener("transport", redecide);
@@ -558,11 +353,12 @@ document.addEventListener("transport", redecide);
 document.addEventListener("project", () => {
   singing = null;
   told = false;
-  confirmed = null;
+  confirming = null;
+  lost = null;
   chosen = null;
   if (dialog.open) dialog.close();
   showError(null, "sing");
   draw();
 });
 draw();
-claim(); // a request the first song read, before this module ran, shows pending
+attend(); // a render going on, or a request the first song read, before this module ran, shows pending

@@ -269,7 +269,9 @@ def create_track(
     gs: dict[str, Any] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
+    voice_color: str | None = None,
     vocoder: str | None = None,
+    pronunciation: dict[str, dict[str, str]] | None = None,
     lexicons: dict[str, str] | None = None,
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
@@ -279,7 +281,8 @@ def create_track(
     _require_instrument_of(soundfont, instrument)
     given = supplied({
         "kind": kind, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
-        "modulation_depth_range": modulation_depth_range, "gs": gs, "voice": voice, "vocoder": vocoder, "lexicons": lexicons,
+        "modulation_depth_range": modulation_depth_range, "gs": gs, "voice": voice, "voice_color": voice_color, "vocoder": vocoder,
+        "pronunciation": pronunciation, "lexicons": lexicons,
     })
     if kind == VOCAL:
         return write_answer(store.append(author, TRACK_CREATED, {"track": track, **supplied({"instrument": instrument}), **given}))
@@ -320,14 +323,16 @@ def set_track(
     unset: list[str] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
+    voice_color: str | None = None,
     vocoder: str | None = None,
+    pronunciation: dict[str, dict[str, str]] | None = None,
     lexicons: dict[str, str] | None = None,
     sounds: Soundfonts | None = None,
     offered: str | None = None,
 ) -> dict[str, Any]:
     """Change an instrument track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes
     instrument during the song, its style, mix settings, bend range, tuning, GS part settings, mode messages, system
-    exclusive and meta events; a vocal track's voice, vocoder and lexicons; either one's name, or its owner
+    exclusive and meta events; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
     (the person only). ``offered``: the content (SHA-256) of the soundfont the instrument was offered from, when the
     person picked it from a list (``set_track_in_studio``).
 
@@ -364,7 +369,7 @@ def set_track(
             "mode_messages": mode_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
-            "voice": voice, "vocoder": vocoder, "lexicons": lexicons,
+            "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
         }))
         return payload
 

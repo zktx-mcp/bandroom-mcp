@@ -67,13 +67,6 @@ def test_serves_the_studio_and_midi(studio: Studio) -> None:
     assert status == 200 and body.startswith(b"MThd")
 
 
-def test_serves_the_singing_runtime_as_a_module_and_webassembly(studio: Studio) -> None:
-    # a browser takes a module script and streams WebAssembly only with these types
-    runtime = "/static/vendor/onnxruntime-web/"
-    assert get(studio, runtime + "ort.wasm.bundle.min.mjs")[2]["Content-Type"] == "text/javascript; charset=utf-8"
-    assert get(studio, runtime + "ort-wasm-simd-threaded.wasm")[2]["Content-Type"] == "application/wasm"
-
-
 @pytest.mark.parametrize(
     "headers",
     [

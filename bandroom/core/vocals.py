@@ -11,11 +11,12 @@ so a read never pairs rows with another state:
 - the render a vocal track plays (``vocals``): the one it keeps, as it was kept, whatever has changed since (words,
   fit, voice, notes or tempo): an edit never renders, moves or drops it, and only a new render of the track replaces
   it. Its line is rendered with one, none without; when the work could not be read, whether it has one is unknown
-  (``UNREADABLE``), not none. What the track was rendered with (``Vocal.known``: each fact of the files of each voice,
-  vocoder and lexicon a render of it was made with, kept apart from the render and when another took its place) is
+  (``UNREADABLE``), not none. What the track was rendered with (``Vocal.known``: the files of each voice,
+  vocoder, pronunciation data and lexicon a render of it was made with, kept apart from the render and when another took its place) is
   given with it, as the evidence a new render is compared with (``core.singing.changed_from``);
-- what it needs before it can be rendered (``needs``): a current fit that sings a note, a voice and a vocoder, apart
-  from its line: how its words stand against its guide decides what a new render sings, never what plays;
+- what it needs before it can be rendered (``needs``): a current fit that sings a note, a voice, and a vocoder where the
+  voicebank it names is a DiffSinger one now (``Work.voice_type``; not known when the work could not be read), apart from
+  its line: how its words stand against its guide decides what a new render sings, never what plays;
 - its newest sing request (``Vocal.request``), and its last step kept: pending (none yet), claimed by a studio page,
   withdrawn by the call that asked, or finished with its outcome. A claimed request says when the page took it, not
   that the page is still at it: a page closed meanwhile never finishes it, and the next request for the track, once a
@@ -35,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from bandroom.core.lyrics import CURRENT, fitted, vocal_mix
 from bandroom.core.phrases import line_input, phrases
+from bandroom.core.resources import DIFFSINGER
 from bandroom.core.state import is_vocal, ordered_tracks, track_names_by_id
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import time_map
@@ -63,47 +65,37 @@ class Work:
     requests: tuple[dict[str, Any], ...] = ()
     work: str | None = None
     known: dict[int, dict[str, str]] = field(default_factory=dict)
+    # the type of the voicebank in a folder of ``Resources/``, as it is there now (``core.resources.voice_type``)
+    voice_type: Callable[[str], str | None] = field(default=lambda voice: None, compare=False)
 
 
 def placed(row: dict[str, Any]) -> dict[str, Any]:
-    """A render as the song places it: its id, where it starts and ends on the song's time map (seconds), its rate,
-    samples, SHA-256 and when it was made."""
-    seconds, samples = row["start"] * row["hop"] / row["rate"], row["frames"] * row["hop"]
-    return {"id": row["id"], "seconds": seconds, "end": seconds + samples / row["rate"], "rate": row["rate"], "samples": samples,
+    """A render as the song places it: its id, where it starts and ends on the song's time map (seconds: it starts where
+    the song does), its rate, samples, SHA-256 and when it was made."""
+    return {"id": row["id"], "seconds": 0.0, "end": row["length"] / row["rate"], "rate": row["rate"], "samples": row["length"],
             "sha256": row["sha256"], "made": row["made"]}
 
 
-def given(row: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
-    """What a render's models were given, from its evidence (``core.singing.kept``), as reads tell it: for each phrase,
-    whether its durations and pitch were predicted or written, and each phoneme sounding in what was kept of it, as
-    [phoneme, start, end (seconds on the song's time map: frames of the render's grid), the lowest and highest pitch it
-    was given (MIDI)]. What the models were given, not what is heard: listening says that."""
-    rate, hop = row["rate"], row["hop"]
-    out = []
-    for phrase in evidence["phrases"]:
-        first = phrase["render"]["start"]  # the frame the models' output starts at
-        kept_from = first + phrase["crop"]["offset"]
-        kept_to = kept_from + phrase["crop"]["frames"]
-        at, sounding = first, []
-        for phoneme, frames in zip(phrase["phonemes"], phrase["durations"]):
-            a, b = max(at, kept_from), min(at + frames, kept_to)
-            if a < b:
-                pitch = phrase["pitch"][a - first : b - first]
-                sounding.append([phoneme, round(a * hop / rate, 3), round(b * hop / rate, 3), round(min(pitch), 2), round(max(pitch), 2)])
-            at += frames
-        # not predicted: each phoneme from its note's start to the next onset (sooner where the next phrase's first sounds
-        # begin, ``core.singing``), a vowel held over notes as one
-        out.append({"duration": "predicted" if phrase["predicted"]["duration"] else "the notes' own",
-                    "pitch": "predicted" if phrase["predicted"]["pitch"] else "the notes' own", "phonemes": sounding})
-    return {"format": ["phoneme", "start (s)", "end (s)", "lowest pitch given (MIDI)", "highest"], "phrases": out}
+def given(made: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What a render was sung with, from its ``provenance`` and ``evidence`` (``core.singing.kept``), as reads tell it:
+    the voice and vocoder (null: none) it was made with, whatever the track names now; how its words were said (the
+    engine's method for each language), its voice color, whether its pitch was predicted or the notes' own; what the
+    engine remarked of it (``remarks``: a first note moved, sounds sung in another color or cut short for time); and for
+    each phrase each phoneme as the score had it, as [phoneme, start, end (seconds on the song's time map), the lowest
+    and highest pitch written there (MIDI)]. A model rounds and follows these in its own way: listening says what is
+    heard."""
+    provenance, evidence = made["provenance"], made["evidence"]
+    return {"voice": provenance["voice"], "vocoder": provenance["vocoder"], "methods": evidence["methods"], "voice_color": evidence["color"],
+            "pitch": "predicted" if evidence["pitch"] == "predicted" else "the notes' own", "remarks": evidence["remarks"],
+            "format": ["phoneme", "start (s)", "end (s)", "lowest pitch (MIDI)", "highest"], "phrases": evidence["phrases"]}
 
 
 def told_given(row: dict[str, Any], evidence: Callable[[int], dict[str, Any]]) -> dict[str, Any]:
-    """What the models of the render ``row`` were given (``given``), from its evidence as ``evidence`` reads it by the
-    render's id, or why that could not be read (``given_unavailable``): every other fact read with it stands either
-    way. Read only when asked for one render, never with every song read."""
+    """What the render ``row`` was sung with (``given``), as ``evidence`` reads it by the render's id, or why that could
+    not be read (``given_unavailable``): every other fact read with it stands either way. Read only when asked for one
+    render, never with every song read."""
     try:
-        return {"given": given(row, evidence(row["id"]))}
+        return {"given": given(evidence(row["id"]))}
     except BandroomError as exc:
         return {"given_unavailable": exc.to_dict()}
 
@@ -179,8 +171,10 @@ def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[V
         record, track_id = lyrics.record, lyrics.record["id"]
         found = phrases(lyrics, times) if lyrics.state == CURRENT else []
         # a fit current and singing a note, as ``core.singing.line`` takes it: a fit that sings none needs one that does
-        needs = tuple(["fit"] if not found else []) + tuple(key for key in ("voice", "vocoder") if key not in record)
-        made_from = line_input(record, found) if lyrics.state == CURRENT else None
+        needs = (() if found else ("fit",)) + (() if "voice" in record else ("voice",))
+        if work is not None and "voice" in record and "vocoder" not in record and work.voice_type(record["voice"]) == DIFFSINGER:
+            needs += ("vocoder",)
+        made_from = line_input(record, found, times) if lyrics.state == CURRENT else None
         line, request, current = UNREADABLE, None, None
         known: dict[str, str] = {}
         if work is not None:

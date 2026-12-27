@@ -69,5 +69,6 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | `NON_ASCII_PATH` | Move or rename the folder so the full path uses ASCII characters, then reopen it. |
 | `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to run `bandroom-mcp connect` or put a readable `.sf2` or `.sf3` directly in `Resources/`. Choose the affected tracks' sounds again. |
 | `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. If only a backup is newer, only that restore is blocked. |
+| `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Open the song with the version it was made with, or start a new project for this one. |
 
 For other [errors](../bandroom/guide/composing/errors.md), ask the assistant to explain the error and run `bandroom-mcp doctor` here. It can follow hints within your instructions. If that fails, it should stop the affected task and explain what you need to do. It must use the MCP tools to access the song, even after a failure. Never share full settings files, tokens or credentials in a diagnostic report.

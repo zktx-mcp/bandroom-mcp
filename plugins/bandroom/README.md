@@ -24,7 +24,7 @@ Try these prompts in order.
 3. “Make the last bar softer and let the final chord ring.”
 4. “Save the song as a WAV file in this project.”
 
-A new project tries to download the default soundfont and its license. If the download fails, ask your assistant to run `bandroom-mcp connect` in the same folder. For optional local singing, supply a compatible DiffSinger voicebank, a vocoder and any required pronunciation files in `Resources/`. You can write lyrics without these files.
+A new project tries to download the default soundfont and its license. If the download fails, ask your assistant to run `bandroom-mcp connect` in the same folder. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `Resources/`. You can write lyrics without these files.
 
 ## What your assistant receives
 

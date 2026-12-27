@@ -121,11 +121,12 @@ function bound(params: unknown): unknown[] {
 let gate: { file: string; db: DatabaseSync; depth: number } | null = null;
 
 /** The engine files the host runs in its own process, loaded with it: the work's own store (bandroom/engine/work.mjs)
- * and the readers of Resources/ (resources.mjs, singing.mjs). */
+ * and the reader of Resources/ (resources.mjs); and which build of the singing engine is this computer's
+ * (engine/vocal/system.mjs). */
 interface Engine {
+  vocal: { SYSTEM: string; PROGRAM: string };
   work: { act(db: DatabaseSync, job: unknown, input: Uint8Array | undefined): { json: unknown; bytes?: Uint8Array } };
-  resources: { observe(job: unknown): unknown; soundfonts(job: unknown): unknown };
-  singing: { read(job: unknown): unknown };
+  resources: { observe(job: unknown): unknown; soundfonts(job: unknown): unknown; voice(job: unknown): unknown };
 }
 let engine: Engine | null = null;
 
@@ -145,10 +146,19 @@ interface Session {
   exit: { status: number | null; signal: string | null } | null;
   failed: Error | null;
   waiting: (() => void) | null;
+  /** For a child no request waits on (session_start's `quiet`): starts its silence over. */
+  heard: (() => void) | null;
 }
 
 const sessions = new Map<number, Session>();
 let nextSession = 1;
+
+/** Told when a child no request waits on wrote something or ended (src/studio.mts). */
+let onNews: () => void = () => {};
+
+export function onSessionNews(listener: () => void): void {
+  onNews = listener;
+}
 
 function sessionOf(id: unknown): Session {
   const session = sessions.get(id as number);
@@ -160,6 +170,10 @@ function woken(session: Session): void {
   const wake = session.waiting;
   session.waiting = null;
   wake?.();
+  if (session.heard !== null) {
+    session.heard();
+    onNews();
+  }
 }
 
 /** How many bytes the session's child wrote that are not yet taken. */
@@ -342,6 +356,10 @@ const OPS: Record<string, Op> = {
     fs.unlinkSync(p as string);
     return null;
   },
+  rmtree: ({ path: p }) => {
+    fs.rmSync(p as string, { recursive: true, force: true, maxRetries: 5 }); // a child just killed may still be writing in it
+    return null;
+  },
   mkdir: ({ path: p, parents }) => {
     fs.mkdirSync(p as string, { recursive: parents === true });
     return null;
@@ -362,6 +380,12 @@ const OPS: Record<string, Op> = {
   cwd: () => process.cwd(),
   node: () => process.execPath,
   root: () => ROOT,
+  /** The folder of the singing engine's build for this computer, and its program there (which may not be there). */
+  vocal_engine: () => {
+    const { SYSTEM, PROGRAM } = loaded().vocal;
+    const folder = path.join(ROOT, "engine", "vocal", "dist", SYSTEM);
+    return { system: SYSTEM, folder, program: path.join(folder, PROGRAM) };
+  },
 
   // --- SQLite ---
   db_open: ({ path: p, readonly }) => {
@@ -433,15 +457,33 @@ const OPS: Record<string, Op> = {
   },
   resources: ({ job }) => loaded().resources.observe(job),
   soundfonts: ({ job }) => loaded().resources.soundfonts(job),
-  singing: ({ job }) => loaded().singing.read(job),
+  voice: ({ job }) => loaded().resources.voice(job),
 
   // --- a child process talked to in turns: started and stopped at once, each turn awaited (ASYNC_OPS) ---
-  session_start: ({ argv }) => {
+  /** With ``quiet``, a child no request waits on: Python is told when it has news (onSessionNews) and takes it with
+   * session_take, and one that writes nothing for that many seconds is stopped. */
+  session_start: ({ argv, env, cwd, quiet }) => {
     const [command, ...rest] = argv as string[];
-    const child = spawn(command, rest, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, rest, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: env === undefined || env === null ? process.env : (env as NodeJS.ProcessEnv),
+      cwd: typeof cwd === "string" ? cwd : undefined,
+    });
     const id = nextSession++;
-    const session: Session = { child, out: [], err: [], ended: false, exit: null, failed: null, waiting: null };
+    const session: Session = { child, out: [], err: [], ended: false, exit: null, failed: null, waiting: null, heard: null };
     sessions.set(id, session);
+    if (typeof quiet === "number") {
+      let silence: NodeJS.Timeout | undefined;
+      session.heard = () => {
+        clearTimeout(silence);
+        if (session.ended || session.exit !== null) return;
+        silence = setTimeout(() => {
+          session.failed ??= Object.assign(new Error(`It wrote nothing for ${quiet} seconds`), { code: "ETIMEDOUT" });
+          child.kill("SIGKILL");
+        }, quiet * 1000);
+      };
+      session.heard();
+    }
     child.on("error", (error) => {
       session.failed ??= error; // it could not be started: told by the turn that waits on it
       session.ended = true;
@@ -455,13 +497,22 @@ const OPS: Record<string, Op> = {
       session.ended = true;
       woken(session);
     });
-    child.stderr.on("data", (chunk: Buffer) => session.err.push(chunk));
+    // What a quiet child says of itself goes to this process's own error output as it says it, however it ends.
+    child.stderr.on("data", (chunk: Buffer) => (typeof quiet === "number" ? process.stderr.write(chunk) : session.err.push(chunk)));
     child.stdin.on("error", () => {}); // a child that stopped reading: told by the write that failed, or by how it ended
     child.on("exit", (status, sig) => {
       session.exit = { status, signal: sig };
       woken(session);
     });
     return id;
+  },
+  /** Every whole line the child wrote that is not yet taken, and, once it ended, how. */
+  session_take: ({ id }) => {
+    const session = sessionOf(id);
+    const lines: string[] = [];
+    for (let size = lineSize(session); size !== null; size = lineSize(session)) lines.push(Buffer.from(taken(session, size)).toString("utf8"));
+    const ended = session.ended && (session.exit !== null || session.failed !== null);
+    return { lines, ended, status: session.exit?.status ?? null, failed: session.failed?.message ?? null };
   },
   session_kill: ({ id }) => {
     const session = sessions.get(id as number);
@@ -578,7 +629,7 @@ export async function initHost(): Promise<void> {
   engine = {
     work: (await import(file("work.mjs"))) as Engine["work"],
     resources: (await import(file("resources.mjs"))) as Engine["resources"],
-    singing: (await import(file("singing.mjs"))) as Engine["singing"],
+    vocal: (await import(pathToFileURL(path.join(ROOT, "engine", "vocal", "system.mjs")).href)) as Engine["vocal"],
   };
 }
 

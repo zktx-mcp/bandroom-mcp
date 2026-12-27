@@ -78,7 +78,7 @@
    }
   }
  },
- "revision": 16,
+ "revision": 17,
  "song": {
   "bpm": 100,
   "key": "C",
@@ -171,9 +171,16 @@
     "volume": 70
    },
    "owner": "ai.main",
+   "pronunciation": {
+    "en": {
+     "data": "pronunciation/en.zip",
+     "method": "DiffSinger English Phonemizer"
+    }
+   },
    "text": "Sun is rising\n",
    "vocoder": "choir/soprano/dsvocoder",
-   "voice": "choir/soprano"
+   "voice": "choir/soprano",
+   "voice_color": "soft"
   },
   "verse2": {
    "fit": {

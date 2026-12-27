@@ -17,7 +17,8 @@ words before any instrument track, makes two more vocal tracks (one with its own
 the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint and with a language),
 makes them stale with a melody change, writes the melody back and clears the first vocal track's words; then the
 person moves the volumes of the instrument track and a vocal track together in one change, as the Mix view's linked
-volume does.
+volume does; last, the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one, voice color and
+pronunciation of the other).
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected
 files again with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py`` and inspect the diff.

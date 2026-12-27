@@ -4,7 +4,7 @@
 <project>/
   .bandroom/
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
-    cache/           the selection made in the studio, and what each agent last saw
+    cache/           the selection made in the studio, what each agent last saw, and the singing engine's folder while it sings
   Library/          the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
   Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads

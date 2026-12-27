@@ -11,6 +11,7 @@ from bandroom.core import views
 from bandroom.core.events import EventStore
 from bandroom.core.lyrics import fitted
 from bandroom.core.phrases import WHOLE, line_content, phrases
+from bandroom.core.state import VOCAL_SETTINGS
 from bandroom.core.tracks import create_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes, sending
@@ -101,7 +102,7 @@ MELODY = [{"position": f"1:{beat}:0", "pitch": pitch, "duration": "4n"} for beat
     {"position": "2:1:0", "pitch": "G4", "duration": "2n"}
 ]
 SECOND_TIME = 5760  # where A starts again
-SUNG_BY = ("voice", "vocoder", "lexicons", "mix")  # what a vocal track is sung with, apart from its words
+SUNG_BY = (*VOCAL_SETTINGS, "mix")  # what a vocal track is sung with, apart from its words
 
 
 def with_melody(store: EventStore, notes: list[dict[str, Any]] = MELODY, *, track: str = "Vocal") -> None:
@@ -275,6 +276,9 @@ def test_a_line_ending_as_pasted_is_one_line_ending_in_the_file_and_the_studio(s
         # what sings a vocal track is its own setting, written apart from its words
         ({"pieces": [("a", [1])], "voice": "../banks", "code": "BAD_VOCAL_SETTING"}, "voice"),
         ({"pieces": [("a", [1])], "vocoder": "shared//hifigan", "code": "BAD_VOCAL_SETTING"}, "vocoder"),
+        ({"pieces": [("a", [1])], "pronunciation": {"en": {}}, "code": "BAD_VOCAL_SETTING"}, "pronunciation.en"),  # neither a method nor data
+        ({"pieces": [("a", [1])], "pronunciation": {"en": {"data": "../g2p.zip"}}, "code": "BAD_VOCAL_SETTING"}, "pronunciation.en.data"),
+        ({"pieces": [("a", [1])], "pronunciation": {"en-x": {"method": "m"}}, "code": "BAD_VOCAL_SETTING"}, "pronunciation.en-x"),
     ],
 )
 def test_a_fit_or_record_that_cannot_be_sung_as_written_is_refused(store: EventStore, given: dict[str, Any], where: str) -> None:
@@ -341,9 +345,10 @@ def test_note_lyrics_and_lyrics_stay_apart_in_the_file_the_studio_and_what_is_su
     # what a singing synthesizer is given for a vocal track is its own alone: no note lyric, no other vocal track's words
     decided = sending(store.state)
     lead = next(lyrics for lyrics in fitted(store.state, decided) if lyrics.name == "lead")
-    [given] = phrases(lead, time_map(store.state, decided.layout))  # notes that follow one another: one phrase
+    times = time_map(store.state, decided.layout)
+    [given] = phrases(lead, times)  # notes that follow one another: one phrase
     assert [(s.syllable, s.role, [said.word.text for said in s.said]) for s in given.segments] == [(1, WHOLE, ["Hey"]), (2, WHOLE, ["you"])]
-    assert line_content(lead.record, [given])["voice"] == "lead"
+    assert line_content(lead.record, [given], times)["voice"] == "lead"
     assert [list(n) for n in given.segments[1].notes] == [[480, 960, 62, 0.625, 1.25], [960, 1440, 64, 1.25, 1.875]]  # 96 bpm: 0.625 seconds a beat
 
 
@@ -375,8 +380,9 @@ def test_two_voices_take_turns_then_sing_together_on_instruments_from_two_soundf
     # together: each voice is given its own words on its own notes at the same time
     decided = sending(store.state)
     parts = {lyrics.name: lyrics for lyrics in fitted(store.state, decided)}
-    given = {name: phrases(lyrics, time_map(store.state, decided.layout)) for name, lyrics in parts.items()}
-    assert tuple(line_content(parts[name].record, given[name])["voice"] for name in ("call", "answer")) == ("soprano", "choir/alto")
+    times = time_map(store.state, decided.layout)
+    given = {name: phrases(lyrics, times) for name, lyrics in parts.items()}
+    assert tuple(line_content(parts[name].record, given[name], times)["voice"] for name in ("call", "answer")) == ("soprano", "choir/alto")
     together = {name: [(said.word.text, s.notes[0][2]) for phrase in found for s in phrase.segments if s.notes[0][0] == SECOND_TIME for said in s.said]
                 for name, found in given.items()}
     assert together == {"call": [("Home", 60)], "answer": [("Home", 57)]}
@@ -491,7 +497,7 @@ def test_a_vocal_tracks_words_are_written_and_read_before_there_is_any_instrumen
     assert payload(tool(empty, "get_state", {"detail": "song"}))["lyrics"] == [{"track": "verse1", "state": "none"}]
     read = payload(tool(empty, "get_state", {"detail": "lyrics", "track": " verse1"}))
     assert read == {"track": "verse1", "kind": "vocal", "owner": "ai.main", "text": words, "language": "ko", "marks": [{"from": 5, "to": 13, "language": "en"}],
-                    "state": "none", "mix": {"volume": 100, "pan": 64}, "own_mix": [], "line": "none", "needs": ["fit", "voice", "vocoder"]}
+                    "state": "none", "mix": {"volume": 100, "pan": 64}, "own_mix": [], "line": "none", "needs": ["fit", "voice"]}
     studio = views.timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
     assert studio["tracks"] == [] and [(v["track"], v["fit"], v["text"]) for v in studio["vocals"]] == [("verse1", "none", words)]
     assert error(tool(empty, "get_state", {"detail": "lyrics"}))["code"] == "BAD_ARGUMENT"

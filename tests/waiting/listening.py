@@ -24,7 +24,6 @@ from bandroom.core import singing, views
 from bandroom.engine import keep_mutes, keep_render
 
 from ..support import error, finished, resources
-from ..voicebank import observed
 from . import harness
 from .harness import DEFAULT, ask, close, download, install, project, start, tool, write
 from .song_processor import scene
@@ -63,7 +62,10 @@ def pcm(data):
 # --- sung lines -----------------------------------------------------------------------------------------------------
 
 SUNG_BY = {"voice": "test/voice", "vocoder": "test/vocoder"}  # references only, as a write keeps them: nothing is read there
-LINE_HZ = 110  # the sung line's samples: a sine of this frequency at half scale, at the line's rate
+LINE_HZ, LINE_RATE = 110, 44100  # the sung line's samples: a sine of this frequency at half scale, at this rate
+# where the sine is, in seconds on the song: the note it is sung on is 2.0 to 2.5 s (bar 2's first beat at 120 bpm), and a
+# line sounds a little before its note, as a consonant does
+ONSET, END = 1.99, 2.5
 
 
 async def write_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"]):
@@ -83,23 +85,22 @@ async def write_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY[
               fit={"track": track, "melody": melody, "syllables": [[3, [1]]]})
 
 
-async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"], read=None, hz=LINE_HZ):
-    """``write_line``, and the vocal track rendered as the studio keeps a render: its request made from the song as it
-    is and the files read (``core.singing.plan``, here the test voicebank as the Node reader tells it,
-    ``voicebank.observed``, or ``read``), its one phrase's samples a sine of ``hz`` at half scale at the track's rate for
-    its cut, kept by ``core.singing.kept`` and ``engine.keep_render``. The row kept, with its id and where it starts
-    (``seconds``), and the samples as float32 values."""
+async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["voice"], vocoder=SUNG_BY["vocoder"], hz=LINE_HZ):
+    """``write_line``, and the vocal track rendered as the studio keeps a render (``core.singing.kept``,
+    ``engine.keep_render``), with this check's own waveform in place of the engine's: one from the song's start, silent
+    until ``ONSET``, then a sine of ``hz`` at half scale until ``END``. The row kept, with its id, and the samples as
+    float32 values."""
     store = session["store"]
     await write_line(session, mix, name=name, track=track, voice=voice, vocoder=vocoder)
-    made = singing.plan(singing.line(store.state, name), read or observed())
-    [step] = singing.staged(made["phrases"], [{}])  # one phrase
-    count = step["crop"]["frames"] * made["hop"]
-    data = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * hz * i / made["rate"]) for i in range(count)))
-    row, waveform = singing.kept(made, made["identity"], [{}], [data])
-    assert waveform == data  # one phrase: the track's waveform is its cut
+    onset, count = round(ONSET * LINE_RATE), round(END * LINE_RATE)
+    waveform = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * hz * (i - onset) / LINE_RATE) if i > onset else 0.0 for i in range(count)))
+    files = [{"choice": "voice", "path": f"{voice}/acoustic.onnx", "sha256": "7" * 64}, {"choice": "vocoder", "path": f"{vocoder}/model.onnx", "sha256": "8" * 64}]
+    result = {"rate": LINE_RATE, "samples": count, "renderer": "DIFFSINGER", "vocoder": vocoder, "methods": {}, "color": "", "pitch": "notes",
+              "remarks": [], "phrases": []}  # as the engine tells of a render (engine/vocal/Singing.cs)
+    row = singing.kept(singing.line(store.state, name), files, result, waveform)
     kept = keep_render(session["ws"], store, monotonic() + 60, store.state["revision"], {**row, "made": "2026-12-01T00:00:00.000Z"}, waveform)
     assert kept is not None
-    return {**row, "id": kept, "seconds": row["start"] * row["hop"] / row["rate"]}, list(struct.unpack(f"<{count}f", data))
+    return {**row, "id": kept}, list(struct.unpack(f"<{count}f", waveform))
 
 
 # --- the checks -----------------------------------------------------------------------------------------------------
@@ -142,9 +143,7 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         await write(empty, "Guide", notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])  # the note the line is sung on
         store = empty["store"]
         asked, values = await sung_line(empty, {"volume": 64, "pan": 20})
-        # placed as its fit gives it: on frames of 512 samples at 44100 Hz, the note's start (2.0 s) and end (2.5 s) each
-        # on its nearest frame (172.27 and 215.33), so it starts just before the bar line
-        assert (asked["id"], asked["rate"], asked["hop"], asked["start"], asked["frames"]) == (1, 44100, 512, 172, 43)
+        assert (asked["id"], asked["rate"], asked["length"]) == (1, LINE_RATE, len(values))
         guide = store.state["tracks"]["Guide"]["id"]
         assert keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], [{"track": guide, "muted": True}]) is not None
 
@@ -159,8 +158,8 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         song, _, played = await scene(empty, "common", page_plays, vocals={"1": values})
         outputs = [given(await tool(empty, "listen", {"bars": bars})) for bars in ("1", "2", "1-2")]
         frames = 2 * RATE  # a bar of 4/4 at 120 bpm; the song ends with bar 2
-        onset = math.floor(asked["seconds"] * RATE)  # the frame the line starts in: Guide is off, so nothing sounds before it
-        after = math.ceil((asked["seconds"] + len(values) / asked["rate"]) * RATE) + 1  # past the line's last frame
+        onset = math.floor(ONSET * RATE)  # the frame the line is heard from: Guide is off, so nothing sounds before it
+        after = math.ceil(END * RATE) + 1  # past the line's last frame
         tone = 7 * RATE // 2  # 3.5 s, the last beat: Lead
         assert len(played) >= 2 * 2 * frames and not any(played[:2 * onset]) and any(played[2 * onset:2 * frames])
         assert not any(played[2 * after:2 * tone]) and any(played[2 * tone:2 * 2 * frames])
@@ -185,11 +184,11 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         assert Path(str(empty["ws"].common_wav)).read_bytes() == await download(empty, "song.wav") == audio
 
         # bar 2 as the AI is given it, against the line itself: where nothing else sounds, each channel is the line's
-        # signal at that time in the song (the sine from the line's start, whatever the processor's rates and steps),
+        # signal at that time in the song (the sine from ``ONSET``, whatever the processor's rates and steps),
         # times one gain each, together the volume's: (64 / 127) squared, split by an equal-power pan, here left of center
         heard = pcm(outputs[1][1])
         span = range(frames + 8, after - 8)
-        line = [0.5 * math.sin(2 * math.pi * LINE_HZ * (n / RATE - asked["seconds"])) for n in span]
+        line = [0.5 * math.sin(2 * math.pi * LINE_HZ * (n / RATE - ONSET)) for n in span]
         left, right = ([heard[2 * (n - frames) + side] / 32767 for n in span] for side in (0, 1))
         power = sum(x * x for x in line)
         gains = [sum(x * y for x, y in zip(line, channel)) / power for channel in (left, right)]
@@ -226,24 +225,20 @@ async def check_two_vocal_tracks_with_one_vocoder_or_two_each_keep_and_mix_their
         keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], off)
         frames = 2 * RATE  # a bar of 4/4 at 120 bpm
         for vocoder, hz in ((SUNG_BY["vocoder"], 165), ("test/vocoder2", 220)):
-            read = observed()
-            read["configs"]["acoustic"]["files"]["acoustic"]["sha256"] = "8" * 64  # the second voice's own acoustic model
-            if vocoder != SUNG_BY["vocoder"]:
-                read["configs"]["vocoder"]["files"]["model"]["sha256"] = "9" * 64  # another vocoder's model
-            low, low_values = await sung_line(empty, {"volume": 40, "pan": 100}, name="low", track="Low", voice="test/voice2", vocoder=vocoder, read=read, hz=hz)
+            low, low_values = await sung_line(empty, {"volume": 40, "pan": 100}, name="low", track="Low", voice="test/voice2", vocoder=vocoder, hz=hz)
             assert low["id"] != lead["id"] and (low["provenance"]["voice"], low["provenance"]["vocoder"]) == ("test/voice2", vocoder)
-            assert (low["seconds"], len(low_values)) == (lead["seconds"], len(lead_values))  # fitted to notes at the same time
+            assert len(low_values) == len(lead_values)  # sung on notes at the same time
             said, audio = given(await tool(empty, "listen", {"bars": "2"}))
             assert said["vocals"] == [{"track": "lead", "line": "rendered", "render": lead["id"]}, {"track": "low", "line": "rendered", "render": low["id"]}]
             assert sorted(said["sung"]) == ["lead", "low"]
             # where only the parts sound, each channel is the two parts' signals at that time in the song (each sine from
-            # its line's start), each times a gain of its own: per part, together its volume's, (volume / 127) squared,
+            # ``ONSET``), each times a gain of its own: per part, together its volume's, (volume / 127) squared,
             # split by an equal-power pan; the lead's left of center, the low part's right. The old render's 165 Hz would
             # not fit the 220 Hz the current one has.
             heard = pcm(audio)
-            after = math.ceil((lead["seconds"] + len(lead_values) / lead["rate"]) * RATE) + 1  # past the lines' last frame
+            after = math.ceil(END * RATE) + 1  # past the lines' last frame
             span = range(frames + 8, after - 8)
-            lines = [[0.5 * math.sin(2 * math.pi * f * (n / RATE - lead["seconds"])) for n in span] for f in (LINE_HZ, hz)]
+            lines = [[0.5 * math.sin(2 * math.pi * f * (n / RATE - ONSET)) for n in span] for f in (LINE_HZ, hz)]
             products = [[sum(x * y for x, y in zip(a, b)) for b in lines] for a in lines]
             det = products[0][0] * products[1][1] - products[0][1] ** 2
             gains = []  # per channel, left then right: the lead's gain and the low part's

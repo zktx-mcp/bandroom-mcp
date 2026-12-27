@@ -50,11 +50,15 @@ def work_format(path) -> int:
         return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
-def saved_by_a_newer_bandroom(path) -> bytes:
-    """The work file at ``path`` as a Bandroom one work format ahead leaves it: the same song under the next number
-    (what such a format would hold differently is not made up here). Its bytes, for what must leave it as it is."""
+# a work another Bandroom saved, by how it is refused and its work format
+OTHERS = pytest.mark.parametrize(("code", "number"), [("WORK_NEWER", db.FORMAT + 1), ("WORK_OLDER", db.FORMAT - 1)])
+
+
+def saved_by_another_bandroom(path, number: int) -> bytes:
+    """The work file at ``path`` as a Bandroom of work format ``number`` leaves it: the same song under that number
+    (what such a format holds differently is not made up here). Its bytes, for what must leave it as it is."""
     with host.Db.open(path) as conn:
-        conn.script(f"PRAGMA user_version = {db.FORMAT + 1}")
+        conn.script(f"PRAGMA user_version = {number}")
     return host.read_bytes(path)
 
 
@@ -240,7 +244,8 @@ def test_a_work_is_made_with_this_bandrooms_work_format_and_its_copies_carry_it(
     assert [work_format(ws.work_dir / name) for name in names(ws)] == [db.FORMAT] * 3
 
 
-def test_a_work_a_newer_bandroom_saved_is_refused_at_every_opening_and_left_as_it_is(ws):
+@OTHERS
+def test_a_work_another_bandroom_saved_is_refused_at_every_opening_and_left_as_it_is(ws, code, number):
     """The work format is checked each time the file is opened (``db.open_existing``): a store that read the work
     before is refused like one that opens it first. What backs up the work there before replacing it (a restore, a new
     draft) makes nothing: the file keeps every byte, and Work/ holds what it held."""
@@ -248,22 +253,23 @@ def test_a_work_a_newer_bandroom_saved_is_refused_at_every_opening_and_left_as_i
     works.backup(ws)
     store = EventStore.open(ws)
     assert title(store) == "Song"  # read, and its state kept, while the work was this Bandroom's
-    saved = saved_by_a_newer_bandroom(ws.work_dir / "work.bandroom")
-    told = refused("WORK_NEWER", lambda: store.state)
+    saved = saved_by_another_bandroom(ws.work_dir / "work.bandroom", number)
+    told = refused(code, lambda: store.state)
     assert told.where == "work" and "do not move, rename or replace it" in told.hint
-    refused("WORK_NEWER", store.append, "human", SONG_INFO_SET, {"title": "Lost"})
-    refused("WORK_NEWER", lambda: EventStore.open(ws).state)
+    refused(code, store.append, "human", SONG_INFO_SET, {"title": "Lost"})
+    refused(code, lambda: EventStore.open(ws).state)
     for action, args in ((works.current, (ws,)), (works.backup, (ws,)), (works.new_work, (ws, SONG)), (works.restore, (ws, 1))):
-        refused("WORK_NEWER", action, *args)
+        refused(code, action, *args)
     assert host.read_bytes(ws.work_dir / "work.bandroom") == saved
     assert names(ws) == ["001.work.bak", "work.bandroom"]
 
 
-def test_a_backup_a_newer_bandroom_saved_is_not_restored(ws):
+@OTHERS
+def test_a_backup_another_bandroom_saved_is_not_restored(ws, code, number):
     first = works.new_work(ws, SONG)["work"]["id"]
     works.backup(ws)
-    saved = saved_by_a_newer_bandroom(ws.work_dir / "001.work.bak")
-    told = refused("WORK_NEWER", works.restore, ws, 1)  # not RESTORE_FAILED: the backup is a song, and stays one
+    saved = saved_by_another_bandroom(ws.work_dir / "001.work.bak", number)
+    told = refused(code, works.restore, ws, 1)  # not RESTORE_FAILED: the backup is a song, and stays one
     assert "001.work.bak" in told.message
     assert host.read_bytes(ws.work_dir / "001.work.bak") == saved
     assert names(ws) == ["001.work.bak", "work.bandroom"] and works.current(ws).id == first

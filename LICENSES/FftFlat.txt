@@ -1,6 +1,21 @@
+# General Purpose FFT (Fast Fourier/Cosine/Sine Transform) Package
+
+Copyright(C) 1996-2001 Takuya OOURA
+
+You may use, copy, modify and distribute this code for any purpose
+(include commercial use) and without fee.
+Please refer to this package when you modify this code.
+
+The original code is available here:
+https://www.kurims.kyoto-u.ac.jp/~ooura/fft.html
+
+FftFlat modifies and utilizes fftsg.c from Ooura's FFT package.
+
+# FftFlat
+
 MIT License
 
-Copyright (c) Microsoft Corporation
+Copyright (C) 2023 Nobuaki Tanaka
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

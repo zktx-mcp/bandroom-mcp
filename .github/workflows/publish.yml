@@ -1,8 +1,10 @@
 # Publishing a GitHub release publishes Bandroom: the package is built, tested and checked once (npm run
-# release:check), then that very tarball goes to npm, and for a release that is not a prerelease, the checked
-# server.json to the MCP Registry once npm serves the version. npm takes a version once and scans it before serving it,
-# so publishing, waiting and registering are jobs of their own: "Re-run failed jobs" goes on from the one that failed,
-# and a version npm took is not published again. npm Trusted Publishing uses this workflow's GitHub OIDC identity.
+# release:check), the source its GPL, LGPL and MPL parts are owed is attached to the release and compared from its public
+# address (scripts/source-companion.mjs packs it), then that very tarball goes to npm, and for a release that is not a
+# prerelease, the checked server.json to the MCP Registry once npm serves the version. npm takes a version once and
+# scans it before serving it, so attaching, publishing, waiting and registering are jobs of their own: "Re-run failed
+# jobs" goes on from the one that failed, and a version npm took is not published again. npm Trusted Publishing uses
+# this workflow's GitHub OIDC identity.
 
 name: Publish
 
@@ -16,7 +18,7 @@ permissions:
 jobs:
   check:
     name: Build, test, check and pack
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     outputs:
       version: ${{ steps.release.outputs.version }}
       dist_tag: ${{ steps.release.outputs.dist_tag }}
@@ -26,13 +28,33 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Check out OpenUtau 0.1.576
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: stakira/OpenUtau
+          ref: bc194b6fe4897427a73066390b286e11205fd10f
+          path: openutau
+          persist-credentials: false
+      - name: Check out csharp-pinyin
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: wolfgitpr/csharp-pinyin
+          ref: 217de636b0223bb4c60b7f0b9d107d288303fed5
+          path: csharp-pinyin
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.14.0
           cache: npm
+      - name: Set up .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: engine/vocal/global.json
       - run: npm ci
       - run: npm run build
+      - name: Build the singing engine # of every system the package holds it for
+        run: node engine/vocal/build.mjs openutau csharp-pinyin
       - name: Test the build
         run: npm run test:node
       - name: Check the release and pack it
@@ -45,9 +67,68 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  source:
+    name: Attach the engine's source to the release
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to attach a file to the release; no other job can write to the repository
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check out OpenUtau 0.1.576
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: stakira/OpenUtau
+          ref: bc194b6fe4897427a73066390b286e11205fd10f
+          path: openutau
+          persist-credentials: false
+      - name: Check out csharp-pinyin
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: wolfgitpr/csharp-pinyin
+          ref: 217de636b0223bb4c60b7f0b9d107d288303fed5
+          path: csharp-pinyin
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.14.0
+      - name: Pack the source
+        id: source
+        run: node scripts/source-companion.mjs openutau csharp-pinyin
+      # A file of that name the release has already is never replaced: the next step decides whether it is the source.
+      - name: Attach it, if the release has no file of its name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          ASSET: ${{ steps.source.outputs.asset }}
+        run: |
+          attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          if ! grep -Fxq "$(basename "$ASSET")" <<< "$attached"; then
+            gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY"
+          fi
+      # From the address the package names, as anyone gets it, whoever attached it and when. The files are compared, and not
+      # the archives, which hold the time they were made.
+      - name: Check that the public address gives this very source
+        env:
+          ASSET: ${{ steps.source.outputs.asset }}
+          URL: ${{ steps.source.outputs.url }}
+        run: |
+          curl --fail --location --retry 10 --retry-delay 15 --retry-all-errors --output public.tar.gz "$URL"
+          mkdir -p compared/packed compared/public
+          tar -xzf "$ASSET" -C compared/packed
+          tar -xzf public.tar.gz -C compared/public
+          diff -r --no-dereference compared/packed compared/public || {
+            echo "::error::$URL is not the source of this release (the differences are in this step's log), and nothing is published. See where that file came from; once the release no longer has it, re-run the failed jobs."
+            exit 1
+          }
+
   npm:
     name: Publish the package to npm
-    needs: check
+    needs: [check, source]
     runs-on: ubuntu-latest
     permissions:
       contents: read

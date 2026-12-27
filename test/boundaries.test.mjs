@@ -7,13 +7,13 @@
 // decided from, and that writers in separate processes keep one log.
 //
 // Offline: the default soundfont's two files are put in Resources/ before init, so init downloads nothing. They are the
-// stand-in server's files (tests/support.py FAKE_SERVER) under the default's names, and the voicebank sing is asked
-// with is the test one (tests/voicebank.py put_bank): the Python tests' own definitions, written by their Python as the
-// tests load it (tests/python.mjs), so each is defined once. No model is run: this test, as the page, finishes the
-// request.
+// stand-in server's files (tests/support.py FAKE_SERVER) under the default's names: the Python tests' own definitions,
+// written by their Python as the tests load it (tests/python.mjs), so each is defined once. No voice is sung: the project
+// has no voicebank.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -24,11 +24,14 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import { callAsync } from "../dist/host.mjs";
+import { call, callAsync, onSessionNews } from "../dist/host.mjs";
+import { PROGRAM, SYSTEM } from "../engine/vocal/system.mjs";
 import { testPython } from "../tests/python.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAIN = path.join(ROOT, "dist", "main.mjs");
+// whether the singing engine is built here (engine/vocal/build.mjs), as the release's own test has it (publish.yml)
+const ENGINE = existsSync(path.join(ROOT, "engine", "vocal", "dist", SYSTEM, PROGRAM));
 
 let py;
 
@@ -353,6 +356,46 @@ test("the host refuses a download its server cuts short, and leaves no file behi
   }
 });
 
+test("a child no request waits on tells its lines and its end as they come, and one that goes silent is stopped", async () => {
+  // as the studio's server runs the singing engine (bandroom/engine/vocal.py), here with Node itself as the child
+  const host = (name, args) => {
+    const [kind, value] = call(name, JSON.stringify(args));
+    assert.equal(kind, "json", value);
+    return JSON.parse(value);
+  };
+  let news = () => {};
+  onSessionNews(() => news());
+  const toTheEnd = async (script, quiet) => {
+    const id = host("session_start", { argv: [process.execPath, "-e", script], quiet });
+    const lines = [];
+    for (;;) {
+      const heard = new Promise((resolve) => { news = resolve; });
+      const told = host("session_take", { id });
+      lines.push(...told.lines.map((line) => line.trimEnd()));
+      if (told.ended) {
+        host("session_kill", { id });
+        return { ...told, lines };
+      }
+      await heard;
+    }
+  };
+  // what it says of itself goes to this process's error output, whatever its lines tell
+  const write = process.stderr.write;
+  let said = "";
+  process.stderr.write = (chunk) => Boolean((said += chunk));
+  let ended;
+  try {
+    ended = await toTheEnd("console.error('why'); console.log('one'); setTimeout(() => { console.log('two'); process.exitCode = 3; }, 100)", 60);
+  } finally {
+    process.stderr.write = write;
+  }
+  assert.deepEqual([ended.lines, ended.status, ended.failed], [["one", "two"], 3, null]);
+  assert.match(said, /why/);
+  const silent = await toTheEnd("console.log('one'); setInterval(() => {}, 1000)", 2);
+  assert.deepEqual(silent.lines, ["one"]);
+  assert.match(silent.failed, /wrote nothing for 2 seconds/);
+});
+
 test("listen answers over MCP with the bars' WAV audio after the text that names it, and keeps none of it", async () => {
   const client = await connected();
   try {
@@ -369,12 +412,30 @@ test("listen answers over MCP with the bars' WAV audio after the text that names
   }
 });
 
-test("sing over MCP waits for a studio page to claim its request, and answers how the page finished it", async () => {
-  await python(`
-from pathlib import Path
-from tests.voicebank import put_bank
-put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
-`);
+test("get_voices tells the ways of the built singing engine to say a language, for both types of voice", { skip: ENGINE ? false : "the singing engine is not built" }, async () => {
+  const client = await connected(); // what the engine wrote of itself as it was built (engine.json), read as it is
+  try {
+    const { engine, pronunciation_methods: methods } = told(await client.callTool({ name: "get_voices", arguments: {} }));
+    assert.match(engine, /^OpenUtau /);
+    assert.deepEqual([...new Set(methods.map(({ voice }) => voice))].sort(), ["diffsinger", "utau"]);
+    for (const method of methods) {
+      assert.deepEqual(Object.keys(method).sort(), ["data", "dictionary", "language", "method", "voice"]);
+      assert.equal(typeof method.dictionary, method.voice === "diffsinger" ? "string" : "object", method.method);
+    }
+    assert.ok(methods.some(({ data }) => data !== null) && methods.some(({ data }) => data === null));
+    // every method that reads Chinese characters names the dictionaries a project supplies for them
+    for (const [language, data] of [["ZH", "dict/mandarin"], ["ZH-YUE", "dict/cantonese"]]) {
+      const own = methods.filter((method) => method.language === language);
+      assert.deepEqual([...new Set(own.map((method) => `${method.voice} ${method.data}`))].sort(), [`diffsinger ${data}`, `utau ${data}`]);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("sing over MCP waits for a studio page to claim its request, and answers how its render ended", async () => {
+  // Resources/ has no voicebank: the singing engine refuses the voice, and where it was not built there is none to start.
+  // Either ends the render the page asks for, and answers the agent
   const client = await connected();
   const { studio, url } = await openStudio();
   try {
@@ -385,7 +446,7 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
       fit: { track: "Piano", melody, syllables: [[3, [1]]] },
     } }));
     const asking = client.callTool({ name: "sing", arguments: { track: "lead" } });
-    // as the page does: a song read names the pending request; the page claims it, then finishes it
+    // as the page does: a song read names the pending request; the page claims it, then asks for its render
     let read;
     let request;
     for (let looks = 0; request?.state !== "pending"; looks += 1) {
@@ -396,17 +457,23 @@ put_bank(Path(${JSON.stringify(path.join(song, "Resources"))}))
     }
     const post = async (route, body) => {
       const answer = await fetch(new URL(route, url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: read.project, ...body }) });
-      const data = await answer.json();
-      assert.equal(answer.status, 200, JSON.stringify(data.error));
-      return data;
+      return { status: answer.status, data: await answer.json() };
     };
-    const claimed = await post("/api/sing/claim", { request: request.id });
+    const { status, data: claimed } = await post("/api/sing/claim", { request: request.id });
+    assert.equal(status, 200, JSON.stringify(claimed.error));
     const lead = read.vocals.find((vocal) => vocal.track === "lead");
     assert.deepEqual([claimed.request, claimed.track, claimed.name, claimed.input], [request.id, lead.id, "lead", request.input]);
-    const outcome = { outcome: "failed", message: "No model is run in this test." };
-    await post("/api/sing/outcome", { request: request.id, ...outcome });
+    const started = await post("/api/sing", { track: claimed.track, input: claimed.input, request: request.id });
     const answered = told(await asking);
-    assert.deepEqual([answered.request.id, answered.request.state, answered.request.outcome], [request.id, "finished", outcome]);
+    assert.deepEqual([answered.request.id, answered.request.state, answered.request.outcome.outcome], [request.id, "finished", "failed"], JSON.stringify(answered));
+    assert.deepEqual([answered.request.outcome.error.code, started.status], ENGINE ? ["CANNOT_SING", 200] : ["ENGINE_FAILED", 400], JSON.stringify(answered));
+    if (ENGINE) { // it read the job and looked for the voice; the studio tells the page the same
+      assert.match(answered.request.outcome.message, /character\.txt/);
+      const { run } = await (await fetch(new URL(`/api/sing?project=${encodeURIComponent(JSON.stringify(read.project))}`, url))).json();
+      assert.deepEqual([run.id, run.request, run.outcome], [started.data.run.id, request.id, "failed"]);
+    }
+    // nothing is kept in the project's cache of a render that ended
+    assert.deepEqual((await fs.readdir(path.join(song, ".bandroom", "cache"))).filter((name) => name.startsWith("singing-")), []);
   } finally {
     studio.kill("SIGINT");
     await client.close();

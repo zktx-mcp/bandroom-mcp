@@ -14,10 +14,27 @@ from bandroom import host
 from bandroom.core import views
 from bandroom.core.events import EventStore
 from bandroom.core.resources import SETTINGS
+from bandroom.core.singing import ENGINE
+from bandroom.core.state import VOCAL_SETTINGS
+from bandroom.engine import vocal
 
 from .conftest import Session, error, payload, tool
 from .conftest import resources as resources_folder
-from .voicebank import ALIKE
+
+# The settings the engine compares of a voicebank and a vocoder, each written, as a real bank writes them.
+ALIKE = {"sample_rate": 44100, "hop_size": 512, "win_size": 2048, "fft_size": 2048, "num_mel_bins": 128, "mel_fmin": 40, "mel_fmax": 16000,
+         "mel_scale": "slaney", "mel_base": 10}  # fmt: skip
+# What a built engine says of itself (engine.json), as far as it is read here: its methods, and what it takes a
+# configuration to hold where a key is left out (OpenUtau's DsConfig and DsVocoderConfig). The file a build writes is read
+# where there is one (test/boundaries.test.mjs, get_voices).
+HELD = {**ALIKE, "mel_base": "10"}
+ABOUT = {
+    "methods": [
+        {"name": "Some Korean Method", "voice": "diffsinger", "language": "KO", "author": "someone", "pack": "some-pack.zip", "dictionary": "dsdict-ko.yaml"},
+        {"name": "Some Japanese Method", "voice": "utau", "language": "JA", "author": "someone", "pack": None, "dictionary": None},
+    ],
+    "dsconfig": HELD, "vocoder": {"model": "model.onnx", **HELD},
+}  # fmt: skip
 
 
 def yaml(values: dict) -> str:
@@ -37,17 +54,20 @@ def put(root: Path, path: str, text: str = "model bytes") -> None:
 
 
 @pytest.fixture
-def banks(song: Session, tmp_path: Path) -> Session:
+def banks(song: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     """Resources/ as people fill it: a voicebank with its own vocoder, a duration model inside it and a language table
     it shares with it; a second voicebank whose model path leaves Resources/; a vocoder shared by folders and one
     written for another hop size; a broken config with a good voicebank inside its folder; and a link to a bank
-    elsewhere."""
+    elsewhere. The engine is one that says ``ABOUT``, whether or not one is built here."""
+    monkeypatch.setattr(vocal, "about", lambda: ABOUT)
     root = resources_folder(song["ws"])
     put(root, "choir/soprano/dsconfig.yaml", yaml({
         "acoustic": "acoustic.onnx", "languages": "languages.json", "dictionaries": {"en": "dsdict-en.yaml", "ko": "dsdict-ko.yaml", "ar": "dsdict-ar.yaml"},
         "num_lang": 2, "use_lang_id": True, "vocoder": "nsf_hifigan", **ALIKE,
     }))  # fmt: skip
     put(root, "choir/soprano/acoustic.onnx")
+    put(root, "choir/soprano/character.txt", "name=Soprano\n")
+    put(root, "choir/soprano/character.yaml", "subbanks:\n- color: Soft\n- color: Power\n- color: Soft\n- prefix: none\n")
     put(root, "choir/soprano/languages.json", '{"en": 1, "ko": 2, "ja": 3}')
     put(root, "choir/soprano/dsdur/dsconfig.yaml", yaml({"languages": "../languages.json", "dur": "dur.onnx"}))
     put(root, "choir/soprano/dsvocoder/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE}))
@@ -72,12 +92,14 @@ def test_get_voices_lists_what_each_bank_says_and_what_it_could_not_read(banks: 
     # each voicebank by its own config: the one inside a broken folder is there, the duration model is not one
     assert sorted(voices) == ["broken/inner", "choir/alto", "choir/soprano"]
     assert voices["choir/soprano"] == {
-        "acoustic": "file", "language_ids": ["en", "ko", "ja"], "dictionaries": ["en", "ko", "ar"], "num_lang": 2, "use_lang_id": True,
+        # its colors in OpenUtau's order: the first is the one sung when a track names none
+        "type": "diffsinger", "acoustic": "file", "character": "file", "voice_colors": ["", "Power", "Soft"], "language_ids": ["en", "ko", "ja"], "dictionaries": ["en", "ko", "ar"], "num_lang": 2, "use_lang_id": True,
         "vocoder_name": "nsf_hifigan", "bundled_vocoder": "choir/soprano/dsvocoder", "matching_vocoders": ["choir/soprano/dsvocoder"],
     }  # fmt: skip
     # a model path that leaves Resources/ is not looked at, so nothing agrees with it
     assert (voices["choir/alto"]["acoustic"], voices["choir/alto"]["matching_vocoders"]) == ("outside", [])
-    assert listed["vocoders"] == [{"vocoder": "choir/soprano/dsvocoder", "model": "file"}, {"vocoder": "shared", "model": "missing"}, {"vocoder": "wide", "model": "file"}]
+    assert listed["vocoders"] == [{"vocoder": "choir/soprano/dsvocoder", "model": "file"}, {"vocoder": "shared", "model": "missing", "settings_defaulted": ["mel_scale"]},
+                                  {"vocoder": "wide", "model": "file"}]
     # the link is reported, not followed and not taken for nothing there
     assert listed["problems"] == [{"path": "broken/dsconfig.yaml", "problem": "invalid"}, {"path": "linked", "problem": "link"}]
 
@@ -89,7 +111,55 @@ def test_a_project_with_voicebanks_and_no_soundfont_lists_its_voicebanks(banks: 
     assert [voice["voice"] for voice in payload(tool(banks, "get_voices"))["voices"]] == ["broken/inner", "choir/alto", "choir/soprano"]
 
 
-SUNG_BY = ("voice", "vocoder", "lexicons")
+def test_get_voices_tells_the_engines_pronunciation_methods_and_what_the_project_holds_without_an_engine(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = payload(tool(banks, "get_voices"))
+    assert listed["engine"] == ENGINE
+    assert listed["pronunciation_methods"] == [
+        {"method": "Some Korean Method", "voice": "diffsinger", "language": "KO", "data": "some-pack.zip", "dictionary": "dsdict-ko.yaml"},
+        {"method": "Some Japanese Method", "voice": "utau", "language": "JA", "data": None, "dictionary": None}]
+    monkeypatch.setattr(vocal, "about", lambda: None)  # none for this computer
+    without = payload(tool(banks, "get_voices"))
+    assert without["engine"] is None and "pronunciation_methods" not in without
+    assert without["voices"] == listed["voices"]  # each writes all its settings, so nothing of them hangs on the engine
+
+
+def test_a_classic_voicebank_is_sung_with_no_vocoder(banks: Session) -> None:
+    root = resources_folder(banks["ws"])
+    put(root, "recorded/character.txt", "name=Recorded\n")
+    put(root, "recorded/oto.ini", "a.wav=a,0,0,0,0,0\n")
+    put(root, "recorded/prefix.map", "C4\t\t_low\n")
+    put(root, "recorded/prefix/Power.map", "C4\t\t_power\n")
+    put(root, "other/character.txt", "name=Other\n")
+    put(root, "other/character.yaml", "singer_type: enunu\n")
+    listed = payload(tool(banks, "get_voices"))
+    assert next(voice for voice in listed["voices"] if voice["voice"] == "recorded") == {
+        "voice": "recorded", "type": "utau", "character": "file", "voice_colors": ["", "Power"]}
+    # one of a type the engine does not sing is no voicebank to choose
+    assert "other" not in [voice["voice"] for voice in listed["voices"]] and {"path": "other/character.txt", "problem": "other_type"} in listed["problems"]
+    # each track has a voice of its own type; the same vocoder stays named when a track changes to a Classic voice
+    write(banks, "lead", voice="recorded", language="ja")
+    assert resources(banks, "lead") == {"voice": {"type": "utau", "character": "file", "voice_colors": ["", "Power"]}}
+    write(banks, "lead", voice="recorded", vocoder="wide", language="ja")
+    assert resources(banks, "lead")["vocoder"] == {"model": "file", "used": False}
+    write(banks, "harmony", voice="choir/soprano", vocoder="choir/soprano/dsvocoder")
+    assert resources(banks, "harmony")["vocoder"]["agrees"] is True
+    # a DiffSinger voice is not sung without one, and none is taken for it, its own included
+    write(banks, "harmony", voice="choir/soprano")
+    assert resources(banks, "harmony")["vocoder"] == {"problem": "none_named"}
+    # what each track still needs before it is rendered says so too: a fit for both, a vocoder for the DiffSinger voice alone
+    needs = {name: payload(tool(banks, "get_state", {"detail": "lyrics", "track": name}))["needs"] for name in ("lead", "harmony")}
+    write(banks, "lead", voice="recorded", language="ja")
+    needs["lead without one"] = payload(tool(banks, "get_state", {"detail": "lyrics", "track": "lead"}))["needs"]
+    assert needs == {"lead": ["fit"], "harmony": ["fit", "vocoder"], "lead without one": ["fit"]}
+
+
+def test_a_voicebanks_prefix_maps_name_colors_for_a_classic_voice_only(banks: Session) -> None:
+    root = resources_folder(banks["ws"])
+    for name in ("recorded", "choir/alto"):  # choir/alto is a DiffSinger one, which OpenUtau loads without its maps
+        put(root, f"{name}/character.txt", "name=x\n")
+        put(root, f"{name}/prefix/Power.map", "C4\t\t_power\n")
+    voices = {voice["voice"]: voice for voice in payload(tool(banks, "get_voices"))["voices"]}
+    assert voices["recorded"]["voice_colors"] == ["Power"] and "voice_colors" not in voices["choir/alto"]
 
 
 def write(session: Session, name: str, **record) -> None:
@@ -99,9 +169,9 @@ def write(session: Session, name: str, **record) -> None:
     if held is None:
         payload(tool(session, "create_track", {"track": name, "kind": "vocal"}))
         held = session["store"].state["tracks"][name]
-    sung = {key: record.pop(key) for key in SUNG_BY if key in record}
+    sung = {key: record.pop(key) for key in VOCAL_SETTINGS if key in record}
     changed = {key: value for key, value in sung.items() if held.get(key) != value}
-    unset = [key for key in SUNG_BY if key in held and key not in sung]
+    unset = [key for key in VOCAL_SETTINGS if key in held and key not in sung]
     if changed or unset:
         payload(tool(session, "set_track", {"track": name, **changed, **({"unset": unset} if unset else {})}))
     words = {"text": "abc def\n", **record}
@@ -119,15 +189,15 @@ def test_each_vocal_track_is_told_what_is_known_of_its_voice_and_vocoder(banks: 
     lead = resources(banks, "lead")
     assert lead["voice"]["language_ids"] == ["en", "ko", "ja"]  # what get_voices gives for it
     assert lead["vocoder"] == {"model": "file", "agrees": False, "settings_matched": [s for s in SETTINGS if s != "hop_size"],
-                               "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": [], "settings_defaulted": []}
+                               "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": []}
     # the whole text's language and each mark's, by exact text in each list as written
     assert lead["languages"] == [{"language": "ko", "language_ids": True, "dictionaries": True}, {"language": "en", "language_ids": True, "dictionaries": True},
                                  {"language": "fr", "language_ids": False, "dictionaries": False}]
-    # vocal tracks share a vocoder or use their own; a missing model or a setting the vocoder leaves out never agrees
+    # vocal tracks share a vocoder or use their own; one whose model is missing never agrees
     write(banks, "harmony", voice="choir/soprano", vocoder="shared")
     write(banks, "answer", voice="choir/soprano", vocoder="choir/soprano/dsvocoder", language="ar")
-    assert resources(banks, "harmony")["vocoder"] == {"model": "missing", "agrees": False, "settings_matched": list(SETTINGS[:-1]), "settings_differ": {},
-                                                      "settings_unknown": ["mel_scale"], "settings_defaulted": []}
+    assert resources(banks, "harmony")["vocoder"] == {"model": "missing", "agrees": False, "settings_matched": list(SETTINGS), "settings_differ": {},
+                                                      "settings_unknown": [], "settings_defaulted": ["mel_scale"]}
     answer = resources(banks, "answer")
     assert answer["vocoder"]["agrees"] is True and answer["languages"] == [{"language": "ar", "language_ids": False, "dictionaries": True}]
     # what is not a voicebank or vocoder there says why, and only what is not there is missing
@@ -143,24 +213,50 @@ def test_each_vocal_track_is_told_what_is_known_of_its_voice_and_vocoder(banks: 
     assert "resources" not in payload(tool(banks, "get_state", {"detail": "lyrics", "track": "plain"}))
 
 
-def test_a_setting_a_voicebank_leaves_out_holds_the_formats_own_value(banks: Session) -> None:
+def test_a_setting_left_out_holds_the_engines_own_value(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     root = resources_folder(banks["ws"])
     written = {key: value for key, value in ALIKE.items() if key not in ("hop_size", "mel_fmin", "mel_fmax")}
     put(root, "solo/dsconfig.yaml", yaml({"acoustic": "acoustic.onnx", "fmin": 60, "fmax": 1200, **written}))  # fmin and fmax are other keys
     put(root, "solo/acoustic.onnx")
     voices = {voice.pop("voice"): voice for voice in payload(tool(banks, "get_voices"))["voices"]}
     defaulted = ["hop_size", "mel_fmin", "mel_fmax"]
-    assert voices["solo"] == {"acoustic": "file", "settings_defaulted": defaulted, "matching_vocoders": ["choir/soprano/dsvocoder"]}
+    assert voices["solo"] == {"type": "diffsinger", "acoustic": "file", "character": "missing", "settings_defaulted": defaulted, "matching_vocoders": ["choir/soprano/dsvocoder"]}
     # told apart from what is written, however they compare
     write(banks, "lead", voice="solo", vocoder="wide")
     assert resources(banks, "lead")["vocoder"] == {"model": "file", "agrees": False, "settings_matched": [s for s in SETTINGS if s != "hop_size"],
-                                                   "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": [], "settings_defaulted": defaulted}
-    # written as something else, a setting is not known: it does not hold the format's own value
+                                                   "settings_differ": {"hop_size": [512, 256]}, "settings_unknown": []}
+    # a vocoder that writes nothing holds all of the engine's own, the name of its model included
+    put(root, "bare/vocoder.yaml", "name: bare\n")
+    put(root, "bare/model.onnx")
+    write(banks, "lead", voice="solo", vocoder="bare")
+    bare = resources(banks, "lead")["vocoder"]
+    assert (bare["model"], bare["agrees"], bare["settings_defaulted"]) == ("file", True, list(SETTINGS))
+    # with no engine on this computer what they hold is not known, and not taken for a match or a difference
+    monkeypatch.setattr(vocal, "about", lambda: None)
+    unknown = resources(banks, "lead")
+    assert unknown["vocoder"] == {"model": None, "agrees": False, "settings_matched": [], "settings_differ": {}, "settings_unknown": list(SETTINGS)}
+    assert "settings_defaulted" not in unknown["voice"]
+    monkeypatch.setattr(vocal, "about", lambda: ABOUT)
+    # written as something else, a setting is not known: it does not hold the engine's own value
     put(root, "solo/dsconfig.yaml", yaml({"acoustic": "acoustic.onnx", **written, "mel_fmin": "low"}))
     write(banks, "lead", voice="solo", vocoder="choir/soprano/dsvocoder")
     told = resources(banks, "lead")
-    assert (told["vocoder"]["agrees"], told["vocoder"]["settings_unknown"], told["vocoder"]["settings_defaulted"]) == (False, ["mel_fmin"], ["hop_size", "mel_fmax"])
+    assert (told["vocoder"]["agrees"], told["vocoder"]["settings_unknown"], told["voice"]["settings_defaulted"]) == (False, ["mel_fmin"], ["hop_size", "mel_fmax"])
     assert told["voice"]["matching_vocoders"] == []
+
+
+def test_a_mel_base_the_engine_converts_is_no_difference_and_one_it_does_not_take_is(banks: Session) -> None:
+    root = resources_folder(banks["ws"])
+    for name, base in (("natural", "e"), ("binary", "2")):
+        put(root, f"{name}/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE, "mel_base": base}))
+        put(root, f"{name}/model.onnx")
+    write(banks, "lead", voice="choir/soprano", vocoder="natural")
+    lead = resources(banks, "lead")
+    assert lead["voice"]["matching_vocoders"] == ["choir/soprano/dsvocoder", "natural"]
+    assert (lead["vocoder"]["agrees"], lead["vocoder"]["settings_converted"], lead["vocoder"]["settings_differ"]) == (True, {"mel_base": ["10", "e"]}, {})
+    write(banks, "lead", voice="choir/soprano", vocoder="binary")
+    lead = resources(banks, "lead")
+    assert (lead["vocoder"]["agrees"], lead["vocoder"]["settings_not_taken"]) == (False, {"mel_base": ["10", "2"]})
 
 
 def test_a_path_is_told_as_it_stands_part_by_part(banks: Session, tmp_path: Path) -> None:

@@ -27,19 +27,19 @@ A crossed-out speaker means the track is muted. The top speaker controls all tra
 
 ## Add singing
 
-1. Put your DiffSinger voicebank, compatible vocoder and any pronunciation files inside `Resources/`. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
-2. Ask the assistant to check the available voices and matching vocoders with `get_voices`. Choose both, then ask it to create a vocal track, write the lyrics and fit them to a melody on an instrument track. That instrument is the guide. You can mute or lock it without stopping the vocal. For a choir, use separate vocal tracks.
+1. Put your voicebank and any pronunciation files inside `Resources/`: a Classic UTAU voicebank, or a DiffSinger one with a compatible vocoder. A song can use both types, one voicebank to a track. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
+2. Ask the assistant to check the available voices and matching vocoders with `get_voices`. Choose a voice, and for a DiffSinger one a vocoder, then ask it to create a vocal track, write the lyrics and fit them to a melody on an instrument track. That instrument is the guide. You can mute or lock it without stopping the vocal. For a choir, use separate vocal tracks.
 3. In **Track**, click the vocal track's name or choose its lyrics in the caption selector. Check the words and guide notes. A visible caption alone does not select a vocal for rendering. A current fit must include at least one sung note.
-4. Press **Sing** with the intended track's name. Keep Studio open while it renders the whole track. The progress dialog blocks Studio controls and the render cannot be paused or canceled. It may take several times the length of the part. If the vocal inputs change during rendering, Studio discards the result. Only you can confirm changed synthesis files.
-5. Look for the waveform, then click the vocal track's speaker to unmute it. New vocals start muted. Mute the guide to hear the vocal without its guide instrument. Press **ⓘ** to inspect what the models received.
+4. Press **Sing** with the intended track's name. Keep Studio running while it renders the whole track. The progress dialog blocks Studio controls and the render cannot be paused or canceled. If the vocal inputs change during rendering, Studio discards the result. Only you can confirm changed synthesis files.
+5. Look for the waveform, then click the vocal track's speaker to unmute it. New vocals start muted. Mute the guide to hear the vocal without its guide instrument. Press **ⓘ** to see what the kept render was sung with and anything the engine could not sing as chosen or written.
 
 After changing the melody, ask the assistant to refit the words. Press **Sing** again to hear changes. The caption follows the written words, while playback keeps the previous recording until a new render succeeds. The assistant can also request a render with Studio open. See [Singing](../bandroom/guide/composing/singing.md) for render requests, pronunciation, timing and what happens if a vocal has no recording.
 
 ### Check voice files
 
-The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it matches the eight acoustic settings. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What the voicebank needs](../bandroom/guide/composing/singing.md#what-the-voicebank-needs).
+The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it compares a DiffSinger voicebank with a vocoder. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What sings a track](../bandroom/guide/composing/singing.md#what-sings-a-track).
 
-The phoneme table must map each phoneme to an integer in a JSON object. An optional variance model must accept phoneme durations and predict only breathiness and tension. The embedded Studio runs the models locally in a Web Worker. If it reports `CANNOT_SING` or `VOICE_UNAVAILABLE`, check the named words or files with the assistant before trying again.
+The singing engine, OpenUtau, runs locally and sings Classic UTAU and DiffSinger voicebanks that include a `character.txt`. The package brings a build of it for Macs with Apple silicon, Windows x64 and Linux x64. Some languages, and Chinese lyrics written in characters, need pronunciation data that Bandroom doesn't supply. The assistant can name it from `get_voices`. If Studio reports `CANNOT_SING`, check the named words or files with the assistant before trying again.
 
 ## Export your song
 

@@ -4,6 +4,12 @@ __pycache__/
 *.egg-info/
 /build/
 /dist/
+# the singing engine's build (engine/vocal/build.mjs)
+/engine/vocal/bin/
+/engine/vocal/dist/
+/engine/vocal/obj/
+/engine/vocal/pinyin/bin/
+/engine/vocal/pinyin/obj/
 /release/
 .venv/
 .pytest_cache/

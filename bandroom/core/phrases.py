@@ -9,23 +9,24 @@ the text of a mark with a hint is one word, said as its hint says. Nothing else 
 
 What is said (``Said``): only what sung syllables carry. A word's spoken span is a run of its syllables sung one after
 another: the whole word when every syllable of it is sung, and only that run otherwise (``sunset`` fitted with ``sun``
-sung and ``set`` not says ``sun``). A span is said as one word, shared out among its sung syllables (``core.singing``);
+sung and ``set`` not says ``sun``). A span is said as one word, shared out among its sung syllables by the engine;
 a syllable with no notes says nothing, and nothing of it is said by another. A hint says its whole word, so a span that
 is not the whole word is not said by it.
 
-Phrases (``phrases``): a vocal track is rendered whole (``core.vocals``), and its voicebank's models are run on it phrase
-by phrase. A phrase is the sung notes, in the fit's order, from one performed gap to the next: wherever a sung note
+Phrases (``phrases``): the sung notes, in the fit's order, from one performed gap to the next: wherever a sung note
 ends before the next one starts, a phrase ends, inside a syllable held over several notes too. A syllable split so is
 sung in each of its phrases: its first part with its onset, the parts after it on its vowel only, its last part with
 its end (``FIRST``, ``MIDDLE``, ``LAST``; ``WHOLE`` when one phrase sings all of it), so a phrase going on never says
-the onset again. Notes that overlap are no gap; they stay in one phrase (and are refused when it is rendered,
-``core.singing``). A phrase's number is where it is in the part, to name it, and nothing it is made from.
+the onset again. The engine is given the words so (``engine/vocal/Singing.cs``), and decides itself how it runs its
+models over them. Notes that overlap are no gap; they stay in one phrase (and the engine refuses them). A phrase's
+number is where it is in the part, to name it, and nothing it is made from.
 
-What a part is rendered from (``line_content``, its identity ``line_input``): each phrase's notes on the song's time
-map (each note's pitch, start and end in seconds), each part of a syllable in it with its role, each span said there
+What a part is rendered from (``line_content``, its identity ``line_input``), as the engine is given it: each phrase's
+notes (each one's start and end tick and pitch) and the song's tempo up to the last of them, each part of a syllable in it with its role, each span said there
 with its language and hint (and whether the hint says it: the span is its whole word) and how it is shared out among the
 sung syllables (its pieces, and which is this one), the
-voice and vocoder the lyrics name, and the lexicon named for each language of the spans said without a hint. Not
+voice, its color and the vocoder the track names, how each language said there is pronounced (``pronunciation``), and the
+lexicon named for each language of the spans said without a hint. Not
 where its words are in the text, not which syllable or phrase a part is by number, not the mix or the mutes: a change
 that leaves all of these as they are asks for the same render (an unsung word added before it, say), and any other
 change asks for another, rendered whole. No change touches the render kept: it plays as kept until the track is
@@ -208,19 +209,41 @@ def phrases(lyrics: Fitted, times: TimeMap) -> list[Phrase]:
     return out
 
 
-def line_content(record: dict[str, Any], found: list[Phrase]) -> dict[str, Any]:
-    """What a vocal track (``record``, with its phrases ``found``) is rendered from (the module's rules)."""
-    lexicons = record.get("lexicons", {})
-    looked = dict.fromkeys(s.span.language for phrase in found for segment in phrase.segments for s in segment.said if s.span.hint is None)
+def spoken_language(span: Word) -> str | None:
+    """The language a span is said in: the one it is written in, or for a hinted one written in none, that of its hint's
+    first phoneme key that names one (``ko/a``: ``ko``). The engine is told it (``core.singing.job``)."""
+    if span.language is not None or span.hint is None:
+        return span.language
+    return next((key.partition("/")[0] for key in span.hint.split() if "/" in key), None)
+
+
+def _tempos(times: TimeMap, end: int) -> list[list[int]]:
+    """The song's tempo from its start to ``end``, each change of it as [tick, microseconds a quarter note]."""
+    out: list[list[int]] = []
+    for tick, _, micros, _ in times.changes:
+        if tick < end and (not out or out[-1][1] != micros):
+            out.append([tick, micros])
+    return out
+
+
+def line_content(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> dict[str, Any]:
+    """What a vocal track (``record``, with its phrases ``found`` on the song's time ``times``) is rendered from (the
+    module's rules)."""
+    lexicons, pronunciation = record.get("lexicons", {}), record.get("pronunciation", {})
+    spans = [said.span for phrase in found for segment in phrase.segments for said in segment.said]
+    looked = dict.fromkeys(span.language for span in spans if span.hint is None)
+    spoken = dict.fromkeys(spoken_language(span) for span in spans)
     return {
-        "voice": record.get("voice"), "vocoder": record.get("vocoder"),
+        "voice": record.get("voice"), "vocoder": record.get("vocoder"), "voice_color": record.get("voice_color"),
+        "pronunciation": {language: pronunciation[language] for language in spoken if language in pronunciation},
         "lexicons": {language: lexicons[language] for language in looked if language in lexicons},
-        "phrases": [[{"role": s.role, "notes": [[n[2], n[3], n[4]] for n in s.notes], "said": [said.content() for said in s.said]} for s in phrase.segments]
+        "tempos": _tempos(times, found[-1].segments[-1].notes[-1][1]) if found else [],
+        "phrases": [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said]} for s in phrase.segments]
                     for phrase in found],
     }
 
 
-def line_input(record: dict[str, Any], found: list[Phrase]) -> str:
+def line_input(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> str:
     """The identity of what a vocal track is rendered from (``line_content``): what its render and a render request are
     made for."""
-    return sha256_hex(line_content(record, found))
+    return sha256_hex(line_content(record, found, times))

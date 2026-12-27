@@ -27,23 +27,17 @@ naming them, while vocal tracks switched on have no render. The browser saves it
 person chooses, and the server writes nothing into the project for it. What an AI hears is the common audio output
 too: no listening audio is kept, so there is none to play here.
 
-The page renders a vocal track whole in the browser when the person asks (Sing, or rendering before Play) or when an
-agent's sing request it claimed asks (``static/singing.js``), each vocal track named by its id: the server hands it the
-track's render request and the render it keeps (``/api/sing``: ``core.singing.plan`` over the files the Node reader
-reads, ``engine.singing_inputs``, and ``core.singing.marked``), the bytes of each model, as that plan named them
-(``/api/sing/model``: ``engine.singing_model``), and every phrase's next step, together, from what the models predicted
-for them (``POST /api/sing/phrases``: ``core.singing.staged``). It runs no model itself and reads only the files the
-track's own voice, vocoder and lexicons name, never a path a request gives. The page sends every phrase it rendered back together (``POST
-/api/sing/render``): the server makes the track's request again from the song and the files as they are, and keeps
-the one waveform of the track they make with the work, in place of the one the track kept, only when the page rendered
-that very request (``core.singing.kept``, ``engine.keep_render``). A render is fetched by its id (``GET
+A vocal track is rendered whole when the person asks in the page (Sing, or rendering before Play) or when an agent's
+sing request the page claimed asks (``static/singing.js``), the track named by its id (``POST /api/sing``): the singing
+engine, a process of its own, sings it beside the requests (``studio.rendering``), with the files the track's own voice,
+vocoder and pronunciation settings name, never a path a request gives. The page asks how it goes (``GET /api/sing``); the
+render is the server's to keep, in place of the one the track kept. A render is fetched by its id (``GET
 /api/sing/render``), what the models of the render a track plays were given when the person asks on its head (``GET
 /api/sing/given``), and the song (``/api/song``) says which render each vocal track plays, its newest sing request and
 what is switched off, from one read of the work paired with the state of the revision it was read at
 (``core.vocals``). An agent's sing request (the
 MCP tool sing) is claimed by one page only, while it is fresh and the track is still as asked and still the agent's
-to have rendered (``POST /api/sing/claim``); the page tells how it ended (``POST /api/sing/outcome``), or the kept
-render finishes it. The person switches tracks off and on, instrument and vocal, by id with ``/api/mute``; each
+to have rendered (``POST /api/sing/claim``); how its render ended finishes it. The person switches tracks off and on, instrument and vocal, by id with ``/api/mute``; each
 setting is kept with the work as it is now, apart from the song's history.
 
 The server makes no musical decisions: it reads the state through core and
@@ -85,10 +79,7 @@ from bandroom.core.tracks import set_mix_in_studio, set_track_in_studio
 from bandroom.core.views import timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
-from bandroom.engine import (
-    TIMEOUT_S, Performance, held, keep_mutes, keep_render, performance, render_evidence, render_samples, sing_step, sing_steps, singing_inputs,
-    singing_model, work_look, work_read,
-)
+from bandroom.engine import TIMEOUT_S, Performance, held, keep_mutes, performance, render_evidence, render_samples, sing_step, sing_steps, work_look, work_read
 from bandroom.core import singing
 from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
@@ -106,6 +97,7 @@ from bandroom.soundfont import request_sounds, soundfont_bytes, soundfont_digest
 from bandroom.workspace import Workspace, resolved
 from bandroom.listening import song_wav
 from bandroom.studio import DEFAULT_PORT, HOST
+from bandroom.studio.rendering import Renderings, kept_work
 
 PORT_TRIES = 20
 TYPES = {
@@ -113,33 +105,14 @@ TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
-    ".wasm": "application/wasm",
     ".svg": "image/svg+xml",
     ".json": "application/json",
 }
-SHA256_HEX = frozenset("0123456789abcdef")
-# How many times a write to the work is decided again when the song moved on while it was kept (``_kept_work``).
-WORK_TRIES = 3
 
 
 def static_folder() -> PurePosixPath:
     """The studio's own files (``bandroom/studio/static``), on this computer's disk."""
     return PurePosixPath(host.root()).joinpath("bandroom", "studio", "static")
-
-
-def _kept_work(keep: Callable[[], int | None]) -> int:
-    """A write to the work (``keep``: decide it from the song as it is now and keep it at that revision, None when the
-    song moved on meanwhile), decided again a few times; WORK_CONFLICT when it never holds, with nothing kept."""
-    for _ in range(WORK_TRIES):
-        kept = keep()
-        if kept is not None:
-            return kept
-    raise BandroomError("WORK_CONFLICT", "The song kept changing while this was being kept", hint="Nothing was kept. Do it again.")
-
-
-# How a page may finish a sing request it claimed when no render was kept for it (``Handling._outcome``).
-SING_OUTCOMES = ("failed", "confirmation_needed")
-MESSAGE_CHARS = 2000
 
 
 def _request_number(given: Any) -> int:
@@ -203,6 +176,7 @@ class Studio:
 
     def __init__(self, ws: Workspace, store: EventStore, port: int) -> None:
         self.ws, self.store, self.port = ws, store, port
+        self.renderings = Renderings(ws, store)
 
     @property
     def url(self) -> str:
@@ -240,7 +214,7 @@ class Handling:
                 if self.method == "GET":
                     return await self._get(url.path, query)
                 if self.method == "POST":
-                    return self._post(url.path, query)
+                    return await self._post(url.path)
                 return self._error(501, BandroomError("NOT_AVAILABLE", f"Unsupported method ({self.method!r})"))
         except BandroomError as exc:
             return self._error(400, exc)
@@ -298,13 +272,9 @@ class Handling:
             state = self.store.state
             return self._json({"selection": load_selection(self.ws, state, self._work_id())})
         if path == "/api/sing":
-            self._made_in(_query_project(query))  # a vocal track of the song the page shows
-            self._folder()
-            return self._json(self._sing(query.get("track"), query.get("input"), query.get("request")))
-        if path == "/api/sing/model":
-            self._made_in(_query_project(query))
-            self._folder()
-            return self._model(query)
+            self._made_in(_query_project(query))  # how a render of the song the page shows goes
+            project = self._project()
+            return self._json({"project": project, "run": self.studio.renderings.told(project)})
         if path == "/api/sing/render":
             self._made_in(_query_project(query))  # a line the song the page shows names
             return self._render(query.get("render"))
@@ -314,15 +284,11 @@ class Handling:
             return self._json(self._given(query.get("track")))
         return self._error(404, BandroomError("NOT_FOUND", f"No such page: {path}"))
 
-    def _post(self, path: str, query: dict[str, str]) -> Answer:
-        if path in ("/api/sing/render", "/api/sing/phrases"):  # what they are of is in the query
-            self._made_in(_query_project(query))
-            self._folder()
-            return self._json(self._keep(query) if path == "/api/sing/render" else self._phrases(query))
-        if path in ("/api/sing/claim", "/api/sing/outcome"):
+    async def _post(self, path: str) -> Answer:
+        if path in ("/api/sing", "/api/sing/claim"):
             body = self._gesture()
             self._folder()
-            return self._json(self._claim(body) if path == "/api/sing/claim" else self._outcome(body))
+            return self._json(self._claim(body) if path == "/api/sing/claim" else await self._sing(body))
         act = self._edit(path)
         if act is None:
             return self._error(405, BandroomError("NOT_AVAILABLE", "This kind of edit is not available from the studio"))
@@ -373,7 +339,7 @@ class Handling:
                     rows = mute_rows(state, body.get("tracks"), body.get("muted"), every=body.get("all", False))
                     return keep_mutes(ws, store, deadline, state["revision"], rows)
 
-                mutes = _kept_work(keep)
+                mutes = kept_work(keep)
                 return {"project": self._project(), "mutes": mutes}
 
             return mute
@@ -553,88 +519,17 @@ class Handling:
         told = told_given(part.current, functools.partial(render_evidence, ws, store, deadline))
         return {"project": self._project(), "track": part.id, "name": name, "render": part.current["id"], **told}
 
-    def _plan(self, line: singing.Line, deadline: float) -> dict[str, Any]:
-        """``line``'s render request made now from the files as read now (``core.singing.plan``)."""
-        return singing.plan(line, singing_inputs(self.ws, self.store, deadline, **singing.inputs(line)))
-
-    def _phrases(self, query: dict[str, str]) -> dict[str, Any]:
-        """Each phrase's next step (``core.singing.staged``) from what the page's models predicted for it: the body
-        {identity, phrases: [{durations?, pitch?}]}, the phrases in order, of the request with that identity
-        (``/api/sing``), made again now from the song and the files as they are (SUNG_LINE_CHANGED when it is not the
-        one the vocal track has now)."""
-        body = self._body()
-        check_argument_names("/api/sing/phrases", body, ("identity", "phrases"))
-        state = self.store.state
-        made = singing.rendering(self._plan(singing.line(state, _track_given(state, query.get("track"))), monotonic() + TIMEOUT_S), body.get("identity"))
-        asked = body.get("phrases")
-        if not (isinstance(asked, list) and len(asked) == len(made["phrases"]) and all(isinstance(p, dict) for p in asked)):
-            raise BandroomError("BAD_ARGUMENT", f"'phrases' must be the {len(made['phrases'])} phrases' predictions, in order: {{durations, pitch}} each", where="phrases")
-        for given in asked:
-            check_argument_names("phrase", given, ("durations", "pitch"))
-        steps = singing.staged(made["phrases"], asked)
-        return {"project": self._project(), "identity": made["identity"], "phrases": [{"phrase": p["phrase"], **step} for p, step in zip(made["phrases"], steps)]}
-
-    def _keep(self, query: dict[str, str]) -> dict[str, Any]:
-        """Keep the render the page made of the vocal track ``track`` (its id): the body one line of JSON {identity,
-        phrases: [{durations, pitch, bytes}]} (the phrases in order), then each phrase's cut samples in that order. It is
-        kept when the request made again now, from the song as it is and the files read now, is the one the page
-        rendered (``identity``) and each phrase's samples are what it gives (``core.singing.kept``), as one waveform of
-        the whole track; nothing is kept of a request that is no longer the one the track has (SUNG_LINE_CHANGED), nor
-        for a track deleted meanwhile (``engine.keep_render``: decided at a revision before it). With ``request``, the
-        sing request the page claimed for it is finished with it, in the same write, only while it is claimed and not
-        finished, and its agent may still have it rendered (``require_sings``). The files are read once; while the song
-        moves on as it is kept, it is decided again on the song as it is then."""
-        ws, store = self.ws, self.store
-        raw = self._raw()
-        end = raw.find(b"\n")
-        try:
-            header = json.loads(raw[:end]) if end >= 0 else None
-        except ValueError:
-            header = None
-        if not isinstance(header, dict) or not isinstance(header.get("phrases"), list) or not header["phrases"]:
-            raise BandroomError("BAD_REQUEST", "The body must be one line of JSON {identity, phrases: [...]} and the samples", where="phrases")
-        check_argument_names("/api/sing/render", header, ("identity", "phrases"))
-        predicted, samples, at = [], [], end + 1
-        for given in header["phrases"]:
-            size = given.get("bytes") if isinstance(given, dict) else None
-            if not (isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= len(raw) - at):
-                raise BandroomError("BAD_SAMPLES", "Each phrase must name how many bytes of samples it has, in the body", where="bytes", hint="Nothing was kept.")
-            check_argument_names("phrase", given, ("durations", "pitch", "bytes"))
-            predicted.append(given)
-            samples.append(raw[at : at + size])
-            at += size
-        if at != len(raw):
-            raise BandroomError("BAD_SAMPLES", f"The body has {len(raw) - at} bytes more than the phrases name", where="bytes", hint="Nothing was kept.")
-        number = _request_number(query["request"]) if "request" in query else None
-        deadline = monotonic() + TIMEOUT_S
-        state = store.state
-        line = singing.line(state, _track_given(state, query.get("track")))
-        observed = singing_inputs(ws, store, deadline, **singing.inputs(line))
-
-        def keep() -> int | None:
-            state = store.state
-            now = singing.line(state, track_named(state, line.track))  # the same track, whatever it is called now
-            row, waveform = singing.kept(singing.plan(now, observed), header.get("identity"), predicted, samples)
-            finished = None
-            if number is not None:
-                self._claimed(number, now, state, deadline, shown=None)
-                finished = {"request": number, "detail": {"outcome": "kept"}, "made": utc_now()}
-            return keep_render(ws, store, deadline, state["revision"], {**row, "made": utc_now()}, waveform, finished)
-
-        render = _kept_work(keep)
-        return {"project": self._project(), "track": line.track, "render": render}
-
-    def _claimed(self, number: int, line: singing.Line, state: dict[str, Any], deadline: float, *, shown: str | None) -> dict[str, Any]:
-        """The sing request ``number``, while the page that claimed it renders it: claimed and not finished, for this
-        vocal track (and, with ``shown``, for the track as the page was given it), and its agent may still have it
-        rendered (``require_sings``); SING_REQUEST_TAKEN or what refuses it otherwise."""
-        asked = sing_steps(self.ws, self.store, deadline, number)
-        request, steps = asked["request"], asked["steps"]
-        if CLAIMED not in steps or FINISHED in steps or request["track"] != line.track or (shown is not None and request["input"] != shown):
-            raise BandroomError("SING_REQUEST_TAKEN", f"Sing request {number} is not one this page is singing for {line.name} as it is",
-                                where="request", hint="Nothing was kept for it. Read the song again.")
-        require_sings(state, request["agent"], line.name)
-        return request
+    async def _sing(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start rendering a vocal track (body {track: its id, input: what the page was given of it, request: the sing
+        request it claimed, confirmed: the changed files the person confirmed}; ``studio.rendering``): the render as it
+        starts, which ``GET /api/sing`` tells of from then on."""
+        check_argument_names("/api/sing", body, ("track", "input", "request", "confirmed"))
+        request, confirmed = body.get("request"), body.get("confirmed")
+        if confirmed is not None and not isinstance(confirmed, str):
+            raise BandroomError("BAD_ARGUMENT", "'confirmed' must be the files a render asked to confirm", where="confirmed")
+        track = track_named(self.store.state, body.get("track"), where="track")
+        run = await self.studio.renderings.start(self._project(), track, body.get("input"), None if request is None else _request_number(request), confirmed)
+        return {"project": self._project(), "run": run}
 
     def _claim(self, body: dict[str, Any]) -> dict[str, Any]:
         """Claim an agent's sing request for this page (body {request}): only one that nothing happened to yet, asked no
@@ -666,67 +561,13 @@ class Handling:
             raise
         return {"project": self._project(), "request": number, "track": request["track"], "name": name, "input": request["input"]}
 
-    def _outcome(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Finish a sing request this page claimed with how it ended, when no render was kept for it (body {request,
-        outcome, message}): ``failed`` (the models or a step failed) or ``confirmation_needed`` (its files changed, and
-        only the person confirms rendering with them)."""
-        check_argument_names("/api/sing/outcome", body, ("request", "outcome", "message"))
-        number = _request_number(body.get("request"))
-        outcome, message = body.get("outcome"), body.get("message")
-        if outcome not in SING_OUTCOMES:
-            raise BandroomError("BAD_ARGUMENT", f"'outcome' must be one of {', '.join(SING_OUTCOMES)}", where="outcome")
-        if message is not None and not (isinstance(message, str) and len(message) <= MESSAGE_CHARS):
-            raise BandroomError("BAD_ARGUMENT", f"'message' must be text of at most {MESSAGE_CHARS} characters", where="message")
-        detail = {"outcome": outcome, **({"message": message} if message else {})}
-        sing_step(self.ws, self.store, monotonic() + TIMEOUT_S, number, FINISHED, detail, utc_now(), needs=(CLAIMED,), unless=(FINISHED,))
-        return {"project": self._project(), "request": number, "outcome": outcome}
-
-    def _sing(self, track: str | None, shown: str | None, request: str | None) -> dict[str, Any]:
-        """What the page renders the vocal track ``track`` (its id) with (``core.singing.plan``, ``core.singing.marked``:
-        the track's request and the render it keeps), from the song as it is and the files of its voice, vocoder and
-        lexicons as the Node reader reads them now (``engine.singing_inputs``), only while the track is what the page was
-        given (``shown``: the track's ``input`` in the song read, or the input of the sing ``request`` the page claimed,
-        ``_claimed``): words, marks, a voice, notes or a tempo changed since are not rendered in its place
-        (SUNG_LINE_CHANGED); other changes to the song are no matter. When the track was rendered with this voice,
-        vocoder or lexicon and other files than these, a predictor the voicebank no longer has, or one it has now that it
-        was made without (``changed_from``: whatever render it keeps now), the answer names those. Nothing is rendered
-        here: the page runs the models."""
-        ws, store = self.ws, self.store
-        deadline = monotonic() + TIMEOUT_S
-        work = work_read(ws, store, deadline)  # the renders kept now, of the state of the revision they were read at
-        state = store.state_of(work.revision, work=work.work)
-        line = singing.line(state, _track_given(state, track))
-        if shown != line.input:
-            raise BandroomError("SUNG_LINE_CHANGED", f"{line.name} is not as the page shows it: it changed since the page read the song",
-                                where="track", hint="Nothing was sung. Look at it again, then Sing.")
-        if request is not None:
-            self._claimed(_request_number(request), line, state, deadline, shown=shown)
-        observed = singing_inputs(ws, store, deadline, **singing.inputs(line))
-        part = next(part for part in vocals(state, sending(state), work) if part.name == line.name)
-        return {"project": self._project(), **singing.marked(singing.plan(line, observed), part)}
-
-    def _model(self, query: dict[str, str]) -> Answer:
-        """The bytes of one model the vocal track ``track`` (its id) is sung with (``model``, by its name in
-        ``core.singing.MODELS``), read from the configuration its voice or vocoder gives now, and given only when their
-        SHA-256 is ``sha256``, the content its singing request named (VOICE_CHANGED otherwise)."""
-        state = self.store.state
-        name, record = vocal_named(state, _track_given(state, query.get("track")))
-        model, sha256 = query.get("model"), query.get("sha256", "")
-        where = singing.model_named(model)
-        if len(sha256) != 64 or not set(sha256) <= SHA256_HEX:
-            raise BandroomError("BAD_ARGUMENT", "sha256 must be the model's SHA-256 its singing request named, in lowercase hex", where="sha256")
-        if "voice" not in record or "vocoder" not in record:
-            raise singing.cannot(f"{name} names no voice or no vocoder", where="track")
-        data = singing_model(self.ws, self.store, monotonic() + TIMEOUT_S, singing.configs(record), str(model), where, sha256)
-        return self._bytes(data, "application/octet-stream", headers={"X-Model-Sha256": sha256})
-
     def _midi(self, built: ExportResult) -> Answer:
         """MIDI bytes with the revision they were built from (``X-Revision``), so the page knows which song it plays."""
         return self._bytes(built.data, "audio/midi", headers={"X-Revision": str(built.revision)})
 
     def _said_with(self, said: dict[str, Any], file: bytes) -> Answer:
-        """A file with what is said of it, in one answer of one read: one line of JSON, then the file's bytes as they are
-        (as the page sends a render, ``_keep``). What is said can be any length and hold names in any script."""
+        """A file with what is said of it, in one answer of one read: one line of JSON, then the file's bytes as they
+        are. What is said can be any length and hold names in any script."""
         return self._bytes(json_text(said, ensure_ascii=False).encode("utf-8") + b"\n" + file, "application/octet-stream")
 
     def _json(self, data: Any, status: int = 200) -> Answer:
@@ -785,6 +626,18 @@ async def handle(method: str, target: str, headers: str, body: Any) -> tuple[int
     assert _studio is not None
     answer = await _studio.handle(method, target, json.loads(headers), host.given_bytes(body))
     return answer.status, json.dumps(answer.headers), answer.body
+
+
+async def advance() -> None:
+    """The singing engine wrote something or ended (``src/studio.mts``): taken between two requests."""
+    assert _studio is not None
+    await _studio.renderings.advance()
+
+
+def closing() -> None:
+    """The studio is being stopped."""
+    assert _studio is not None
+    _studio.renderings.close()
 
 
 def _query_project(query: dict[str, str]) -> dict[str, Any]:

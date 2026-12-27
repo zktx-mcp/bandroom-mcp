@@ -4,6 +4,7 @@
 
 import http from "node:http";
 import type { PyodideInterface } from "pyodide";
+import { onSessionNews } from "./host.mjs";
 import { callPython } from "./python.mjs";
 
 const MODULE = "bandroom.studio.server";
@@ -62,10 +63,32 @@ export async function serveStudio(pyodide: PyodideInterface, settings: Record<st
       continue;
     }
     await callPython(pyodide, MODULE, "opened", port);
-    process.on("SIGINT", () => {
-      server.close();
-      process.exit(0);
+    // The singing engine runs beside the requests: what it wrote is taken between them, whether a page is open or not.
+    let news = 0;
+    let taking = false;
+    onSessionNews(async () => {
+      news += 1;
+      if (taking) return;
+      taking = true;
+      for (let seen = 0; seen !== news;) {
+        seen = news;
+        try {
+          await callPython(pyodide, MODULE, "advance");
+        } catch (error) {
+          process.stderr.write(`studio: the singing engine: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+        }
+      }
+      taking = false;
     });
+    let closing = false;
+    const close = () => {
+      if (closing) process.exit(1); // asked again
+      closing = true;
+      server.close();
+      void callPython(pyodide, MODULE, "closing").finally(() => process.exit(0));
+    };
+    process.on("SIGINT", close);
+    process.on("SIGTERM", close);
     return;
   }
   const tried = pyodide.toPy(ports);

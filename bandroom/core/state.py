@@ -45,11 +45,12 @@ TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
 TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
 # A vocal track (``kind`` VOCAL): it shares a track's name, id, order, owner, mix and mute, and holds instead of an
 # instrument and clips what sings and what is sung. Its settings say what sings its words (``core.lyrics``): the
-# voicebank, the vocoder and the lexicons by language, each held only when given and taken away by `unset`. Its words
-# are written whole by write_lyrics and cleared by it alone: the text, its language and marks, and its fit. A track
-# made without a kind, or with INSTRUMENT, is an instrument track, which holds no kind.
+# voicebank and its color, the vocoder, and by language how it is pronounced and the lexicons, each held only when
+# given and taken away by `unset`. Its words are written whole by write_lyrics and cleared by it alone: the text, its
+# language and marks, and its fit. A track made without a kind, or with INSTRUMENT, is an instrument track, which holds
+# no kind.
 INSTRUMENT, VOCAL = "instrument", "vocal"
-VOCAL_SETTINGS = ("voice", "vocoder", "lexicons")
+VOCAL_SETTINGS = ("voice", "voice_color", "vocoder", "pronunciation", "lexicons")
 WORDS = ("text", "language", "marks", "fit")
 # The numbers in an instrument's body that choose its sound: program, bank (bank select MSB, CC0), bank LSB (CC32), and
 # whether it is a drum kit.

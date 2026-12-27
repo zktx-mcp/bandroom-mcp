@@ -48,22 +48,20 @@ CREATE TABLE renders (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   track      INTEGER NOT NULL UNIQUE, -- the vocal track's id
   input      TEXT    NOT NULL,        -- sha256 of what the track was rendered from (core.phrases.line_input)
-  identity   TEXT    NOT NULL,        -- sha256 of the render request before any prediction (core.singing.plan)
-  rate       INTEGER NOT NULL,        -- samples per second of the voice
-  hop        INTEGER NOT NULL,        -- samples per frame
-  start      INTEGER NOT NULL,        -- the frame its first sound starts at, from the song's start
-  frames     INTEGER NOT NULL,
+  identity   TEXT    NOT NULL,        -- sha256 of what it was made from and with (core.singing.kept)
+  rate       INTEGER NOT NULL,        -- samples per second
+  length     INTEGER NOT NULL,        -- how many samples, from the song's start
   sha256     TEXT    NOT NULL,        -- of the samples: the result's own identity
-  provenance TEXT    NOT NULL,        -- canonical JSON: voice, vocoder, lexicons, engine, the model files and files read
-  evidence   TEXT    NOT NULL,        -- canonical JSON: each phrase's phonemes, frames, pitch and crop
+  provenance TEXT    NOT NULL,        -- canonical JSON: the engine, the voice, any vocoder used, pronunciation and lexicons, the files read
+  evidence   TEXT    NOT NULL,        -- canonical JSON: how it was sung, and each phrase's phonemes with their times and pitch
   made       TEXT    NOT NULL,        -- UTC, ISO-8601
   revision   INTEGER NOT NULL,        -- the events revision it was decided at
-  samples    BLOB    NOT NULL         -- frames * hop mono float32, little-endian
+  samples    BLOB    NOT NULL         -- mono float32, little-endian
 );
 
--- What each vocal track was rendered with, apart from its render: for each voice, vocoder and lexicon a render of the
--- track was made with, each fact of their files as the newest render made with that choice found it (core/singing.py
--- `known`: a model or file by SHA-256, the engine, whether a predictor was there). Kept in the write that keeps a
+-- What each vocal track was rendered with, apart from its render: the engine, and for each voice, vocoder, dictionary,
+-- pronunciation data and lexicon a render of the track was made with, its files as the newest render made with that
+-- choice read them (core/singing.py `known`: each by SHA-256). Kept in the write that keeps a
 -- render, and kept when another render takes that render's place, so a change to the files of a choice the track was
 -- rendered with is told whenever the track names that choice again (core/singing.py `changed_from`). One row per fact.
 CREATE TABLE rendered_with (

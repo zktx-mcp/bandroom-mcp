@@ -28,11 +28,12 @@ directly there (WORK_AMBIGUOUS), one named otherwise or not a plain file (WORK_M
 a work (BAD_EVENT_LOG) stops everything that needs the work, and Bandroom changes none of them: only a new draft or a
 restore, with no work file there at all, makes one.
 
-A work file a newer Bandroom saved (its work format is higher than this Bandroom's: ``db.open_existing``, WORK_NEWER)
-is a song, and is told apart from all of those: once its format is read, nothing of its song is read and nothing is
-written to it. Only what needs that file is refused. As the active work it stops every read and write of the song and
-is not backed up, restored over or replaced by a new draft; as a backup it is not restored, while the work there and
-the other backups are used as before. The work and every backup stay as they were.
+A work file of another work format than this Bandroom's (``db.open_existing``: a higher one, WORK_NEWER, or a lower one,
+WORK_OLDER; what is said of WORK_NEWER below holds for both) is a song, and is told apart from all of those: once its
+format is read, nothing of its song is read and nothing is written to it. Only what needs that file is refused. As
+the active work it stops every read and write of the song and is not backed up, restored over or replaced by a new
+draft; as a backup it is not restored, while the work there and the other backups are used as before. The work and every
+backup stay as they were.
 """
 
 from __future__ import annotations
