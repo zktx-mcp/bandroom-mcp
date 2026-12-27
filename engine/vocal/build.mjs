@@ -8,10 +8,8 @@
 // `dotnet`; global.json names the SDK. packages.<system>.lock.json holds the packages of a system: a build is held to it
 // once it is there, and writes it when it is not.
 //
-// It runs on a Mac with Apple silicon: OpenUtau's project takes ONNX Runtime by the system it is built on, and on a Mac
-// it takes the package that holds the CPU library of every system. No other system's program is run. What the engine
-// says of itself (engine.json; Program.cs, "about") it says here, by the Mac's program, and that is written beside each
-// one whose assemblies of OpenUtau are the very same files.
+// Only the build host's engine runs. Its "about" output (engine.json) applies to another target only when the
+// OpenUtau and Pinyin assemblies match byte for byte.
 //
 // Beside each engine go licenses/, the terms each package brings, with packages.json naming the packages, what was found
 // for each, and whether a lock file held them. The release check (scripts/release-check.mjs) reads all of it.
@@ -26,7 +24,9 @@ import { PROGRAM, RELEASED, SYSTEM } from "./system.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const [openutau, pinyin, packages] = process.argv.slice(2);
 if (!openutau || !pinyin) throw new Error("Usage: node engine/vocal/build.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of NuGet packages>]");
-if (SYSTEM !== "osx-arm64") throw new Error(`The singing engine is built on a Mac with Apple silicon (osx-arm64), and this is ${SYSTEM}`);
+if (SYSTEM !== "linux-x64" && SYSTEM !== "osx-arm64") {
+  throw new Error(`Build the singing engine on linux-x64 or osx-arm64. This host is ${SYSTEM}.`);
+}
 
 const source = checkout("OpenUtau", openutau, OPENUTAU);
 const characters = checkout("csharp-pinyin", pinyin, PINYIN);

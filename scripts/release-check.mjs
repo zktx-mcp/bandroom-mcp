@@ -1,5 +1,5 @@
 // The release check (npm run release:check; .github/workflows/publish.yml runs it before anything is published, and
-// ci.yml on every push and pull request): package.json's version is the one every other place names (server.json, the
+// ci.yml on branch pushes and pull requests): package.json's version is the one every other place names (server.json, the
 // plugins, the README, Bandroom's Python), and, run for a GitHub release, that release agrees with it: its tag and
 // whether it is a prerelease, as the release event itself gives them. Then the built package is packed once into
 // release/, with server.json beside it: what the release publishes, unchanged. Node's own modules only.

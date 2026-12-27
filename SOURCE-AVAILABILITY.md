@@ -92,18 +92,31 @@ Nothing in Bandroom's terms forbids changing these libraries and parts for your 
 
 ## Build the whole engine
 
-`docs/development.md` in `bandroom-mcp/` describes the build a release is made with. It takes Git checkouts of OpenUtau and csharp-pinyin. The same engine can be built from this download on a Mac with Apple silicon and the .NET SDK that `global.json` names. First copy the worldline library, from the package or your own build, to `openutau/runtimes/osx/native/libworldline.dylib`. Then run this from the top of the download:
+`bandroom-mcp/docs/development.md` describes the release build from Git checkouts. To rebuild from this source archive on Ubuntu x64 or a Mac with Apple silicon, use the SDK in `bandroom-mcp/engine/vocal/global.json`. Copy each target's worldline library from the npm package or your own build to the path below, creating the directories first.
+
+| Target | Path within the extracted source |
+|---|---|
+| `linux-x64` | `openutau/runtimes/linux-x64/native/libworldline.so` |
+| `osx-arm64` | `openutau/runtimes/osx/native/libworldline.dylib` |
+| `win-x64` | `openutau/runtimes/win-x64/native/worldline.dll` |
+
+Build for the host first. Run the following commands from the top of the extracted source, using `host=osx-arm64` on Mac.
 
 ```sh
+host=linux-x64
 TOP="$PWD"
 cd bandroom-mcp/engine/vocal
-dotnet publish Bandroom.Vocal.csproj --configuration Release --output dist/osx-arm64 \
-  -p:System=osx-arm64 -p:OpenUtauSource="$TOP/openutau" -p:PinyinSource="$TOP/csharp-pinyin" \
+target="$host"
+dotnet publish Bandroom.Vocal.csproj --configuration Release --output "dist/$target" \
+  -p:System="$target" -p:OpenUtauSource="$TOP/openutau" -p:PinyinSource="$TOP/csharp-pinyin" \
   -p:MethodTables="$TOP/openutau/OpenUtau.Plugin.Builtin/Data/Resources.resx" \
   -p:CustomAfterMicrosoftCommonTargets="$PWD/OpenUtau.Core.targets" \
   -p:DebugType=none -p:RestoreLockedMode=true
-mkdir "$TOP/home"
-HOME="$TOP/home" TMPDIR="$TOP/home" dist/osx-arm64/Bandroom.Vocal about "$TOP/home" > dist/osx-arm64/engine.json
+home_dir="$(mktemp -d "$TOP/home.XXXXXX")"
+env -i HOME="$home_dir" TMPDIR="$home_dir" TEMP="$home_dir" TMP="$home_dir" DOTNET_EnableDiagnostics=0 \
+  "dist/$host/Bandroom.Vocal" about "$home_dir" > "dist/$host/engine.json"
 ```
 
-For Windows and Linux, build on the same Mac with `win-x64` or `linux-x64` in the place of `osx-arm64`, `openutau/runtimes/win-x64/native/worldline.dll` or `openutau/runtimes/linux-x64/native/libworldline.so` as the library, and the Mac's `engine.json` copied beside the program. The .NET packages come from nuget.org at the versions in `packages.<system>.lock.json`. NuGet packages under other terms are listed in `licenses/packages.json` beside each engine.
+For each other target, set `target` to its name in the table and repeat only the `dotnet publish` command in the same shell. Compare `OpenUtau.Core.dll`, `OpenUtau.Plugin.Builtin.dll` and `Pinyin.dll` in `dist/$target/` with their counterparts in `dist/$host/`. Only if all three match byte for byte, copy `dist/$host/engine.json` into `dist/$target/`.
+
+The .NET packages come from nuget.org at the versions in `packages.<system>.lock.json`. The npm package lists the dependencies in `licenses/packages.json` beside each engine.

@@ -16,6 +16,9 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenUtau.Core'">
+    <!-- OpenUtau selects ONNX Runtime by build host. The locked CPU package supplies native libraries for all targets. -->
+    <PackageReference Remove="Microsoft.ML.OnnxRuntime.Gpu.Linux;Microsoft.ML.OnnxRuntime" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
     <!-- The dictionaries of Chinese characters, inside this package: the same library is compiled without them. -->
     <PackageReference Remove="csharp-pinyin" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)pinyin/Pinyin.csproj" />

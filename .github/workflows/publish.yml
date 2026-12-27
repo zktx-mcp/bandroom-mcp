@@ -18,7 +18,7 @@ permissions:
 jobs:
   check:
     name: Build, test, check and pack
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
       dist_tag: ${{ steps.release.outputs.dist_tag }}

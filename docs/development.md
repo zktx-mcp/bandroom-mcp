@@ -13,20 +13,21 @@ python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 node tests/pyodide.mjs .venv/lib/python3.11/site-packages
 npm run test:node
-npm run release:check
 ```
 
-The Node tests check the protocol, Studio server and operations that wait on the host in `tests/waiting/`. Both workflows use `npm run test:node` to run the two test files sequentially.
+The Node tests check the protocol, Studio server and operations that wait on the host in `tests/waiting/`. Both workflows [build the singing engine](#build-the-singing-engine) before testing and use `npm run test:node` to run the two test files sequentially.
 
 ## Build the singing engine
 
-The npm package brings the engine built for each system in `RELEASED` ([system.mjs](../engine/vocal/system.mjs)): `osx-arm64`, `win-x64` and `linux-x64`. A source checkout has no engine until it is built. One command on a Mac with Apple silicon builds all three. It needs the .NET SDK that [global.json](../engine/vocal/global.json) names and unmodified Git checkouts of OpenUtau 0.1.576 (commit `bc194b6fe4897427a73066390b286e11205fd10f`) and [csharp-pinyin](https://github.com/wolfgitpr/csharp-pinyin) (commit `217de636b0223bb4c60b7f0b9d107d288303fed5`):
+The npm package includes the singing engine for all three targets in [`RELEASED`](../engine/vocal/system.mjs) (`linux-x64`, `osx-arm64` and `win-x64`). CI and Publish build all three on Ubuntu x64. You can also build them locally on a Mac with Apple silicon.
+
+Use the .NET SDK in [global.json](../engine/vocal/global.json) and clean Git checkouts of OpenUtau 0.1.576 (commit `bc194b6fe4897427a73066390b286e11205fd10f`) and [csharp-pinyin](https://github.com/wolfgitpr/csharp-pinyin) (commit `217de636b0223bb4c60b7f0b9d107d288303fed5`). Run this before testing Sing or checking a release from a source checkout.
 
 ```sh
 node engine/vocal/build.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of NuGet packages>]
 ```
 
-With a folder of NuGet packages, the build takes packages from there alone. The engines go to `engine/vocal/dist/<system>/`, which Git ignores. Everything but Sing works without them. The build runs the Mac's engine to ask it for its pronunciation methods, and runs no other system's program.
+With a folder of NuGet packages, the build takes packages from there alone. [OpenUtau.Core.targets](../engine/vocal/OpenUtau.Core.targets) selects the same ONNX Runtime CPU package on both hosts. The engines go to `engine/vocal/dist/<system>/`, which Git ignores. The build runs only the host's engine to get its pronunciation methods and configuration defaults. It copies the resulting `engine.json` to each other target after comparing the OpenUtau and Pinyin assemblies byte for byte.
 
 The pronunciation data that OpenUtau and csharp-pinyin embed is left out; a project supplies it. The first build writes `engine/vocal/packages.<system>.lock.json` for each system; commit them, and later builds take those packages only. The license texts that the packages bring go to `licenses/` beside each engine.
 
@@ -44,11 +45,11 @@ It takes Bandroom's own files as Git tracks them, so run it in a Git checkout. I
 
 ## Check a release
 
-The release check needs the singing engine built for every system in `RELEASED`, the address of this version's source in the README, `SOURCE-AVAILABILITY.md` and `LICENSES/worldline.txt`, and every text in `LICENSES/` that the third-party notices or `LICENSES/worldline.txt` name. A release also needs a lock file for each system and a license text for every package (its own, or `LICENSES/<package>.txt`); elsewhere the check names what is missing of these and goes on.
+Run `npm run release:check` after building Bandroom and the singing engine for every system in `RELEASED`. The check requires the address of this version's source in the README, `SOURCE-AVAILABILITY.md` and `LICENSES/worldline.txt`, and every text in `LICENSES/` that the third-party notices or `LICENSES/worldline.txt` name. Missing lock files or package license texts (the package's own or `LICENSES/<package>.txt`) block a release and produce warnings elsewhere.
 
 [The release check](../scripts/release-check.mjs) compares the version in `package.json` with `server.json`, both plugins, the plugin launcher, the README's npx command and `bandroom/__init__.py`. For a GitHub release it checks the tag and prerelease flag too. It packs the built package into `release/` alongside `server.json`.
 
-[CI](../.github/workflows/ci.yml) runs the checks on pushes and pull requests. Publishing a GitHub release starts the [publish workflow](../.github/workflows/publish.yml). It attaches the engine's source to that release, unless the release already has the file, and never replaces one. It then downloads the file from its public address and stops if its contents differ from the source it packed. Only after that does it publish the checked package to npm, using Trusted Publishing with GitHub OIDC. For a stable release, once npm serves the version, the workflow registers the matching `server.json` in the MCP Registry.
+[CI](../.github/workflows/ci.yml) runs the checks on branch pushes and pull requests. Pushing a tag does not start CI. Publishing a GitHub release starts the [publish workflow](../.github/workflows/publish.yml). It attaches the engine's source to that release, unless the release already has the file, and never replaces one. It then downloads the file from its public address and stops if its contents differ from the source it packed. Only after that does it publish the checked package to npm, using Trusted Publishing with GitHub OIDC. For a stable release, once npm serves the version, the workflow registers the matching `server.json` in the MCP Registry.
 
 ## Licenses and engine sources
 

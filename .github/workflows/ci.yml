@@ -1,11 +1,11 @@
-# Every push and pull request, on macOS: the build, the singing engine of every system a release is for (its build runs
-# the Mac's alone), Bandroom's Python tests under Pyodide (pytest from a fresh environment), the Node tests, and the
-# release check of the versions and the package that holds it all, as publish.yml makes it (nothing is published here).
+# On branch pushes and pull requests, build the package for all three systems on Ubuntu, run the Python and Node tests,
+# and check the same package contents and versions as publish.yml. Only the Linux engine runs here.
 
 name: CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - name: Check out
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
