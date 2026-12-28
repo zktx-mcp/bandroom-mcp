@@ -8,7 +8,7 @@
 // The cursor names no engine; `managedEngine` below is the only translation to one.
 //
 // Schedule: { messages: [{ tick, seconds, data, origin, binding }], beside?: [{ tick, seconds, before, origin, and
-// channel, key, bend, or data }], synthesizer?: { song, parts } }
+// channel, key, bend, or data, or channel, settings }], synthesizer?: { song, parts } }
 // - messages: in the total order (tick; at one tick the conductor, then the file's track order; within a track
 //   event_order). Ticks never decrease. The messages of one tick and what goes beside them are one group; groups are
 //   numbered 0, 1, 2… in order.
@@ -16,9 +16,11 @@
 //   the places they have in the file: each at its own tick and seconds, `before` the message of that index in the
 //   total order (the messages' count: after the last), in the order they are given. With `bend`, the bend of a single
 //   key, which no MIDI message carries: -8192 to 8191, 0 in the centre, over the channel's bend range. With `data`, a
-//   message, as a message's, that makes a choice only this engine has.
-// - synthesizer: the engine's own settings, which no message carries either: they hold from before the first message to
-//   the end, and whoever makes the instance sets them on it (`setSynthesizer` below). The cursor reads none.
+//   message, as a message's, that makes a choice only this engine has. With `settings`, the engine's own settings that
+//   change there, by name: a channel's, or the song's (`channel` null).
+// - synthesizer: the engine's own settings as the song starts, which no message carries either: they hold from before
+//   the first message until an item of `beside` changes them, and whoever makes the instance sets them on it
+//   (`setSynthesizer` below). The cursor reads none.
 // - data: the message as sent: status and data bytes of a channel message, F0 … F7 of a System Exclusive,
 //   FF type bytes… of a meta event. A meta event stays in the schedule and is never delivered: a raw FF resets the
 //   receiver.
@@ -33,8 +35,9 @@
 // Host (given to the cursor):
 // - deliver(message, group, index): one message (never a meta event, never a lacking one) with its group number and
 //   schedule index.
-// - bendKey(bend) and own(message, group): one item of `beside`, at its place among the messages: a key bend, or a
-//   message only this engine takes, which has no schedule index. Needed only for a schedule that has such items.
+// - bendKey(bend), own(message, group) and set(change): one item of `beside`, at its place among the messages: a key
+//   bend, a message only this engine takes, which has no schedule index, or a change of the engine's own settings.
+//   Needed only for a schedule that has such items.
 // - delivered(group, tick, frame): optional, once every message of the group and all beside them is delivered.
 // - cut(onsetGroup): the cut at an audio start.
 // Advance (given to service and prepare): advance(offset, frames) moves the engine `frames` forward, rendered from
@@ -229,6 +232,7 @@ export class ScheduleCursor {
             while (b < last && this.beside[b].before <= i) {
                 const item = this.beside[b++];
                 if (item.data) this.host.own(item, group);
+                else if (item.settings) this.host.set(item);
                 else this.host.bendKey(item);
             }
             if (i === end) break;
@@ -268,8 +272,9 @@ export class ScheduleCursor {
  * the same history prepared reach the same releases, levels and holds. What the engine samples once per span (the
  * filter's and the pan's smoothing steps, an LFO's value, a delayed voice start of SFe) stays once per span, as in the
  * vendor.
+ * `interpolations`: as `setSynthesizer` takes it, for the settings that change in the song.
  */
-export function managedEngine(synth) {
+export function managedEngine(synth, interpolations) {
     const block = synth.maxBufferSize;
     const deliver = (message, group) =>
         synth.processMessage(message.data, 0, {
@@ -285,6 +290,9 @@ export function managedEngine(synth) {
         bendKey({ channel, key, bend }) {
             // the engine's wheel is 0 to 16383, 8192 in the centre
             synth.pitchWheel(channel, bend + 8192, key);
+        },
+        set({ channel, settings }) {
+            setOwn(synth, channel, settings, interpolations);
         },
         cut(onsetGroup) {
             synth.cut(onsetGroup);
@@ -330,18 +338,21 @@ const NEAREST = { ours: "nearest", engines: "nearestNeighbor" };
  * `interpolations` is the engine's own InterpolationTypes, from whoever made the instance: this module loads no engine.
  */
 export function setSynthesizer(synth, settings, interpolations) {
-    const set = (target, names, given) => {
-        for (const [name, value] of Object.entries(given ?? {})) {
-            const known = names[name];
-            const as = name === "interpolation" ? interpolations[value === NEAREST.ours ? NEAREST.engines : value] : value;
-            if (!known || as === undefined)
-                throw new Error(`The synthesizer has no setting ${name}: ${value}`);
-            target.setSystemParameter(known, as);
-        }
-    };
-    set(synth, SONG_SETTINGS, settings?.song);
+    setOwn(synth, null, settings?.song, interpolations);
     for (const [channel, given] of Object.entries(settings?.parts ?? {}))
-        set(synth.midiChannels[channel], PART_SETTINGS, given);
+        setOwn(synth, channel, given, interpolations);
+}
+
+/** Sets settings of the song (`channel` null) or of a channel, now. A channel's null follows the song's setting. */
+function setOwn(synth, channel, given, interpolations) {
+    const [target, names] = channel === null ? [synth, SONG_SETTINGS] : [synth.midiChannels[channel], PART_SETTINGS];
+    for (const [name, value] of Object.entries(given ?? {})) {
+        const known = names[name];
+        const as = name === "interpolation" && value !== null ? interpolations[value === NEAREST.ours ? NEAREST.engines : value] : value;
+        if (!known || as === undefined)
+            throw new Error(`The synthesizer has no setting ${name}: ${value}`);
+        target.setSystemParameter(known, as);
+    }
 }
 
 /**

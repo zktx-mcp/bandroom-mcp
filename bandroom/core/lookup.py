@@ -108,7 +108,8 @@ BLOCKS: dict[str, dict[str, Any]] = {
     GS: {"set_by": "set_track(track, gs={...})", "runs_in": _NOT_GM, "settings": _rows({**PART_SETTINGS, **DRUM_PART_SETTINGS[GS]})},
     XG: {"set_by": "set_track(track, xg={...})", "runs_in": _NOT_GM, "settings": _rows({**XG_PART_SETTINGS, **DRUM_PART_SETTINGS[XG]})},
     "synthesizer": {
-        "set_by": "set_song_info(synthesizer={...}) for the song, set_track(track, synthesizer={...}) for a track",
+        "set_by": "set_song_info(synthesizer={...}) for the song, set_track(track, synthesizer={...}) for a track; from a place on the song's bars, "
+                  "a system_exclusive entry of the song ({'bar': 9, 'synthesizer': {...}}) or of a track ({'bar': 9, 'settings': {'synthesizer': {...}}})",
         "runs_in": "every system of Bandroom's synthesizer; no MIDI or RMIDI file carries it",
         "song": _rows(SONG_SYNTHESIZER),
         "track": _rows(PART_SYNTHESIZER),

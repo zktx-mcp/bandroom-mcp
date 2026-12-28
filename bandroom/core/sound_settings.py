@@ -17,6 +17,7 @@ from typing import Any, NamedTuple, Protocol
 from bandroom.core.inputs import require_kind, track_of
 from bandroom.core.state import TRACK_GROUPS, TUNING_SETTINGS, merged_settings, track_names_by_id
 from bandroom.core.tool_input import refuse_unknown
+from bandroom.dsl.automation import MAX_BEND_RANGE
 from bandroom.dsl.parse import parse_pitch
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.export.effect_types import TYPES
@@ -26,15 +27,17 @@ from bandroom.export.exclusive_entries import (
     DRUM_KIT_NUMBERS,
     KEY_TUNING_TOP,
     MASTER,
+    OCTAVE_TUNING,
+    OCTAVE_TUNING_CENTS,
     SONG_ENTRIES,
     TRACK_ENTRIES,
     USER_DRUM_KEY,
     USER_DRUM_SETS,
 )
-from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER
+from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, Setting
 from bandroom.export.system_exclusive import DRUM_PART_SETTINGS, GS, PART_SETTINGS, RESET_MESSAGES, TRACK_SETTING_OF, XG, XG_PART_SETTINGS, XG_TRACK_SETTING_OF
-from bandroom.jsonutil import is_number, is_whole
-from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MAX, DATA_BYTE_MIN
+from bandroom.jsonutil import is_number, is_whole, whole_range
+from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MAX, DATA_BYTE_MIN, whole_cents
 
 EXCLUSIVE = "BAD_SYSTEM_EXCLUSIVE"
 _ENTRIES = tuple(dict.fromkeys((*SONG_ENTRIES, *TRACK_ENTRIES)))
@@ -137,12 +140,57 @@ def tuning(setting: str, value: Any, *, entry: str | None = None) -> int | float
     return int(value) if whole else value
 
 
+def bend_range(value: Any, *, entry: str | None = None) -> int | float:
+    """How far a full bend reaches, in semitones and whole cents, as registered parameter 0 sends it. ``entry``: as in
+    ``_part``."""
+    require(
+        is_number(value, 0, MAX_BEND_RANGE) and value == whole_cents(value) / CENTS_PER_SEMITONE,
+        "BAD_BEND_RANGE" if entry is None else EXCLUSIVE,
+        f"bend_range must be semitones from 0 to {MAX_BEND_RANGE}, with at most two decimals (cents), got {value!r}",
+        where="bend_range" if entry is None else f"{entry}.bend_range",
+        hint="2 is the usual range; 12 allows an octave. A fraction is sent as cents: 2.5 is 2 semitones 50 cents.",
+    )
+    return value
+
+
+# What an entry of a track's list may give of its settings, each checked as set_track takes it: the whole of a track's
+# sound that can change on the song's bars, and ``octave_tuning``, the octave's twelve keys by cents, which only an entry
+# gives.
+_ENTRY_SETTINGS = ("bend_range", *TUNING_SETTINGS, OCTAVE_TUNING, *_PARTS, "synthesizer")
+
+
 def _track_settings(given: Any, where: str, drums: bool) -> dict[str, Any]:
     """The settings of a track an entry gives from its place on, the track's others left as they are there, as set_track
-    takes them; none given: the track's own again (``smf.settings_messages``)."""
-    require(isinstance(given, dict), EXCLUSIVE, f"'{where}' must be an object", where=where, hint=f"Give any of {', '.join((*TUNING_SETTINGS, *_PARTS))}, or {{}} for the track's own settings again.")
-    refuse_unknown(given, (*TUNING_SETTINGS, *_PARTS), EXCLUSIVE, "settings", where=where, hint=f"It takes: {', '.join((*TUNING_SETTINGS, *_PARTS))}.")
-    return {name: _part(name, value, drums=drums, entry=where) if name in _PARTS else tuning(name, value, entry=where) for name, value in given.items()}
+    takes them; none given: the track's own again (``smf._own_again``)."""
+    require(isinstance(given, dict), EXCLUSIVE, f"'{where}' must be an object", where=where, hint=f"Give any of {', '.join(_ENTRY_SETTINGS)}, or {{}} for the track's own settings again.")
+    refuse_unknown(given, _ENTRY_SETTINGS, EXCLUSIVE, "settings", where=where, hint=f"It takes: {', '.join(_ENTRY_SETTINGS)}.")
+    out = {}
+    for name, value in given.items():
+        if name in _PARTS:
+            out[name] = _part(name, value, drums=drums, entry=where)
+        elif name == "bend_range":
+            out[name] = bend_range(value, entry=where)
+        elif name == OCTAVE_TUNING:
+            low, high = OCTAVE_TUNING_CENTS
+            require(isinstance(value, list) and len(value) == 12 and all(is_whole(cents, low, high) for cents in value), EXCLUSIVE,
+                    f"{where}.{name} must be twelve values in cents, C to B, each {whole_range(low, high)}, got {value!r}", where=f"{where}.{name}",
+                    hint="Twelve zeros take the tuning away.")
+            out[name] = list(value)
+        elif name == "synthesizer":
+            out[name] = _placed_synthesizer(PART_SYNTHESIZER, value, f"{where}.{name}")
+        else:
+            out[name] = tuning(name, value, entry=where)
+    return out
+
+
+def _placed_synthesizer(table: Mapping[str, Setting], given: Any, where: str) -> dict[str, Any]:
+    """The synthesizer's own settings an entry gives from its place on, a value for each. Null is one only of a track's
+    setting that follows the song's when nothing sets it: from there it follows the song's again."""
+    followed = {name for name, value in given.items() if value is None and name in table and table[name].default is None} if isinstance(given, dict) else set()
+    if followed and followed == set(given):
+        return dict(given)
+    _settings(table, {name: value for name, value in given.items() if name not in followed} if followed else given, where, EXCLUSIVE, what="synthesizer settings", nulls=False)
+    return dict(given)
 
 
 def group_changes(track: dict[str, Any], given: Mapping[str, Any], *, drums: bool) -> dict[str, dict[str, Any]]:
@@ -336,7 +384,8 @@ def exclusive_entry(state: dict[str, Any], item: dict[str, Any], where: str, *, 
     at = f"{where}.{kind}"
     given = item[kind]
     require(kind in takes, EXCLUSIVE, f"{kind} is not a track's: it is the whole song's" if kind in SONG_ENTRIES else f"{kind} is a track's, not the song's", where=at,
-            hint="set_song_info(system_exclusive=...) sets it." if kind in SONG_ENTRIES else "set_track(track, system_exclusive=...) sets it.")
+            hint="A track's own go in its settings: {\"settings\": {\"synthesizer\": {...}}}." if kind == "synthesizer"
+            else "set_song_info(system_exclusive=...) sets it." if kind in SONG_ENTRIES else "set_track(track, system_exclusive=...) sets it.")
     if kind == "message":
         require(isinstance(given, str) and given in RESET_MESSAGES, EXCLUSIVE, f"Unknown reset message {given!r}", where=at, hint=f"Use one of: {', '.join(RESET_MESSAGES)}; send other messages as 'data'.")
         return {kind: given}
@@ -348,6 +397,8 @@ def exclusive_entry(state: dict[str, Any], item: dict[str, Any], where: str, *, 
         return {kind: _key_tuning(given, at)}
     if kind == "user_drum_set":
         return {kind: _user_drum_set(given, at)}
+    if kind == "synthesizer":
+        return {kind: _placed_synthesizer(SONG_SYNTHESIZER, given, at)}
     if kind == "settings":
         return {kind: _track_settings(given, at, drums)}
     if kind == "drum_keys":

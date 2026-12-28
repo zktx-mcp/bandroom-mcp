@@ -17,8 +17,8 @@ are one value here and a change between them is not listed (a wheel step is unde
 8.192 semitones). A key's own bend is given while it is not the channel's. How far controllers move the sound, the
 effects whose settings depend on their type, the keys tuned and the GS user drum sets have the names the song sets them
 by; a part's other parameters, its drum keys' settings, the other effects and the generators messages moved keep the
-engine's own names and values. The synthesizer's own settings, which no message moves, are no series
-(``Held.synthesizer``). Controllers
+engine's own names and values. The synthesizer's own settings are given as the song starts (``Held.synthesizer``), and
+each the song changes on its bars as a series too, by the song's name for it after ``SYNTHESIZER``. Controllers
 that choose what a later message changes (bank select, data entry, parameter numbers) and channel mode messages hold
 no value of their own and are left out (``RESERVED``). A part's sound is what its last recorded selection gave: the
 preset it chose, with the soundfont it came from; that it found none, with the numbers it was asked for; or nothing
@@ -74,6 +74,8 @@ EFFECTS_RUN = "effects run"
 SONG_ALWAYS = ("system", EFFECTS_RUN, "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ", *(f"{block} type" for block in TYPED_BLOCKS))
 # The name a part's bend range is shown by.
 BEND_RANGE = "bend range"
+# How the name of each of the synthesizer's own settings starts, the song's and a part's, before the song's name for it.
+SYNTHESIZER = "synthesizer "
 
 # What the held values are, and are not, said to be: the reads carry this with them.
 LIMIT = ("What the synthesizer decided and holds after each group of messages, read without making sound: which notes "
@@ -185,9 +187,9 @@ class Held:
     # the tracks whose sound cannot be played, as the performance tells them (``Performance.lacking``: track, track_id,
     # soundfont, code, message): they send the synthesizer nothing, so nothing held is theirs
     lacking: tuple[dict[str, Any], ...] = ()
-    # the synthesizer's own settings as the engine holds them from before the first message to the end: {song, parts by
-    # index} by the song's names for them (``export/synthesizer.py``); a part's None follows the song's. No message
-    # moves them, so they are no series. None when there is no held state.
+    # the synthesizer's own settings as the engine holds them before the first message: {song, parts by index} by the
+    # song's names for them (``export/synthesizer.py``); a part's None follows the song's. One the song changes on its
+    # bars is a series besides (``SYNTHESIZER``). None when there is no held state.
     synthesizer: dict[str, Any] | None = None
     key_sources: tuple[KeySource, ...] = ()  # in the order struck
 
@@ -424,7 +426,17 @@ def _part_values(state: dict[str, Any]) -> dict[str, Any]:
     out.update({f"generator {name}": value for name, value in (state.get("generator_values") or {}).items()})
     for key, fields in enumerate(state.get("drum_keys") or ()):
         out.update({f"drum {key} {name}": _number(value) for name, value in fields.items()})
+    out.update(_own_settings(state))
     return out
+
+
+# What a part's own synthesizer setting is while it follows the song's: a value it holds, unlike None in a series.
+SONGS = "the song's"
+
+
+def _own_settings(state: dict[str, Any]) -> dict[str, Any]:
+    """The synthesizer's own settings of a part or of the song, as it holds them, by the song's names for them."""
+    return {f"{SYNTHESIZER}{name}": SONGS if value is None else _number(value) for name, value in state.get("synthesizer", {}).items()}
 
 
 @lru_cache(maxsize=64)
@@ -456,6 +468,7 @@ def _song_values(song: dict[str, Any]) -> dict[str, Any]:
     for number, kit in enumerate(song["user_drum_sets"], 1):
         for state, keys in kit.items():
             out.update({f"user_drum_set {number} {key} {state}": {name: fields[known] for name, known in _USER_KEY.items()} for key, fields in keys.items()})
+    out.update(_own_settings(song))
     return out
 
 

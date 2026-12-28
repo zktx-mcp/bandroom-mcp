@@ -29,18 +29,22 @@ A `settings` entry in the track's `system_exclusive` changes settings at a place
 [{"bar": 9, "settings": {"fine_tuning": -14, "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}}}, {"bar": 17, "settings": {"fine_tuning": 0}}]
 ```
 
-- It takes `fine_tuning`, `coarse_tuning`, `modulation_depth_range`, `gs` and `xg`, with values as `set_track` takes them. `{}` sends the track's own settings again: its tuning, `bend_range`, `gs` and `xg`.
-- What an earlier entry set stays until something else sets it, as `scale_tuning` does at bar 17 above: give its value to take it back (all 0), or `{}` where the track has one of its own.
-- It works while notes and key bends hold. Tuning reaches every part that receives the track's channel, `gs` and `xg` the track's own part (see the last section).
+- It takes `bend_range`, `fine_tuning`, `coarse_tuning`, `modulation_depth_range`, `gs`, `xg` and `synthesizer`, with values as `set_track` takes them, and `octave_tuning`, which only an entry takes.
+- `{}` sends the track's own settings again: what the track itself sets of tuning, `bend_range`, `gs`, `xg` and `synthesizer`. Of what entries before it set and the track does not, it takes back four things, each only while it still holds: `bend_range` to 2, `octave_tuning` to 0, the `synthesizer` settings to their defaults, and a part `pan` to the mix. A pan a curve has set since then stays, and so does a `gs` `scale_tuning` given after the `octave_tuning`. The mix's pan goes out on the track's channel, as the whole mix does, so it does not reach the track's part while `data` has that part listen to another channel or none: end a part `pan` there by a number, for example `{"gs": {"pan": 64}}`.
+- Anything else an earlier entry set stays until something else sets it, as `scale_tuning` does at bar 17 above: give its value to take it back (all 0), or `{}` where the track has one of its own.
+- It works while notes and key bends hold. `fine_tuning`, `coarse_tuning`, `modulation_depth_range` and `bend_range` reach every part that receives the track's channel; `octave_tuning`, `gs`, `xg` and `synthesizer` reach only the track's own part (see the last section).
+- `octave_tuning` is twelve whole numbers from −100 to 99 cents, C to B, for example `{"octave_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}`. It tunes the same table as `gs` `scale_tuning`, over a wider span and in General MIDI too, and the later of the two holds.
+- `bend_range` changes how far a full bend reaches from there on. Bends stay the semitones you wrote: each one is sent for the range in force where it plays, and a bend that still holds is sent again so its pitch does not jump. A new bend wider than the range in force anywhere it plays is refused, and so is a new range narrower than a bend that plays in it; what the track gives at other places does not matter. A point the song does not play is held to the widest range the track gives. A bend already written that a change of structure or a reset message leaves too wide is kept, plays as far as the range goes, and is listed while its track has a channel (`TOO_MANY_TRACKS` in `errors`): `tracks_beyond_bend_range` in write answers, `bends_beyond_range` in `detail="track"`, and a note on the track in the studio.
+- `synthesizer` takes the settings of the last table below, a value for each; `null` only for `interpolation` and `retrigger`, which then follow the song's. A changed `key_shift` ends the notes the track is sounding (a drum track's go on), so place it where they have ended.
 - After a reset in the middle of the song, put `{}` at the same place to give the track its settings back. A reset takes the instrument and the mix too: select the instrument again with an `instrument_changes` entry there, and give the mix as `controllers` points of the clip. With that entry beside it, `{}` also makes a drum track's channel its drum part again.
-- Bends are worked out over the track's one `bend_range`, so an entry takes no other; `{}` sends it again.
+- After a reset message, General MIDI System Off given as `data` included (see `song_info`), the bend range is the studio synthesizer's 2 semitones until an entry gives another, whatever the track's own is. Bends that held end there and do not come back.
 - A `drum_map` or `part_mode` in an entry can select a kit anew, by number alone: another map takes the part to its standard kit, and in XG and General MIDI 2 a kit chosen by name can give way to another file's. Select the instrument there too. An entry without one leaves the kit as it is.
 
 ## GS part settings
 
 A Roland GS synthesizer keeps settings for each part (channel) that no channel message reaches. `gs` sets them for the track's part; Bandroom addresses them to whichever channel the track plays on. `unset: ["gs"]` takes them all away.
 
-What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`, mode messages). Random pan, key range, key shift, pitch offset, the receive switches, tone map and output assign are not offered; the mix's pan would undo random pan.
+What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`), but `pan`, for the random placement no channel message has, and `poly`. The receive channel, tone map and part key shift have no name here: send them as `data` (see the last section).
 
 ```json set_track
 {"track": "Keys", "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12], "velocity_sense_depth": 80, "eq": false}}
@@ -48,6 +52,8 @@ What a channel message already sets is set that way instead (instrument, `mix`, 
 
 | Setting | Values | Meaning |
 |---|---|---|
+| `pan` | `random`, 1–127 | Where the part plays: `random` puts each note at a place of its own (see Random pan below). |
+| `poly` | `true`, `false` | `false` plays one note at a time, as `mono_on` does, `true` several. Unlike the mode messages it does not end the notes that sound. |
 | `scale_tuning` | twelve numbers, −64 to 63 cents | Each note name C, C#, ... B tuned in every octave: just intonation, maqam and other scales. All 0 is equal temperament. |
 | `velocity_sense_depth` | 0–127 | How much velocity changes the loudness; 64 is the sound's own. |
 | `velocity_sense_offset` | 0–127 | Moves every velocity up or down; 64 is none. |
@@ -64,6 +70,20 @@ Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure
 - The MIDI file sends these GS messages at the start of the track after its instrument and registered parameters. A later system reset can change what the synthesizer holds.
 - A synthesizer that does not follow GS ignores them. The studio's takes them in every system but General MIDI 1.
 
+### Random pan
+
+`mix` `pan` is the base for the whole song. `pan` in `gs` (or `xg`, in a song in XG) is what the song says from its place on, and is sent after the mix's there. Random from the first note, left of center from bar 9, random again from bar 17:
+
+```json set_track
+{"track": "Keys", "gs": {"pan": "random"}, "system_exclusive": [{"bar": 9, "settings": {"gs": {"pan": 40}}}, {"bar": 17, "settings": {"gs": {"pan": "random"}}}]}
+```
+
+- It holds, a number as `random` does, until the next pan sent: a point of a `pan` curve (see `automation`), a later `pan` in an entry, a reset message, or `{}` on a track without a part `pan`. A curve, the mix and `{}` send theirs on the track's channel, which the track's part does not take while `data` has it listen elsewhere (see the last section): end it there by a number in an entry.
+- In a track whose clips write a `pan` curve anywhere, every section starts by returning the pan to the mix, and that ends it too. An entry at the very bar a section starts is sent after that return, so it holds.
+- Once ended it does not come back by itself: give `random` again where it should start again, for such a track at the start of each section that wants it.
+- 0 is not taken, because a part's 0 means random. For hard left use `mix` `pan` 0 or a `pan` curve point of 0.
+- General MIDI 1 ignores it. Elsewhere the performed read shows `randomPan` 1 while it holds, beside the number the part's `pan` last held. That is the setting. Each note gets its place when it starts, and no read tells which; a drum key whose own `pan` (see `drum_keys` below) is not 64 goes by that instead. Do not count on the places being the same, or other ones, the next time the song plays.
+
 ## XG part settings
 
 `xg` sets what a Yamaha XG synthesizer keeps for the track's part, the same way. Use it for a song that starts with `xg_on` (see `song_info`):
@@ -76,13 +96,14 @@ Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure
 |---|---|---|
 | `velocity_sense_depth`, `velocity_sense_offset` | 0–127 | As in GS. |
 | `assign_mode` | `single`, `multi` | Whether a key struck again ends its earlier note or sounds beside it. |
+| `pan`, `poly` | as in GS | The same part settings; `xg` is sent after `gs`. |
 | `dry_level` | 0–127 | How loud the track sounds beside its effects; 127 is full. It works only in XG while `xg_variation` is connected as `system` (see `effects`). |
 | `cc1_controller`, `cc2_controller` | 0–95 | As in GS. |
 | `<source>_to_<destination>` | as in GS | The same six sources; the destinations are `pitch`, `filter_cutoff`, `amplitude`, `lfo1_pitch`, `lfo1_filter` and `lfo1_amplitude`. `bend` to `pitch` is the track's `bend_range` and `modulation` to `lfo1_pitch` its `modulation_depth_range`. |
 | `part_mode` | `drum`, `drum_setup1` to `drum_setup16` | Drum tracks only (see Drum parts below). |
 
 - Set controller depths (`<source>_to_<destination>`) in `gs` or in `xg`, not in both: the synthesizer keeps one table of them, and an XG message clears what GS messages set there. `xg` is sent last.
-- XG scale tuning is not offered, because the studio's synthesizer does not play it; `gs` `scale_tuning` works in XG too.
+- XG scale tuning is not offered, because the studio's synthesizer does not play it; `gs` `scale_tuning` and an entry's `octave_tuning` work in XG too.
 
 ## Drum parts
 
@@ -101,15 +122,19 @@ What a key does goes in the track's `system_exclusive` as `drum_keys`, with the 
 | `note_off` | `true`, `false` | Whether the end of the written note ends the sound. |
 | `note_on` | `true`, `false` | Whether the key sounds at all. |
 | `pitch` | −60 to 67 | With `gs_map` only: steps of half a semitone (of a whole one on a kit with `bank_lsb` 1). |
-| `level`, `pan`, `to_reverb`, `to_chorus`, `to_delay` | 0–127 | With `gs_map` only. |
+| `pitch_coarse`, `pitch_fine` | −64 to 63 | With `xg_setup` only: semitones, and cents beside them. |
+| `level`, `to_reverb`, `to_chorus` | 0–127 | The key's level and sends. |
+| `pan` | 0–127 | Moves the key from where the track's pan puts it: 1 is farthest left, 64 leaves it there, 127 is farthest right. 0 gives every hit a place of its own. |
+| `to_delay`, `to_variation` | 0–127 | `to_delay` with `gs_map` only, `to_variation` with `xg_setup` only. |
 
-- A key's pitch, level, pan and sends can also be curves of a clip: `parameters` with an `nrpn` (see `automation`), which move over time and reach this track alone, in GS and XG. General MIDI 1 and 2 ignore NRPNs: in GM2 use `drum_keys` with `gs_map`.
+- A key's pitch, level, pan and sends can also be curves of a clip: `parameters` with an `nrpn` (see `automation`), which move over time and reach this track alone, in GS and XG. General MIDI 1 and 2 ignore NRPNs: in GM2 use `drum_keys`.
 - Selecting a kit sets its keys to the kit's own. An entry at the bar of an `instrument_changes` entry is sent after it; one before it is lost with the change.
+- `drum_keys` reaches the parts that play from that map or setup when it is sent. At one place each track sends all it has before the next, in the order the tracks were created: a track that selects its kit after the entry has the kit's own keys, and a note of an earlier track at that same tick has already started without it. To set the keys for every track that shares them, put the entry in the last of those tracks, one tick before their first hit (or, at bar 1, let the hits it should shape start at least a tick later), and check `drum 38 level` and the like for each track in the performed read.
 - To choose which kit's sound each key plays, make a `user_drum_set` (see `song_info`).
 
 ## The studio synthesizer's settings of a track
 
-`synthesizer` sets what no MIDI message carries for the track's channel, from the start to the end of the song:
+`synthesizer` sets what no MIDI message carries for the track's channel, from the start of the song until a `settings` entry changes it:
 
 ```json set_track synthesizer
 {"key_shift": 12, "pan": -0.3, "interpolation": "sinc32"}
@@ -126,6 +151,7 @@ What a key does goes in the track's `system_exclusive` as `drum_keys`, with the 
 
 - Only the studio, `listen` and the WAV file have them. `export_midi` lists them in `not_in_file`, because no other synthesizer can be told. Prefer `mix` volume and pan, `coarse_tuning` and `fine_tuning`, which the MIDI file carries.
 - `null` returns a setting to the synthesizer's own, and `unset: ["synthesizer"]` all of them. The song's own are in `song_info`.
+- To change one during the song, place it: `{"bar": 17, "settings": {"synthesizer": {"gain": 0.5}}}` (see Settings from a bar on above). It holds from there, through any reset message, until another entry changes it or `{}` returns the track's own. The performed read shows it among the bars.
 
 ## Mode messages
 
@@ -162,5 +188,42 @@ From bar 9 the part of channel 2 plays channel 1 beside channel 1's own part, an
 - GS: `[65, 16, 66, 18, 64, P, 2, C, S]`. `P` is 16 plus the part's number: the channel itself for channels 1–9, 0 for channel 10, the channel less 1 for 11–16. `C` is the channel to receive, less 1, or 16 for none. `S` is 128 less the remainder of 66 + `P` + `C` divided by 128, and 0 when that gives 128.
 - XG: `[67, 16, 76, 8, N, 4, C]`. `N` is the part's channel less 1, `C` the channel to receive less 1, or 127 for none.
 - The first drum track is on channel 10; the others take 1–9 and 11–16 in track order. `receivers` in `detail="performed"` gives each track's parts, counted from 0: part 1 is channel 2's. Read it again after adding or deleting tracks, since the channels can move.
-- The part starts with the sound, mix and settings it has at that bar. From there it takes every message of the channel it listens to: notes, curves and pedals, and also an instrument change, mix values and tuning sent later. `gs` and `xg` settings go to one part, the one with the number of the track's channel. A track whose channel no part receives is not heard.
+- The part starts with the sound, mix and settings it has at that bar. From there it takes every message of the channel it listens to: notes, curves and pedals, and also an instrument change, mix values and tuning sent later. `gs`, `xg` and `synthesizer` settings go to one part, the one with the number of the track's channel. A track whose channel no part receives is not heard.
 - A reset gives every part its own channel back. General MIDI 1 ignores these messages.
+
+### Setting one layer alone
+
+A part that listens to another part's channel can still be set by itself, by messages addressed to the part. For example, part 2 (channel 2) from bar 9 as a layer of the track on channel 1: it listens from the bar on, and one tick later gets its own sound (String Ensemble 1), level 60 and pan 100:
+
+```json set_song_info system_exclusive
+[
+  {"bar": 9, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]},
+  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 0, 0, 48, 126]},
+  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 25, 60, 89]},
+  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 28, 100, 46]}
+]
+```
+
+1. **Choose the part.** Read `detail="performed"`: a part in no track's `receivers` is free. One a track plays on loses that track's own notes to it while it listens elsewhere.
+2. **Make the bytes.** GS: `[65, 16, 66, 18, 64, Q, A, V, S]`, with `Q` (16, 32 or 64 plus the part's number, counted as `P` above), address `A` and value `V` from the table. `S` is 128 less the remainder of 64 + `Q` + `A` + every value divided by 128, and 0 when that gives 128: above, 64 + 18 + 25 + 60 = 167, remainder 39, so 89. XG: `[67, 16, 76, 8, N, A, V]`, with no check byte.
+3. **Place them.** Among what is sent at one tick, `data` goes before the instrument, the mix, tuning and curves, and the layer takes those from the channel it listens to. So where the track sends an instrument or a value too (the start of the song, an `instrument_changes` entry, `{}`, the start of a section for a controller its clips write), put the layer's messages one tick later and write the first note no earlier than that; later ones of the track replace the layer's again.
+4. **Check.** The performed read lists the part in that track's `receivers`, and its `parts` give the sound and values it holds from there. Moving, adding or deleting tracks can move the channels, so read it again after that.
+
+| What | GS `Q`, `A` | GS `V` | XG `A` | XG `V` |
+|---|---|---|---|---|
+| sound | 16+, 0 | two values: bank 0–127, program 0–127 | 1, 2, 3 | bank MSB, bank LSB, program: a message each, the program last |
+| key shift | 16+, 22 | 64 plus semitones (40–88) | 8 | as in GS |
+| level | 16+, 25 | 0–127 | 11 | 0–127 |
+| pan | 16+, 28 | 1–127, 0 random | 14 | as in GS |
+| chorus, reverb, delay | 16+, 33, 34, 44 | 0–127 | 18, 19, 20 | 0–127 (20 is the variation) |
+| fine tuning | 16+, 42 | two values: `T` is 8192 plus cents × 81.92 (−100 to 100), rounded to a whole number and no more than 16383; first `T` divided by 128 without its fraction, then the remainder. +12.5 cents is `T` 9216: 72, 0 | | |
+| vibrato rate, depth, delay | 16+, 48, 49, 55 | 0–127, 64 is the sound's own | 21, 22, 23 | as in GS |
+| filter cutoff, resonance | 16+, 50, 51 | as above | 24, 25 | as in GS |
+| attack, decay, release | 16+, 52, 53, 54 | as above | 26, 27, 28 | as in GS |
+| bend range | 32+, 16 | 64 plus semitones (64–88) | 35 | as in GS |
+| tone map | 64+, 0 | as bank LSB, taken at the part's next instrument | | |
+| portamento, its time | | | 103, 104 | 0 off or 1 on; 0–127 |
+
+- Bends of the track are worked out for its own bend range. A layer with another range bends by another distance.
+- In a song that sends `data`, a track's mix moved in the studio is heard only once the person lets go, not while it moves.
+- For a layer that keeps a mix of its own through every section, a second track with a copy of the clips is simpler.

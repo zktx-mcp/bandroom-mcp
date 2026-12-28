@@ -400,6 +400,34 @@ async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_nev
             assert apart(samples, control, moved + 200, moved + 300) > 0, curved  # the chorus send previewed is heard
 
 
+async def check_a_pan_previewed_leaves_the_random_pan_the_song_gives_the_part():
+    # The mix's pan is the base; the part's random pan stands over it from the first note. A preview of the mix's pan, and
+    # its end, leave every note a place of its own: with the random placement lost, the notes attacked after either would
+    # all lie at one place. The places themselves are the engine's choice, so only that they differ is asked.
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 2, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73, mix={"pan": 40, "reverb": 0}, gs={"pan": "random"})
+        await write(empty, notes=[{"position": f"{1 + n // 8}:{1 + n % 8 // 2}:{n % 2 * 240}", "pitch": 64, "duration": 200} for n in range(16)])
+        origin = track_row(await studio(empty))["id"]
+        _, out, samples = await scene(empty, "random-pan-preview", lambda page: [
+            page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200},
+            {"send": {"type": "mix", "tracks": {str(origin): {"10": 127}}, "vocals": {}}}, {"quanta": 400},
+            {"send": {"type": "mix", "tracks": {}, "vocals": {}}}, {"quanta": 350},
+        ])
+        first = reply(out, 1, "playing")["quantum"] * QUANTUM
+
+        def places(notes):
+            """How far left each of these notes lies, from the middle of it (an eighth is 12000 frames)."""
+            at = [first + n * 12_000 + 2_000 for n in notes]
+            sides = [[max(map(abs, channel(samples, side, frame, frame + 6_000))) for side in (0, 1)] for frame in at]
+            return [left / (left + right) for left, right in sides]
+
+        for during in ((3, 4, 5), (7, 8, 9)):  # attacked under the preview, and after its end
+            found = places(during)
+            assert max(found) - min(found) > 0.001, (during, found)
+
+
 async def check_legato_switched_on_over_one_sounding_note_takes_it_over_without_a_second_attack():
     # A note attacked in poly mode, the legato footswitch on in the middle of it, and a second key before the first is
     # released (MIDI 1.0, Legato Footswitch). The new key takes over the sounding voices: the engine decides a take-over

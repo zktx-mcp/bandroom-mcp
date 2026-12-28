@@ -64,7 +64,7 @@ See `errors` for refusals and next steps.
 
 Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes the latest state to `common.mid`, or with `at_revision` the song after that revision to `exports/at-NNNNNN.mid`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
-A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain` or `Lead.key_bend`: tell the person that the file plays without them.
+A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain`, `Lead.system_exclusive.synthesizer.gain` (one an entry places) or `Lead.key_bend`: tell the person that the file plays without them.
 
 ## Writing notes
 
@@ -95,7 +95,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 - **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Section starting values apply even under a ringing note. Portamento control (84) gets no starting value (see `automation`).
 - **Same-pitch notes may overlap**, nest or start together on one track; the file keeps each note as written, from its start to its end.
 - **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. See `structure` and `tempo`.
-- **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`).
+- **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`) or an entry gives another where the bend plays (see `channel`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
 - **15 instrument tracks besides the first drum track** can play in MIDI. Vocals use no channels. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).
 

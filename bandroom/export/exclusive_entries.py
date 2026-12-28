@@ -17,8 +17,10 @@ from bandroom.export.system_exclusive import DRUM_PART_SETTINGS, GS, RESET_MESSA
 from bandroom.midi.numbers import CENTER_7_BIT, CENTER_14_BIT, CENTS_PER_SEMITONE, DATA_BYTE_MAX, DRUM_CHANNEL, SIGNED_7_BIT, data_entry, split_14_bit
 
 # What an entry of the song's list may be, and of a track's, by its one field that says so. The synthesizer has one of
-# each thing the song's alone name, whichever track plays, so a track does not set them by name.
-SONG_ENTRIES = ("message", "effects", "master", "key_tuning", "user_drum_set", "data")
+# each thing the song's alone name, whichever track plays, so a track does not set them by name. The song's
+# ``synthesizer`` settings are what no message carries, so that entry sends none (``smf.SynthesizerChange``); a track's
+# are among its ``settings``.
+SONG_ENTRIES = ("message", "effects", "master", "key_tuning", "user_drum_set", "synthesizer", "data")
 TRACK_ENTRIES = ("message", "settings", "drum_keys", "data")
 
 # --- the whole synthesizer's level, balance and tuning: Universal Real Time Device Control -----------------------------
@@ -62,6 +64,24 @@ def _key_tuning_messages(tuning: dict[str, Any]) -> list[list[int]]:
             for some in (changes[at:at + DATA_BYTE_MAX] for at in range(0, len(changes), DATA_BYTE_MAX))]
 
 
+# --- the pitch of the octave's twelve keys on one channel: MIDI Tuning Standard, Scale/Octave Tuning, 2-byte form (real
+# time, so it moves the notes that sound) ---------------------------------------------------------------------------------
+
+# A track's setting an entry gives: C to B in cents. GS's ``scale_tuning`` sets the same table of the synthesizer, by
+# fewer cents and not in General MIDI 1; the later one holds.
+OCTAVE_TUNING = "octave_tuning"
+OCTAVE_TUNING_CENTS = (-CENTS_PER_SEMITONE, CENTS_PER_SEMITONE - 1)
+_CHANNEL_BYTES = ((14, 2), (7, 7), (0, 7))  # the message's three channel bytes: the first channel of each and how many
+
+
+def octave_tuning_message(channel: int, cents: list[int]) -> list[int]:
+    """The message that tunes the octave's keys on one channel. A value is 14 bits over 100 cents either way, sent as the
+    first step that reaches its cents: the synthesizer keeps the whole cents a step has reached."""
+    channels = [1 << channel - first if first <= channel < first + count else 0 for first, count in _CHANNEL_BYTES]
+    steps = (CENTER_14_BIT - -value * CENTER_14_BIT // CENTS_PER_SEMITONE for value in cents)
+    return [0x7F, 0x7F, 0x08, 0x09, *channels, *(byte for step in steps for byte in split_14_bit(step))]
+
+
 # --- single keys of drum kits: GS user drum sets, GS and XG drum setups ------------------------------------------------
 
 # A key of a user drum set: which sound it plays, by the kit's own numbers and the key there, and how. GS: 21
@@ -84,11 +104,18 @@ USER_DRUM_KEY: dict[str, Parameter] = {
 
 # A key of the kit a drum track plays, by the drum map (GS: 41 <map><parameter> <key>, the parameters a user drum set's
 # key has beside its sound) or the drum setup (XG: 3<setup> <key> <parameter>) its part plays from. The key's pitch,
-# level, pan and sends are non-registered parameters too, which a clip's ``parameters`` write for one part over time;
-# General MIDI 2 ignores those, and takes the GS map's. In XG they always work, so a setup has what they lack.
+# level, pan and sends are non-registered parameters too, which a clip's ``parameters`` write for one part over time; a
+# map or a setup writes them for every part that plays from it, in every system but General MIDI 1.
 DRUM_KEY: dict[str, dict[str, Parameter]] = {
     "gs_map": {name: replace(parameter, address=(0x41, *parameter.address[1:])) for name, parameter in USER_DRUM_KEY.items() if not name.startswith("source_")},
     "xg_setup": {
+        "pitch_coarse": Parameter((0x30, 0x00, 0x00), low=SIGNED_7_BIT[0], high=SIGNED_7_BIT[1], offset=CENTER_7_BIT, system=XG),
+        "pitch_fine": Parameter((0x30, 0x00, 0x01), low=SIGNED_7_BIT[0], high=SIGNED_7_BIT[1], offset=CENTER_7_BIT, system=XG),
+        "level": Parameter((0x30, 0x00, 0x02), system=XG),
+        "pan": Parameter((0x30, 0x00, 0x04), system=XG),
+        "to_reverb": Parameter((0x30, 0x00, 0x05), system=XG),
+        "to_chorus": Parameter((0x30, 0x00, 0x06), system=XG),
+        "to_variation": Parameter((0x30, 0x00, 0x07), system=XG),
         "assign_group": Parameter((0x30, 0x00, 0x03), system=XG),
         "note_off": Parameter((0x30, 0x00, 0x09), "switch", system=XG),
         "note_on": Parameter((0x30, 0x00, 0x0A), "switch", system=XG),
@@ -144,6 +171,8 @@ def entry_messages(entry: dict[str, Any], channels: Mapping[int, int]) -> list[l
     """The bytes between F0 and F7 of each message an entry sends, in order. ``channels``: each track's channel, by the
     track's id, for the effects that play on one track. A track's ``settings`` are more than system exclusive, so
     ``smf.settings_messages`` makes them."""
+    if "synthesizer" in entry:
+        return []
     if "message" in entry:
         return [list(RESET_MESSAGES[entry["message"]])]
     if "effects" in entry:

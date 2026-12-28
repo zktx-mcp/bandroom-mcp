@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_KEY
-from bandroom.export.system_exclusive import PART_SETTINGS, XG_PART_SETTINGS
+from bandroom.export.system_exclusive import PART_SETTINGS, XG_PART_SETTINGS, gs_data, reset_system, xg_data
 
 from ..authority_reads import at, bar, held, lane, sound
 from ..authority_support import track_row, unpack_rmidi
@@ -167,15 +167,59 @@ async def check_settings_and_effects_placed_on_a_bar_are_held_from_there_and_com
         assert at(lane(read[1], "key_bend E4"), 4 * Q) == 1  # a held key's own bend stays through the entry
 
 
+async def check_random_pan_the_bend_range_octave_tuning_and_own_settings_change_where_an_entry_places_them():
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 3, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73, mix={"pan": 40})
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"shape": "step", "points": [["1:1:0", 1]]})
+        tuning = [-14, 99, -100, *[0] * 9]
+        await ask(empty, "set_track", track="Lead", system_exclusive=[
+            {"bar": 2, "settings": {"bend_range": 4, "octave_tuning": tuning, "gs": {"pan": "random"}, "synthesizer": {"gain": 0.5}}}, {"bar": 3, "settings": {}},
+        ])
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "synthesizer": {"reverb_gain": 0.5}}])
+        read = [await bar(empty, number) for number in (1, 2, 3)]
+        parts = [held(view) for view in read]
+        names = ("bend", "bend range", "pan", "randomPan", "synthesizer gain")
+        assert [[part[name] for name in names] for part in parts] == [[1, 2, 40, 0, 1], [1, 4, 40, 1, 0.5], [1, 2, 40, 0, 1]]
+        assert [list(part["scale_tuning"]) for part in parts] == [[0] * 12, tuning, [0] * 12]
+        assert [view["synthesizer"]["synthesizer reverb_gain"] for view in read] == [1, 0.5, 0.5]
+        # What changes is among the bars, not among the settings that hold over the whole song
+        settings = (await performed(empty, 1))["synthesizer_settings"]
+        assert settings["tracks"] == {} and "reverb_gain" not in settings["song"] and settings["song"]["gain"] == 1
+
+
+async def check_a_reset_given_as_bytes_is_one_the_engine_takes_and_leaves_it_in_that_system():
+    # What the export reads as a reset (``reset_system``) against the receiver: a bend it ends is not sent again where the
+    # range changes later, and a pan the part would be given is none in General MIDI 1.
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 3, bpm=120)
+        await ask(empty, "create_track", track="Lead", instrument=73, bend_range=12, mix={"pan": 40})
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"points": [["1:1:0", 5]]},
+                    key_bend=[{"pitch": 64, "points": [["1:1:0", -3]]}])
+        await ask(empty, "set_track", track="Lead", system_exclusive=[{"bar": 3, "settings": {"bend_range": 8, "gs": {"pan": "random"}}}])
+        for data in ([126, 16, 9, 1], [126, 127, 9, 2], [126, 16, 9, 3], gs_data((0x40, 0x00, 0x7F), 0x7F), gs_data((0x00, 0x00, 0x7F), 0x00),
+                     xg_data((0x00, 0x00, 0x7F), 0x00)):
+            await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "data": data}])
+            second, third = await bar(empty, 2), await bar(empty, 3)
+            assert second["synthesizer"]["system"] == reset_system(data), data
+            assert (held(second)["bend"], held(second)["bend range"]) == (0, 2), data
+            after = held(third)
+            assert (after["bend"], after["bend range"], after.get("key_bend E4"), after.get("randomPan", 0)) == (0, 8, None, reset_system(data) != "gm"), data
+
+
 async def check_every_setting_kept_by_its_address_is_the_one_the_engine_sets_there():
     # The tables of addresses written by hand (export/system_exclusive.py, exclusive_entries.py) against the receiver:
     # all of a table's settings at once, a controller's each at another value than its neighbours', read back by the
     # engine's own names.
-    part = {"assign_mode": "single", "velocity_sense_depth": 80, "velocity_sense_offset": 70, "cc1_controller": 20, "cc2_controller": 21}
-    held_part = {"assignMode": 0, "velocitySenseDepth": 80, "velocitySenseOffset": 70, "cc1": 20, "cc2": 21}
+    part = {"poly": False, "assign_mode": "single", "pan": 30, "velocity_sense_depth": 80, "velocity_sense_offset": 70, "cc1_controller": 20, "cc2_controller": 21}
+    held_part = {"polyMode": 0, "assignMode": 0, "pan": 30, "velocitySenseDepth": 80, "velocitySenseOffset": 70, "cc1": 20, "cc2": 21}
     scale = [*range(-6, 6)]
-    key = {"pitch": 4, "level": 90, "pan": 20, "to_reverb": 30, "to_chorus": 31, "to_delay": 32, "assign_group": 7, "note_off": True, "note_on": False}
-    held_key = {"pitchCoarse": 2, "level": 90, "pan": 20, "reverbSend": 30, "chorusSend": 31, "variationSend": 32, "assignGroup": 7, "rxNoteOff": 1, "rxNoteOn": 0}
+    mixed = {"level": 90, "pan": 20, "to_reverb": 30, "to_chorus": 31, "assign_group": 7, "note_off": True, "note_on": False}
+    held_mixed = {"level": 90, "pan": 20, "reverbSend": 30, "chorusSend": 31, "assignGroup": 7, "rxNoteOff": 1, "rxNoteOn": 0}
+    key, held_key = {"pitch": 4, "to_delay": 32, **mixed}, {"pitchCoarse": 2, "variationSend": 32, **held_mixed}
+    setup, held_setup = {"pitch_coarse": 2, "pitch_fine": 5, "to_variation": 32, **mixed}, {"pitchCoarse": 2, "pitchFine": 5, "variationSend": 32, **held_mixed}
     source = {"source_map": 2, "source_program": 3, "source_key": 41}
     async with project() as empty:
         await install(empty)
@@ -183,15 +227,14 @@ async def check_every_setting_kept_by_its_address_is_the_one_the_engine_sets_the
         for track, instrument in (("Lead", 73), ("Drums", "drums")):
             await ask(empty, "create_track", track=track, instrument=instrument)
             await write(empty, track)
-        for system, reset, table, more, held_more, kit in (
+        for system, reset, table, more, held_more, kit, keys, held_keys in (
             # The wheel's depth on LFO1 is the modulation depth range to the engine, in steps of 5 cents
             ("gs", "gs_reset", PART_SETTINGS, {"scale_tuning": scale, "eq": False, "efx": True, "modulation_to_lfo1_pitch": 20},
-             {"scale_tuning": scale, "eqEnabled": 0, "efxAssign": 1, "modulationDepth": 100}, "gs_map"),
-            ("xg", "xg_on", XG_PART_SETTINGS, {"dry_level": 100}, {"dryLevel": 100}, "xg_setup"),
+             {"scale_tuning": scale, "eqEnabled": 0, "efxAssign": 1, "modulationDepth": 100}, "gs_map", key, held_key),
+            ("xg", "xg_on", XG_PART_SETTINGS, {"dry_level": 100}, {"dryLevel": 100}, "xg_setup", setup, held_setup),
         ):
             controls = {name: 1 + n % 24 for n, name in enumerate(table) if "_to_" in name and name not in more}
             given = {**part, **more, **controls}
-            keys = {name: value for name, value in key.items() if name in DRUM_KEY[kit]}
             assert set(given) == set(table) and set(keys) == set(DRUM_KEY[kit]) and {*key, *source} == set(USER_DRUM_KEY)
             await ask(empty, "set_song_info", system_exclusive=[
                 {"bar": 1, "message": reset}, {"bar": 1, "user_drum_set": {"set": 2, "keys": [{"key": 40, **source, **key}]}}])
@@ -201,8 +244,7 @@ async def check_every_setting_kept_by_its_address_is_the_one_the_engine_sets_the
             lead, drums = held(view), held(view, "Drums")
             expected = {**held_part, **held_more, **{f"matrix {name}": value for name, value in controls.items()}}
             assert {name: lead.get(name) for name in expected} == expected
-            named = {name: known for name, known in zip(key, held_key) if name in keys}
-            assert {name: drums.get(f"drum 40 {known}") for name, known in named.items()} == {name: held_key[known] for name, known in named.items()}
+            assert {name: drums.get(f"drum 40 {name}") for name in held_keys} == held_keys
             if system == "gs":
                 assert view["synthesizer"]["user_drum_set 2 40 edited"] == {**source, **key}
             await ask(empty, "set_track", track="Lead", unset=[system])

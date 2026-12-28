@@ -4,9 +4,10 @@ A write answers its revision and a summary of what changed, made from what the e
 the event's type, the state before and after it, the payload recorded, and which kept things the call reached as the
 rules decided it from what was given): what it changed, what it leaves kept but not
 played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
-lists and clips it wrote), what it brought back, and the lyrics it left stale. The answer
+lists and clips it wrote), what it brought back, the lyrics it left stale and the tracks it left bending past their
+bend range. The answer
 has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
-are (the song's, each track's; the stale lyrics by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
+are (the song's, each track's; the stale lyrics and those tracks by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
 """
 
@@ -24,7 +25,7 @@ from bandroom.core.state import (
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
-    NotPlayed, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, stale_lyrics,
+    NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, stale_lyrics,
 )
 from bandroom.jsonutil import json_text
 
@@ -39,7 +40,18 @@ def write_answer(appended: Appended) -> dict[str, Any]:
     stale = stale_lyrics(before, after)
     if stale:
         out["lyrics_stale"] = stale
-    now, then = classified(after, layout), classified(before, song_layout(before))
+    earlier = song_layout(before)
+    # the tracks that bend wider than the bend range where the bends play: the one the answer describes, as it is, and
+    # those the write left so
+    beyond = beyond_range(after, layout)
+    if appended.type in (TRACK_CREATED, TRACK_UPDATED) and out["track"] in beyond:
+        out["bends_beyond_range"] = beyond.pop(out["track"])
+    if beyond:
+        beyond_before = beyond_range(before, earlier)
+        beyond = {name: found for name, found in beyond.items() if beyond_before.get(name) != found}
+    if beyond:
+        out["tracks_beyond_bend_range"] = beyond
+    now, then = classified(after, layout), classified(before, earlier)
     kept = now.kept
     if appended.type != STRUCTURE_SET:  # the structure decides where everything plays, so all that is kept is its answer
         kept_before = {item.key for item in then.kept}
@@ -52,6 +64,8 @@ def write_answer(appended: Appended) -> dict[str, Any]:
         out.update({name: _by_owner(items, _READ[name]) for name, items in listed.items()})
         if stale:
             out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
+        if beyond:
+            out["tracks_beyond_bend_range"] = {"count": len(beyond), "read_more": _READ["tracks_beyond_bend_range"]}
     return out
 
 
@@ -69,6 +83,7 @@ _READ = {
     "not_played": "get_state lists what is kept: detail='song' the song's (not_played), detail='track' a track's, detail='clip' a clip's.",
     "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
     "lyrics_stale": "get_state detail='song' lists every vocal track's lyrics with how its fit stands; stale ones need a new fit.",
+    "tracks_beyond_bend_range": "get_state detail='track' says of a track where (bends_beyond_range).",
 }
 
 

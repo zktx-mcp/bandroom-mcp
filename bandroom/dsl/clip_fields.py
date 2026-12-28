@@ -48,3 +48,10 @@ def clip_curves(clip: dict[str, Any], field: str) -> list[tuple[int | None, Any]
     if CURVES[field].key is None:
         return [] if clip.get(field) is None else [(None, clip[field])]
     return list(enumerate(clip.get(field, [])))
+
+
+def written_bends(clip: dict[str, Any]) -> list[tuple[float, str, int | None, int]]:
+    """How far each written point of a clip's bends reaches, in semitones either way, of the channel or of one key and
+    kept ones included, with the field and the index of its curve (``clip_curves``) and its own index there."""
+    return [(abs(point[1]), field, i, n) for field, form in CURVES.items() if form.kind in BENDS
+            for i, curve in clip_curves(clip, field) for n, point in enumerate(curve.get("points", []))]

@@ -150,7 +150,7 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   controller is the track's marked message for it, or, for a level the track sends none of (a send never set), where
 //   nothing has decided that controller since the engine's start or a reset of the system before the track's setup on
 //   its channel (``levelOf``); and in each marked message delivered while it lasts. A level the engine decided otherwise
-//   (a curve, a reset of the system, a part's own setting) stays as decided. The page names a track's levels only for a
+//   (a curve, a reset of the system, a part's own setting, its random pan included) stays as decided. The page names a track's levels only for a
 //   song that sends no system exclusive given as bytes (playback.js ``mixesLive``), and a level is set as a
 //   controller change the engine receives and applies itself (``reconcile``).
 //   A sung line's volume and pan replace its own in its gains. Each level it no longer names goes back to what the
@@ -308,6 +308,11 @@ function previewedOn(instance, mix, into = new Map()) {
     return into;
 }
 
+const PAN = 10; // the pan controller (CC10)
+
+/** Whether `key` (part × 128 + controller) is the pan of a part that places each note at random, by the song's word. */
+const atRandom = (instance, key) => (key & 127) === PAN && instance.synth.midiChannels[key >> 7]?.midiParameters.randomPan === true;
+
 class SongProcessor extends AudioWorkletProcessor {
     generation = 0; // the newest request taken
     // { performance, messages, beside, synthesizer, places }: the schedule given last, with where it holds the mix (``mixPlaces``)
@@ -421,7 +426,7 @@ class SongProcessor extends AudioWorkletProcessor {
             setSynthesizer(synth, this.schedule.synthesizer, InterpolationTypes);
             synth.setMutedOrigins(this.muted);
             const parts = synth.midiChannels.length;
-            const candidate = { ...request, sung, synth, engine: managedEngine(synth), schedule: this.schedule, parts,
+            const candidate = { ...request, sung, synth, engine: managedEngine(synth, InterpolationTypes), schedule: this.schedule, parts,
                                 decidedAt: new Int32Array(parts * 128), decidedLevel: new Uint8Array(parts * 128) };
             decideAll(candidate, -1); // what the engine starts with, before any message
             candidate.cursor = new ScheduleCursor(this.schedule, sampleRate, this.hostOf(candidate));
@@ -467,6 +472,7 @@ class SongProcessor extends AudioWorkletProcessor {
             },
             bendKey: (bend) => engine.bendKey(bend),
             own: (m, group) => engine.own(m, group),
+            set: (change) => engine.set(change),
             cut: (onset) => engine.cut(onset),
         };
     }
@@ -482,12 +488,13 @@ class SongProcessor extends AudioWorkletProcessor {
      *   deciding it since, and that start or reset came before the track's setup on the part (``mixPlaces``), which is
      *   delivered: the build lays every level the track sends after it, whichever of them a curve holds instead. A value
      *   a message decided it at holds as decided.
+     * While the part places its notes at random, the pan holds the song's level under that, and no preview of it.
      */
     levelOf(instance, origin, key) {
         const { marks, setups } = instance.schedule.places;
         const delivered = instance.cursor.delivered;
         const at = instance.decidedAt[key];
-        const previewed = this.mix.tracks.get(origin)?.get(key & 127);
+        const previewed = atRandom(instance, key) ? undefined : this.mix.tracks.get(origin)?.get(key & 127);
         const held = marks.get(key) ?? [];
         let last = null;
         for (let i = held.length - 1; i >= 0 && !last; i--) if (held[i].index < delivered) last = held[i];
@@ -504,13 +511,17 @@ class SongProcessor extends AudioWorkletProcessor {
      * Sets each of `targets` (part × 128 + controller → origin) on an instance's engine to its level now (``levelOf``)
      * where the engine holds another, as a controller change on the part's channel, which the engine receives and
      * applies as it does a message of the song (its parts that receive the channel, and the effects a controller moves),
-     * and each sung line's gains to its mix, as previewed or its own.
+     * and each sung line's gains to its mix, as previewed or its own. A pan change ends a part's random pan in the
+     * engine; the song did not end it, so it goes on.
      */
     reconcile(instance, targets) {
         for (const [key, origin] of targets) {
             const part = instance.synth.midiChannels[key >> 7];
             const level = this.levelOf(instance, origin, key);
-            if (part && part.midiControllers[key & 127] >> 7 !== level) instance.synth.controllerChange(key >> 7, key & 127, level);
+            if (!part || part.midiControllers[key & 127] >> 7 === level) continue;
+            const random = atRandom(instance, key);
+            instance.synth.controllerChange(key >> 7, key & 127, level);
+            if (random) part.setMIDIParameter("randomPan", true);
         }
         for (const v of instance.sung) {
             const previewed = this.mix.vocals.get(v.track);

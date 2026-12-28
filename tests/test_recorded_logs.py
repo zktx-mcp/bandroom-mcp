@@ -19,7 +19,10 @@ makes them stale with a melody change, writes the melody back and clears the fir
 person moves the volumes of the instrument track and a vocal track together in one change, as the Mix view's linked
 volume does; last, the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one, voice color and
 pronunciation of the other); `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
-kind of ``system_exclusive`` entry, XG part settings, drum parts, the synthesizer's own settings and a single key's bend.
+kind of ``system_exclusive`` entry but the synthesizer's own settings, XG part settings, drum parts, the synthesizer's own
+settings and a single key's bend; `placed_settings` changes on the song's bars what a track's part and channel hold (a
+random pan over the mix, the bend range under bends that hold, the octave's tuning, the mono and poly switch), the keys of
+an XG drum setup and the synthesizer's own settings, the song's and a track's.
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected files again
 with ``BANDROOM_UPDATE_GOLDEN=1 node tests/pyodide.mjs <python site-packages dir> tests/test_recorded_logs.py -k <name>``
@@ -43,7 +46,7 @@ from bandroom.core.fold import fold
 from bandroom.core.state import EVENT_TYPES, state_hash
 from bandroom.dsl.compile_notes import NOTE_FIELDS
 from bandroom.export.effect_types import TYPED_BLOCKS
-from bandroom.export.exclusive_entries import SONG_ENTRIES, TRACK_ENTRIES
+from bandroom.export.exclusive_entries import OCTAVE_TUNING, SONG_ENTRIES, TRACK_ENTRIES
 from bandroom.export.smf import export_bytes
 from bandroom.midi.compare import compare
 from bandroom.midi.read import read_midi
@@ -220,11 +223,18 @@ def test_the_written_form_log_holds_what_it_is_for() -> None:
 
 
 def test_the_synthesizer_log_holds_what_it_is_for() -> None:
-    """Every kind of entry and every effect with types, by the tables that send them, and the other fields of the song,
-    a track and a clip that reach the synthesizer; an effect on a track names it by its id, whatever it is called."""
+    """Every kind of entry (with the placed settings log's) and every effect with types, by the tables that send them, and
+    the other fields of the song, a track and a clip that reach the synthesizer; an effect on a track names it by its id,
+    whatever it is called."""
     rows, state = expected_rows("synthesizer"), expected_state("synthesizer")
-    entries = [entry for row in rows for entry in row["payload"].get("system_exclusive", [])]
+    entries = [entry for row in [*rows, *expected_rows("placed_settings")] for entry in row["payload"].get("system_exclusive", [])]
     assert set().union(*entries) == {"bar", "beat", *SONG_ENTRIES, *TRACK_ENTRIES}
+    # what an entry of a track may give of its settings, the tables' newest rows and a key of an XG drum setup with them
+    given = [entry["settings"] for entry in entries if "settings" in entry]
+    assert {"bend_range", OCTAVE_TUNING, "synthesizer"} <= set().union(*given)
+    assert {"pan", "poly"} <= set().union(*(settings.get("gs", {}) for settings in given)) & set().union(*(settings.get("xg", {}) for settings in given))
+    keys = [key for entry in entries if "xg_setup" in entry.get("drum_keys", {}) for key in entry["drum_keys"]["keys"]]
+    assert {"pitch_coarse", "pitch_fine", "level", "pan", "to_reverb", "to_chorus", "to_variation"} <= set().union(*keys)
     assert set().union(*(row["payload"] for row in rows if row["type"] == "effects_set")) == {"reverb", *TYPED_BLOCKS, "unset"}
     of_tracks = [row["payload"] for row in rows if row["type"] in ("track_created", "track_updated")]
     assert {"gs", "xg", "synthesizer"} <= set().union(*of_tracks) and any("part_mode" in given.get("xg", {}) for given in of_tracks)

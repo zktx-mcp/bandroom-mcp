@@ -663,6 +663,10 @@ function channelNote(t) {
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
+  if (t.bends_beyond_range) {
+    const { from, to, widest, bend_range } = t.bends_beyond_range;
+    parts.push(`Between ${from} and ${to}, bends written up to ${widest} semitones play in a bend range of ${bend_range}, so they stop there`);
+  }
   for (const [group, what] of Object.entries({ gs: "GS part settings", xg: "XG part settings", synthesizer: "synthesizer settings" }))
     if (t[group]) parts.push(`${what}: ${Object.keys(t[group]).join(", ")}`);
   const count = (n, what) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);

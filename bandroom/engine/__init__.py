@@ -67,7 +67,7 @@ from bandroom.core.vocals import Work
 from bandroom.engine import vocal
 from bandroom.errors import BandroomError
 from bandroom.export.automation import holds_mix_level
-from bandroom.export.smf import ExportResult, InstrumentUse, KeyBend, OwnMessage, Scheduled, export_bytes
+from bandroom.export.smf import Beside, ExportResult, InstrumentUse, OwnMessage, Scheduled, SynthesizerChange, export_bytes
 from bandroom.export.synthesizer import synthesizer_settings
 from bandroom.host import DbError, HostError, WorkExit
 from bandroom.jsonutil import base64_text, canonical_json, json_text
@@ -110,7 +110,7 @@ class Performance:
     bound: dict[InstrumentUse, str] = field(default_factory=dict, compare=False)
     kits: frozenset[InstrumentUse] = field(default_factory=frozenset, compare=False)  # the uses that play a drum kit by its program alone
     lacking: tuple[dict[str, Any], ...] = field(default=(), compare=False)
-    beside: tuple[KeyBend | OwnMessage, ...] = ()
+    beside: tuple[Beside, ...] = ()
     synthesizer: dict[str, dict[str, Any]] = field(default_factory=lambda: synthesizer_settings(None, {}))
     not_in_file: tuple[str, ...] = field(default=(), compare=False)  # those two as a file's reply names them (``ExportResult``)
 
@@ -174,13 +174,16 @@ class Performance:
 
     def played(self) -> dict[str, Any]:
         """All the synthesizer is given to play, as the dispatcher takes it: the messages (``rows``), what the file does
-        not have (``beside``), each at its place among them, and the synthesizer's own settings. A track whose sound
-        cannot be played (``lacking_tracks``) bends no key either."""
+        not have (``beside``: a message only the synthesizer takes as ``data``, a change of its own settings as
+        ``settings`` with the ``channel`` they are of, None for the song's, or a key's bend), each at its place among
+        them, and the synthesizer's own settings as the song starts. A track whose sound cannot be played
+        (``lacking_tracks``) has none of them either."""
         off = self.lacking_tracks
         return {
             "messages": self.rows(),
             "beside": [{"tick": b.tick, "seconds": b.seconds, "before": b.before, "origin": b.origin,
-                        **({"data": list(b.data)} if isinstance(b, OwnMessage) else {"channel": b.channel, "key": b.key, "bend": b.bend})}
+                        **({"data": list(b.data)} if isinstance(b, OwnMessage) else {"channel": b.channel, "settings": b.settings} if isinstance(b, SynthesizerChange)
+                           else {"channel": b.channel, "key": b.key, "bend": b.bend})}
                        for b in self.beside if b.origin not in off],
             "synthesizer": self.synthesizer,
         }
@@ -192,7 +195,8 @@ class Performance:
         # same value, sends the same bytes and is the curve's from then on
         digest.update(canonical_json([[m.tick, m.origin, self.binding(m), self.kit(m), holds_mix(m)] for m in self.schedule]).encode("utf-8"))
         # what the bytes do not carry
-        beside = [[b.tick, b.before, b.origin, *([list(b.data)] if isinstance(b, OwnMessage) else [b.channel, b.key, b.bend])] for b in self.beside]
+        beside = [[b.tick, b.before, b.origin, *([list(b.data)] if isinstance(b, OwnMessage) else [b.channel, b.settings] if isinstance(b, SynthesizerChange)
+                                                 else [b.channel, b.key, b.bend])] for b in self.beside]
         digest.update(b"\n" + canonical_json([beside, self.synthesizer]).encode("utf-8"))
         for bank in self.banks:
             digest.update(b"\n" + canonical_json([bank.id, bank.role]).encode("utf-8"))

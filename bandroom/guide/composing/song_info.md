@@ -44,6 +44,7 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 | `master` | The whole song's `volume`, `balance`, `fine_tuning` and `coarse_tuning`. |
 | `key_tuning` | The pitch of single keys, wherever a program plays. |
 | `user_drum_set` | A drum kit put together key by key from other kits. |
+| `synthesizer` | The studio synthesizer's own settings, from there on (see the section on them below). |
 | `data` | Any other message, by its bytes. |
 
 `get_guide(block="master")`, `"key_tuning"` and `"user_drum_set"` list the settings and values of each.
@@ -59,11 +60,11 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 
 - A system reset can clear earlier settings. To initialize the song, put the reset first in the song list at bar 1, beat 1, tick 0. Bandroom sends the starting instruments, tuning, `gs` and `xg` settings and effects at the beginning. A later reset does not automatically resend them: a `settings` entry of `{}` in a track's own list there sends that track's settings again, an `instrument_changes` entry its instrument (see `channel`), and an `effects` entry sets the effects from there (see `effects`). Check the values after the reset with `detail="performed"`.
 - The song's system decides which bank finds a sound. After changing it, read each track's `sound` with `detail="performed"`: a soundfont's own numbers may find another sound there, or none.
-- Any other reset, such as GM System Off, goes as `data`. Bytes that are one of the four are kept by its name.
+- Any other reset goes as `data`, such as GM System Off, `[126, 127, 9, 2]`, after which the studio's synthesizer starts from GS's defaults; another device may go back to settings of its own. It takes back what the four do, bends that hold and the bend range included (see `channel`). Bytes that are one of the four are kept by its name.
 - A GS device wants 50 ms after GS Reset or GM System On before the next message (General MIDI 2 gives a device 100 ms after GM2 System On), but the file sends the song's settings right after it, at the same moment. On such a device they may be lost, and the song can sound worse than with none; the studio is not affected. Leave it out unless the file is for a synthesizer that needs one. The studio shows beside the revision which systems the song resets to.
 - After `gm_on` a GS synthesizer ignores bank selects and NRPNs. Instrument variations, sounds from other soundfonts, a second drum track, the song's effects, the tracks' `gs` settings and clips' `parameters` may not be heard as written. The performed read shows the effects, the receiving parts and each part's `sound` and held values.
 - `data` is the bytes between F0 and F7, the manufacturer ID first (one byte, or three starting with 0), each 0–127; the file gets them as given, so a Roland message needs its own checksum.
-- Bandroom assigns MIDI channels to instrument tracks when writing the file. Assignments can change as instruments come and go, so a message addressing a part (`40 1x ...`) cannot reliably target a track. For a track's own part use `gs` or `xg` (see `channel`).
+- Bandroom assigns MIDI channels to instrument tracks when writing the file. Assignments can change as instruments come and go, so a message addressing a part (`40 1x ...`) cannot reliably target a track. For a track's own part use `gs` or `xg`; for a part that listens to another's channel, see Setting one layer alone in `channel`.
 - An instrument track's own list takes `message`, `data`, `settings` and, on a drum track, `drum_keys` (see `channel`). Within each instrument track, `message` and `data` at a position go out in list order before its channel messages, `drum_keys` right after a change of instrument there, because a new kit sets its keys anew, and `settings` after both, except the drum part they choose: it goes out before the instrument. At the opening, the conductor track puts the song’s entries before the effects `set_effects` chose. Each instrument track puts its own `message` and `data` before its instrument, mix, `gs` and `xg` settings. Check the combined result if different tracks send messages at the same tick.
 - What has a name here or in `mix`, `effects` and `channel` is better written by name: it is checked, and it can be read back. Write `data` for anything else.
 
@@ -77,7 +78,7 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 
 ### Key tuning
 
-`key_tuning` retunes single keys of one `program` (0–127, as a sound's `program` reads): each of `keys` has a `key` (a pitch name or number) and `cents` from that key's own pitch. It reaches every track that plays that program number, whatever its bank or soundfont, drum kits included. A key you do not name keeps its pitch. The pitch given takes the place of the one a track's `coarse_tuning` or `key_shift` moves the key to: `cents` 0 gives such a key its own pitch, not the shifted one, and only a reset takes the tuning away. Two cases still move it by `coarse_tuning`: melodic tracks while the song's `synthesizer` has `pitch_based_key_shift` on, and a drum track's own in XG. To tune the same note name in every octave of one track, use `gs` `scale_tuning` (see `channel`).
+`key_tuning` retunes single keys of one `program` (0–127, as a sound's `program` reads): each of `keys` has a `key` (a pitch name or number) and `cents` from that key's own pitch. It reaches every track that plays that program number, whatever its bank or soundfont, drum kits included. A key you do not name keeps its pitch. The pitch given takes the place of the one a track's `coarse_tuning` or `key_shift` moves the key to: `cents` 0 gives such a key its own pitch, not the shifted one, and only a reset takes the tuning away. Two cases still move it by `coarse_tuning`: melodic tracks while the song's `synthesizer` has `pitch_based_key_shift` on, and a drum track's own in XG. To tune the same note name in every octave of one track, use `gs` `scale_tuning` or a `settings` entry's `octave_tuning` (see `channel`).
 
 ### A drum kit of your own
 
@@ -95,6 +96,28 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 
 `shared_addresses`, in the answers and in the song and track reads, names the tracks that can play from what an entry sets, as the song is written: every track with an instrument at a retuned program or a user drum set, or on that drum map or setup. GS and XG share those maps, and a drum track that chooses none has one too (see Drum parts in `channel`). It does not follow messages given as `data`, nor any reset, the four named ones included: a reset takes the parts off the instruments, maps and setups the tracks chose, and an entry after it can then reach a track that is not named. What each part really plays from at a bar, after a reset too, is in `detail="performed"`: its `sound` and `drumMap`.
 
+### General MIDI 2 effect messages
+
+The song's effects go out as GS or XG messages, which a General MIDI 2 device need not follow. For such a device send its own messages as `data`, one parameter each: `[127, 127, 4, 5, 1, 1, 1, 1, slot, parameter, value]`.
+
+| Slot | Parameter |
+|---|---|
+| 1, reverb | 0 type, 1 time |
+| 2, chorus | 0 type, 1 rate, 2 depth, 3 feedback, 4 send to reverb |
+
+Reverb type 4 with a time of 70, and chorus type 2:
+
+```json set_song_info system_exclusive
+[{"bar": 1, "message": "gm2_on"}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 0, 4]}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 1, 70]}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 2, 0, 2]}]
+```
+
+- General MIDI 2 has reverb types 0–4 and 8 and chorus types 0–5. Keep to those for a device: only the studio's synthesizer takes more (reverb 5–7 and chorus 6 and 7, the GS types `mix` lists, counted from 0; reverb 8 is its `plate`).
+- General MIDI 2 has them sent as playback starts or in a break of the music, not under notes that sound.
+- The studio's synthesizer sets its GS `reverb` and `chorus` with them. A device can hear a value differently, so go by its own manual for the file.
+- A type brings values of its own for the other settings, so send it before them. The next `set_effects` value, `effects` entry or type replaces what these set, and a reset clears it.
+- The studio's synthesizer takes them in General MIDI 1 too, where it ignores GS and XG messages; another device may not.
+- What `set_effects` sets goes out after the song's entries at the opening. Leave `reverb` and `chorus` unset there when you send these.
+
 ## The studio synthesizer's own settings
 
 `synthesizer` sets what no MIDI message carries, for the whole song here and for one track with `set_track` (see `channel`):
@@ -107,9 +130,10 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 - Pitch: `key_shift` (semitones) and `fine_tuning` (cents), both without drums; `pitch_based_key_shift` makes `coarse_tuning` (a track's and `master`'s) bend each sample instead of choosing another key's, and leaves `key_shift` as it is.
 - Playing: `retrigger` (a key struck again ends its earlier note), `interpolation` (how smoothly samples are read), `custom_vibrato` (the vibrato NRPNs play the synthesizer's own vibrato).
 - `get_guide(block="synthesizer")` lists the values each takes, where it starts and what it does, the numbers of `custom_vibrato` too.
-- They hold from the start to the end of the song. No reset changes them, and they have no position. For something that changes on the way use `master`, a mix curve or a MIDI setting.
+- They hold from the start of the song. To change one on the way, place it in `system_exclusive`: `{"bar": 17, "synthesizer": {"reverb_gain": 0.5}}`, with a value for each it gives, holds from bar 17 until another entry changes it. No reset changes them. An entry gives only what changes, so to go back give the value from before.
+- A change of `key_shift` or `pitch_based_key_shift` on the way ends every note that sounds, so place it where notes have ended.
 - The studio, `listen` and `export_wav` play them. No MIDI or RMIDI file carries them, so `export_midi` lists them in `not_in_file`. Where the file matters, choose what MIDI has: `master` or the track volumes for the level, `coarse_tuning` for a track's key.
-- `get_state` with `detail="performed"` shows them as the synthesizer holds them, in `synthesizer_settings`.
+- `get_state` with `detail="performed"` shows them as the synthesizer holds them: in `synthesizer_settings`, or among the bars when an entry changes them.
 
 ## How positions follow the time signature
 

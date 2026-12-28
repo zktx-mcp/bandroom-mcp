@@ -57,6 +57,26 @@ RESET_MESSAGES: dict[str, list[int]] = {
     "xg_on": xg_data((0x00, 0x00, 0x7E), 0x00),  # Yamaha XG System On
 }
 
+# The messages Bandroom's synthesizer takes as a reset in every system, and the system each leaves it in: the ones above,
+# and those a song can only give as bytes, General MIDI System Off and the other mode messages of GS and XG. By a universal
+# message's last byte (non-real time, General MIDI), a GS data set's address and value, and an XG parameter change's address.
+GM, GM2 = "gm", "gm2"
+_UNIVERSAL_RESETS = {0x01: GM, 0x02: GS, 0x03: GM2}
+_GS_RESETS = {(0x40, 0x00, 0x7F, 0x00): GS, (0x40, 0x00, 0x7F, 0x7F): GM, (0x00, 0x00, 0x7F, 0x00): GS, (0x00, 0x00, 0x7F, 0x01): GS}
+_XG_RESETS = ((0x00, 0x00, 0x7E), (0x00, 0x00, 0x7F))
+
+
+def reset_system(data: Sequence[int]) -> str | None:
+    """The system a message (its bytes between F0 and F7) puts the whole synthesizer in when it is a reset, as
+    Bandroom's synthesizer reads it, for any device; None for every other message."""
+    if len(data) == 4 and data[0] == 0x7E and data[2] == 0x09:
+        return _UNIVERSAL_RESETS.get(data[3])
+    if len(data) == 9 and data[0] == 0x41 and tuple(data[2:4]) == (0x42, 0x12):
+        return _GS_RESETS.get(tuple(data[4:8]))
+    if len(data) == 7 and data[0] == 0x43 and data[1] >> 4 not in (2, 3) and data[2] == 0x4C and tuple(data[3:6]) in _XG_RESETS:
+        return XG
+    return None
+
 
 def gs_part(channel: int) -> int:
     """The GS part number of a MIDI channel (0-15): parts 1-9 are channels 1-9, part 0 is channel 10, A-F are 11-16."""
@@ -68,14 +88,19 @@ def gs_channel(part: int) -> int:
     return DRUM_CHANNEL if part == 0 else part - 1 if part <= DRUM_CHANNEL else part
 
 
+# A part's pan that places each note at random: the value 0, which no channel pan (CC10) carries.
+RANDOM_PAN = "random"
+
+
 @dataclass(frozen=True)
 class Parameter:
     """A parameter of Roland GS, or of Yamaha XG (``system``): its address and the values it takes.
 
     Kinds: "number" a whole number from ``low`` to ``high``, sent plus ``offset``; "choice" one of ``choices``, sent
     as its index plus ``offset``; "switch" true or false, sent as 1 or 0; "scale" twelve whole numbers from ``low`` to
-    ``high`` (C to B), sent plus ``offset`` in one message. A part's parameter has 0 in the low nibble of its second
-    address byte, where the part goes (a GS part's number, ``gs_part``; an XG part is its channel)."""
+    ``high`` (C to B), sent plus ``offset`` in one message; "pan" ``RANDOM_PAN``, sent as 0, or a whole number from
+    ``low`` to ``high``. A part's parameter has 0 in the low nibble of its second address byte, where the part goes (a
+    GS part's number, ``gs_part``; an XG part is its channel)."""
 
     address: tuple[int, int, int]
     kind: str = "number"
@@ -86,6 +111,8 @@ class Parameter:
     system: str = GS
 
     def accepts(self, value: Any) -> bool:
+        if self.kind == "pan" and value == RANDOM_PAN:
+            return True
         if self.kind == "choice":
             return any(type(value) is type(choice) and value == choice for choice in self.choices)
         if self.kind == "switch":
@@ -96,6 +123,8 @@ class Parameter:
 
     def takes(self) -> str:
         """What it takes, for messages."""
+        if self.kind == "pan":
+            return f"{RANDOM_PAN} or {whole_range(self.low, self.high)}"
         if self.kind == "choice":
             return "one of " + ", ".join(map(str, self.choices))
         if self.kind == "switch":
@@ -106,6 +135,8 @@ class Parameter:
 
     def data(self, value: Any) -> list[int]:
         """The data bytes that carry ``value``."""
+        if self.kind == "pan":
+            return [0 if value == RANDOM_PAN else value]
         if self.kind == "choice":
             return [self.choices.index(value) + self.offset]
         if self.kind == "switch":
@@ -122,6 +153,8 @@ class Parameter:
     def value_of(self, data: list[int]) -> Any:
         """The value a data set of this parameter carries in ``data`` (its bytes after the address, as ``message``
         writes them), or None when they are not a value it takes."""
+        if self.kind == "pan" and data == [0]:
+            return RANDOM_PAN
         if self.kind == "choice":
             return self.choices[data[0] - self.offset] if len(data) == 1 and 0 <= data[0] - self.offset < len(self.choices) else None
         if self.kind == "switch":
@@ -165,11 +198,14 @@ def _control(destination: str) -> dict[str, Any]:
     return {}
 
 
-# A track's GS part settings: the settings of a part that no channel message carries, in the order they are sent.
-# Random pan (part pan 0) is not one: it is a value of the pan, which the track's mix sends as CC10 after these. A drum
-# track's ``drum_map`` is one more, sent before its instrument (``drum_part_messages``).
+# A track's GS part settings, in the order they are sent: what no channel message does the same. ``pan`` is the pan CC10
+# sets too, with the random placement CC10 has no value for; where a track gives it, it goes out after the pan of the
+# track's mix (``automation._part_pan``). ``poly`` is the mode the mono and poly mode messages set, without their All Notes
+# Off. A drum track's ``drum_map`` is one more, sent before its instrument (``drum_part_messages``).
 PART_SETTINGS: dict[str, Parameter] = {
+    "poly": _part(1, 0x13, "switch"),
     "assign_mode": _part(1, 0x14, "choice", choices=("single", "limited_multi", "full_multi")),
+    "pan": _part(1, 0x1C, "pan", low=1),
     "velocity_sense_depth": _part(1, 0x1A),
     "velocity_sense_offset": _part(1, 0x1B),
     "cc1_controller": _part(1, 0x1F, high=95),
@@ -192,9 +228,11 @@ _XG_DESTINATIONS = ("pitch", "filter_cutoff", "amplitude", "lfo1_pitch", "lfo1_f
 # A track's XG part settings, in the order they are sent; named as the GS ones where they set the same thing. A drum
 # track's ``part_mode`` is one more, sent before its instrument (``drum_part_messages``).
 XG_PART_SETTINGS: dict[str, Parameter] = {
+    "poly": _xg_part(0x05, "switch"),
     "assign_mode": _xg_part(0x06, "choice", choices=("single", "multi")),
     "velocity_sense_depth": _xg_part(0x0C),
     "velocity_sense_offset": _xg_part(0x0D),
+    "pan": _xg_part(0x0E, "pan", low=1),
     "dry_level": _xg_part(0x11),
     "cc1_controller": _xg_part(0x59, high=95),
     "cc2_controller": _xg_part(0x60, high=95),

@@ -189,7 +189,7 @@ def lane_changes(values: list[tuple[int, Any, bool]]) -> list[tuple[int, Any, bo
     return [point for point, change in zip(values, changes_lane(values)) if change]
 
 
-def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any = None, bend_range: float = DEFAULT_BEND_RANGE) -> list[tuple[int, Any, Laid]]:
+def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any = None, bend_range: float | None = DEFAULT_BEND_RANGE) -> list[tuple[int, Any, Laid]]:
     """What a curve sends in an occurrence, (song tick, value, laid), in order, ``laid`` being where the value comes
     from as ``Occurrence.lay`` laid it (``Laid``: what laid it, the pass, the sample tick and the written point), kept
     with the value from there on, for comparing what is written with what is sent: its values on the occurrence's
@@ -202,10 +202,13 @@ def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any 
     its start, where it gives one, as laid there. A portamento control (``PORTAMENTO_CONTROL``) places only its points
     and filled steps that lie in played bars: nothing carries, returns or arrives. ``rest`` is what the lane holds
     before the curve's first point, which a later pass returns to: the controller's default, or for a parameter the
-    value last sent, as sent; None when not known."""
+    value last sent, as sent; None when not known. ``bend_range`` None: a bend stays in semitones as written, for a
+    track whose bends no one range carries all alike, where the range a value is carried in is the one in force where it
+    plays (``automation.track_automation``)."""
+    written = bend_range is None and curve.kind in BENDS
     found: dict[int, tuple[Any, tuple[str, int]]] = {}
     for tick, value, origin in sample(curve, BEND_STEP if curve.kind in BENDS else CONTROLLER_STEP):
-        found[tick] = midi_value(curve, value, bend_range), origin
+        found[tick] = value if written else midi_value(curve, value, bend_range), origin
     laid = occurrence.lay([(tick, value, origin) for tick, (value, origin) in found.items()], rest)
     if curve.kind == CONTROLLER and curve.number == PORTAMENTO_CONTROL:
         placed = _placed([(tick, value, False, at) for tick, value, _, at in laid if at.by in (POINT, FILL)])

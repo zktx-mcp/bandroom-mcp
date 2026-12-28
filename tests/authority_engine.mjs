@@ -55,7 +55,7 @@ async function play({ schedule, banks, channel }) {
 
   // The synthesizer's own settings are the dispatcher's to name for the engine; this player has no names for them.
   const { song = {}, parts = {} } = schedule.synthesizer ?? {};
-  if (Object.keys(song).length || Object.keys(parts).length) throw new Error("This player plays no synthesizer settings");
+  if (Object.keys(song).length || Object.keys(parts).length || (schedule.beside ?? []).some((item) => item.settings)) throw new Error("This player plays no synthesizer settings");
 
   // What the file does not have goes in between the messages: each before the message it names, or after the last.
   const steps = [

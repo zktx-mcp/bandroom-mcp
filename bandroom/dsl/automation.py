@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
+from math import copysign
 from typing import Any
 
 from bandroom.dsl.compile_notes import Place
@@ -295,11 +296,19 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float, tuple[str, int]]]:
     return out
 
 
+def bend_value(semitones: float, bend_range: float) -> int:
+    """A bend as MIDI carries it, in 14 bits over the bend range: one wider than the range is the whole of it."""
+    if not semitones:
+        return 0
+    reach = semitones / bend_range if abs(semitones) <= bend_range else copysign(1, semitones)
+    return rounded_within(reach * CENTER_14_BIT, -CENTER_14_BIT, CENTER_14_BIT - 1)
+
+
 def midi_value(curve: Curve, value: float, bend_range: float) -> Any:
-    """A curve's value as MIDI carries it: bend in its 14 bits, a fine NRPN value as data entry MSB and LSB, an NRPN
-    value as the MSB alone (LSB None), the rest as whole numbers."""
+    """A curve's value as MIDI carries it: bend in its 14 bits (``bend_value``), a fine NRPN value as data entry MSB and
+    LSB, an NRPN value as the MSB alone (LSB None), the rest as whole numbers."""
     if curve.kind in BENDS:
-        return rounded_within(value / bend_range * CENTER_14_BIT, -CENTER_14_BIT, CENTER_14_BIT - 1) if value else 0
+        return bend_value(value, bend_range)
     if curve.fine:
         return data_entry_in_128ths(value)
     if curve.kind == PARAMETER:

@@ -34,7 +34,8 @@ Each instrument track has five mix settings: volume, pan, and the reverb, chorus
 - A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself. An omitted chorus or delay send reads as 0 in `mix`. Setting it explicitly to 0 also writes the controller message.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; the next occurrence starts from the mix unless a curve takes over at its start.
-- `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. The track's tuning is in `channel`.
+- `pan` here is a number, the base of the whole song. To place each note at random, from the first note or from a place on, set the part's `pan` to `random` (see Random pan in `channel`, which says what ends it).
+- `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. A `settings` entry changes it during the song (see `channel`, with the track's tuning).
 
 ## The song's effects
 

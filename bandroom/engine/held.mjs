@@ -15,13 +15,14 @@
 //
 // The RMIDI check uses this same clock and selection record with the framed exchange in rmidi.mjs. The common audio
 // output (held.mjs audio, audio.mjs) runs the studio's own song processor on the engine file loaded here, with sound.
-// Held input on stdin: one line of JSON {"rate", "schedule": the schedule as the dispatcher takes it (its messages, key
-// bends and synthesizer settings: dispatcher.js), "banks": [{"id", "role", "size"}]}, then each bank's bytes, in that
-// order. Output on stdout: JSON {"synthesizer", "start": held, "groups": [[tick, changed], ...], "selections":
-// [selection, ...], "key_sources": [key source, ...]}: "synthesizer" is the engine's own settings as it holds them before
-// the first message (dispatcher.js heldSynthesizer), which no message changes; "groups" has one row per delivered group
-// in time order, each with only what changed since the row before it.
-// - held: {"song": song, "parts": [part, ...]}; changed: {"song"?: song, "parts"?: {index: part}}.
+// Held input on stdin: one line of JSON {"rate", "schedule": the schedule as the dispatcher takes it (its messages, what
+// goes beside them and the synthesizer settings: dispatcher.js), "banks": [{"id", "role", "size"}]}, then each bank's
+// bytes, in that order. Output on stdout: JSON {"synthesizer", "start": held, "groups": [[tick, changed], ...],
+// "selections": [selection, ...], "key_sources": [key source, ...]}: "synthesizer" is the engine's own settings as it
+// holds them before the first message (dispatcher.js heldSynthesizer); "groups" has one row per delivered group in time
+// order, each with only what changed since the row before it.
+// - held: {"song": song, "parts": [part, ...]}; changed: {"song"?: song, "parts"?: {index: part}}. The song and each part
+//   also have "synthesizer": {name: value}, the engine's own settings of it then, which the song's entries may change.
 // - song: {"system", "master": {name: value}, "effects_run": "gs", "xg" or "off", "effects": {block: {name: value} or
 //   [{name: value}, ...]}, "tunings": {program: {key: pitch}}, "user_drum_sets": [{"edited": {key: {name: value}},
 //   "selected": {...}}, ...]}: the system the synthesizer plays in, its master parameters, which effect blocks it runs
@@ -166,7 +167,7 @@ async function run(job, banks, observer) {
   await synth.ready;
   setSynthesizer(synth, job.schedule.synthesizer, InterpolationTypes); // none in a file's own schedule (the RMIDI check)
   observer.start?.(synth);
-  const engine = managedEngine(synth);
+  const engine = managedEngine(synth, InterpolationTypes);
   const host = {
     ...engine,
     deliver(message, group, index) {
@@ -187,7 +188,11 @@ async function run(job, banks, observer) {
 
 function held(synth, initialKits) {
   const s = synth.getSnapshot();
-  return { song: json(songHeld(s, synth, initialKits)), parts: s.midiChannels.map((c, i) => json(partHeld(c, synth.midiChannels[i]))) };
+  const own = heldSynthesizer(synth, InterpolationTypes);
+  return {
+    song: json({ ...songHeld(s, synth, initialKits), synthesizer: own.song }),
+    parts: s.midiChannels.map((c, i) => json({ ...partHeld(c, synth.midiChannels[i]), synthesizer: own.parts[i] })),
+  };
 }
 
 async function readHeld(job, banks) {

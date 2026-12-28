@@ -11,12 +11,12 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import bandroom.core.signature as signature
 from bandroom.core.keys import KEYS
 from bandroom.core.matching import OneForOne
-from bandroom.core.layout import FIRST_POSITION, OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, OCCURRENCE_SHAPES, WRITTEN, beat_and_tick, beyond_bars, clip_label, entry_identity, form_fields, Layout, layout_of, new_occurrence_id, Occurrence, occurrence_position_key, occurrence_section_id, order_index, packed_address, places_entry, POSITION_FIELDS, section_grid, section_names_by_id, selector_identity, selector_key, selector_section, set_form, settings_by_selector, settings_occurrence, settings_rows, song_layout, song_position_key, stored_address, written_of
+from bandroom.core.layout import FIRST_POSITION, OCCURRENCE_FIELDS, OCCURRENCE_POSITIONED, OCCURRENCE_SHAPES, WRITTEN, beat_and_tick, beyond_bars, clip_label, curve_events, entry_identity, form_fields, Layout, layout_of, new_occurrence_id, Occurrence, occurrence_position_key, occurrence_section_id, order_index, packed_address, places_entry, POSITION_FIELDS, section_grid, section_names_by_id, selector_identity, selector_key, selector_section, set_form, settings_by_selector, settings_occurrence, settings_rows, song_layout, song_position_key, stored_address, written_of
 from bandroom.core.tool_input import check_argument_names, refuse_unknown, unknown_names
 from bandroom.core.views import NotPlayed, carried, lines
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS, live_tags
@@ -65,20 +65,20 @@ from bandroom.core.state import (
 from bandroom.core.lyrics import LYRICS_FIELDS, VOCAL_MIX, vocal_named, vocal_setting, written as lyrics_written
 from bandroom.core.state import INSTRUMENT, VOCAL, VOCAL_SETTINGS, is_vocal
 from bandroom.core.sounds import is_soundfont_name
-from bandroom.export.smf import sending
+from bandroom.export.smf import bends_beyond, sending
 from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
 from bandroom.export.mix import MIX_LEVELS
-from bandroom.dsl.clip_fields import BENDS, CURVE_FIELDS, CURVES, clip_curves
+from bandroom.dsl.clip_fields import BENDS, CURVE_FIELDS, CURVES, written_bends
 from bandroom.dsl.compile import curve_at, part_at, part_of
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.parse import chord_bars, chord_intervals, chord_text, parse_pitch, parse_time_sig, shifted
+from bandroom.dsl.parse import chord_bars, chord_intervals, chord_text, format_position, parse_pitch, parse_time_sig, shifted
 from bandroom.errors import BandroomError, require, require_whole
-from bandroom.jsonutil import canonical_json, is_number, is_whole, same_value, whole_range
+from bandroom.jsonutil import canonical_json, is_whole, same_value, whole_range
 from bandroom.core.inputs import find_name, name_key, require_kind, require_new_track_name, require_owner, track_of
-from bandroom.core.sound_settings import changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
+from bandroom.core.sound_settings import bend_range, changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import SONG_ENTRIES, TRACK_ENTRIES
-from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, CENTS_PER_SEMITONE, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, MODE_CONTROLLERS, whole_cents
+from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, MODE_CONTROLLERS
 from bandroom.export.tempo import fits_midi
 
 LIBRARY_KINDS = ("instrument", "groove", "rhythm", "voicing", "bassline", "motif", "progression", "agent")
@@ -121,6 +121,8 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
     if type_ in _CHANGES_SONG and _song_content(after) == _song_content(state):
         # the hint reads what the song keeps, so it is made only for the refusal
         raise BandroomError("NO_CHANGE", "This would change nothing in the song", hint=_unchanged_hint(state, within))
+    if type_ in (CLIPS_WRITTEN, TRACK_UPDATED):
+        _check_bends(state, after, normalized)
     return Prepared(target, normalized, recorded, after, within)
 
 
@@ -1322,7 +1324,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
     out.update({"instrument": _track_instrument(state, p, where="instrument"), "style": _string(p, "style", where="style", required=False),
                 **({"library": library} if library else {})})
     if p.get("bend_range") is not None:
-        out["bend_range"] = _bend_range(p["bend_range"])
+        out["bend_range"] = bend_range(p["bend_range"])
     for setting in TUNING_SETTINGS:
         if p.get(setting) is not None:
             out[setting] = tuning(setting, p[setting])
@@ -1348,19 +1350,6 @@ def _mix(value: Any, keys: tuple[str, ...], whose: str) -> dict[str, int | None]
         if level is not None:
             require_whole(level, DATA_BYTE_MIN, DATA_BYTE_MAX, "BAD_MIX", f"mix.{key}", where=f"mix.{key}", hint=f"null returns it to the default. For pan, 0 is left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right.")
     return dict(value)
-
-
-def _bend_range(value: Any) -> int | float:
-    """How far a full bend reaches, in semitones and whole cents, as registered parameter 0 sends it."""
-    ok = is_number(value, 0, MAX_BEND_RANGE) and value == whole_cents(value) / CENTS_PER_SEMITONE
-    require(
-        ok,
-        "BAD_BEND_RANGE",
-        f"bend_range must be semitones from 0 to {MAX_BEND_RANGE}, with at most two decimals (cents), got {value!r}",
-        where="bend_range",
-        hint="2 is the usual range; 12 allows an octave. A fraction is sent as cents: 2.5 is 2 semitones 50 cents.",
-    )
-    return value
 
 
 def _mode_messages(layout: Layout, value: Any) -> list[dict[str, Any]]:
@@ -1412,11 +1401,8 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
         out["mix"] = changed
     layout = song_layout(state)
     p = _sent_back(state, layout, track, p, TRACK_PLACED)
-    if p.get("bend_range") is not None:
-        bend_range = _bend_range(p["bend_range"])
-        _check_bends(track_name, [entry["clip"] for _, entry in sorted(state["clips"].get(track_name, {}).items())], bend_range, where="bend_range")
-        if bend_range != bend_range_of(track):
-            out["bend_range"] = bend_range
+    if p.get("bend_range") is not None and (own_range := bend_range(p["bend_range"])) != bend_range_of(track):
+        out["bend_range"] = own_range
     placed: dict[str, list[dict[str, Any]]] = {}  # whole lists of things placed on the song's bars, as written
     if p.get("instrument_changes") is not None:
         placed["instrument_changes"] = _instrument_changes(state, layout, track, p["instrument_changes"])
@@ -1527,28 +1513,84 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
     return out
 
 
-# The automation fields whose curves bend pitch, of the whole channel or of one key.
-_BEND_FIELDS = tuple(field for field, form in CURVES.items() if form.kind in BENDS)
+class _TooWide(NamedTuple):
+    """A written bend wider than its bend range: what it is, where and in which range, told apart from how its curve is
+    written (``same``); its curve in the clip; how far it bends and the range, in semitones; the song tick it plays at,
+    None for a point that plays nowhere; and whether the track gives that range (``Beyond.given``)."""
+
+    same: tuple[Any, ...]
+    curve: str
+    semitones: float
+    bend_range: int | float
+    tick: int | None
+    given: bool
 
 
-def _check_bends(track_name: str, clips: list[dict[str, Any]], bend_range: int | float, *, where: str | None = None) -> None:
-    """Every bend in these clips of a track, of the channel or of one key and kept ones included, must stay within the
-    track's bend range. A refusal names the clip's own curve unless ``where`` names what the call gave."""
-    for clip in clips:
-        label = clip_label(track_name, clip["section"])
-        widest, place = max(((abs(point[1]), f"{label}.{Place(field, i).path}") for field in _BEND_FIELDS
-                             for i, curve in clip_curves(clip, field) for point in curve.get("points", [])),
-                            key=lambda found: found[0], default=(0, label))
-        require(
-            widest <= bend_range,
-            "BEND_TOO_WIDE",
-            f"{label} bends by {widest} semitones, more than {track_name}'s bend range of {bend_range}",
-            where=where or place,
-            hint=(
-                f"Nothing was written. Bends within ±{bend_range} semitones are taken, and wider ones once the track's range is widened "
-                f"(set_track(track, bend_range=N), up to {MAX_BEND_RANGE}). Bends a clip keeps but does not play count too, since they play again."
-            ),
-        )
+def _bends_too_wide(state: dict[str, Any], layout: Layout, track_name: str) -> list[_TooWide]:
+    """A track's bends wider than their range, each held to one range: a bend that plays to the one in force at each
+    place it plays (``smf.bends_beyond``), whatever the track gives elsewhere; a point that plays nowhere, which no
+    place gives a range, to the widest the track gives."""
+    out = []
+    for bend in bends_beyond(state, layout, track_name):
+        _, occurrence, kind, number, curve, _ = bend.source  # the channel's bend, or the key's as its curve names it
+        at = f"{clip_label(track_name, layout.by_id[occurrence].section)}.{(curve or Place(kind, None)).path}"
+        out.append(_TooWide((bend.tick, kind, number, bend.semitones, bend.bend_range), at, abs(bend.semitones), bend.bend_range, bend.tick, bend.given))
+    track = state["tracks"][track_name]
+    widest = max(bend_range_of(track), *(entry.get("settings", {}).get("bend_range", 0) for entry in track.get("system_exclusive", [])), 0)
+    for section, entry in sorted(state["clips"].get(track_name, {}).items()):
+        clip, label = entry["clip"], clip_label(track_name, section)
+        wide = [(reach, Place(field, i, n)) for reach, field, i, n in written_bends(clip) if reach > widest]
+        plays = _bend_points_played(layout, clip, label, drums=is_drums(state, track["instrument"])) if wide else set()
+        for reach, place in wide:
+            if place not in plays:
+                number = curve_number(place.field, curve_at(clip, place), where=label)
+                position, value, *_ = part_at(clip, place)
+                out.append(_TooWide((section, place.field, number, position, value, widest), f"{label}.{place._replace(point=None).path}", reach, widest, None, True))
+    return out
+
+
+def _bend_points_played(layout: Layout, clip: dict[str, Any], label: str, *, drums: bool) -> set[Place]:
+    """The points of a clip's bends whose value an occurrence of its section sends, as the export lays them (``curve_events``)."""
+    out: set[Place] = set()
+    if not (occurrences := layout.of(clip["section"])):
+        return out
+    compiled = layout.compile_clip(clip, where=label)
+    for occurrence in occurrences:
+        for curve, _, outside in layout.standing(compiled, occurrence, drums=drums).curves:
+            if curve.kind in BENDS and not outside:
+                for _, value, laid in curve_events(curve, occurrence, layout.end, 0, None):
+                    place = (curve.place or Place(curve.kind, None))._replace(point=laid.point)
+                    if laid.point is not None and value == part_at(clip, place)[1]:
+                        out.add(place)
+    return out
+
+
+def _check_bends(state: dict[str, Any], after: dict[str, Any], given: dict[str, Any]) -> None:
+    """No bend newly written (``given`` has clips) is wider than its bend range, and no range newly given to the track is
+    narrower than a bend held to it (``_bends_too_wide``). One that was so before is no reason to refuse a write that
+    leaves it so; nor is a range a reset message takes from bends already written. The reads tell of those that play
+    (``views.beyond_range``)."""
+    clips = "clips" in given
+    ranged = next((name for name in ("bend_range", "system_exclusive") if name in given or name in given.get("unset", [])), None)
+    if not clips and ranged is None:
+        return
+    track_name, layout = given.get("new_name", given["track"]), song_layout(after)
+    found = [bend for bend in _bends_too_wide(after, layout, track_name) if clips or bend.given]
+    before = {bend.same for bend in _bends_too_wide(state, song_layout(state), given["track"])} if found else set()
+    bend = next((bend for bend in found if bend.same not in before), None)
+    if bend is None:
+        return
+    bends = f"{bend.curve} bends by {round(bend.semitones, 2)} semitones"
+    widen = f"set_track(track, bend_range=N), up to {MAX_BEND_RANGE}, widens the track's own range"
+    if bend.tick is None:
+        message = f"{bends} at a point the song does not play, more than the widest bend range {track_name} gives, {bend.bend_range}"
+        hint = f"{widen}. Bends a clip keeps but does not play count too, since they play again."
+    else:
+        message = f"{bends} at {format_position(bend.tick, layout.song_grid)} of the song, where {track_name}'s bend range is {bend.bend_range}"
+        hint = (f"The track or an entry of its system_exclusive sets the range there: {widen}, and an entry's bend_range the range from its place on. " if bend.given else
+                "A reset message before it leaves the synthesizer's own range: put an entry of the track's system_exclusive at the reset, {'settings': {}} for its own range or one with a bend_range. "
+                ) + "A clip plays wherever its section does, so the range has to hold at each of them."
+    raise BandroomError("BEND_TOO_WIDE", message, where=bend.curve if clips else ranged, hint=f"Nothing was written. {hint}")
 
 
 # --- track_deleted --------------------------------------------------------
@@ -1599,7 +1641,6 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
         before = state["clips"].get(track_name, {}).get(section)
         previous = {field: value for field, value in before["clip"].items() if field not in cleared} if before else {}
         clip = _with_not_played_parts(layout, clip, previous, where=clip_label(track_name, section))
-        _check_bends(track_name, [clip], bend_range_of(track))
         out.append(_compiled_clip(layout, clip, where=clip_label(track_name, section)))
     target = clip_label(track_name, ",".join(c["clip"]["section"] for c in out))
     sections = {state["structure"]["sections"][section]["id"] for section in seen}

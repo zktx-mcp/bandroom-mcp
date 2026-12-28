@@ -1,9 +1,10 @@
 """The synthesizer's own settings: what a song and its tracks set on the engine that no MIDI message carries.
 
 The song's ``synthesizer`` settings are the whole engine's and a track's are its channel's. They hold from before the
-first message to the end of the song: no reset message changes them. The studio, the recordings and every held reading
-set them on the engine they make (``setSynthesizer`` in the studio's ``engine/dispatcher.js`` has the engine's names for
-these); a MIDI or RMIDI file has no place for them, which its export says.
+first message, until an entry of a ``system_exclusive`` list changes them at its place (``smf.SynthesizerChange``): no
+reset message changes them. The studio, the recordings and every held reading set them on the engine they make
+(``setSynthesizer`` in the studio's ``engine/dispatcher.js`` has the engine's names for these); a MIDI or RMIDI file has
+no place for them, which its export says.
 """
 
 from __future__ import annotations

@@ -12,7 +12,7 @@ The synthesizer plays in one system at a time, which the song's reset message ch
 | XG (`xg_on`) | `xg_reverb`, `xg_chorus`, `xg_variation`, `xg_insertion1`, `xg_insertion2`, `xg_insertion3`, `xg_insertion4` | Its `reverb` and `chorus` sends; its `delay` send into `xg_variation` while that is connected as `system`; an insertion effect names its one track. |
 
 - Settings for the other system are taken, kept and sent, and are not heard. `get_state` with `detail="song"` shows what you set. `detail="performed"` shows `system`, `effects run` (`gs`, `xg`, or `off` when `synthesizer.effects` is false; see `song_info`) and what each effect holds: the values it plays by, and beside them a value it was sent and did not take (see `performed`).
-- After `gm_on` the synthesizer runs the GS effects as they start and takes none of the song's settings for them.
+- After `gm_on` the synthesizer runs the GS effects as they start and takes none of the settings `set_effects` and `effects` entries give them. It still takes General MIDI 2's own messages for the reverb's type and time and the chorus, sent as `data` (see `song_info`).
 - In XG a track with `gs.efx` on goes into an insertion effect that does not run, so it is silent. The equalizer does not run there either.
 - Vocal tracks go through none of these.
 
