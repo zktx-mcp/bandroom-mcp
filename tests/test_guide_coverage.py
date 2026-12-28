@@ -15,6 +15,8 @@ import pytest
 
 import bandroom
 
+from bandroom.core.expression import CLEAR, CONTROLS, EACH, EXPRESSION_FIELDS, GLIDE_SHAPES, NAMING, SOURCE, TIMING, VIBRATO, WITH_WORD
+from bandroom.core.guide_expression import SOURCES
 from bandroom.core.lyrics import CURRENT, FIT_FIELDS, LYRICS_FIELDS, MARK_FIELDS, STALE, UNFITTED
 from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, SONG_INFO_FIELDS, TUNING_SETTINGS
 from bandroom.core.tracks import PATCH_FIELDS
@@ -123,6 +125,8 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
         ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "kind", "guide",
                            "line", "needs", "request", "given", "given_unavailable", "work_unavailable"]),
+        ("expression controls", [*EXPRESSION_FIELDS, *NAMING, CLEAR, EACH, SOURCE, *CONTROLS, *TIMING, *VIBRATO, *GLIDE_SHAPES, *SOURCES, "source", "map", "index", "sound",
+                                 WITH_WORD, "taken", "not_taken", "not_known"]),
         ("errors a tool can return", sorted(raised_codes() - NOT_MET_BY_TOOLS)),
         ("change types", list(EVENT_TYPES)),
     ],
@@ -185,6 +189,14 @@ def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, l
     payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections], "occurrences": new_occurrences(*(row["name"] for row in [{"name": name, "bars": bars} for name, bars in sections]))}))
     for track, instrument in (("Keys", "Acoustic Grand Piano"), ("Strings", "String Ensemble 1"), ("Pad2", "Pad 2 (warm)")):
         payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
+    if tool_name == "write_expression":  # it is written for a vocal track's notes: eight on the guide, from bar 5 on, each sung
+        halves = [{"position": f"{bar}:{beat}:0", "pitch": "C4", "duration": "2n"} for bar in range(1, 5) for beat in (1, 3)]
+        payload(tool(empty, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": halves}]}))
+        payload(tool(empty, "create_track", {"track": "Lead vocal", "kind": "vocal"}))
+        melody = payload(tool(empty, "get_state", {"detail": "melody", "track": "Keys"}))["melody"]
+        fit = {"track": "Keys", "melody": melody, "syllables": [[3 * n, [n]] for n in range(1, 9)]}
+        payload(tool(empty, "write_lyrics", {"track": "Lead vocal", "text": "la " * 8, "fit": fit}))
+        arguments = {**arguments, "track": "Lead vocal", "melody": melody}
     payload(tool(empty, tool_name, arguments))
 
 

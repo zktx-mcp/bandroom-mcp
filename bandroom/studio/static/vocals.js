@@ -1,7 +1,7 @@
 // What a vocal track's head and lane show of its render (song.vocals: its guide, its mix, how its render stands and
 // the render it keeps). Its head and lane are among the tracks', in track order (app.js ``renderHeads``,
 // ``drawArrange``): its name, mute and lock are drawn there with every track's; here its head says how its render
-// stands, with an ⓘ button for what its render was sung from (``studio.vocalHead``), and its lane shows that
+// stands, with an ⓘ button for its expression and what its render was sung from (``studio.vocalHead``), and its lane shows that
 // render's waveform where it is in the song (``studio.drawVocalLane``).
 //
 // The samples of a render are read by its id, checked against the SHA-256 the song names for it, kept by that content
@@ -117,7 +117,7 @@ document.addEventListener("project", () => {
 });
 
 // A vocal track's head (app.js ``renderHeads`` calls this as it draws it): how its render stands, or what it needs
-// before it can be rendered, its hover text, and an ⓘ button for what the render it plays was sung from.
+// before it can be rendered, its hover text, and an ⓘ button for its expression and what the render it plays was sung from.
 studio.vocalHead = (el, v, project) => {
   const needs = (v.needs ?? []).map((n) => NEEDS[n] ?? n);
   const failed = v.current && unread.get(v.current.sha256)?.err;
@@ -127,19 +127,17 @@ studio.vocalHead = (el, v, project) => {
   detail.textContent = failed ? "render cannot be read"
     : v.line === "rendered" ? (v.guide ? `on ${v.guide}` : "rendered")
     : needs.length ? `needs ${needs.join(", ")}` : v.line === "none" ? "not rendered" : v.line;
-  if (v.current) {
-    const info = document.createElement("button");
-    info.type = "button";
-    info.className = "info";
-    info.textContent = "ⓘ";
-    info.setAttribute("aria-label", `Render details of ${v.track}`);
-    info.title = `Render ${v.current.id} of ${v.track}: what it was sung from`;
-    info.onclick = (e) => {
-      e.stopPropagation(); // its own action: the track is not focused or picked by it
-      showGiven(project, v);
-    };
-    detail.prepend(info);
-  }
+  const info = document.createElement("button");
+  info.type = "button";
+  info.className = "info";
+  info.textContent = "ⓘ";
+  info.setAttribute("aria-label", `Singing details of ${v.track}`);
+  info.title = `${v.track}: the expression written for it${v.current ? `, and what render ${v.current.id} was sung from` : ""}`;
+  info.onclick = (e) => {
+    e.stopPropagation(); // its own action: the track is not focused or picked by it
+    showGiven(project, v);
+  };
+  detail.prepend(info);
   el.title = [
     `${v.track}${v.guide ? `, fitted to ${v.guide}` : ""}`,
     needs.length ? `Before it can be rendered it needs ${needs.join(", ")}.` : null,
@@ -153,15 +151,17 @@ studio.vocalHead = (el, v, project) => {
   ].filter(Boolean).join("\n");
 };
 
-// What the render a vocal track plays was sung from (``/api/sing/given``: core.vocals ``told_given``, the same as an
-// AI's lyrics read gives it), read only when the person asks on the track's head, never with a song read: its voice and
-// any vocoder, how its words were said, whether its pitch was predicted, the engine's remarks, and each phrase's phonemes
-// with their times on the song and their pitch. What the engine's score had, not what is heard.
+// What a vocal track is sung with (``/api/sing/given``, the same as an AI's lyrics read gives it), read only when the
+// person asks on the track's head, never with a song read: the expression written for it now, what is kept for notes it
+// does not sing, and of the render it plays, when it keeps one (core.vocals ``told_given``), its voice and any vocoder, how its words
+// were said, whether its pitch was predicted, the engine's remarks, the expression it was sung with beside the lines of the
+// engine's score for it, and each phrase's phonemes with the note of their word, their times on the song, their pitch and
+// what the engine settled for each. What the engine's score had, not what is heard.
 const givenDialog = $("given-dialog");
 let givenAsked = 0; // the newest ask: an answer to an older one, or of a project no longer served, says nothing
 async function showGiven(project, v) {
   const asked = ++givenAsked;
-  $("given-title").textContent = `${v.track}: render ${v.current.id}`;
+  $("given-title").textContent = renderTitle(v.track, v.current?.id);
   $("given-text").replaceChildren();
   $("given-status").textContent = "Reading…";
   if (!givenDialog.open) givenDialog.showModal();
@@ -173,23 +173,37 @@ async function showGiven(project, v) {
     return;
   }
   if (asked !== givenAsked) return;
-  $("given-title").textContent = `${told.name}: render ${told.render}`;
-  if (told.given_unavailable) {
-    $("given-status").textContent = `What it was sung from cannot be read now: ${told.given_unavailable.message}`;
-    return;
-  }
-  const { voice, vocoder, methods, voice_color: color, pitch, remarks, phrases } = told.given;
-  $("given-status").textContent = `What it was sung from, not what is heard. Voice ${voice}${vocoder ? ` with the vocoder ${vocoder}` : ""}`
-    + `${color ? `, color ${color}` : ""}; words said by ${[...new Set(Object.values(methods))].join(", ")}; pitch: ${pitch}.`;
+  $("given-title").textContent = renderTitle(told.name, told.render);
+  $("given-status").textContent = told.given ? sungFrom(told.given)
+    : told.given_unavailable ? `What it was sung from cannot be read now: ${told.given_unavailable.message}` : "It keeps no render.";
+  const { notes, not_sung: notSung } = told.expression, sung = told.given?.expression;
   $("given-text").replaceChildren(...[
-    ...remarks,
-    ...phrases.map((phonemes, i) => `Phrase ${i + 1}: ` + phonemes.map(([phoneme, start, end, low, high]) =>
-      `${phoneme} ${start.toFixed(3)}–${end.toFixed(3)} s, MIDI ${low === high ? low : `${low}–${high}`}`).join(" · ")),
+    ...under("Expression written now, for its next render", notes?.map(([number, at, set]) => `Note ${number} (${at}): ${inWords(set)}`)),
+    ...under("Expression kept for notes it does not sing now", notSung?.map(({ pitch, at, section, occurrence, pass, set }) =>
+      `${pitch}${section === null ? ", in a section that is gone" : ` at ${at} of ${section} (occurrence ${occurrence}, pass ${pass})`}: ${inWords(set)}`)),
+    ...(told.given?.remarks ?? []),
+    ...under("Expression this render was sung with, and the lines the engine's score had for it ([ticks from the note's start, value], read every 5 ticks)",
+      sung?.notes.flatMap(([number, start, set, lines]) => [`Note ${number} (${start.toFixed(3)} s): ${inWords(set)}`,
+        ...(Object.keys(lines).length ? [`· in the score: ${inWords(lines)}`] : [])])),
+    ...under("What the voice's models say they take of it (the setting that is on)", Object.entries(sung?.switches ?? {}).map(([control, key]) => `${control}: ${key}`)),
+    ...under("Phonemes, each with the note its word begins on and its place in the word", told.given?.phrases.map((phonemes, i) => `Phrase ${i + 1}: `
+      + phonemes.map(([phoneme, start, end, low, high, note, index, settled]) => `${phoneme} (note ${note}, ${index}) ${start.toFixed(3)}–${end.toFixed(3)} s, `
+        + `MIDI ${low === high ? low : `${low}–${high}`}${settled ? `, sung with ${inWords(settled)}` : ""}`).join(" · "))),
   ].map((text) => {
     const row = document.createElement("div");
     row.textContent = text;
     return row;
   }));
+}
+
+const renderTitle = (name, id) => id === null || id === undefined ? `${name}: not rendered` : `${name}: render ${id}`;
+const under = (heading, rows) => rows?.length ? [`${heading}:`, ...rows] : [];
+// What is written for a note, by control: its value, or its points as they are written.
+const inWords = (set) => Object.entries(set).map(([control, value]) => `${control} ${typeof value === "object" ? JSON.stringify(value) : value}`).join(", ");
+
+function sungFrom({ voice, vocoder, methods, voice_color: color, pitch }) {
+  return `What it was sung from, not what is heard. Voice ${voice}${vocoder ? ` with the vocoder ${vocoder}` : ""}`
+    + `${color ? `, color ${color}` : ""}; words said by ${[...new Set(Object.values(methods))].join(", ")}; pitch: ${pitch}.`;
 }
 $("given-close").addEventListener("click", () => givenDialog.close());
 document.addEventListener("project", () => {

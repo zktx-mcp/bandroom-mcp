@@ -2,6 +2,8 @@
 
 The person makes a selection (see `get_selection`) and gives a direction, often in musical terms or in plain words. This topic says how to carry each one out. A song holds notes (start, length, pitch, velocity) and automation (controllers such as expression, pitch bend, pressure; see `automation`). A note's velocity is fixed when it starts, so loudness that changes while notes are held is written as an `expression` curve.
 
+The tables are for instrument tracks. When the selection is a vocal track, the same direction is written for the notes it sings with `write_expression` (see `expression`): a crescendo as a `dyn` line, an accent as `accent`, a scoop as `glide` or `bend`, vibrato as `vibrato`. Its guide stays as it is, and the change is heard once the track is rendered again.
+
 ## What they selected
 
 Shift+drag on the studio’s track lanes marks tracks and whole bars. Shift+click there marks one bar. `get_selection` reads those marks. It cannot read Track focus or Mix picks (a Shift range of names too): if the person means those, check which names they mean before acting (see `mix`).
@@ -22,7 +24,7 @@ The tables below give the usual musical terms and a few plain ways of saying the
 
 ## Before changing notes or automation
 
-1. Read the selection, then the clip of each selected instrument track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back. A vocal track's words: `detail="lyrics"`.
+1. Read the selection, then the clip of each selected instrument track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back. A vocal track's words and expression: `detail="lyrics"`.
 2. If the selection has a `warning`, the clips it names are shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 

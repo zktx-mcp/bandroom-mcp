@@ -212,13 +212,16 @@ export function observe(job) {
   }
 
   // What OpenUtau reads of a voicebank before its sounds: how its character.txt stands, what its type is taken from
-  // (`typed`), and its voice colors: those of its character.yaml's subbanks (`colors`, "" for one it leaves unnamed), and
-  // those of its prefix maps (`map_colors`), which it reads of a Classic voice without subbanks; or why the
-  // character.yaml could not be read.
+  // (`typed`), and its voice colors: those of its character.yaml's subbanks (`colors`, "" for one it leaves unnamed), each
+  // with the suffix of its first subbank (`suffixes`), and those of its prefix maps (`map_colors`), which it reads of a
+  // Classic voice without subbanks; or why the character.yaml could not be read.
   function bank(folder, character) {
     const { subbanks, ...told } = typed(root, folder);
-    const named = Array.isArray(subbanks) ? subbanks.map((bank) => String(bank?.color ?? "")) : [];
-    return { path: folder.join("/"), character, ...told, colors: ordered(named), map_colors: ordered(mapped(folder)) };
+    const named = Array.isArray(subbanks) ? subbanks.map((bank) => [String(bank?.color ?? ""), String(bank?.suffix ?? "")]) : [];
+    return {
+      path: folder.join("/"), character, ...told, colors: ordered(named.map(([color]) => color)),
+      suffixes: Object.fromEntries(named.reverse()), map_colors: ordered(mapped(folder)), // the first of a color stands
+    };
   }
 
   // The colors of a voicebank's prefix maps that map a tone: "" for prefix.map, and its name for each prefix/<name>.map.

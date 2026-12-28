@@ -31,6 +31,7 @@ from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, bends_beyond, bends
 from bandroom.core.lyrics import (
     CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, melody_identity, pieces, sung_on, vocal_mix, vocal_named, with_line_ends,
 )
+from bandroom.core.expression import controls_of, directed, standing, told
 from bandroom.core.resources import chosen
 from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, unready, vocals
 from bandroom.core.held import BEND_RANGE, LIMIT, SEND_REACHES, SYNTHESIZER, Held, HeldSeries, Point, Stretch, owned, series
@@ -378,11 +379,15 @@ def _lyrics_row(lyrics: Fitted) -> dict[str, Any]:
 
 
 def lyrics_written(state: dict[str, Any], name: str) -> dict[str, Any]:
-    """What a write of a vocal track's words answers: its lyrics in a line (``_lyrics_row``) and, fitted, how many
-    syllables the fit has and how many of them are sung. Words cleared stand as no fit."""
-    found = next(item for item in fitted(state, sending(state)) if item.name == name)
+    """What a write of a vocal track's words or expression answers: its lyrics in a line (``_lyrics_row``) and, fitted,
+    how many syllables the fit has and how many of them are sung. Words cleared stand as no fit. With expression kept on
+    the track, how many notes sung now have some, and each note some is kept for that is not
+    (``core.expression.standing``): a fit moved to other notes leaves theirs there."""
+    decided = sending(state)
+    found = next(item for item in fitted(state, decided) if item.name == name)
     counts = {"syllable_count": len(found.syllables), "sung_count": len(found.sung)} if found.state == CURRENT else {}
-    return {**_lyrics_row(found), **counts}
+    held = standing(found, decided, track_names_by_id(state))
+    return {**_lyrics_row(found), **counts, **({"expression": held} if held else {})}
 
 
 def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -395,11 +400,15 @@ def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,
-                work: Work | BandroomError | None = None, evidence: Callable[[int], dict[str, Any]] | None = None) -> dict[str, Any]:
-    """A vocal track whole: its words, language, marks, voice, vocoder and lexicons as written, its owner and mix
+                work: Work | BandroomError | None = None, evidence: Callable[[int], dict[str, Any]] | None = None, bars: str | None = None) -> dict[str, Any]:
+    """A vocal track whole, or with ``bars`` ("9" or "9-12", of the song as it is now) its syllables, its expression and
+    the sounds of its render that start in those bars alone, everything else as it is: its words, language, marks, voice, vocoder and lexicons as written, its owner and mix
     (``mix``, what is heard; ``own_mix``, what the track sets), how its fit stands and its syllables. Only a current fit
     gives where each syllable is sung, and the identity of what a render is made from (``input``,
-    ``core.phrases.line_input``); a stale one gives its pieces of the text, to fit again. With a voice or vocoder named
+    ``core.phrases.line_input``); a stale one gives its pieces of the text, to fit again. Its expression as it is written
+    now (``expression``: ``core.expression.told``) is told whatever its render, and with ``resources`` what of it the
+    voice named does not take (``not_taken``: a render is refused for it, unless its value asks for what the voice does
+    without it). With a voice or vocoder named
     and ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
     (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the words
     and their fit are told either way. With ``work`` (one read of the work at this very state's revision, or why it
@@ -411,6 +420,12 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
     decided = sending(state)
     found = next(item for item in fitted(state, decided) if item.name == name)
     record = found.record
+    within, heard = None, None  # the ticks and the seconds of the bars asked about
+    if bars is not None:
+        first, last = _bar_range(bars, decided.layout.total_bars)
+        within = decided.layout.bars[shifted(first, 1, 0)].start, decided.layout.bars[shifted(last, 1, 0)].end
+        times = time_map(state, decided.layout)
+        heard = times.seconds(within[0]), times.seconds(within[1])
     # the track as the song plays it (``core.vocals``), with what it is rendered from now (``input``) whether or not
     # the work could be read, as the studio's song read has it (``timeline``)
     part = next(part for part in vocals(state, decided, work if isinstance(work, Work) else None) if part.name == name)
@@ -421,9 +436,9 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
     elif work is not None:
         out.update({key: value for key, value in part.summary().items() if key in ("line", "needs", "current", "request")})
         if part.current is not None and evidence is not None:
-            out["current"].update(told_given(part.current, evidence))
+            out["current"].update(told_given(part.current, evidence, heard))
     if found.state == CURRENT:
-        out.update({**lyrics_syllables(decided, found), "input": part.input})
+        out.update({**lyrics_syllables(decided, found, within), "input": part.input})
     elif "fit" in record:
         out["pieces"] = [piece for piece, _ in pieces(record)]
         out["hint"] = (f"The melody it was fitted to changed: until a fit is written again (get_state(detail='melody', track='{found.track}') "
@@ -433,26 +448,39 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
                        "The track it was fitted to is gone: until a fit to an instrument track's melody is written (get_state(detail='melody', track), "
                        "write_lyrics), its words are not sent or shown in time and the track cannot be rendered; its kept render still plays. Which melody it follows is "
                        "the person's choice unless they left it to the AI.")
+    if expression := told(found, decided, track_names_by_id(state), within):
+        out["expression"] = expression
     if resources is not None and (named := _sung_by(found)):
         try:
-            out["resources"] = chosen(record, resources(list(named.values())))
+            out["resources"] = known = chosen(record, resources(list(named.values())))
+            written = controls_of(directed(found)[0].values())
+            if off := {control: why for control, why in known.get("voice", {}).get("expression", {}).get("not_taken", {}).items() if control in written}:
+                out["expression"]["not_taken"] = off  # written for notes sung now
         except BandroomError as exc:
             out["resources_unavailable"] = exc.to_dict()
     return out
 
 
-def lyrics_syllables(decided: Sending, lyrics: Fitted) -> dict[str, Any]:
-    """The syllables of current lyrics, each with the notes that sing it and, when sung, where it starts and ends."""
+def expression_now(state: dict[str, Any], track_id: int) -> dict[str, Any]:
+    """The expression the vocal track ``track_id`` has now, as ``lyrics_view`` gives it, for the studio."""
+    decided = sending(state)
+    return next((told(found, decided, track_names_by_id(state)) for found in fitted(state, decided) if found.record["id"] == track_id), {})
+
+
+def lyrics_syllables(decided: Sending, lyrics: Fitted, within: tuple[int, int] | None = None) -> dict[str, Any]:
+    """The syllables of current lyrics, each with the notes that sing it and, when sung, where it starts and ends;
+    ``within``: only those sung from one of those song ticks."""
     grid = decided.layout.song_grid
+    there = [s for s in lyrics.syllables if within is None or s.notes and within[0] <= s.start < within[1]]
     return {
         "format": ["piece of the text", "performed note numbers (onset first; none: not sung)", "start (bar:beat:tick over the song)", "end"],
-        "syllables": [[s.text, list(s.numbers), *([format_position(s.start, grid), format_position(s.end, grid)] if s.notes else [])] for s in lyrics.syllables],
+        "syllables": [[s.text, list(s.numbers), *([format_position(s.start, grid), format_position(s.end, grid)] if s.notes else [])] for s in there],
     }
 
 
 def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     """An instrument track's melody as lyrics are fitted to it: every note it plays, numbered in the order it plays
-    them (each pass of each occurrence), with the identity of that melody a fit is written with, and what the vocal
+    them (each pass of each occurrence) with its velocity, the identity of that melody a fit is written with, and what the vocal
     tracks that follow it now sing on those notes."""
     track, current = track_of(state, track)
     require_kind(track, current, vocal=False, doing="has a melody to fit lyrics to")
@@ -467,8 +495,8 @@ def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
         "track": track,
         "melody": melody_identity(current["id"], placed),
         "format": ["performed note number", "start (bar:beat:tick over the song)", "section", "occurrence (which time the section plays)", "pass", "pitch",
-                   f"duration (ticks, PPQ {PPQ})"],
-        "notes": [[n, format_position(p.start, grid), p.occurrence.section, p.occurrence.number, p.pass_, name(p.pitch), p.note.duration]
+                   f"duration (ticks, PPQ {PPQ})", "velocity"],
+        "notes": [[n, format_position(p.start, grid), p.occurrence.section, p.occurrence.number, p.pass_, name(p.pitch), p.note.duration, p.note.velocity]
                   for n, p in enumerate(placed, FIRST_NOTE)],
         **({"sung": sung} if sung else {}),
         **({"stale": stale} if stale else {}),

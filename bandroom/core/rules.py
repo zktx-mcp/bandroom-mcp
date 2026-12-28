@@ -35,6 +35,7 @@ from bandroom.core.state import (
     EVENT_TYPES,
     CLIPS_WRITTEN,
     EFFECTS_SET,
+    EXPRESSION_WRITTEN,
     LIBRARY_ADDED,
     LYRICS_WRITTEN,
     MIX_SET,
@@ -62,6 +63,7 @@ from bandroom.core.state import (
     track_names_by_id,
     written_entry,
 )
+from bandroom.core.expression import EXPRESSION_FIELDS, written as expression_written
 from bandroom.core.lyrics import LYRICS_FIELDS, vocal_named, vocal_setting, written as lyrics_written
 from bandroom.core.state import INSTRUMENT, VOCAL, VOCAL_SETTINGS, is_vocal
 from bandroom.core.sounds import is_soundfont_name
@@ -163,7 +165,7 @@ Reach = Callable[[tuple[Any, ...]], bool]
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED)
+_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, EXPRESSION_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -1664,6 +1666,17 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
     return name, {"track": name, "words": words}
 
 
+# --- expression_written ---------------------------------------------------
+
+
+def _expression_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Write how a vocal track's notes are sung (``expression.written``): as its words, only the vocal track's owner
+    (``require_sings``), and its guide is only read. What the write reads from the guide it holds already as values."""
+    check_argument_names("Expression", p, EXPRESSION_FIELDS)
+    name, _ = require_sings(state, author, p.get("track"))
+    return name, {"track": name, **expression_written(state, sending(state), name, p)}
+
+
 # --- mix_set ----------------------------------------------------------------
 
 
@@ -1691,7 +1704,7 @@ def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any
 
 
 def require_sings(state: dict[str, Any], author: str, name: Any) -> tuple[str, dict[str, Any]]:
-    """The vocal track whose words an author writes (``_lyrics_written``) or that an agent asks to have rendered: only
+    """The vocal track whose words or expression an author writes, or that an agent asks to have rendered: only
     its owner may, so a locked vocal track is written and rendered only when the person asks; the instrument it
     follows is only read."""
     found, track = vocal_named(state, name)
@@ -1796,6 +1809,7 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips_written,
     LYRICS_WRITTEN: _lyrics_written,
+    EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
 }
 _PREPARERS.update(TAG_PREPARERS)

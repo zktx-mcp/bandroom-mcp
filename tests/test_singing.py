@@ -27,6 +27,7 @@ from bandroom.studio import rendering
 from bandroom.studio.server import Studio
 
 from .conftest import finished, post, request
+from .test_expression import express
 from .test_lyrics import vocal, with_melody, write
 
 # The song read (/api/song) runs the engine for what the synthesizer holds, a wait on the host: not run here, and not what
@@ -155,16 +156,21 @@ class Engine:
         if job["voice"] == Engine.classic:
             self.lines.append({"files": [{"choice": "voice", "path": Engine.classic, "sha256": sha(Engine.files[Engine.classic])}]})
         elif self.vocoder is None:
-            self.lines.append({"refused": {"message": f"{job['voice']} is a DiffSinger voice, which is sung with a vocoder, and the track names none", "syllables": []}})
+            self.lines.append({"refused": {"message": f"{job['voice']} is a DiffSinger voice, which is sung with a vocoder, and the track names none", "syllables": [], "notes": [], "words": []}})
         else:
             self.lines.append({"files": [{"choice": choice, "path": path, "sha256": sha(data)} for choice in ("voice", "vocoder")
                                          for path, data in Engine.files.items() if path.startswith(f"{job[choice]}/")]})
+
+    def expression(self) -> dict[str, Any] | None:
+        """What it made of the expression it was given: for each note written with ``dyn``, by its start, a level line."""
+        written = [(note[0], one) for phrase in self.job["phrases"] for segment in phrase for note, one in zip(segment["notes"], segment.get("expression", [])) if one]
+        return {"switches": {"tenc": "use_tension_embed"}, "lines": [[start, {"dyn": one["dyn"]}] for start, one in written if "dyn" in one]} if written else None
 
     async def go(self) -> None:
         self.lines.append({"progress": {"stage": "render", "percent": 50.0}})
         self.lines.append({"refused": Engine.refusal} if Engine.refusal else {"result": {
             "rate": 44100, "samples": len(Engine.samples) // 4, "renderer": "DIFFSINGER" if self.vocoder else "WORLDLINE-R", "vocoder": self.vocoder, "methods": {"en": "A method"}, "color": "", "pitch": "notes",
-            "remarks": ["The first note starts later"], "phrases": [[["en/aa", 0.0, 0.625, 60.0, 60.0]]]}})
+            "remarks": ["The first note starts later"], "phrases": [[["en/aa", 0.0, 0.625, 60.0, 60.0, 0, 0]]], "expression": self.expression()}})
 
     def take(self) -> dict[str, Any]:
         lines, self.lines = self.lines, []
@@ -238,7 +244,7 @@ def test_a_track_is_rendered_whole_and_played_until_a_new_render_takes_its_place
     studio.store.append("ai.main", "track_updated", {"track": "lead", "voice": "tenor"})
     given = json.loads(read_as_page(studio, "/api/sing/given", track=str(lead_of(studio)))[1])["given"]
     assert (given["voice"], given["vocoder"], given["remarks"]) == ("singer", "vocoder", ["The first note starts later"])
-    assert (given["methods"], given["pitch"], given["phrases"]) == ({"en": "A method"}, "the notes' own", [[["en/aa", 0.0, 0.625, 60.0, 60.0]]])
+    assert (given["methods"], given["pitch"], given["phrases"]) == ({"en": "A method"}, "the notes' own", [[["en/aa", 0.0, 0.625, 60.0, 60.0, 1, 0]]])  # note 1's word, its first sound
     studio.store.append("ai.main", "track_updated", {"track": "lead", "voice": "singer"})
 
     # asked again as it is, it is rendered again, and the new render takes the place of the one kept, which is kept no more
@@ -257,7 +263,7 @@ def test_a_track_is_rendered_whole_and_played_until_a_new_render_takes_its_place
         rewrite_lead(studio.store, SPLIT)
 
     def refused() -> None:
-        engine.refusal = {"message": "'lu' has no vowel.", "syllables": [3]}
+        engine.refusal = {"message": "'lu' has no vowel.", "syllables": [3], "notes": [], "words": []}
 
     def died() -> None:
         engine.started[-1].died, engine.started[-1].lines = True, []
@@ -278,6 +284,35 @@ def test_a_track_is_rendered_whole_and_played_until_a_new_render_takes_its_place
     assert ended(studio)["error"]["code"] == "TRACK_MISSING"
     work = work_read(studio.ws, studio.store, monotonic() + TIMEOUT_S)
     assert [r for r in work.renders if r["track"] == track] == [] and track not in work.known
+
+
+def test_the_expression_written_is_sung_with_at_the_next_render_and_told_as_it_was_sung(studio: Studio, engine: type[Engine]) -> None:
+    write_lead(studio.store)
+
+    def shown() -> dict[str, Any]:  # what the page shows on the track's head
+        return json.loads(read_as_page(studio, "/api/sing/given", track=str(lead_of(studio)))[1])
+
+    first = sung(studio)
+    assert (shown()["render"], shown()["expression"]) == (first["render"], {}) and "expression" not in shown()["given"]
+    # written on the third note's word: its second note alone, and the note before it
+    express(studio.store, {"notes": 2, "dyn": -60}, {"notes": 4, "bend": [[0, 0], [480, 50]]})
+    bent = {"bend": [[0, 0], [480, 50]]}
+    assert (song_vocal(studio)["current"]["id"], shown()["expression"]["notes"]) == (first["render"], [[2, "1:2:0", {"dyn": -60}], [4, "1:4:0", bent]])
+    # a control the voice does not take is refused with the notes it is written for, each with the note its word begins on
+    # where it goes on with one, and the render kept stays
+    engine.refusal = {"message": "The voice takes no bend.", "syllables": [], "notes": [1440], "words": [[1440, 960]]}
+    failed = sung(studio)
+    assert (failed["error"]["code"], failed["error"]["where"]) == ("CANNOT_SING", "expression")
+    assert "lead: The voice takes no bend. Note 4 (at 1:4:0). Note 4 goes on with the word note 3 begins." in failed["message"]
+    assert shown()["render"] == first["render"] and "expression" not in shown()["given"]
+    engine.refusal = None
+    second = sung(studio)
+    assert [segment.get("expression") for segment in engine.started[-1].job["phrases"][0]] == [None, [{"dyn": -60}], [None, bent]]
+    # what it was sung with is the render's own, whatever is written after it
+    express(studio.store, replace=True)
+    now = shown()
+    assert (now["render"], now["expression"]) == (second["render"], {})
+    assert (now["given"]["expression"]["switches"], now["given"]["expression"]["notes"]) == ({"tenc": "use_tension_embed"}, [[2, 0.625, {"dyn": -60}, {"dyn": -60}], [4, 1.875, bent, {}]])
 
 
 def test_a_render_is_told_to_the_work_it_was_asked_for_in_only(studio: Studio, engine: type[Engine]) -> None:
@@ -442,12 +477,15 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_how_its
     # other files than the track was rendered with, or what the engine cannot sing: the request is finished with that, and
     # only the person confirms files
     engine.files["vocoder/model.onnx"] = b"another vocoder"
-    for refusal, outcome in ((None, "confirmation_needed"), ({"message": "It has no vowel", "syllables": []}, "failed")):
+    refused = {"message": "It has no vowel", "syllables": [], "notes": [], "words": []}  # all the engine says with a refusal (Program.cs)
+    for refusal, outcome, code, why in ((None, "confirmation_needed", None, "The files lead is sung with changed since it was rendered: vocoder/model.onnx"),
+                                        (refused, "failed", "CANNOT_SING", "lead: It has no vowel.")):
         engine.refusal = refusal
         asked = ask()
         assert claim(asked)[0] == 200 and sung(studio, request=asked)["outcome"] == outcome
         said = song_vocal(studio)["request"]
-        assert (said["id"], said["state"], said["outcome"]["outcome"]) == (asked, "finished", outcome) and said["outcome"]["message"]
+        assert (said["id"], said["state"], said["outcome"]["outcome"], said["outcome"]["message"]) == (asked, "finished", outcome, why)
+        assert said["outcome"].get("error", {}).get("code") == code
         engine.files["vocoder/model.onnx"] = b"a vocoder"
     # claimed for a track changed since it was asked: finished as refused at once, and not sung; asking it let go of the
     # one asked too long ago for any call to wait for it

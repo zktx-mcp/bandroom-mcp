@@ -14,8 +14,9 @@ What the reader observed:
   or a name of one held by something other than a file, has a ``problem`` instead;
 - ``banks``: each folder with a ``character.txt`` (``path``): how that stands (``character``), what the
   ``character.yaml`` beside it says it is (``singer_type``, when it does), whether an ``enuconfig.yaml`` is there
-  (``enuconfig``), the voice colors its subbanks name (``colors``) and its prefix maps do (``map_colors``), in the
-  engine's order, and ``yaml_problem`` when the ``character.yaml`` could not be read;
+  (``enuconfig``), the voice colors its subbanks name (``colors``; ``suffixes``: the suffix each is given there) and its
+  prefix maps do (``map_colors``), in the engine's order, and ``yaml_problem`` when the ``character.yaml`` could not be
+  read;
 - ``requested``: how each folder asked about (a lyrics' voice and vocoder) stands, "folder" or a problem, looked at
   part by part from ``Resources/`` as a config's files are;
 - ``engine``: what the singing engine says of itself (``engine.vocal.about``), or None without one: what it takes a
@@ -59,6 +60,12 @@ The judgement:
   InvokeDiffsinger): each setting is one it takes on both sides and the same on both, but for ``mel_base``, which it
   converts; and both their models are files that are there. A setting not known on either side is unknown, never equal.
   Agreement is what was compared; it does not promise how the pair sounds.
+- Which expression a voice takes (``Resources.expression``) is the engine's own table of its controls (``expressions``:
+  each control with the types of voice whose renderer takes it, whether it needs voice colors, and for a DiffSinger one
+  the switch of a config that says a model has the input for it: ``{file, key}``, off where it is left out), held against
+  the configs read here. A DiffSinger voice has a color by the speaker its ``dsconfig.yaml`` names for the suffix the
+  color is given (``_spoken``): without one there is none to mix in or sing with. One the engine takes is given to the
+  voice; how much is heard of it is the voice's own.
 - Only folders a lyrics' voice or vocoder can name (``is_visible_path``) are listed.
 """
 
@@ -135,6 +142,23 @@ def _colors(found: dict[str, Any]) -> list[str]:
     return [] if bank is None else bank["colors"] or (bank["map_colors"] if found["type"] == CLASSIC else [])
 
 
+def _spoken(found: dict[str, Any]) -> list[str]:
+    """The colors of a DiffSinger voice whose suffix is a speaker its config names, by its whole name or the last parts of
+    its path (DiffSingerSpeakerEmbedManager.getSpeakerIndexBySuffix): for another the engine takes the first speaker."""
+    speakers = found["config"]["content"].get("speakers")
+    named = [f"/{name}".replace("\\", "/") for name in speakers] if isinstance(speakers, list) else []
+    return [color for color in _colors(found) if any(name.endswith(f"/{found['bank']['suffixes'][color]}".replace("\\", "/")) for name in named)]
+
+
+def _uncolored(found: dict[str, Any]) -> str | None:
+    """Why a voice has no color to sing in, or None when it has one."""
+    if not any(_colors(found)):
+        return "the voicebank names no voice colors"
+    if found["type"] == DIFFSINGER and not _spoken(found):
+        return f"its {DSCONFIG} names no speaker for any of its voice colors"
+    return None
+
+
 class Resources:
     """What ``Resources/`` holds for singing, judged from one observation."""
 
@@ -142,11 +166,11 @@ class Resources:
         self.folder: str = observed["resources"]
         self.unexamined: dict[str, str] = {path: problem for path, problem in observed["unexamined"]}
         self.requested: dict[str, str] = observed["requested"]
-        self.engine: dict[str, Any] = observed["engine"] or {"dsconfig": {}, "vocoder": {}}
+        self.engine: dict[str, Any] = observed["engine"] or {"dsconfig": {}, "vocoder": {}, "expressions": {}}
         self.voices: dict[str, dict[str, Any]] = {}  # {type, bank: None without a character.txt, config: a DiffSinger one's}
         self.vocoders: dict[str, dict[str, Any]] = {}
         self.refused: dict[tuple[str, str], str] = {}  # (folder, file): why it is no voicebank or vocoder
-        configs = {(config["path"], config["file"]): config for config in observed["configs"]}
+        self.configs = configs = {(config["path"], config["file"]): config for config in observed["configs"]}
         banks = {bank["path"]: bank for bank in observed["banks"]}
         for path, bank in banks.items():
             kind = _type(bank, (path, DSCONFIG) in configs)
@@ -191,10 +215,48 @@ class Resources:
         standing = self.requested.get(path, FOLDER)
         return standing if standing != FOLDER else MISSING
 
-    def voice(self, path: str) -> dict[str, Any]:
-        """What is known of the voicebank in ``path``: its ``type``, how its ``character.txt`` stands (``character``) and
-        its voice colors when it names any (``voice_colors``; ``character_yaml_problem`` when its ``character.yaml``
-        could not be read). Of a DiffSinger one also whether its acoustic model is there (``acoustic``), the languages it
+    def expression(self, path: str, vocoder: str | None) -> dict[str, Any]:
+        """What the voicebank in ``path`` takes of the expression a vocal track can be written with, as far as its files
+        and those of ``vocoder`` say (None: none is named): the controls it takes (``taken``), those it does not and why
+        (``not_taken``), and those that cannot be told and why (``not_known``)."""
+        found = self.voices[path]
+        kind, uncolored = found["type"], _uncolored(found)
+        taken: list[str] = []
+        not_taken: dict[str, str] = {}
+        not_known: dict[str, str] = {}
+        for name, control in self.engine["expressions"].items():
+            needs = control.get("needs") if kind == DIFFSINGER else None
+            if not control[kind]:
+                not_taken[name] = f"no {kind} voice takes it"
+            elif control.get("colors") and "yaml_problem" in (found["bank"] or {}):
+                not_known[name] = "its character.yaml, which names its voice colors, could not be read"
+            elif control.get("colors") and uncolored is not None:
+                not_taken[name] = uncolored
+            elif needs is None:
+                taken.append(name)
+            elif needs["file"] == VOCODER_CONFIG and vocoder is None:
+                not_known[name] = f"it depends on the vocoder ({needs['key']} in its {VOCODER_CONFIG})"
+            else:
+                folder, _, file = needs["file"].rpartition("/")
+                at = vocoder if file == VOCODER_CONFIG else f"{path}/{folder}" if folder else path
+                config = self.configs.get((at, file), {})
+                if "content" in config:
+                    if config["content"].get(needs["key"]) is True:
+                        taken.append(name)
+                    else:
+                        not_taken[name] = f"{needs['key']} is not on in {at}/{file}"
+                elif "problem" in config or at in self.unexamined:
+                    not_known[name] = f"{at}/{file} could not be read"
+                else:
+                    not_taken[name] = f"there is no {at}/{file}"
+        return {"taken": taken, **({"not_taken": not_taken} if not_taken else {}), **({"not_known": not_known} if not_known else {})}
+
+    def voice(self, path: str, vocoder: str | None = None) -> dict[str, Any]:
+        """What is known of the voicebank in ``path``: its ``type``, how its ``character.txt`` stands (``character``),
+        the expression it takes, sung with ``vocoder`` when one is named (``expression``, when the engine can say), and
+        its voice colors when it names any (``voice_colors``; ``voice_colors_without_speaker``: those a DiffSinger one has
+        no speaker for, when any; ``character_yaml_problem`` when its ``character.yaml`` could not be read). Of a
+        DiffSinger one also whether its acoustic model is there (``acoustic``), the languages it
         names by where (``_claims``; ``*_problem`` when the table or the dictionaries could not be read), ``num_lang``,
         ``use_lang_id`` and the vocoder it names (``vocoder_name``) as written, the settings it leaves to the engine's
         own values (``settings_defaulted``, when any), its own vocoder (``bundled_vocoder``) and every vocoder it agrees
@@ -204,8 +266,12 @@ class Resources:
         out: dict[str, Any] = {"type": found["type"], "character": bank["character"] if bank is not None else MISSING}
         if any(colors := _colors(found)):
             out["voice_colors"] = colors
+            if config is not None and (without := [color for color in colors if color not in _spoken(found)]):
+                out["voice_colors_without_speaker"] = without
         if bank is not None and "yaml_problem" in bank:
             out["character_yaml_problem"] = bank["yaml_problem"]
+        if self.engine["expressions"]:
+            out["expression"] = self.expression(path, vocoder)
         if config is None:
             return out
         content, files, claims = config["content"], config["files"], _claims(config)
@@ -293,7 +359,7 @@ def chosen(record: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
     voice, vocoder = record.get("voice"), record.get("vocoder")
     voice_problem = found.problem(voice, VOICE_FILES) if voice is not None else None
     if voice is not None:
-        out["voice"] = {"problem": voice_problem} if voice_problem else found.voice(voice)
+        out["voice"] = {"problem": voice_problem} if voice_problem else found.voice(voice, vocoder)
     kind = found.voices[voice]["type"] if voice is not None and not voice_problem else None
     if vocoder is not None:
         problem = found.problem(vocoder, VOCODER_FILES)

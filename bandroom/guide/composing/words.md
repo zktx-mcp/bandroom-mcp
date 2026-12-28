@@ -33,8 +33,9 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | track | A named part such as `Piano` or `Lead vocal`, named in tools as `track`; names are unique across kinds. Its `kind`, fixed when made, is `instrument` (the default) or `vocal`. |
 | clip | One instrument track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
 | lyrics | A vocal track's words to sing, kept apart from the notes: `text`, `language`, `marks` and `fit`. `write_lyrics` writes them; a melody edit never changes them. |
-| vocal track | A track of kind `vocal`: its owner, `mix` (volume, pan and effect sends), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
+| vocal track | A track of kind `vocal`: its owner, `mix` (volume, pan and effect sends), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics, its expression and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
 | guide | The instrument track a vocal track's lyrics are fitted to (`fit.track`). Only read: its owner, lock and mute do not matter. |
+| expression (of a vocal track) | How its notes are sung: level, pitch gestures, the voice's tone and single sounds, written for each note as the song plays it and kept on the vocal track (`write_expression`). Not CC 11 of an instrument, the controller of the same name. |
 | render | A vocal track rendered whole, rests included, by the studio; the work keeps one per vocal track, played until it is rendered again (`singing`). |
 | muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and the WAV export, the song unchanged. A new vocal track starts muted, an instrument track on. |
 | fit | Which notes of one instrument track's melody sing which syllable of a vocal track's lyrics. It is `current` while that melody stays as read, `stale` once it changed or the guide is gone, `none` without a fit. It determines caption timing, MIDI lyric events and readiness to render. Saved audio plays independently. |
@@ -44,7 +45,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | voice | The voicebank that sings a vocal track, a Classic UTAU or a DiffSinger one, by its folder's path inside `Resources/`. `get_voices` lists them. |
 | vocoder | What turns a DiffSinger voicebank's output into sound, chosen per vocal track by its folder's path inside `Resources/`; none unless chosen. |
 | marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
-| input | What a vocal track is rendered from while its fit is current: the sung notes with their seconds, what each sung span says and how, and what sings them, as `detail="lyrics"` gives it (`input`); it changes when any of these does. |
+| input | What a vocal track is rendered from while its fit is current: the sung notes with their seconds, the expression they are written with, what each sung span says and how, and what sings them, as `detail="lyrics"` gives it (`input`); it changes when any of these does. |
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend and pressure (each on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |

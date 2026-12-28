@@ -584,7 +584,7 @@ function headButton(className, label, pressed, action) {
 
 // One head per track, instrument and vocal, in track order, beside its lane: its name, its mute and its lock (the
 // Mix view shows a locked track's padlock before its name, and its volume takes the lock's place). An instrument track's head shows its
-// sound; a vocal track's, how its render stands and what its render was given (vocals.js ``studio.vocalHead``). A press on
+// sound; a vocal track's, how its render stands, its expression and what its render was given (vocals.js ``studio.vocalHead``). A press on
 // the head focuses its track in the Track view and picks it in the Mix view (``studio.pressHead``).
 function renderHeads() {
   const heads = $("heads");

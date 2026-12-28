@@ -17,6 +17,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `performed` | After a change, you check what plays where you did not write: shared clips, moved `last` settings, starting values that reach later bars, transitions, kept points. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `lyrics` | The song has words to sing: make a vocal track with its voice, write its words apart from the notes with their language, and fit them to a melody, verse by verse, again on request when the melody changes. |
+| `expression` | You shape how a vocal track sings: loudness, bends, vibrato, slides between notes, the voice's tone, single sounds; or its guide's playing is to reach the voice, and which sound suits such a guide. |
 | `singing` | A vocal track is to be heard: when it is rendered whole and played, how its words are said, asking with `sing`, and reading what was rendered. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person wrote there, or answer them. |
@@ -40,5 +41,5 @@ You can write notes and measure them. You hear the result only if your app actua
 2. Write the notes: chords, lines, accompaniment.
 3. Humanize the instrument tracks (see `performance`): small changes to timing, loudness and length that make notes sound played. Keep it a separate step from writing the notes, so the feel can change without rewriting the music.
 4. Add what the notes alone cannot say: automation, the mix, tempo changes (see `automation`, `mix`, `tempo`).
-5. For vocals, fit each track’s words to its guide melody (`lyrics`). To hear the result, render the track in the open studio and have the person switch it on (`singing`).
+5. For vocals, fit each track’s words to its guide melody (`lyrics`) and write how they are sung where the person asks for it, the guide's own playing a first take of it (`expression`, with the sounds that make a guide play like a voice). To hear the result, render the track in the open studio and have the person switch it on (`singing`).
 6. Check the numbers and ask the person to listen after the studio shows the expected revision. Check any playback or export warning separately.

@@ -42,6 +42,7 @@ Each replacement gives the active work a new ID. The project keeps its connectio
 | `track_deleted` | A track removed: an instrument track with its clips, a vocal track with its words and the audio it keeps. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
 | `lyrics_written` | A vocal track's words written whole, or cleared (`write_lyrics`). | the vocal track |
+| `expression_written` | How a vocal track sings some of its notes, or taken away (`write_expression`). | the vocal track |
 | `mix_set` | The person's mix of tracks, instrument and vocal, in one change (the studio's Mix view): only their mix levels. | `tracks Bass, Lead vocal` |
 | `library_added` | Registration of the main agent for a new song. | the agent (`ai.main@1`) |
 | `tag_created`, `tag_updated`, `tag_deleted`, `tag_restored` | A tag made, renamed or moved, deleted, restored (see `tags`). | the tag (its name before a rename) |

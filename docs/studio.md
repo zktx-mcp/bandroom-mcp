@@ -35,6 +35,10 @@ A crossed-out speaker means the track is muted. The top speaker controls all tra
 
 After changing the melody, ask the assistant to refit the words. Press **Sing** again to hear changes. The caption follows the written words, while playback keeps the previous recording until a new render succeeds. The assistant can also request a render with Studio open. See [Singing](../bandroom/guide/composing/singing.md) for render requests, pronunciation, timing and what happens if a vocal has no recording.
 
+### Shape how it is sung
+
+Ask the assistant for what you want to hear: "follow how the guide swells", "slide into the last word", "less vibrato in bar 12". It writes the vocal's level, pitch and voice note by note, and can take what the guide plays as a start. Press **Sing** to hear it. A later change to the guide doesn't change the vocal, so ask again to start over from the guide. **ⓘ** shows the expression written now and, for the kept render, what was written and what the engine was given for each note and sound. Only listening tells what is heard. A voice takes only some controls. When it can't take one you asked for, the render is refused with the reason and the last recording stays. See [Expression](../bandroom/guide/composing/expression.md).
+
 ### Check voice files
 
 The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it compares a DiffSinger voicebank with a vocoder. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What sings a track](../bandroom/guide/composing/singing.md#what-sings-a-track).

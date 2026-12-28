@@ -18,8 +18,10 @@ too) and fits them as two verses to the two occurrences of one melody (with a he
 with a hint and with a language), makes them stale with a melody change, writes the melody back and clears the first
 vocal track's words; then the person moves the volumes of the instrument track and a vocal track together in one change,
 as the Mix view's linked volume does; the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one,
-voice color and pronunciation of the other); last, the agent changes one vocal track's delay send and takes its chorus
-send back to the default, and the person sets the other's reverb send to zero; `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
+voice color and pronunciation of the other); the agent changes one vocal track's delay send and takes its chorus
+send back to the default, and the person sets the other's reverb send to zero; last, the agent writes the expression of
+each verse's notes (a line over a passage, vibrato, a glide, a fixed pitch, colors and single sounds), takes some of one's
+away and starts the other's over; `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
 kind of ``system_exclusive`` entry but the synthesizer's own settings, XG part settings, drum parts, the synthesizer's own
 settings and a single key's bend; `placed_settings` changes on the song's bars what a track's part and channel hold (a
 random pan over the mix, the bend range under bends that hold, the octave's tuning, the mono and poly switch), the keys of

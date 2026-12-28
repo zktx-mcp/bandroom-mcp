@@ -13,13 +13,15 @@ from bandroom.dsl.compile_notes import Note
 class PlacedNote:
     """A written note where it plays: the note (its pitch transposed, its length cut at the song's end; its ``index``
     the authored note's, as the compiler gives it, so two identical notes stay two and a note stays the one written
-    whatever is left out or reordered before it), the occurrence and the pass of its section it plays in, and its song
-    tick."""
+    whatever is left out or reordered before it), the occurrence and the pass of its section it plays in, its song
+    tick, and the note as its clip has it (``written``: its pitch before the occurrence transposes it, its whole
+    length)."""
 
     note: Note
     occurrence: Occurrence
     start: int
     pass_: int
+    written: Note
 
     @property
     def end(self) -> int:
@@ -44,5 +46,5 @@ def placed_notes(layout: Layout, compiled: dict[str, Compiled], *, drums: bool =
             for note, pitch in here.notes:
                 if first <= note.start < end and pitch is not None:
                     start = span.song_tick(note.start)
-                    out.append(PlacedNote(note._replace(pitch=pitch, duration=min(note.duration, layout.end - start)), occurrence, start, span.pass_))
+                    out.append(PlacedNote(note._replace(pitch=pitch, duration=min(note.duration, layout.end - start)), occurrence, start, span.pass_, note))
     return out

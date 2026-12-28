@@ -52,8 +52,9 @@ TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
 # instrument and clips what sings and what is sung. Its settings say what sings its words (``core.lyrics``): the
 # voicebank and its color, the vocoder, and by language how it is pronounced and the lexicons, each held only when
 # given and taken away by `unset`. Its words are written whole by write_lyrics and cleared by it alone: the text, its
-# language and marks, and its fit. A track made without a kind, or with INSTRUMENT, is an instrument track, which holds
-# no kind.
+# language and marks, and its fit. How its notes are sung is its ``expression``, written by write_expression alone and
+# held only while there is some: neither its words nor its settings, so writing those keeps it (``core.expression``). A
+# track made without a kind, or with INSTRUMENT, is an instrument track, which holds no kind.
 INSTRUMENT, VOCAL = "instrument", "vocal"
 VOCAL_SETTINGS = ("voice", "voice_color", "vocoder", "pronunciation", "lexicons")
 WORDS = ("text", "language", "marks", "fit")
@@ -119,7 +120,7 @@ def clone(state: dict[str, Any]) -> dict[str, Any]:
 PROJECT_CREATED, LIBRARY_ADDED = "project_created", "library_added"
 SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "effects_set"
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
-LYRICS_WRITTEN = "lyrics_written"
+LYRICS_WRITTEN, EXPRESSION_WRITTEN = "lyrics_written", "expression_written"
 MIX_SET = "mix_set"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos).
 ANNOTATION_KEYS = ("tags",)
@@ -266,6 +267,16 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
     track.update(p["words"] or {})
 
 
+def _expression_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """The expression of some notes of a vocal track, each note's as it is from now on (none: the note's is taken
+    away), in place of what the track holds for those notes; with ``replace``, of the whole track. In the order of the
+    notes' keys (``core.expression.note_key``)."""
+    track = state["tracks"][p["track"]]
+    kept = {} if p.get("replace") else {tuple(entry["note"]): entry for entry in track.get("expression", [])}
+    kept.update({tuple(entry["note"]): entry for entry in p["notes"]})
+    hold(track, "expression", [kept[key] for key in sorted(kept) if kept[key]["set"]])
+
+
 def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     """The person's mix of tracks, in one change: each one's levels laid over the ones it has, as a track update lays
     them. A vocal track keeps everything else it holds (its words, fit and voice choices)."""
@@ -355,6 +366,7 @@ _HANDLERS = {
     MEMO_RESTORED: _deleted(False),
     CLIPS_WRITTEN: _clips_written,
     LYRICS_WRITTEN: _lyrics_written,
+    EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
 }
 

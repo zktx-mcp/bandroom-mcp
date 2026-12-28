@@ -46,11 +46,13 @@ from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sound
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
+from bandroom.core.expression import COLOR as COLOR_MIX, CURVES as EXPRESSION_LINES, LEVELS as EXPRESSION_LEVELS, SOUNDS as EXPRESSION_SOUNDS, TIMING, VIBRATO, Range
+from bandroom.core.guide_expression import reads_held, resolved
 from bandroom.core.layout import song_layout
 from bandroom.core.lookup import BLOCKS, block_guide
 from bandroom.core.lyrics import VOCAL_MIX
 from bandroom.core.state import (
-    CLIPS_WRITTEN, EFFECTS_SET, INSTRUMENT, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS,
+    CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, INSTRUMENT, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS,
     VOCAL, VOCAL_SETTINGS, agents,
 )
 from bandroom.core.rules import MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
@@ -75,6 +77,11 @@ from bandroom.workspace import (
 SING_TRIES = 3
 SING_POLL_S = 0.5
 SING_RESERVE_S = 2.0
+HELD_TRIES = 3  # how many times what the guide plays is read again for a write while the song moves on
+
+
+class _SongMoved(Exception):
+    """The song a write was decided from is not the one it would be recorded in."""
 
 
 @dataclass(frozen=True)
@@ -295,10 +302,11 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
         "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
         "and plays it whatever changed since: words, fit, voice, notes or tempo), none, or unreadable; the render it plays (current: its place, and given: the voice, "
-        "vocoder (null for a Classic voicebank's), methods and color it was made with, the engine's remarks, and each phoneme with its time and pitch as the engine's score had them, "
-        "not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
-        "apart from what it needs before it can be rendered (needs: fit, voice, vocoder). "
-        "detail='melody': the notes an instrument track plays, numbered in the order it plays them over the whole song, with the melody identity a fit is "
+        "vocoder (null for a Classic voicebank's), methods and color it was made with, the engine's remarks, each phoneme with its time and pitch as the engine's score had them, and "
+        "the expression it was sung with and what the engine made of it, not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
+        "apart from what it needs before it can be rendered (needs: fit, voice, vocoder). expression: what is written now for each note sung, whatever the render was sung with, "
+        "for notes not sung now (not_sung, with the key that takes it away), and what of it the voice does not take (not_taken). With bars, only the syllables, notes and phonemes that start in them. "
+        "detail='melody': the notes an instrument track plays, with their velocities, numbered in the order it plays them over the whole song, with the melody identity a fit is "
         "written with and what the vocal tracks that follow it sing on them (needs track; get_guide('lyrics'))."
     )
     async def get_state(
@@ -314,8 +322,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 raise BandroomError(
                     "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=_NEEDED_HINTS.get(name, "Use a name from the song's occurrences or tracks.")
                 )
-            if value is not None and name not in takes:
-                others = ", ".join(f"detail='{d}'" for d, (_, its, _) in _GET_STATE.items() if name in its)
+            if value is not None and name not in (*takes, *_MAY_TAKE.get(detail, ())):
+                others = ", ".join(f"detail='{d}'" for d, (_, its, _) in _GET_STATE.items() if name in (*its, *_MAY_TAKE.get(d, ())))
                 raise BandroomError(
                     "BAD_ARGUMENT",
                     f"detail='{detail}' takes no {name}",
@@ -333,7 +341,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 state = store.state_of(work.revision, work=work.work)
             except BandroomError as exc:  # a replaced folder too: the opened log's track, nothing of the folder's
                 work = exc  # told as such, never as no line
-            return view(state, *named, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work,
+            return view(state, *named, bars=bars, resources=functools.partial(observe_resources, ws, store, calls.deadline()), work=work,
                         evidence=functools.partial(render_evidence, ws, store, calls.deadline()))
         if detail == "summary":
             assert store.work is not None  # the work this state was read from
@@ -527,7 +535,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "characters (code points) from 0. The guide is only read: its owner, lock and mute do not matter. "
         "A change to the melody leaves the lyrics as they are and their fit stale (write answers list lyrics_stale): read the melody again and write the fit again. "
         "Neither the words nor the fit change the audio the track keeps: it plays its last render until it is rendered again (sing). "
-        "What sings them and the track's mix are set_track's. Only the vocal track's owner writes its words. Read get_guide('lyrics')."
+        "The track's expression (write_expression) stays with the notes it was written for: what was written for a note the new fit does not sing is kept, not sung, and named in the answer "
+        "(expression.not_sung). What sings them and the track's mix are set_track's. Only the vocal track's owner writes its words. Read get_guide('lyrics')."
     )
     def write_lyrics(
         track: str,
@@ -538,6 +547,52 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     ) -> dict[str, Any]:
         given = {"track": track, "text": text, "language": language, "marks": marks, "fit": fit}
         return write_answer(store.append(caller(), LYRICS_WRITTEN, supplied(given)))
+
+    @tool(
+        "Write a vocal track's expression",
+        "Write how a vocal track sings its notes: level, pitch and voice, note by note. It is kept on the vocal track, apart from its words, voice and mix and from its guide "
+        "(a later change to the guide changes none of it), and is heard once the track is rendered again (sing). "
+        "notes: items taken in order, each naming notes and what to write for them. Notes are named by their numbers in get_state(detail='melody', track=the guide), with the "
+        "identity it gives as melody, while the track's fit is current: {'notes': 7} or {'notes': [7, 9]} each note by itself, {'from': 5, 'to': 12} the notes sung from 5 to 12 as one "
+        "passage, which one line runs over. A write changes the controls it gives on the notes it names and nothing else; null takes a control away, 'clear': true all of a note's "
+        "before what the item writes. What was written for a note no longer sung is kept, not sung, and listed (get_state(detail='lyrics'): expression.not_sung); "
+        "{'not_sung': 'all' or [its keys], 'clear': true} takes it away. replace=true takes the track's whole expression away first, to start over. "
+        "Lines: one whole number for all of it; points [[place, value], ...], straight from one to the next, a place being ticks from the start of the first note named or 'bar:beat:tick' over the song; "
+        "{'each': [one for each note named]}; or {'from_guide': {'source': 'expression', 'map': [[0, -240], [127, 0]]}}, what the guide plays there (get_guide('expression')). They are "
+        f"{_ranges(EXPRESSION_LINES)}, and colors, {{'a voice color': a line}}, each {_reach(COLOR_MIX)}. dyn is the level in tenths of a decibel (-240 is silence), bend is cents added to the pitch sung; the others change the voice. "
+        f"One number a note: {_ranges(EXPRESSION_LEVELS)}; accent is added to dyn (also 'each', and from_guide of 'velocity'), tuning is cents. "
+        f"vibrato: {{'length': percent of the note up to its end, 0 for none, ...}} ({_ranges(VIBRATO)}). glide: [[ms from the note's start, cents from its pitch, shape], ...], null for the first one's cents "
+        "being the pitch of the note before. fixed_pitch: cents from the note's own pitch, for all of it or from the first point up to the last: the pitch there whatever else moves it, the rest of the note and of earlier stretches as it was. "
+        f"For every sound of the word a note begins: {_ranges(EXPRESSION_SOUNDS)}, dir (true or false), clr and clry (a voice color's name). sounds: single sounds of it, "
+        "[{'index': 1, 'sound': 'a', ...}], as the kept render's given names them, with any of those and "
+        f"{', '.join(TIMING)}. One item writes these for a passage, too: a note named after another one holds them as with_word, which counts only where a word begins on it, so a word's first note says them for all of the word. "
+        "Which of these a voice takes is told with it (expression in get_voices and in get_state(detail='lyrics')'s resources); one it does not take is kept as written, and a render "
+        "of a note written with it is refused, saying why, unless its value asks for what the voice does without it. Only the vocal track's owner writes its expression. Read get_guide('expression')."
+    )
+    async def write_expression(
+        track: str,
+        melody: str | None = None,
+        notes: list[dict[str, Any]] | None = None,
+        replace: bool | None = None,
+    ) -> dict[str, Any]:
+        agent, given = caller(), supplied({"track": track, "melody": melody, "notes": notes, "replace": replace})
+        # The track the name given is of now, by its id: what is written is that one's, whatever each is called by then.
+        target = require_sings(store.state, agent, track)[1]["id"]
+        from_held = reads_held(given)
+        for _ in range(HELD_TRIES):
+            held = await engine_held(ws, store.state, deadline=calls.deadline()) if from_held else None
+
+            def values(current: dict[str, Any]) -> dict[str, Any]:
+                if held is not None and held.revision != current["revision"]:
+                    raise _SongMoved
+                name, _ = require_sings(current, agent, track_named(current, target))
+                return resolved(current, held, name, {**given, "track": name})
+
+            try:
+                return write_answer(store.append(agent, EXPRESSION_WRITTEN, values))
+            except _SongMoved:  # what was read is of the song before: read again, of the song as it is now
+                continue
+        raise BandroomError("WORK_CONFLICT", "The song kept changing while what the guide plays was being read", hint="Nothing was written. Write again.")
 
     @tool(
         "Edit track settings",
@@ -644,8 +699,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "List the voicebanks and vocoders in the project's Resources/ folder (subfolders too), each by its folder's path there, as a vocal track "
         "takes them for voice and vocoder (create_track, set_track). A voicebank is a folder with a character.txt, of one type (type): 'utau', a Classic UTAU one, sung from its recordings "
         "with no vocoder; or 'diffsinger', whose dsconfig.yaml declares an acoustic model, sung with a vocoder, a folder with a vocoder.yaml. "
-        "Each voicebank gives whether its character.txt is there (character: 'file', or why not; the singing engine takes none without it) and the voice_colors it names. "
-        "A DiffSinger one also gives whether its acoustic model file is there (acoustic) and the languages its files name, each list by "
+        "Each voicebank gives whether its character.txt is there (character: 'file', or why not; the singing engine takes none without it), the voice_colors it names, and which controls of write_expression it takes, as far as its files say "
+        "(expression: taken, not_taken and not_known, with why). A DiffSinger one also gives whether its acoustic model file is there (acoustic) and the languages its files name, each list by "
         "where it is written: language_ids (its language table) and dictionaries, with num_lang, use_lang_id and the vocoder its config names "
         "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those the engine takes its output to and whose models are there. "
         "A setting a config leaves out holds the engine's own value and is named in settings_defaulted; without the engine it is not known and matches nothing. "
@@ -887,8 +942,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "takes the place of the one the track kept. You may ask for a vocal track you own; the instrument track it follows is only read (its owner, "
         "lock and mute do not matter). The song is checked first: a track with no current fit or voice, or a sung word with neither a language nor a "
         "hint, is refused (CANNOT_SING), and nothing is asked. What the voicebank and the singing engine can do is found as it is rendered: words they "
-        "cannot say, a note too short for its sounds, a DiffSinger voice with no vocoder named, a missing file, dictionary, method or color fail the "
-        "request, and its outcome's message says which. "
+        "cannot say, a note too short for its sounds, a DiffSinger voice with no vocoder named, a missing file, dictionary, method or color, or expression written for a note "
+        "it sings that the voice does not take fail the request, its outcome's message says which, and the render the track keeps stays. "
         "A request to render asks for no change of the song. "
         "When no page takes it, it is withdrawn and nothing is rendered "
         "(SING_NOT_CLAIMED). When a voice, vocoder, pronunciation data or lexicon the track was rendered with has other files now, "
@@ -959,10 +1014,21 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                         "which may be a later one than this request's."}
 
 
+def _reach(within: Range) -> str:
+    """The values from a lowest to a highest, as a tool's description writes them: 0-127, or -64 to 63 across zero."""
+    low, high = within
+    return f"{low} to {high}" if low < 0 else f"{low}-{high}"
+
+
+def _ranges(controls: dict[str, Range]) -> str:
+    """Controls of expression with the values each takes, as a tool's description writes them: dyn -240 to 120, ..."""
+    return ", ".join(f"{name} {_reach(within)}" for name, within in controls.items())
+
+
 def _span(effect: str, setting: str) -> str:
-    """The values an effect setting takes, as a tool's description writes them: 0-127, or -64 to 63 across zero."""
+    """The values an effect setting takes (``_reach``)."""
     parameter = SETTINGS[effect][setting]
-    return f"{parameter.low} to {parameter.high}" if parameter.low < 0 else f"{parameter.low}-{parameter.high}"
+    return _reach((parameter.low, parameter.high))
 
 
 def _spans(effect: str, *settings: str) -> str:
@@ -1052,6 +1118,8 @@ _GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], str 
     "lyrics": (views.lyrics_view, ("track",), _RESOURCES),
     "melody": (views.melody_view, ("track",), None),
 }
+# What a level takes too, and is read whole without: the notes of a vocal track in some bars alone.
+_MAY_TAKE = {"lyrics": ("bars",)}
 # What to give when a detail needs an argument left out, beside a section's or a track's name.
 _NEEDED_HINTS = {
     "bars": "Give song bars, such as bars='9' or bars='9-12'.",
@@ -1299,7 +1367,7 @@ class _Tool:
 # the caller has read the song anew (``SongRead``). Being told of the replacement, or reading a clip, a tag or any other
 # part of the work there now, is not that.
 WORK_WRITES = frozenset({
-    "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "set_track", "delete_track",
+    "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "export_midi", "export_wav", "sing",
     "backup", "restore", "new_draft",
 })

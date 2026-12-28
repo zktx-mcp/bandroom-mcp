@@ -192,6 +192,9 @@ def test_a_recorded_log_sings_two_verses_with_a_held_syllable_and_a_note_not_sun
     # the levels each vocal track sets: a send set to 0 is held, one taken back to the default is not
     assert {name: store.state["tracks"][name].get("mix") for name in ("draft", "verse1", "verse2")} == {
         "draft": None, "verse1": {"volume": 70, "reverb": 0}, "verse2": {"volume": 90, "pan": 40, "reverb": 70, "delay": 35}}
+    # how each verse's own notes are sung: some of verse1's taken away again (note 3's whole), verse2's started over
+    written = {name: {number: set(one) for number, _, one in views.lyrics_view(store.state, name)["expression"]["notes"]} for name in ("verse1", "verse2")}
+    assert written == {"verse1": {1: {"dyn", "bend", "colors"}, 2: {"dyn", "vibrato"}, 4: {"dyn", "clr", "vel", "sounds"}, 5: {"glide", "fixed_pitch"}}, "verse2": {9: {"tenc"}}}
 
 
 def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
@@ -514,8 +517,8 @@ def test_a_vocal_tracks_words_are_written_and_read_before_there_is_any_instrumen
 def test_the_ai_reads_the_melody_and_fits_lyrics_to_it_through_the_tools(song: Session) -> None:
     with_melody(song["store"])
     melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Vocal"}))
-    assert melody["notes"][:2] == [[1, "1:1:0", "A", 1, 1, "C4", 480], [2, "1:2:0", "A", 1, 1, "D4", 480]]
-    assert melody["notes"][5] == [6, "4:1:0", "A", 2, 1, "C4", 480] and len(melody["notes"]) == 10
+    assert melody["notes"][:2] == [[1, "1:1:0", "A", 1, 1, "C4", 480, 90], [2, "1:2:0", "A", 1, 1, "D4", 480, 90]]
+    assert melody["notes"][5] == [6, "4:1:0", "A", 2, 1, "C4", 480, 90] and len(melody["notes"]) == 10
     text, syllables = fit_of(VERSE_1)
     payload(tool(song, "create_track", {"track": "verse1", "kind": "vocal", "voice": "tenor"}))
     answer = payload(tool(song, "write_lyrics", {"track": "verse1", "text": text, "fit": {"track": "Vocal", "melody": melody["melody"], "syllables": syllables}}))
@@ -527,7 +530,7 @@ def test_the_ai_reads_the_melody_and_fits_lyrics_to_it_through_the_tools(song: S
     answer = payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}]}))
     assert answer["lyrics_stale"] == ["verse1"]
     melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Vocal"}))
-    assert melody["notes"][8:10] == [[9, "4:4:0", "A", 2, 1, "F4", 480], [10, "5:1:0", "A", 2, 2, "C4", 480]] and len(melody["notes"]) == 14
+    assert melody["notes"][8:10] == [[9, "4:4:0", "A", 2, 1, "F4", 480, 90], [10, "5:1:0", "A", 2, 2, "C4", 480, 90]] and len(melody["notes"]) == 14
     text, syllables = fit_of([("a", [10]), ("gain\n", [11])])
     payload(tool(song, "create_track", {"track": "verse2", "kind": "vocal"}))
     payload(tool(song, "write_lyrics", {"track": "verse2", "text": text, "fit": {"track": "Vocal", "melody": melody["melody"], "syllables": syllables}}))

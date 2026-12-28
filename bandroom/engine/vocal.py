@@ -9,8 +9,12 @@ never another render's. Only the open studio's server starts one (``studio/rende
 ``methods`` ({name, voice: the type of voice it is for, "utau" (Classic) or "diffsinger", language, author, pack: the
 pronunciation data it reads, by OpenUtau's name of the file (``g2p-ko.zip``) or, for the dictionaries of Chinese
 characters, by the folder of them in csharp-pinyin's source (``dict/mandarin``), or null, dictionary: the file of a DiffSinger voice's
-``dsdur`` folder it reads first, or null}), and what it takes a DiffSinger voice's ``dsconfig.yaml`` (``dsconfig``) and a
-vocoder's ``vocoder.yaml`` (``vocoder``) to hold where they leave a key out.
+``dsdur`` folder it reads first, or null}), what it takes a DiffSinger voice's ``dsconfig.yaml`` (``dsconfig``) and a
+vocoder's ``vocoder.yaml`` (``vocoder``) to hold where they leave a key out, and which voices take each control of
+expression (``expressions``, ``engine/vocal/Expression.cs``: by the control's name in the song, {min, max: its range,
+null where it has none; utau, diffsinger: whether the renderer such a voice is sung with takes it; colors: true where it
+takes only colors the voice names; needs: {file, key}, the switch of a DiffSinger voice's or its vocoder's config that
+says its model has the input for it}).
 """
 
 from __future__ import annotations

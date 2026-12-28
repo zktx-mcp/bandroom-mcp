@@ -32,8 +32,8 @@ sing request the page claimed asks (``static/singing.js``), the track named by i
 engine, a process of its own, sings it beside the requests (``studio.rendering``), with the files the track's own voice,
 vocoder and pronunciation settings name, never a path a request gives. The page asks how it goes (``GET /api/sing``); the
 render is the server's to keep, in place of the one the track kept. A render is fetched by its id (``GET
-/api/sing/render``), what the models of the render a track plays were given when the person asks on its head (``GET
-/api/sing/given``), and the song (``/api/song``) says which render each vocal track plays, its newest sing request and
+/api/sing/render``), a track's expression as it is written and what the models of the render it plays were given when the
+person asks on its head (``GET /api/sing/given``), and the song (``/api/song``) says which render each vocal track plays, its newest sing request and
 what is switched off, from one read of the work paired with the state of the revision it was read at
 (``core.vocals``). An agent's sing request (the
 MCP tool sing) is claimed by one page only, while it is fresh and the track is still as asked and still the agent's
@@ -76,7 +76,7 @@ from bandroom.core.gm import FAMILIES, family
 from bandroom.core.rmidi import rmidi
 from bandroom.core.selection import load_selection, save_selection
 from bandroom.core.tracks import set_mix_in_studio, set_track_in_studio
-from bandroom.core.views import timeline
+from bandroom.core.views import expression_now, timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.engine import TIMEOUT_S, Performance, held, keep_mutes, performance, render_evidence, render_samples, sing_step, sing_steps, work_look, work_read
@@ -504,20 +504,20 @@ class Handling:
         return self._bytes(data, "application/octet-stream", headers={"X-Render-Id": str(number), "X-Render-Sha256": sha256})
 
     def _given(self, track: str | None) -> dict[str, Any]:
-        """What the models of the render the vocal track ``track`` (its id) plays now were given, when the person asks
-        for it on that track's head, with the render's id (``core.vocals.told_given``: or why its evidence cannot be
-        read); from one read of the work paired with the state of the revision it was read at, as the song is read.
-        NO_SUCH_RENDER when the track plays none."""
+        """What a vocal track (``track``: its id) is sung with, when the person asks for it on that track's head: the
+        expression written for it now (``expression``: ``core.views.expression_now``), and with the id of the render it
+        plays (``render``; null when it plays none) what that one's models were given (``core.vocals.told_given``: or why
+        its evidence cannot be read); from one read of the work paired with the state of the revision it was read at, as
+        the song is read."""
         ws, store = self.ws, self.store
         deadline = monotonic() + TIMEOUT_S
         work = work_read(ws, store, deadline)
         state = store.state_of(work.revision, work=work.work)
         name, _ = vocal_named(state, _track_given(state, track))
         part = next(part for part in vocals(state, sending(state), work) if part.name == name)
-        if part.current is None:
-            raise BandroomError("NO_SUCH_RENDER", f"{name} plays no render now", where="track", hint="The studio reads the song again on its next check.")
-        told = told_given(part.current, functools.partial(render_evidence, ws, store, deadline))
-        return {"project": self._project(), "track": part.id, "name": name, "render": part.current["id"], **told}
+        told = {} if part.current is None else told_given(part.current, functools.partial(render_evidence, ws, store, deadline))
+        return {"project": self._project(), "track": part.id, "name": name, "render": None if part.current is None else part.current["id"],
+                "expression": expression_now(state, part.id), **told}
 
     async def _sing(self, body: dict[str, Any]) -> dict[str, Any]:
         """Start rendering a vocal track (body {track: its id, input: what the page was given of it, request: the sing

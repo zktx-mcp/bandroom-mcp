@@ -19,8 +19,9 @@ namespace Bandroom.Vocal;
 /// the file the job names) or why it cannot be sung ("refused"). Everything else goes to standard error. It ends with
 /// its input: a studio that is gone leaves no engine behind.
 /// With "about" and an empty folder as its home, it writes what Bandroom tells of this build, which build.mjs keeps
-/// beside it (engine.json): its pronunciation methods, and what OpenUtau takes a DiffSinger voice's and a vocoder's
-/// configuration to hold where it leaves a key out.
+/// beside it (engine.json): its pronunciation methods, the controls it takes a note's expression by and what each needs
+/// of a voice (<see cref="Expression"/>), and what OpenUtau takes a DiffSinger voice's and a vocoder's configuration to
+/// hold where it leaves a key out.
 /// </summary>
 static class Program {
     static readonly JsonSerializerOptions Json = new() {
@@ -41,14 +42,14 @@ static class Program {
             if (args is ["about", string home]) {
                 Start(new MainLoop(), home);
                 output.WriteLine(JsonSerializer.Serialize(
-                    new { Methods = Method.Probe(), Dsconfig = new DsConfig(), Vocoder = new DsVocoderConfig() },
+                    new { Methods = Method.Probe(), Expressions = Expression.About(), Dsconfig = new DsConfig(), Vocoder = new DsVocoderConfig() },
                     new JsonSerializerOptions(Json) { IncludeFields = true })); // what is not there is said, as null
             } else {
                 Sing();
             }
             status = 0;
         } catch (Refusal refusal) {
-            Tell("refused", new { refusal.Message, refusal.Syllables });
+            Tell("refused", new { refusal.Message, refusal.Syllables, refusal.Notes, refusal.Words });
             status = 0;
         } catch (Exception e) {
             Console.Error.WriteLine(e);
@@ -131,15 +132,23 @@ sealed record Job(
 /// <summary>How a language's words are said: OpenUtau's method, by its name, and the data it needs.</summary>
 sealed record Pronunciation(string? Method, string? Data);
 
-/// <summary>A sung syllable's part in one phrase (bandroom/core/phrases.py), its notes [start tick, end tick, pitch].</summary>
-sealed record Segment(int Syllable, string Role, int[][] Notes, Said[] Said);
+/// <summary>
+/// A sung syllable's part in one phrase (bandroom/core/phrases.py), its notes [start tick, end tick, pitch], and, where
+/// any of them is written with expression, what each is written with, by control (null: nothing).
+/// </summary>
+sealed record Segment(int Syllable, string Role, int[][] Notes, Said[] Said, Dictionary<string, JsonElement>?[]? Expression = null);
 
 /// <summary>A spoken span as one sung syllable says it: its number, its text, its pieces, and which this syllable says.</summary>
 sealed record Said(int Span, string Text, string[] Pieces, int At, string? Language, string? Hint);
 
-/// <summary>Why the track cannot be sung as it is written, with the syllables it is about.</summary>
-sealed class Refusal(string message, IEnumerable<int>? syllables = null) : Exception(message) {
+/// <summary>
+/// Why the track cannot be sung as it is written, with the syllables it is about, and the notes whose expression it is
+/// about, by the tick each was written at, and of those that go on with a word [the note, the note the word begins on].
+/// </summary>
+sealed class Refusal(string message, IEnumerable<int>? syllables = null, IEnumerable<int>? notes = null, IEnumerable<int[]>? words = null) : Exception(message) {
     public int[] Syllables { get; } = [.. syllables ?? []];
+    public int[] Notes { get; } = [.. notes ?? []];
+    public int[][] Words { get; } = [.. words ?? []];
 }
 
 /// <summary>The main thread's work queue, which OpenUtau expects a window to provide.</summary>

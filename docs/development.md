@@ -29,7 +29,7 @@ Use the .NET SDK in [global.json](../engine/vocal/global.json) and clean Git che
 node engine/vocal/build.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of NuGet packages>]
 ```
 
-With a folder of NuGet packages, the build takes packages from there alone. [OpenUtau.Core.targets](../engine/vocal/OpenUtau.Core.targets) selects the same ONNX Runtime CPU package on both hosts. The engines go to `engine/vocal/dist/<system>/`, which Git ignores. The build runs only the host's engine to get its pronunciation methods and configuration defaults. It copies the resulting `engine.json` to each other target after comparing the OpenUtau and Pinyin assemblies byte for byte.
+With a folder of NuGet packages, the build takes packages from there alone. [OpenUtau.Core.targets](../engine/vocal/OpenUtau.Core.targets) selects the same ONNX Runtime CPU package on both hosts. The engines go to `engine/vocal/dist/<system>/`, which Git ignores. The build runs only the host's engine to get its pronunciation methods, its configuration defaults and which expression each type of voice takes. Rebuild after a change to `engine/vocal/`: Bandroom reads these from the built `engine.json`. It copies the resulting `engine.json` to each other target after comparing the OpenUtau and Pinyin assemblies byte for byte.
 
 The pronunciation data that OpenUtau and csharp-pinyin embed is left out; a project supplies it. The first build writes `engine/vocal/packages.<system>.lock.json` for each system; commit them, and later builds take those packages only. The license texts that the packages bring go to `licenses/` beside each engine.
 

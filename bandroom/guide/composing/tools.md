@@ -16,9 +16,10 @@ Read `words` first if a term here is new to you.
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
 | `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
 | `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs`, `xg`, `synthesizer` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
-| `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words and audio. |
+| `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words, expression and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
 | `write_lyrics` | Write a vocal track's words apart from the notes and fit them to one instrument track's melody. See `lyrics`. |
+| `write_expression` | Write how a vocal track sings its notes: level, pitch gestures, the voice's tone and single sounds, note by note, also from what its guide plays (`track`, `melody`, `notes`, `replace`). See `expression`. |
 | `sing` | Ask an open studio page to render a vocal track you own, as the person's Sing does; no audio comes back. See `singing`. |
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and when. See `history`. |
@@ -29,7 +30,7 @@ Read `words` first if a term here is new to you.
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
 
-**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `write_lyrics`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `write_lyrics`, `write_expression`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 
@@ -44,8 +45,8 @@ See `errors` for refusals and next steps.
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
 | `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with note lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
-| `detail="lyrics"`, `track` | A vocal track’s words, fit, render and latest request. See `lyrics`. |
-| `detail="melody"`, `track` | The notes an instrument track plays, numbered, and the `melody` a fit is written with. See `lyrics`. |
+| `detail="lyrics"`, `track`, optional `bars` | A vocal track’s words, fit, expression, render and latest request; with `bars`, only what is sung there of them. See `lyrics`. |
+| `detail="melody"`, `track` | The notes an instrument track plays, numbered, with their velocities, and the `melody` a fit and an expression are written with. See `lyrics`. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
 - To send the order again, take `occurrences` from the summary as read. See `structure` for section and occurrence edits.
@@ -58,7 +59,7 @@ See `errors` for refusals and next steps.
 2. `create_track` for each instrument.
 3. `write_clips` for each instrument track with notes or automation. Give `track` and `clips`, a list with one clip per section, one or several sections per call. If any clip is wrong, nothing from that call is written; fix what the error points at and send it again.
 4. Check the result's `written`: per section, `notes` (how many), `range` (lowest to highest; drum numbers on a drum track), `note_lyrics` (how many) and `automation` should be what you meant.
-5. For a sung part, create a vocal track (`kind` `"vocal"`), write its words with `write_lyrics` and fit them to the melody (see `lyrics`).
+5. For a sung part, create a vocal track (`kind` `"vocal"`), write its words with `write_lyrics` and fit them to the melody (see `lyrics`). How it is sung beyond the voice's own way is `write_expression` (see `expression`); a sound for its guide that plays like a voice is there too.
 
 ## MIDI files
 

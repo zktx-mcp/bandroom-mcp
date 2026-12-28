@@ -33,7 +33,7 @@ ABOUT = {
         {"name": "Some Korean Method", "voice": "diffsinger", "language": "KO", "author": "someone", "pack": "some-pack.zip", "dictionary": "dsdict-ko.yaml"},
         {"name": "Some Japanese Method", "voice": "utau", "language": "JA", "author": "someone", "pack": None, "dictionary": None},
     ],
-    "dsconfig": HELD, "vocoder": {"model": "model.onnx", **HELD},
+    "dsconfig": HELD, "vocoder": {"model": "model.onnx", **HELD}, "expressions": {},
 }  # fmt: skip
 
 
@@ -63,11 +63,11 @@ def banks(song: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ses
     root = resources_folder(song["ws"])
     put(root, "choir/soprano/dsconfig.yaml", yaml({
         "acoustic": "acoustic.onnx", "languages": "languages.json", "dictionaries": {"en": "dsdict-en.yaml", "ko": "dsdict-ko.yaml", "ar": "dsdict-ar.yaml"},
-        "num_lang": 2, "use_lang_id": True, "vocoder": "nsf_hifigan", **ALIKE,
+        "num_lang": 2, "use_lang_id": True, "vocoder": "nsf_hifigan", "speakers": ["embeds/power", "embeds/soft"], **ALIKE,
     }))  # fmt: skip
     put(root, "choir/soprano/acoustic.onnx")
     put(root, "choir/soprano/character.txt", "name=Soprano\n")
-    put(root, "choir/soprano/character.yaml", "subbanks:\n- color: Soft\n- color: Power\n- color: Soft\n- prefix: none\n")
+    put(root, "choir/soprano/character.yaml", "subbanks:\n- color: Soft\n  suffix: soft\n- color: Power\n  suffix: embeds/power\n- color: Soft\n  suffix: gone\n- prefix: none\n")
     put(root, "choir/soprano/languages.json", '{"en": 1, "ko": 2, "ja": 3}')
     put(root, "choir/soprano/dsdur/dsconfig.yaml", yaml({"languages": "../languages.json", "dur": "dur.onnx"}))
     put(root, "choir/soprano/dsvocoder/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE}))
@@ -93,7 +93,7 @@ def test_get_voices_lists_what_each_bank_says_and_what_it_could_not_read(banks: 
     assert sorted(voices) == ["broken/inner", "choir/alto", "choir/soprano"]
     assert voices["choir/soprano"] == {
         # its colors in OpenUtau's order: the first is the one sung when a track names none
-        "type": "diffsinger", "acoustic": "file", "character": "file", "voice_colors": ["", "Power", "Soft"], "language_ids": ["en", "ko", "ja"], "dictionaries": ["en", "ko", "ar"], "num_lang": 2, "use_lang_id": True,
+        "type": "diffsinger", "acoustic": "file", "character": "file", "voice_colors": ["", "Power", "Soft"], "voice_colors_without_speaker": [""], "language_ids": ["en", "ko", "ja"], "dictionaries": ["en", "ko", "ar"], "num_lang": 2, "use_lang_id": True,
         "vocoder_name": "nsf_hifigan", "bundled_vocoder": "choir/soprano/dsvocoder", "matching_vocoders": ["choir/soprano/dsvocoder"],
     }  # fmt: skip
     # a model path that leaves Resources/ is not looked at, so nothing agrees with it
@@ -257,6 +257,37 @@ def test_a_mel_base_the_engine_converts_is_no_difference_and_one_it_does_not_tak
     write(banks, "lead", voice="choir/soprano", vocoder="binary")
     lead = resources(banks, "lead")
     assert (lead["vocoder"]["agrees"], lead["vocoder"]["settings_not_taken"]) == (False, {"mel_base": ["10", "2"]})
+
+
+def test_a_voice_is_told_with_the_expression_the_engine_can_give_it(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Which controls a voice takes is the engine's table (engine.json) held against the voice's own configs: a switch
+    that is off, a file that is not there, colors it does not name, and a vocoder that decides it once one is named."""
+    both, control = {"utau": True, "diffsinger": True, "colors": False, "needs": None}, lambda file, key: {"needs": {"file": file, "key": key}}
+    table = {"dyn": both, "brec": {**both, **control("dsconfig.yaml", "use_breathiness_embed")}, "pexp": {**both, "utau": False, **control("dspitch/dsconfig.yaml", "use_expr")},
+             "shfc": {**both, "utau": False, **control("vocoder.yaml", "pitch_controllable")}, "clr": {**both, "colors": True}, "vel": {**both, "diffsinger": False}}
+    monkeypatch.setattr(vocal, "about", lambda: {**ABOUT, "expressions": table})
+    root = resources_folder(banks["ws"])
+    put(root, "choir/soprano/dspitch/dsconfig.yaml", yaml({"pitch": "pitch.onnx", "use_expr": True}))
+    put(root, "recorded/character.txt", "name=Recorded\n")
+    voices = {voice["voice"]: voice["expression"] for voice in payload(tool(banks, "get_voices"))["voices"]}
+    off = {"brec": "use_breathiness_embed is not on in choir/soprano/dsconfig.yaml", "vel": "no diffsinger voice takes it"}
+    assert voices["choir/soprano"] == {"taken": ["dyn", "pexp", "clr"], "not_taken": off, "not_known": {"shfc": "it depends on the vocoder (pitch_controllable in its vocoder.yaml)"}}
+    assert voices["choir/alto"]["not_taken"]["pexp"] == "there is no choir/alto/dspitch/dsconfig.yaml"
+    assert voices["recorded"] == {"taken": ["dyn", "brec", "vel"], "not_taken": {"pexp": "no utau voice takes it", "shfc": "no utau voice takes it", "clr": "the voicebank names no voice colors"}}
+    write(banks, "lead", voice="choir/soprano", vocoder="wide")
+    assert resources(banks, "lead")["voice"]["expression"] == {"taken": ["dyn", "pexp", "clr"], "not_taken": {**off, "shfc": "pitch_controllable is not on in wide/vocoder.yaml"}}
+    put(root, "wide/vocoder.yaml", yaml({"model": "model.onnx", "pitch_controllable": True}))
+    assert "shfc" in resources(banks, "lead")["voice"]["expression"]["taken"]
+    # a DiffSinger voice has its colors by the speakers its config names for them; not known while its character.yaml is not read
+    write(banks, "lead", voice="choir/alto")
+    put(root, "choir/alto/character.txt", "name=Alto\n")
+    put(root, "choir/alto/character.yaml", "subbanks:\n- color: Soft\n  suffix: soft\n")
+    assert resources(banks, "lead")["voice"]["expression"]["not_taken"]["clr"] == "its dsconfig.yaml names no speaker for any of its voice colors"
+    put(root, "choir/alto/character.yaml", "subbanks: [not closed\n")
+    assert resources(banks, "lead")["voice"]["expression"]["not_known"]["clr"] == "its character.yaml, which names its voice colors, could not be read"
+    # with no engine on this computer nothing is said of it
+    monkeypatch.setattr(vocal, "about", lambda: None)
+    assert "expression" not in resources(banks, "lead")["voice"]
 
 
 def test_a_path_is_told_as_it_stands_part_by_part(banks: Session, tmp_path: Path) -> None:

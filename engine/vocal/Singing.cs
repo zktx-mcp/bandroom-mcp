@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using NAudio.Wave;
 using OpenUtau.Api;
 using OpenUtau.Classic;
@@ -27,6 +28,7 @@ sealed class Singing(Job job, Action<string, object> tell) {
     readonly List<string> remarks = [];
     readonly UProject project = Ustx.Create();
     readonly UVoicePart part = new() { trackNo = 0, position = 0 };
+    Expression expression = null!; // of the notes, made as they are written
 
     UTrack Track => project.tracks[0];
 
@@ -48,21 +50,29 @@ sealed class Singing(Job job, Action<string, object> tell) {
             Track.Singer = voice;
             string color = ChooseColor();
             Write(words);
+            bool predicted = voice is DiffSingerSinger { HasPitchPredictor: true };
+            expression.Write(voice, predicted);
+            expression.GiveSounds(16);
             core.ExecuteCmd(new LoadProjectNotification(project));
-            await Phonemize();
+            await Say();
+            if (expression.NameSounds()) { // single sounds were given something
+                await Say();
+            }
+            RequireSaid();
             foreach (var (first, (word, segment)) in connected) {
                 words.RequireSyllables(word, segment, part.phonemes
                     .Where(phoneme => (phoneme.Parent.Extends ?? phoneme.Parent) == first).Select(phoneme => phoneme.phoneme));
             }
             await KeepFirstSounds();
-            bool predicted = voice is DiffSingerSinger { HasPitchPredictor: true };
             if (predicted) {
                 await PredictPitch();
             }
             RequirePhrases();
+            expression.RequireTaken();
             if (voice is ClassicSinger) {
-                RemarkRecordings(color);
+                RemarkRecordings();
             }
+            remarks.AddRange(expression.Remarks());
             var phrases = Sung(voice);
             float[] samples = await Task.Run(Render);
             notices.Require();
@@ -80,9 +90,10 @@ sealed class Singing(Job job, Action<string, object> tell) {
                 Pitch = predicted ? "predicted" : "notes",
                 Remarks = remarks,
                 Phrases = phrases,
+                Expression = expression.Told(),
             });
         } catch (Refusal refusal) {
-            throw new Refusal(Clean(refusal.Message), refusal.Syllables);
+            throw new Refusal(Clean(refusal.Message), refusal.Syllables, refusal.Notes, refusal.Words);
         } catch (Exception e) {
             Console.Error.WriteLine(e);
             throw new Refusal(Clean($"OpenUtau could not sing the track: {Why(e)}"));
@@ -160,6 +171,8 @@ sealed class Singing(Job job, Action<string, object> tell) {
         project.timeAxis.BuildSegments(project);
         part.Duration = job.Phrases[^1][^1].Notes[^1][1];
         project.parts.Add(part);
+        expression = new(job, project, part);
+        UNote? word = null; // the note the word being sung begins on
         foreach (var phrase in job.Phrases) {
             foreach (var segment in phrase) {
                 Said said = segment.Said[0];
@@ -174,13 +187,15 @@ sealed class Singing(Job job, Action<string, object> tell) {
                 } else {
                     lyric = $"{said.Text}[{string.Join(' ', words.Symbols(segment))}]";
                 }
-                foreach (int[] placed in segment.Notes) {
+                foreach (var (placed, set) in segment.Notes.Zip(segment.Expression ?? new Dictionary<string, JsonElement>?[segment.Notes.Length])) {
                     var note = project.CreateNote(placed[2], placed[0], placed[1] - placed[0]);
                     note.lyric = lyric;
                     if (!lyric.StartsWith('+')) {
                         note.PhonemizerOverride = words.MethodOf(said).name;
+                        word = note;
                     }
                     part.notes.Add(note);
+                    expression.Add(note, word ?? note, set);
                     written[note] = (segment.Syllable, note.duration);
                     if (whole) {
                         connected[note] = (said, segment);
@@ -190,20 +205,18 @@ sealed class Singing(Job job, Action<string, object> tell) {
                 }
             }
         }
-        ColorSounds(16);
         Track.Phonemizer = words.MethodOf(job.Phrases[0][0].Said[0]).Create();
     }
 
     /// <summary>
-    /// Has OpenUtau say the notes, whose sounds reach the score on this loop, and refuses what it could not say. A word
-    /// of more sounds than were given the color is said again with it.
+    /// Has OpenUtau say the notes, whose sounds reach the score on this loop. A word of more sounds than were given what
+    /// they are said with (<see cref="Expression.GiveSounds"/>) is said again with it.
     /// </summary>
-    async Task Phonemize() {
+    async Task Say() {
         do {
             core.ExecuteCmd(new ValidateProjectNotification());
             await Settle();
-        } while (ColorSounds(part.phonemes.Select(phoneme => phoneme.index + 1).DefaultIfEmpty().Max()));
-        RequireSaid();
+        } while (expression.GiveSounds(part.phonemes.Select(phoneme => phoneme.index + 1).DefaultIfEmpty().Max()));
     }
 
     async Task Settle() {
@@ -212,6 +225,7 @@ sealed class Singing(Job job, Action<string, object> tell) {
         }
     }
 
+    /// <summary>Refuses what OpenUtau could not say, once the notes have all that is written for them.</summary>
     void RequireSaid() {
         var changed = part.notes.Where(note => note.duration != written[note].Ticks).ToArray();
         if (changed.Length > 0) {
@@ -259,24 +273,6 @@ sealed class Singing(Job job, Action<string, object> tell) {
     }
 
     /// <summary>
-    /// Gives the color to a number of sounds of each note, and tells whether any lacked it. OpenUtau's methods take it
-    /// from a note's sounds, by their number in the word, and not from the track.
-    /// </summary>
-    bool ColorSounds(int sounds) {
-        if (Track.VoiceColorExp is not { options.Length: > 1 } color) {
-            return false;
-        }
-        bool any = false;
-        foreach (var note in part.notes) {
-            for (int i = note.phonemeExpressions.Count; i < sounds; i++) {
-                note.phonemeExpressions.Add(new UExpression(color) { index = i, value = color.CustomDefaultValue });
-                any = true;
-            }
-        }
-        return any;
-    }
-
-    /// <summary>
     /// OpenUtau sings the sounds before a note's vowel ahead of the note, and writes nothing of what lies before the
     /// song's start. There the first note starts later by what those sounds lack, its end and every other note staying
     /// where they are, but leaves its vowel half of the note at least, as OpenUtau's own phonemizers do. OpenUtau then
@@ -294,16 +290,18 @@ sealed class Singing(Job job, Action<string, object> tell) {
         first.duration -= later;
         written[first] = (written[first].Syllable, first.duration);
         part.notes.Add(first);
-        await Phonemize();
+        await Say();
+        RequireSaid();
         bool shortened = Starts() < 0;
         if (shortened) {
             double vowel = project.timeAxis.TickPosToMsPos(first.position), share = vowel / (vowel - Starts());
             foreach (var phoneme in part.phonemes.TakeWhile(phoneme => phoneme.position <= first.position)) {
                 var given = phoneme.Parent.GetPhonemeOverride(phoneme.index);
                 given.offset = first.position - (int)Math.Floor((first.position - phoneme.position) * share) - phoneme.rawPosition;
-                given.preutterDelta = (float)(phoneme.preutter * (share - 1));
+                given.preutterDelta = (float)(phoneme.preutter * (share - 1) + (phoneme.preutter - phoneme.autoPreutter)); // with what is written for it
             }
-            await Phonemize();
+            await Say();
+            RequireSaid();
         }
         if (Starts() <= -1) { // a millisecond is less than a tick
             throw new Refusal(FormattableString.Invariant($"The song's first note starts {start / 1000:0.000} s into the song and lasts ")
@@ -325,9 +323,6 @@ sealed class Singing(Job job, Action<string, object> tell) {
         // OpenUtau writes the pitch into the score on this loop, before this goes on, and validates the score again.
         await Settle();
         RequireSaid();
-        if (!part.curves.Any(curve => curve.abbr == Ustx.PITD && curve.xs.Count > 0)) {
-            throw new Refusal($"The pitch model of {job.Voice} gave no pitch");
-        }
     }
 
     /// <summary>OpenUtau leaves out a phrase it could not build and renders the rest.</summary>
@@ -358,12 +353,14 @@ sealed class Singing(Job job, Action<string, object> tell) {
     /// Tells where OpenUtau took another recording of a Classic voice than the color asked for, and where it left out the
     /// beginning of one, as the sound or the rest before leaves less time than the voice gives it ahead of its vowel.
     /// </summary>
-    void RemarkRecordings(string color) {
+    void RemarkRecordings() {
         string List(IEnumerable<string> sounds) => string.Join(", ", sounds.Distinct());
-        var other = part.phonemes.Where(phoneme => Track.VoiceColorExp?.options.Length > 1 && !phoneme.oto.IsColorMatch(color)).ToArray();
-        if (other.Length > 0) {
-            remarks.Add($"The voice has no recording of these sounds in the color '{color}', and they are sung with another: "
-                + List(other.Select(phoneme => phoneme.phoneme)));
+        foreach (var other in part.phonemes.Where(phoneme => Track.VoiceColorExp?.options.Length > 1)
+                .GroupBy(phoneme => phoneme.GetVoiceColor(project, Track)).Select(one => (Color: one.Key, Sounds: one.Where(phoneme => !phoneme.oto.IsColorMatch(one.Key)).ToArray()))) {
+            if (other.Sounds.Length > 0) {
+                remarks.Add($"The voice has no recording of these sounds in the color '{other.Color}', and they are sung with another: "
+                    + List(other.Sounds.Select(phoneme => phoneme.phoneme)));
+            }
         }
         var cut = part.phonemes.Where(phoneme => phoneme.maxOtoPreutter - phoneme.preutter >= 1).ToArray(); // milliseconds
         if (cut.Length > 0) {
@@ -375,8 +372,10 @@ sealed class Singing(Job job, Action<string, object> tell) {
 
     /// <summary>
     /// What was sung, phrase by phrase, as the score has it: each phoneme as [its symbol, the start and end of its sound
-    /// on the song's time in seconds, the lowest and the highest pitch written there (MIDI)]. A recording sounds from its
-    /// preutterance on; a DiffSinger model rounds these times to its own frames.
+    /// on the song's time in seconds, the lowest and the highest pitch written there (MIDI), and where it belongs
+    /// (<see cref="Expression.Place"/>)]. The symbol is the voice's own, by which a write names the sound
+    /// (<see cref="Expression.Source"/>). A recording sounds from its preutterance on; a DiffSinger model rounds these times
+    /// to its own frames.
     /// </summary>
     object[][][] Sung(USinger voice) {
         int at = 0;
@@ -385,10 +384,11 @@ sealed class Singing(Job job, Action<string, object> tell) {
             var phoneme = part.phonemes[at++];
             int Index(int tick) => Math.Clamp((tick - phrase.position + phrase.leading) / UCurve.interval, 0, phrase.pitches.Length - 1);
             var given = phrase.pitches[Index(phoneme.position)..(Index(phoneme.End) + 1)];
-            return new object[] {
-                phone.phoneme, Math.Round((phoneme.PositionMs - phoneme.preutter) / 1000, 3), Math.Round(End(phoneme) / 1000, 3),
-                Math.Round(given.Min() / 100.0, 2), Math.Round(given.Max() / 100.0, 2),
-            };
+            object[] row = [
+                expression.Source(phoneme), Math.Round((phoneme.PositionMs - phoneme.preutter) / 1000, 3), Math.Round(End(phoneme) / 1000, 3),
+                Math.Round(given.Min() / 100.0, 2), Math.Round(given.Max() / 100.0, 2), .. expression.Place(new(phoneme, phone)),
+            ];
+            return row;
         }).ToArray())];
     }
 

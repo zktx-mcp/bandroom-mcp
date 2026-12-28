@@ -76,26 +76,49 @@ def placed(row: dict[str, Any]) -> dict[str, Any]:
             "sha256": row["sha256"], "made": row["made"]}
 
 
-def given(made: dict[str, dict[str, Any]]) -> dict[str, Any]:
+PHONEME_FORMAT = ["phoneme", "start (s)", "end (s)", "lowest pitch (MIDI)", "highest", "note the word begins on", "index in the word",
+                  "what the engine settled for it, where expression was written for it or it sang another by that number (sung: the recording or phoneme it sang; "
+                  "not_reached: written for it or over it, and known not to be taken by it; "
+                  "dir: whether its recording is played as it is, over what is synthesized; how much of the pitch and tone written there is then heard is not known)"]
+EXPRESSION_FORMAT = ["note", "start (s)", "what was written", "the lines of the score sung there, as the engine reads them (every 5 ticks): one value, or "
+                     "points [ticks from the note's start, below zero ahead of it, value], straight between them, to within 1.5 of each value read "
+                     "(dyn: the level sung, vol_link's part in it included, below -240 too; 'silence' from the first point that says so to the last, where there is none)"]
+
+
+def given(made: dict[str, dict[str, Any]], heard: tuple[float, float] | None = None) -> dict[str, Any]:
     """What a render was sung with, from its ``provenance`` and ``evidence`` (``core.singing.kept``), as reads tell it:
     the voice and vocoder (null: none) it was made with, whatever the track names now; how its words were said (the
-    engine's method for each language), its voice color, whether its pitch was predicted or the notes' own; what the
-    engine remarked of it (``remarks``: a first note moved, sounds sung in another color or cut short for time); and for
+    engine's method for each language), its voice color, whether the voice's pitch model was run for it (``predicted``) or
+    its pitch is the notes' own; what the engine remarked of it (``remarks``: a first note moved, sounds sung in another
+    color or cut short for time, phrases the pitch model gave no pitch, where the engine tells of it); and for
     each phrase each phoneme as the score had it, as [phoneme, start, end (seconds on the song's time map), the lowest
-    and highest pitch written there (MIDI)]. A model rounds and follows these in its own way: listening says what is
-    heard."""
+    and highest pitch written there (MIDI), the note its word begins on (its number in ``melody``, the melody it was
+    sung on) and its number in the word, by which ``write_expression`` names it, and what else the engine settled for it
+    where expression was written for it or it sang another recording or phoneme by that number]. The expression it was
+    sung with is told as it was then, whatever is written now: what each note was written with, and the
+    lines of the score sung there (``EXPRESSION_FORMAT``; the pitch, all that makes it together, from where the note's glide starts), with the settings of the voice and its vocoder that say a
+    model takes a control (``switches``: the control, and the key that is on). A model rounds and follows all of these
+    in its own way: they are what it was given, and only listening says what is heard. ``heard``: only the phonemes and
+    notes that start in those seconds."""
     provenance, evidence = made["provenance"], made["evidence"]
-    return {"voice": provenance["voice"], "vocoder": provenance["vocoder"], "methods": evidence["methods"], "voice_color": evidence["color"],
-            "pitch": "predicted" if evidence["pitch"] == "predicted" else "the notes' own", "remarks": evidence["remarks"],
-            "format": ["phoneme", "start (s)", "end (s)", "lowest pitch (MIDI)", "highest"], "phrases": evidence["phrases"]}
+
+    def there(rows: list[list[Any]]) -> list[list[Any]]:
+        return [row for row in rows if heard is None or heard[0] <= row[1] < heard[1]]
+
+    out = {"voice": provenance["voice"], "vocoder": provenance["vocoder"], "methods": evidence["methods"], "voice_color": evidence["color"],
+           "pitch": "predicted" if evidence["pitch"] == "predicted" else "the notes' own", "remarks": evidence["remarks"], "melody": evidence["melody"],
+           "format": PHONEME_FORMAT, "phrases": [sung for phrase in evidence["phrases"] if (sung := there(phrase))]}
+    if "expression" in evidence:
+        out["expression"] = {"format": EXPRESSION_FORMAT, "switches": evidence["expression"]["switches"],"notes": there(evidence["expression"]["notes"])}
+    return out
 
 
-def told_given(row: dict[str, Any], evidence: Callable[[int], dict[str, Any]]) -> dict[str, Any]:
-    """What the render ``row`` was sung with (``given``), as ``evidence`` reads it by the render's id, or why that could
-    not be read (``given_unavailable``): every other fact read with it stands either way. Read only when asked for one
-    render, never with every song read."""
+def told_given(row: dict[str, Any], evidence: Callable[[int], dict[str, Any]], heard: tuple[float, float] | None = None) -> dict[str, Any]:
+    """What the render ``row`` was sung with (``given``, in the seconds ``heard`` alone when some are given), as
+    ``evidence`` reads it by the render's id, or why that could not be read (``given_unavailable``): every other fact
+    read with it stands either way. Read only when asked for one render, never with every song read."""
     try:
-        return {"given": given(evidence(row["id"]))}
+        return {"given": given(evidence(row["id"]), heard)}
     except BandroomError as exc:
         return {"given_unavailable": exc.to_dict()}
 

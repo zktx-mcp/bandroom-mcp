@@ -109,7 +109,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     ];
     const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "backup"];
     const changes = [
-      "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "sing",
+      "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
       "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "restore", "new_draft",
     ];
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());

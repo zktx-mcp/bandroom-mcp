@@ -96,7 +96,7 @@ async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["
     waveform = struct.pack(f"<{count}f", *(0.5 * math.sin(2 * math.pi * hz * (i - onset) / LINE_RATE) if i > onset else 0.0 for i in range(count)))
     files = [{"choice": "voice", "path": f"{voice}/acoustic.onnx", "sha256": "7" * 64}, {"choice": "vocoder", "path": f"{vocoder}/model.onnx", "sha256": "8" * 64}]
     result = {"rate": LINE_RATE, "samples": count, "renderer": "DIFFSINGER", "vocoder": vocoder, "methods": {}, "color": "", "pitch": "notes",
-              "remarks": [], "phrases": []}  # as the engine tells of a render (engine/vocal/Singing.cs)
+              "remarks": [], "phrases": [], "expression": None}  # as the engine tells of a render (engine/vocal/Singing.cs)
     row = singing.kept(singing.line(store.state, name), files, result, waveform)
     kept = keep_render(session["ws"], store, monotonic() + 60, store.state["revision"], {**row, "made": "2026-12-01T00:00:00.000Z"}, waveform)
     assert kept is not None

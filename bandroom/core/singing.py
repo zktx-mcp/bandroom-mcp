@@ -18,7 +18,10 @@ of the voice and any vocoder, the voice color, and for each language the method 
 its lexicon. How a span is said is the engine's, in this order: its word's hint, when the span is the whole word (a hint
 says all of its word: a span that is part of it is refused); the lexicon the track names for its language; the engine's
 method for that language, with the voice's dictionary of it. What it cannot say or sing it refuses, naming the syllables
-(CANNOT_SING, ``refused``).
+(CANNOT_SING, ``refused``). With them goes the expression written for the notes sung (``core.expression``), as written:
+the engine applies it by its own controls (``engine/vocal/Expression.cs``), and refuses before it sings, naming the
+notes, what the voice, the vocoder or the renderer is known not to take, so a render never leaves out what was asked for
+without a word and the one kept stays. A value that asks for what is sung without it is never refused.
 
 A render is one waveform from the song's start, at the engine's rate, kept with what it was made with (``provenance``:
 the engine and its renderer, the choices used, and what was read by SHA-256, each under the choice it belongs to:
@@ -39,7 +42,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.lyrics import CURRENT, fitted, vocal_named
-from bandroom.core.phrases import Phrase, Said, line_content, line_input, phrases, spoken_language
+from bandroom.core.phrases import Phrase, Said, line_content, line_input, phrases, spoken_language, written_for
 from bandroom.dsl.parse import Grid, format_position
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
@@ -128,20 +131,37 @@ def job(line: Line) -> dict[str, Any]:
             "syllable": segment.syllable, "role": segment.role, "notes": [list(note[:3]) for note in segment.notes],
             "said": [{"span": spans.setdefault(said.span.start, len(spans)), "text": said.span.text, "pieces": list(said.pieces), "at": said.at,
                       "language": spoken_language(said.span), "hint": said.span.hint} for said in segment.said],
+            **written_for(segment),
         } for segment in phrase.segments] for phrase in line.phrases],
     }
 
 
-def refused(line: Line, message: str, syllables: list[int]) -> BandroomError:
-    """The engine's refusal of ``line``, as it said it, with the syllables it names: their numbers in the fit and where
-    each starts, for whoever reads it to find them."""
+def _numbers(line: Line) -> dict[int, int]:
+    """Each sung note's number in the melody, by the tick it starts at: the engine tells of a note by its start, and a
+    vocal starts one note at a time."""
+    return {note[0]: number for phrase in line.phrases for segment in phrase.segments for note, number in zip(segment.notes, segment.numbers)}
+
+
+def refused(line: Line, message: str, syllables: list[int], notes: list[int], words: list[list[int]]) -> BandroomError:
+    """The engine's refusal of ``line``, as it said it, with the syllables it names (their numbers in the fit) and the
+    notes whose expression it names (by the tick each starts at; their numbers in the melody), and where each starts,
+    for whoever reads it to find them. ``words``: of those notes, each that goes on with a word the engine sings over
+    several, with the note that word begins on, where its sounds are written."""
     starts: dict[int, int] = {}
     for phrase in line.phrases:
         for segment in phrase.segments:
             starts.setdefault(segment.syllable, segment.notes[0][0])
-    places = [f"{number} (at {format_position(starts[number], line.bars)})" for number in dict.fromkeys(syllables) if number in starts]
-    told = f" Syllable{'' if len(places) == 1 else 's'} {', '.join(places)}." if places else ""
-    return cannot(f"{line.name}: {message.rstrip('.')}.{told}", where="track")
+    numbers = _numbers(line)
+    told = _places("Syllable", [(number, starts[number]) for number in dict.fromkeys(syllables) if number in starts], line.bars) \
+        + _places("Note", [(numbers[tick], tick) for tick in dict.fromkeys(notes) if tick in numbers], line.bars) \
+        + "".join(f" Note {numbers[tick]} goes on with the word note {numbers[first]} begins." for tick, first in words)
+    hint = "Nothing was sung, and the render kept stays. The expression is as written: write_expression changes it or takes it away." if notes else None
+    return cannot(f"{line.name}: {message.rstrip('.')}.{told}", where="expression" if notes else "track", hint=hint)
+
+
+def _places(what: str, named: list[tuple[int, int]], bars: Grid) -> str:
+    places = [f"{number} (at {format_position(tick, bars)})" for number, tick in named]
+    return f" {what}{'' if len(places) == 1 else 's'} {', '.join(places)}." if places else ""
 
 
 # --- what a render was made with --------------------------------------------------------------------------------------
@@ -204,5 +224,22 @@ def kept(line: Line, files: list[dict[str, str]], result: dict[str, Any], wavefo
         "track": line.track, "input": line.input, "identity": sha256_hex([line.input, provenance]),
         "rate": result["rate"], "length": result["samples"], "sha256": hashlib.sha256(waveform).hexdigest(),
         "provenance": provenance, "known": known(record, files),
-        "evidence": {key: result[key] for key in ("methods", "color", "pitch", "remarks", "phrases")},
+        "evidence": {**{key: result[key] for key in ("methods", "color", "pitch", "remarks")}, **_as_sung(line, result)},
     }
+
+
+def _as_sung(line: Line, result: dict[str, Any]) -> dict[str, Any]:
+    """What the engine tells of the notes it sang, by their numbers in the melody the track is fitted to (``melody``):
+    each phrase's sounds, and the expression it was given, each note written with any as [number, start (s), what is
+    written, the lines of the score sung there], with the settings of the voice and its vocoder that say a model takes a
+    control written (``switches``)."""
+    numbers = _numbers(line)
+    out: dict[str, Any] = {"melody": line.record["fit"]["melody"],
+                           "phrases": [[[*row[:5], numbers.get(row[5]), *row[6:]] for row in phrase] for phrase in result["phrases"]]}
+    written = [(note, number, one) for phrase in line.phrases for segment in phrase.segments
+               for note, number, one in zip(segment.notes, segment.numbers, segment.expression) if one is not None]
+    if written:
+        made = result["expression"]
+        lines = {tick: drawn for tick, drawn in made["lines"]}
+        out["expression"] = {"switches": made["switches"], "notes": [[number, note[3], one, lines.get(note[0], {})] for note, number, one in written]}
+    return out

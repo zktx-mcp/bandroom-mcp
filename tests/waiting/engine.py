@@ -15,7 +15,7 @@ from bandroom.core import exports, views
 
 from ..authority_reads import bar, bar_rows, sound
 from ..support import error
-from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, start, studio, tool, write
+from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, refusal, start, studio, tool, write
 
 
 @contextmanager
@@ -194,3 +194,30 @@ async def check_a_performed_read_decides_each_track_s_held_series_once_however_m
             assert len(decided) == 1  # the read's one track
             whole = await performed(empty, 1, 4)
             assert len(decided) == 2 and bar_rows(whole)[1] == bar_rows(one)[1]
+
+
+async def check_expression_is_written_from_what_the_engine_holds_for_the_guide_and_stays_when_the_guide_changes():
+    # What a vocal track takes from its guide is what the engine holds for the guide's notes, once: a controller's steps
+    # as steps, a key's own bend before the channel's, and each note's velocity. A later curve on the guide changes none
+    # of it, and when the engine cannot be run, what would have been read is refused and nothing is written.
+    notes = [{"position": "1:1:0", "pitch": 60, "duration": "2n", "velocity": 50}, {"position": "1:3:0", "pitch": 62, "duration": "2n", "velocity": 100}]
+    automation = {"bend": {"shape": "step", "points": [["1:1:0", 1], ["1:3:0", -1]]}, "key_bend": [{"pitch": 62, "shape": "step", "points": [["1:3:0", 0.5]]}]}
+    swell = {"from_guide": {"source": "expression", "map": [[0, -240], [100, 0], [127, 40]]}}
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Lead", instrument=73)
+        await write(empty, notes=notes, controllers=[{"controller": "expression", "shape": "step", "points": [["1:1:0", 40], ["1:2:0", 90], ["1:3:0", 20]]}], **automation)
+        await ask(empty, "create_track", track="Verse", kind="vocal")
+        melody = (await ask(empty, "get_state", detail="melody", track="Lead"))["melody"]
+        await ask(empty, "write_lyrics", track="Verse", text="la la", fit={"track": "Lead", "melody": melody, "syllables": [[3, [1]], [5, [2]]]})
+        accent = {"from_guide": {"source": "velocity", "map": [[1, -90], [90, 0], [127, 30]]}}
+        await ask(empty, "write_expression", track="Verse", melody=melody, notes=[{"from": 1, "to": 2, "dyn": swell, "bend": {"from_guide": "bend"}, "accent": accent}])
+        written = [[1, "1:1:0", {"dyn": [[Q - 1, -144], [Q, -24]], "bend": 100, "accent": -40}], [2, "1:3:0", {"dyn": -192, "bend": 50, "accent": 8}]]
+        assert (await ask(empty, "get_state", detail="lyrics", track="Verse"))["expression"]["notes"] == written
+        await write(empty, notes=notes, controllers=[{"controller": "expression", "points": [["1:1:0", 100]]}])
+        assert (await ask(empty, "get_state", detail="lyrics", track="Verse"))["expression"]["notes"] == written
+        before = empty["store"].latest_revision()
+        with replaced(engine, "_RUNS", {}), replaced(host, "run", out_of_time([])):
+            told = await refusal(empty, "write_expression", track="Verse", melody=melody, notes=[{"notes": 1, "dyn": swell}])
+        assert (told["code"], told["where"]) == ("BAD_EXPRESSION", "notes[0].dyn") and empty["store"].latest_revision() == before

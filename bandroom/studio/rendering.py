@@ -165,7 +165,7 @@ class Renderings:
             run.stage = "phonemes"
             await run.singer.go()
         elif what == "refused":
-            raise singing.refused(run.line, value["message"], value["syllables"])
+            raise singing.refused(run.line, value["message"], value["syllables"], value["notes"], value["words"])
         elif what == "result":
             self._end(run, {"outcome": "kept", "render": self._keep(run, value)})
 

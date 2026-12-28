@@ -2,7 +2,7 @@
 
 Words a voice sings live on a vocal track, kept apart from the notes. Melody edits keep the words. Refit on request.
 
-The caption follows the written words. A current fit times the sung syllables in the caption and adds lyric events to the guide instrument’s MIDI track. The saved render may differ from the caption. Play, `listen` and WAV export use that render at the vocal track’s `mix` until a new render succeeds. The guide plays independently. MIDI carries no recorded voice.
+The caption follows the written words. A current fit times the sung syllables in the caption and adds lyric events to the guide instrument’s MIDI track. The saved render may differ from the caption. Play, `listen` and WAV export use that render at the vocal track’s `mix` until a new render succeeds. The guide plays independently: how it is played (velocities, bends, curves) reaches the voice only where it is written for the vocal track as its expression (`get_guide("expression")`). MIDI carries no recorded voice.
 
 ## Vocal tracks
 
@@ -24,7 +24,7 @@ The caption follows the written words. A current fit times the sung syllables in
 
 `{"track": "Lead vocal", "text": "Sun is rising\n", "language": "en"}` with `write_lyrics`:
 
-- `track` is the vocal track. A call writes the words whole: what it leaves out (`language`, `marks`, `fit`) is taken away, so give them again with every write. Give only the track to clear the words: the track, its voice, mix and kept audio stay.
+- `track` is the vocal track. A call writes the words whole: what it leaves out (`language`, `marks`, `fit`) is taken away, so give them again with every write. Give only the track to clear the words: the track, its voice, mix, expression and kept audio stay. No write of the words touches the expression; where notes written with it are no longer sung, the answer's `expression` says which.
 - `text` holds the written words. A space ends a word, a line ending (a newline, or a carriage return with or without one) ends a line of the studio's caption and is one carriage return in the MIDI file.
 - `language` is a language tag (BCP 47, RFC 5646) for the whole text: `"en"`, `"ja"`, `"ko"`, `"pt-BR"`, `"zh-Hant-TW"`. Its syntax is checked, not whether its subtags are registered.
 - `marks` are ranges of the text with their own `language` or a pronunciation `hint` (kept as you give it), each `{"from": 0, "to": 3, "hint": "..."}`, in order and apart.
@@ -38,7 +38,8 @@ A vocal track can be made and written before there is any instrument track, and 
 `get_voices` reads `Resources/` and its subfolders. A voicebank is a folder with a `character.txt`. Its `type` is `"utau"` for a Classic UTAU one, sung from its recordings, or `"diffsinger"` for one whose `dsconfig.yaml` declares an acoustic model; another `dsconfig.yaml`, such as a duration or pitch model's, is not one. A voicebank of any other type is not sung (`"other_type"` in `problems`). A vocoder is a folder with a `vocoder.yaml`. Each voicebank gives:
 
 - `character`: `"file"` when its `character.txt` is there, else why not: without it the engine does not sing it;
-- `voice_colors`, when it names any (`character_yaml_problem` when its `character.yaml` could not be read).
+- `voice_colors`, when it names any (`character_yaml_problem` when its `character.yaml` could not be read), and of a DiffSinger one `voice_colors_without_speaker`, those its `dsconfig.yaml` names no speaker for: OpenUtau sings with its first speaker in their place;
+- `expression`, where the engine is on this computer: the controls of `write_expression` it takes (`taken`), those it does not and why (`not_taken`), and those its files do not tell (`not_known`).
 
 A DiffSinger one also gives:
 
@@ -52,7 +53,7 @@ Bandroom never follows a link and reads nothing outside `Resources/`. `problems`
 
 ## Fitting lyrics to a melody
 
-1. Read the melody of the instrument track to follow (its guide): `get_state` with `detail="melody"` and `track`. Its `notes` are every note the track plays over the whole song, in order, each `[number, start, section, occurrence, pass, pitch, duration]`: the note number (from 1), the song position (`bar:beat:tick`), which section, which time it plays, which pass. A section played twice gives its notes twice, with other numbers. Keep its `melody`.
+1. Read the melody of the instrument track to follow (its guide): `get_state` with `detail="melody"` and `track`. Its `notes` are every note the track plays over the whole song, in order, each `[number, start, section, occurrence, pass, pitch, duration, velocity]`: the note number (from 1), the song position (`bar:beat:tick`), which section, which time it plays, which pass. A section played twice gives its notes twice, with other numbers. Keep its `melody`.
 2. Split the text into syllables and choose the notes for each. Write the words again whole, with their `fit`:
 
 `{"track": "Lead vocal", "text": "Sun is rising\n", "language": "en", "fit": {"track": "Lead", "melody": "<the melody you read>", "syllables": [[4, [1]], [7, [2]], [9, [3]], [14, [4, 5]]]}}`
@@ -73,7 +74,7 @@ A write with a `melody` that is not the guide's now is refused (`BAD_LYRICS`, `w
 
 ## Reading lyrics
 
-`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix` lists the keys the track sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, and `vocoder` with a DiffSinger voicebank): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `detail="song"` summarizes each vocal track’s fit `state`, with `guide` for a fit and `voice` and `vocoder` when chosen. Read the words in `detail="lyrics"`. The melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
+`get_state` with `detail="lyrics"` and `track` (a vocal track) gives the written fields, the track's `owner`, the `mix` heard (`own_mix` lists the keys the track sets), the fit's `state` (`current`, `stale` or `none`) and its `guide` (null when gone). Its `line` is `rendered`, `none` or `unreadable` (`work_unavailable` says why), with the `current` render it plays, the newest sing `request` and `needs` (`fit`, `voice`, and `vocoder` with a DiffSinger voicebank): see `singing`. A current fit gives each syllable as `[piece, notes, start, end]` (no positions for a piece not sung) and `input`, which changes with what is sung; a stale fit gives its `pieces`. `expression`, when any is written, is what each note is written with now, and what is kept for notes not sung now (see `expression`). With `bars` the read gives only the syllables, notes and rendered sounds there. `detail="song"` summarizes each vocal track’s fit `state`, with `guide` for a fit and `voice` and `vocoder` when chosen. Read the words in `detail="lyrics"`. The melody read gives what the vocal tracks following it sing on its notes (`sung`) and the `stale` ones.
 
 With a voice or vocoder, `detail="lyrics"` also reads `Resources/` and gives `resources`:
 
@@ -89,7 +90,7 @@ A note's own `lyric` (see `tools`) is a note lyric: MIDI text on that note, the 
 
 ## Who writes lyrics
 
-You must own the vocal track to write its words or request a render (`NOT_OWNER` if locked). Changing its voice settings with `set_track` also requires the main role.
+You must own the vocal track to write its words or expression or request a render (`NOT_OWNER` if locked). Changing its voice settings with `set_track` also requires the main role.
 
 ## The studio
 

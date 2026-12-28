@@ -25,9 +25,11 @@ What a part is rendered from (``line_content``, its identity ``line_input``), as
 notes (each one's start and end tick and pitch) and the song's tempo up to the last of them, each part of a syllable in it with its role, each span said there
 with its language and hint (and whether the hint says it: the span is its whole word) and how it is shared out among the
 sung syllables (its pieces, and which is this one), the
-voice, its color and the vocoder the track names, how each language said there is pronounced (``pronunciation``), and the
-lexicon named for each language of the spans said without a hint. Not
-where its words are in the text, not which syllable or phrase a part is by number, not the mix or the mutes: a change
+voice, its color and the vocoder the track names, how each language said there is pronounced (``pronunciation``), the
+lexicon named for each language of the spans said without a hint, and the expression written for its notes
+(``core.expression``), as it is written: two that would make the same level or pitch are two inputs. Not
+where its words are in the text, not which syllable or phrase a part is by number, not what expression is kept for notes
+it does not sing, not the mix or the mutes: a change
 that leaves all of these as they are asks for the same render (an unsung word added before it, say), and any other
 change asks for another, rendered whole. No change touches the render kept: it plays as kept until the track is
 rendered again (``core.vocals``).
@@ -39,6 +41,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bandroom.core.expression import directed
 from bandroom.jsonutil import sha256_hex
 
 if TYPE_CHECKING:
@@ -132,12 +135,15 @@ class Said:
 @dataclass(frozen=True)
 class Segment:
     """A sung syllable's part in one phrase: its number in the fit (from 1), its role, the notes of it this phrase
-    sings ([start tick, end tick, pitch, start s, end s] each), and the spans it says."""
+    sings ([start tick, end tick, pitch, start s, end s] each), the spans it says, and of each note its number in the
+    melody and the expression written for it (``core.expression``; None for none)."""
 
     syllable: int
     role: str
     notes: tuple[tuple[int, int, int, float, float], ...]
     said: tuple[Said, ...]
+    numbers: tuple[int, ...]
+    expression: tuple[dict[str, Any] | None, ...]
 
 
 @dataclass(frozen=True)
@@ -185,26 +191,27 @@ def phrases(lyrics: Fitted, times: TimeMap) -> list[Phrase]:
             pieces = tuple(text[max(start, a) : min(stop, b)] for _, (a, b) in run)
             for at, (syllable, _) in enumerate(run):
                 said[syllable.number].append(Said(span, word, pieces, at))
-    groups: list[list[tuple[Any, Any]]] = []  # each phrase's (syllable, note), in order
+    written, _ = directed(lyrics)
+    groups: list[list[tuple[Any, Any, int]]] = []  # each phrase's (syllable, note, the note's number), in order
     for syllable in lyrics.syllables:
-        for note in syllable.notes:
+        for note, numbered in zip(syllable.notes, syllable.numbers):
             if not groups or note.start > groups[-1][-1][1].end:
                 groups.append([])
-            groups[-1].append((syllable, note))
+            groups[-1].append((syllable, note, numbered))
     out: list[Phrase] = []
     for number, group in enumerate(groups, 1):
         segments = []
-        parts: list[tuple[Any, list[Any]]] = []  # each syllable of the phrase with its notes in it, in order
-        for syllable, note in group:
-            if parts and parts[-1][0] is syllable:
-                parts[-1][1].append(note)
-            else:
-                parts.append((syllable, [note]))
-        for syllable, notes in parts:
+        parts: list[tuple[Any, list[Any], list[int]]] = []  # each syllable of the phrase with its notes in it, in order
+        for syllable, note, numbered in group:
+            if not parts or parts[-1][0] is not syllable:
+                parts.append((syllable, [], []))
+            parts[-1][1].append(note)
+            parts[-1][2].append(numbered)
+        for syllable, notes, numbers in parts:
             first, last = notes[0] is syllable.notes[0], notes[-1] is syllable.notes[-1]
             role = WHOLE if first and last else FIRST if first else LAST if last else MIDDLE
             placed = tuple((n.start, n.end, n.pitch, times.seconds(n.start), times.seconds(n.end)) for n in notes)
-            segments.append(Segment(syllable.number, role, placed, tuple(said[syllable.number])))
+            segments.append(Segment(syllable.number, role, placed, tuple(said[syllable.number]), tuple(numbers), tuple(written.get(n) for n in numbers)))
         out.append(Phrase(number, tuple(segments)))
     return out
 
@@ -238,9 +245,15 @@ def line_content(record: dict[str, Any], found: list[Phrase], times: TimeMap) ->
         "pronunciation": {language: pronunciation[language] for language in spoken if language in pronunciation},
         "lexicons": {language: lexicons[language] for language in looked if language in lexicons},
         "tempos": _tempos(times, found[-1].segments[-1].notes[-1][1]) if found else [],
-        "phrases": [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said]} for s in phrase.segments]
-                    for phrase in found],
+        "phrases": [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said], **written_for(s)}
+                     for s in phrase.segments] for phrase in found],
     }
+
+
+def written_for(segment: Segment) -> dict[str, Any]:
+    """The expression a segment's notes are written with, a place for each note, for what it is rendered from and for
+    the engine alike (``core.singing.job``); nothing where none is written with any."""
+    return {"expression": list(segment.expression)} if any(one is not None for one in segment.expression) else {}
 
 
 def line_input(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> str:

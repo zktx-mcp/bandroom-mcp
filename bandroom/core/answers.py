@@ -7,7 +7,7 @@ played (after a change to the structure, all of it; after another write, what it
 lists and clips it wrote), what it brought back, the lyrics it left stale and the tracks it left bending past their
 bend range. The answer
 has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
-are (the song's, each track's; the stale lyrics and those tracks by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
+are (the song's, each track's; the stale lyrics, those tracks and the notes not sung that expression is kept for by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
 """
 
@@ -21,7 +21,7 @@ from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -66,6 +66,8 @@ def write_answer(appended: Appended) -> dict[str, Any]:
             out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
         if beyond:
             out["tracks_beyond_bend_range"] = {"count": len(beyond), "read_more": _READ["tracks_beyond_bend_range"]}
+        if appended.type in (LYRICS_WRITTEN, EXPRESSION_WRITTEN) and (unsung := out.get("expression", {}).get("not_sung")):
+            out["expression"]["not_sung"] = {"count": len(unsung), "read_more": _READ["not_sung"]}
     return out
 
 
@@ -84,6 +86,7 @@ _READ = {
     "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
     "lyrics_stale": "get_state detail='song' lists every vocal track's lyrics with how its fit stands; stale ones need a new fit.",
     "tracks_beyond_bend_range": "get_state detail='track' says of a track where (bends_beyond_range).",
+    "not_sung": "get_state detail='lyrics' lists what is kept for notes that are not sung (expression.not_sung).",
 }
 
 
@@ -143,6 +146,16 @@ def _lyrics(appended: Appended, layout: Layout) -> dict[str, Any]:
     return lyrics_written(appended.after, appended.payload["track"])
 
 
+def _expression(appended: Appended, layout: Layout) -> dict[str, Any]:
+    """How many notes the write left with other expression than before (``written``) and with none any more
+    (``taken_away``), and how the track stands (``lyrics_written``). It says nothing of the voice: what is recorded is
+    what was asked for."""
+    track = appended.payload["track"]
+    before, after = ({tuple(entry["note"]): entry["set"] for entry in state["tracks"][track].get("expression", [])} for state in (appended.before, appended.after))
+    return {**lyrics_written(appended.after, track), "written": sum(1 for key, held in after.items() if before.get(key) != held),
+            "taken_away": len(before.keys() - after.keys())}
+
+
 def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
     """Each track the change set, instrument or vocal, with its mix as the song holds it now (``describe_track``)."""
     after = appended.after
@@ -165,6 +178,7 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     TRACK_DELETED: _track_deleted,
     CLIPS_WRITTEN: _clips,
     LYRICS_WRITTEN: _lyrics,
+    EXPRESSION_WRITTEN: _expression,
     MIX_SET: _mix,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }
