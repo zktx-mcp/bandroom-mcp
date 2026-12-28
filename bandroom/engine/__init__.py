@@ -1,10 +1,11 @@
 """The studio performance, and what the synthesizer holds over it.
 
 A studio performance is the song as the studio plays it: the file's bytes with their schedule (``export_bytes``: every
-message in the order it is sent, timed on the song's time map) and the soundfonts they are played with. It is decided
-here, once, from one look at the project's soundfonts in ``Resources/``: each instrument use plays from the soundfont
+message in the order it is sent, timed on the song's time map), what the song asks of the synthesizer that no message
+carries (the bends of single keys, a reverb only it has and its own settings), and the soundfonts they are played with. It is decided here, once, from one look at the project's soundfonts in ``Resources/``: each instrument use plays from the soundfont
 its instrument keeps in the work (its path and content, SHA-256, as it was chosen), each loaded once with its role (the
-default, or an alternate). Every instrument use's bank select and program change carries its binding (``Scheduled.use``).
+default, or an alternate). Every instrument use's bank select and program change carries its binding (``Scheduled.use``),
+and the program change of a drum kit chosen by its program says that it is one: no bank number of GM2 or XG does.
 The numbers sent are the instrument's own, as in the file. The studio's page loads exactly these soundfonts in this
 order and plays this schedule; the server's engine run does the same. A performance is known by all of these together
 (``Performance.id``).
@@ -59,14 +60,15 @@ from typing import TYPE_CHECKING, Any
 from bandroom import host
 from bandroom.core.events import utc_now
 from bandroom.core.exports import CALL_SECONDS
-from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, Selection
+from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, KeySource, Selection
 from bandroom.core.resources import voice_type
-from bandroom.core.state import library_body, state_hash, track_names_by_id
+from bandroom.core.state import chosen_kit, library_body, state_hash, track_names_by_id
 from bandroom.core.vocals import Work
 from bandroom.engine import vocal
 from bandroom.errors import BandroomError
 from bandroom.export.automation import holds_mix_level
-from bandroom.export.smf import ExportResult, InstrumentUse, Scheduled, export_bytes
+from bandroom.export.smf import ExportResult, InstrumentUse, KeyBend, OwnMessage, Scheduled, export_bytes
+from bandroom.export.synthesizer import synthesizer_settings
 from bandroom.host import DbError, HostError, WorkExit
 from bandroom.jsonutil import base64_text, canonical_json, json_text
 from bandroom.soundfont import Folder, chosen_soundfont, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_name, soundfont_row
@@ -79,6 +81,7 @@ RATE = 48_000  # the run advances the clock only; the rate sets the frames the s
 TIMEOUT_S = 300
 KEPT = 8  # runs kept, by performance
 CONTROL_CHANGE = 0xB0  # a controller change's status, its channel in the low four bits
+PROGRAM_CHANGE = 0xC0  # a program change's
 
 
 def holds_mix(message: Scheduled) -> bool:
@@ -95,20 +98,31 @@ def _engine_file(name: str) -> str:
 @dataclass(frozen=True)
 class Performance:
     """The song as the studio performs it: the file's bytes and schedule, the soundfonts they are played with, in the
-    order the synthesizer loads them (the default first), the bank each instrument use binds (``bound``), and each use
-    whose soundfont cannot be played (``lacking``: its track, the soundfont and why), which binds none."""
+    order the synthesizer loads them (the default first), the bank each instrument use binds (``bound``), each use
+    whose soundfont cannot be played (``lacking``: its track, the soundfont and why), which binds none, and what the
+    synthesizer plays that the file does not have: what goes beside the messages and its own settings
+    (``ExportResult``)."""
 
     revision: int  # the song's revision the bytes were built from
     midi: bytes
     schedule: tuple[Scheduled, ...]
     banks: tuple[Bank, ...]
     bound: dict[InstrumentUse, str] = field(default_factory=dict, compare=False)
+    kits: frozenset[InstrumentUse] = field(default_factory=frozenset, compare=False)  # the uses that play a drum kit by its program alone
     lacking: tuple[dict[str, Any], ...] = field(default=(), compare=False)
+    beside: tuple[KeyBend | OwnMessage, ...] = ()
+    synthesizer: dict[str, dict[str, Any]] = field(default_factory=lambda: synthesizer_settings(None, {}))
+    not_in_file: tuple[str, ...] = field(default=(), compare=False)  # those two as a file's reply names them (``ExportResult``)
 
     def binding(self, message: Scheduled) -> str | None:
         """The bank an instrument use's bank select and program change bind (the soundfont the use plays from), by its
         id; None for any other message, and for a use whose soundfont cannot be played."""
         return None if message.use is None else self.bound.get(message.use)
+
+    def kit(self, message: Scheduled) -> bool:
+        """Whether a message is the program change of a use that plays a drum kit by its program alone (``kits``). Its
+        bytes cannot say so in GM2 and XG, which ask for drums by a bank number."""
+        return message.use in self.kits and message.data[0] & 0xF0 == PROGRAM_CHANGE
 
     @property
     def lacking_tracks(self) -> frozenset[int]:
@@ -142,26 +156,44 @@ class Performance:
 
     def rows(self, *, standalone: list[Scheduled] | tuple[Scheduled, ...] | None = None) -> list[dict[str, Any]]:
         """The schedule as the dispatcher takes it: each message's tick, seconds, bytes, origin and, for a use's bank
-        select and program change, its binding; a channel message of a track whose sound cannot be played
+        select and program change, its binding; the program change of a kit chosen by its program (``kit``) is marked
+        ``kit``; a channel message of a track whose sound cannot be played
         (``lacking_tracks``) is marked ``lacking``, and the dispatcher does not send it, so nothing is synthesized in
         its place, switched off or not; a controller value that is its track's mix level (``holds_mix``) is marked
         ``mix``, which the studio's song processor reads to play a mix change where the song holds it. A standalone
-        schedule has no bindings."""
+        schedule has its bytes alone: no binding and no ``kit``."""
         off = self.lacking_tracks if standalone is None else frozenset()
         return [
             {"tick": m.tick, "seconds": m.seconds, "data": list(m.data), "origin": m.origin,
              **({"binding": binding} if standalone is None and (binding := self.binding(m)) is not None else {}),
+             **({"kit": True} if standalone is None and self.kit(m) else {}),
              **({"lacking": True} if m.origin in off and m.data[0] < 0xF0 else {}),
              **({"mix": True} if holds_mix(m) else {})}
             for m in (self.schedule if standalone is None else standalone)
         ]
+
+    def played(self) -> dict[str, Any]:
+        """All the synthesizer is given to play, as the dispatcher takes it: the messages (``rows``), what the file does
+        not have (``beside``), each at its place among them, and the synthesizer's own settings. A track whose sound
+        cannot be played (``lacking_tracks``) bends no key either."""
+        off = self.lacking_tracks
+        return {
+            "messages": self.rows(),
+            "beside": [{"tick": b.tick, "seconds": b.seconds, "before": b.before, "origin": b.origin,
+                        **({"data": list(b.data)} if isinstance(b, OwnMessage) else {"channel": b.channel, "key": b.key, "bend": b.bend})}
+                       for b in self.beside if b.origin not in off],
+            "synthesizer": self.synthesizer,
+        }
 
     @property
     def id(self) -> str:
         digest = hashlib.sha256(self.midi)
         # which values are mix levels is part of what is played: a curve point written where the mix level was, with the
         # same value, sends the same bytes and is the curve's from then on
-        digest.update(canonical_json([[m.tick, m.origin, self.binding(m), holds_mix(m)] for m in self.schedule]).encode("utf-8"))
+        digest.update(canonical_json([[m.tick, m.origin, self.binding(m), self.kit(m), holds_mix(m)] for m in self.schedule]).encode("utf-8"))
+        # what the bytes do not carry
+        beside = [[b.tick, b.before, b.origin, *([list(b.data)] if isinstance(b, OwnMessage) else [b.channel, b.key, b.bend])] for b in self.beside]
+        digest.update(b"\n" + canonical_json([beside, self.synthesizer]).encode("utf-8"))
         for bank in self.banks:
             digest.update(b"\n" + canonical_json([bank.id, bank.role]).encode("utf-8"))
         # which tracks cannot be played and why: what the page plays and shows changes with it
@@ -175,21 +207,24 @@ class Performance:
             "revision": self.revision,
             "performance": self.id,
             "banks": [bank.describe() for bank in self.banks],
-            "schedule": self.rows(),
+            "schedule": self.played(),
             "midi": base64_text(self.midi),
         }
 
 
 def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
-    """The song as the studio performs it now; refused when the build refuses. Each instrument use plays from the
-    soundfont its instrument keeps (``resource``: the path and content it was chosen from, ``core.tracks``) and from no
-    other, whatever the folder holds besides: one that keeps none (chosen while no soundfont could be read) has none to
-    play from until its sound is chosen again. Such a use, or one whose soundfont is not there, cannot be read, or is
+    """The song as the studio performs it now; refused when the build refuses. Each instrument use binds the soundfont
+    its instrument keeps (``resource``: the path and content it was chosen from, ``core.tracks``) and no other,
+    whatever the folder holds besides: one that keeps none (chosen while no soundfont could be read) has none to
+    bind until its sound is chosen again. Such a use, or one whose soundfont is not there, cannot be read, or is
     another content at that path now (put in its place, or changed while it was read), binds none and is told with its
     track (``lacking``): nothing is played in its place, and the tracks that do not need it stay playable
-    (``Performance.withheld``). Only the soundfonts the uses play from are read: another file in the folder, readable
-    or not, plays no part in it. The bank the first use chosen without naming a soundfont plays from is the default one
-    (the first use's, when none was); the others follow by path."""
+    (``Performance.withheld``). What is bound is where the use's sound is looked up. A GS user drum set is no sound of a
+    soundfont but a list of keys of other kits, which the synthesizer looks up by their numbers alone, naming no
+    soundfont, as each key is struck: which kit each comes from is read of the run (``Held.key_sources``). Only the
+    soundfonts the uses play from are read: another file in the folder, readable or not, plays no part in it. The bank
+    the first use chosen without naming a soundfont plays from is the default one (the first use's, when none was); the
+    others follow by path."""
     folder = soundfont_folder(ws)  # one look at the soundfonts: every bank is of the same files
     built = _file_bytes(state)
     names = track_names_by_id(state)
@@ -222,7 +257,9 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     default = first if first is not None else next(iter(banks), None)
     ordered = sorted(banks.values(), key=lambda bank: (bank.id != default, bank.soundfont.lower(), bank.sha256))
     return Performance(built.revision, built.data, tuple(built.schedule),
-                       tuple(replace(bank, role=DEFAULT if bank.id == default else ALTERNATE) for bank in ordered), bound, tuple(lacking))
+                       tuple(replace(bank, role=DEFAULT if bank.id == default else ALTERNATE) for bank in ordered), bound,
+                       frozenset(use for use in bound if chosen_kit(library_body(state, use.instrument))), tuple(lacking),
+                       tuple(built.beside), built.synthesizer, tuple(built.not_in_file))
 
 
 # Why a use that keeps no soundfont plays nothing: its sound was chosen while no soundfont could be read, and no file
@@ -346,8 +383,10 @@ def _launch_failed(what: str, exc: BaseException) -> BandroomError:
     return BandroomError("ENGINE_FAILED", f"{what} could not be started", hint="What went wrong is in Bandroom's log on this computer.")
 
 
-def _header(ran: Performance, loaded: list[tuple[Bank, bytes]]) -> dict[str, Any]:
-    return {"rate": RATE, "schedule": ran.rows(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
+def _header(ran: Performance, loaded: list[tuple[Bank, bytes]], schedule: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What an engine child is told of a performance: what it plays (``Performance.played``, or ``schedule``) and the
+    banks that follow."""
+    return {"rate": RATE, "schedule": schedule or ran.played(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
 
 
 def _time_left(deadline: float, what: str = "the synthesizer engine") -> float:
@@ -384,7 +423,10 @@ async def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: flo
     start = (run["start"]["song"], dict(enumerate(run["start"]["parts"])))
     selections = tuple(Selection(row["index"], row["tick"], row["part"], row["cause"], row["sound"], row["request"], row["system"],
                                  row["binding"], row["test"], row["term"], row["ground"]) for row in run["selections"])
-    return Held(ran.revision, ran.id, ran.banks, start, _states(start, run["groups"]), selections, ran.uses, lacking=ran.lacking)
+    sources = tuple(KeySource(row["index"], row["tick"], row["origin"], row["part"], row["program"], row["struck"], row["key"], row["source"],
+                              row["source_key"], row["zones"]) for row in run["key_sources"])
+    return Held(ran.revision, ran.id, ran.banks, start, _states(start, run["groups"]), selections, ran.uses, lacking=ran.lacking,
+                synthesizer=run["synthesizer"], key_sources=sources)
 
 
 def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[list[Any]]) -> list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]]:
@@ -672,7 +714,7 @@ class FileCheck:
 
     async def check(self, played: Performance, built: ExportResult | None, copies: list[dict[str, Any]]) -> dict[str, Any]:
         midi, schedule = (built.data, built.schedule) if built else (played.midi, played.schedule)
-        answer = await self.send({"copies": copies, "size": len(midi), "schedule": played.rows(standalone=schedule)},
+        answer = await self.send({"copies": copies, "size": len(midi), "schedule": {"messages": played.rows(standalone=schedule)}},
                                  iter((midi,)))
         if size := answer.pop("size", 0):
             data = await self.child.read(size, self._left())
@@ -690,7 +732,8 @@ async def file_check(ws: Workspace, played: Performance, title: str, deadline: f
         child = host.Exchange([host.node(), _engine_file("held.mjs"), "rmidi"])
         try:
             check = FileCheck(child, deadline)
-            header = {**_header(played, loaded), "title": title}
+            # the messages alone: what no message carries is not the file's to keep, so it plays no part in the comparison
+            header = {**_header(played, loaded, {"messages": played.rows()}), "title": title}
             evidence = await check.send(header, (data for _, data in loaded))
             loaded.clear()
             yield check, evidence

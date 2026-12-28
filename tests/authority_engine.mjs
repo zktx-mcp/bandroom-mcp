@@ -1,6 +1,6 @@
 // Independent player for the studio's performance: its banks, loaded in its order with their roles, and its schedule,
-// each message handed to the vendored engine in turn with its origin and binding, with neither the studio's dispatcher
-// nor its reads. Resolve the browser's bare imports without changing any source in the vendored engine.
+// each message handed to the vendored engine in turn with its origin, binding and kit, with neither the studio's
+// dispatcher nor its reads. Resolve the browser's bare imports without changing any source in the vendored engine.
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
 
@@ -53,11 +53,22 @@ async function play({ schedule, banks, channel }) {
   }
   await synth.ready;
 
+  // The synthesizer's own settings are the dispatcher's to name for the engine; this player has no names for them.
+  const { song = {}, parts = {} } = schedule.synthesizer ?? {};
+  if (Object.keys(song).length || Object.keys(parts).length) throw new Error("This player plays no synthesizer settings");
+
+  // What the file does not have goes in between the messages: each before the message it names, or after the last.
+  const steps = [
+    ...schedule.messages.map((message, at) => ({ ...message, at, after: 1 })),
+    ...(schedule.beside ?? []).map((item) => ({ ...item, at: item.before, after: 0 })),
+  ].sort((a, b) => a.at - b.at || a.after - b.after);
+
   const states = {};
-  for (const { tick, data, origin, binding, lacking } of schedule) {
+  for (const { tick, data, origin, binding, kit, lacking, key, bend, channel: bent } of steps) {
     // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same. A
     // channel message of a track whose sound cannot be played is never sent either.
-    if (data[0] !== 0xff && !lacking) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding });
+    if (!data) synth.pitchWheel(bent, 8192 + bend, key);
+    else if (data[0] !== 0xff && !lacking) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding, kit });
     const c = synth.midiChannels[channel];
     const p = c.preset;
     // Overwrite within a tick, never across ticks.
@@ -72,6 +83,7 @@ async function play({ schedule, banks, channel }) {
       coarse_tuning: c.midiParameters.keyShift,
       bend_range: c.midiParameters.pitchWheelRange,
       pitch_wheel: c.midiParameters.pitchWheel,
+      key_wheels: c.perNotePitch ? Array.from(c.pitchWheels) : null,
       pressure: c.midiParameters.pressure,
       key_pressure: Array.from(c.polyPressures),
       cc: Array.from(c.midiControllers.slice(0, 128), value => value >> 7),

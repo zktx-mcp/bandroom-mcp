@@ -10,9 +10,9 @@
 // - the song processor (below): the song as the studio performs it, on instances of the engine of its own, driven by
 //   the one dispatcher (dispatcher.js) the server's engine run uses too;
 // - the worklet side of the library: the synthesizer the sound picker's preview plays on, and the library's offline path.
-import { BasicMIDI, BasicSoundBank, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
+import { BasicMIDI, BasicSoundBank, InterpolationTypes, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
 import { BasicSynthesizerCore, DEFAULT_SEQUENCER_OPTIONS } from "spessasynth_lib";
-import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine } from "./dispatcher.js";
+import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine, setSynthesizer } from "./dispatcher.js";
 
 // src/utils/other.ts
 const ConsoleColors = SpessaSynthCoreUtils.ConsoleColors;
@@ -125,7 +125,9 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   is), a fresh instance with those banks at their own ids and roles and those lines is prepared through the target;
 //   otherwise "need" {generation, banks: [id], schedule: whether it is needed, vocals: [id]} says what it lacks (one id
 //   for each content it does not hold), and the page answers with
-//   supply {generation, add: {id: bytes}, schedule?, vocals?: {id: Float32Array}}. The sung lines are the ones the
+//   supply {generation, add: {id: bytes}, schedule?, vocals?: {id: Float32Array}}, the schedule as the dispatcher takes
+//   it (its messages, what goes beside them and the synthesizer settings: dispatcher.js), whose settings a fresh instance is given
+//   before its first message. The sung lines are the ones the
 //   request names and no other: an instance plays the lines it was prepared with, mixed into its own frames
 //   (`mixVocals`), or the ones it adopted since (adopt below). A
 //   preparation moves the fresh instance with the same dispatcher and actual elapsed samples, rendered into buffers no
@@ -308,7 +310,8 @@ function previewedOn(instance, mix, into = new Map()) {
 
 class SongProcessor extends AudioWorkletProcessor {
     generation = 0; // the newest request taken
-    schedule = null; // { performance, messages, places }: the schedule given last, with where it holds the mix (``mixPlaces``)
+    // { performance, messages, beside, synthesizer, places }: the schedule given last, with where it holds the mix (``mixPlaces``)
+    schedule = null;
     pending = null; // { generation, performance, banks, target }: a preparation waiting for what this lacks
     // the candidate that took its place, then { playing, current }: current while its position is the transport's,
     // until a preparation parks it
@@ -400,7 +403,7 @@ class SongProcessor extends AudioWorkletProcessor {
             if (!named) throw new Error(`The preparation names no sung line ${id}`);
             holdSamples(named, samples);
         }
-        if (m.schedule) this.schedule = { performance: request.performance, messages: m.schedule, places: mixPlaces(m.schedule) };
+        if (m.schedule) this.schedule = { performance: request.performance, ...m.schedule, places: mixPlaces(m.schedule.messages) };
         this.build(request);
     }
 
@@ -415,6 +418,7 @@ class SongProcessor extends AudioWorkletProcessor {
                 if (!bank) throw new Error(`The song processor holds no bank ${id}`);
                 synth.soundBankManager.addSoundBank(bank, id, 0, true, role);
             }
+            setSynthesizer(synth, this.schedule.synthesizer, InterpolationTypes);
             synth.setMutedOrigins(this.muted);
             const parts = synth.midiChannels.length;
             const candidate = { ...request, sung, synth, engine: managedEngine(synth), schedule: this.schedule, parts,
@@ -461,6 +465,8 @@ class SongProcessor extends AudioWorkletProcessor {
                     decideAll(instance, instance.schedule.places.places[index]);
                 }
             },
+            bendKey: (bend) => engine.bendKey(bend),
+            own: (m, group) => engine.own(m, group),
             cut: (onset) => engine.cut(onset),
         };
     }
@@ -525,7 +531,7 @@ class SongProcessor extends AudioWorkletProcessor {
         const sung = sungLines(m.vocals);
         const targets = new Map();
         if (m.schedule) {
-            const schedule = { performance: m.performance, messages: m.schedule, places: mixPlaces(m.schedule) };
+            const schedule = { performance: m.performance, ...m.schedule, places: mixPlaces(m.schedule.messages) };
             const cursor = new ScheduleCursor(schedule, sampleRate, live.cursor.host);
             cursor.continueFrom(live.cursor);
             for (const { marks } of [live.schedule.places, schedule.places]) for (const [key, [mark]] of marks) targets.set(key, mark.origin);

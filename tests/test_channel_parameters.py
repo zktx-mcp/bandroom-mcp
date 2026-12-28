@@ -163,7 +163,20 @@ def test_an_instrument_by_its_numbers(empty) -> None:
     assert payload(tool(empty, "get_state"))["tracks"][1]["instrument"] == "sound.brush@1"
     kit = payload(tool(empty, "set_track", {"track": "Kit", "instrument": {"program": 25, "drums": True, "bank_lsb": 2}}))
     assert kit["instrument"] == "sound.drums_program_25_bank_lsb_2@1" and kit["drums"]
-    for numbers, where in (({"program": 128}, "instrument.program"), ({"program": -1}, "instrument.program"), ({"program": 1, "voice": 2}, "instrument"), ({"program": 25, "drums": True, "bank": 1}, "instrument.bank")):
+    # an XG or GM2 kit is asked for by its bank too: kept with it, also where the soundfont has a kit at the program alone
+    kit = payload(tool(empty, "set_track", {"track": "Kit", "instrument": {"program": 40, "drums": True, "bank": 127}}))
+    assert kit["instrument"] == "sound.drums_program_40_bank_127@1" and (kit["drums"], kit["bank"]) == (True, 127)
+    shown = payload(tool(empty, "get_state", {"detail": "track", "track": "Kit"}))["instruments"][kit["instrument"]]
+    assert {k: shown[k] for k in ("program", "bank", "bank_lsb", "drums", "resource")} == {
+        "program": 40, "bank": 127, "bank_lsb": 0, "drums": True, "resource": kit["resource"]}
+    selects = [(m.type, m.value if m.type == "control_change" else m.program) for _, m in track(exported(empty), 2)
+               if m.type == "program_change" or m.type == "control_change" and m.control in (0, 32)]
+    assert selects == [("control_change", 127), ("control_change", 0), ("program_change", 40)]
+    for numbers, where in (
+        ({"program": 128}, "instrument.program"), ({"program": -1}, "instrument.program"), ({"program": 1, "voice": 2}, "instrument"),
+        ({"program": 25, "drums": True, "bank": 128}, "instrument.bank"),  # SF2's drum bank is no number a bank select carries
+        ({"program": 25, "drums": 1}, "instrument.drums"),
+    ):
         failed = error(tool(empty, "set_track", {"track": "Kit" if numbers.get("drums") else "Lead", "instrument": numbers}))
         assert (failed["code"], failed["where"]) == ("BAD_INSTRUMENT", where), numbers
     changed = payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": {"program": 16, "bank_lsb": 5}}]}))

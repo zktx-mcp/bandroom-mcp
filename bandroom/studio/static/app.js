@@ -663,7 +663,8 @@ function channelNote(t) {
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
-  if (t.gs) parts.push(`GS part settings: ${Object.keys(t.gs).join(", ")}`);
+  for (const [group, what] of Object.entries({ gs: "GS part settings", xg: "XG part settings", synthesizer: "synthesizer settings" }))
+    if (t[group]) parts.push(`${what}: ${Object.keys(t[group]).join(", ")}`);
   const count = (n, what) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
   const sent = (type) => (t.exclusive_played ?? []).filter(([, sentType]) => sentType === type).length; // what the file sends, not what is kept past the end
   parts.push(...count(sent("system_exclusive"), "system exclusive message"), ...count(sent("sequencer_specific"), "sequencer-specific event"));
@@ -1169,16 +1170,22 @@ function drawCurves() {
   if (!studio.song) return;
   const track = trackWithId(selected);
   drawLanes(PANELS.track, track?.id, trackLanes(track), track?.mode_messages_played ?? []);
-  drawLanes(PANELS.song, "song", studio.song.synthesizer?.lanes ?? [], []);
+  const { lanes: held = [], settings } = studio.song.synthesizer ?? {};
+  drawLanes(PANELS.song, "song", [...held, ...settingLanes(settings)], []);
 }
 
+// The synthesizer's own settings, of the song or of a track: each the same over the whole song.
+const settingLanes = (settings) => Object.entries(settings ?? {}).map(([name, value]) => ({ name: `synthesizer ${name}`, points: [[0, value]] }));
+
 // A track's lanes as the panel lists them: which parts receive its channel ("none" where no part does), then the
-// values of each of those parts, with the part in the name when there are several.
+// values of each of those parts and where the keys of a user drum set it struck were taken from, with the part in the
+// name when there are several, then the synthesizer's own settings of the track.
 function trackLanes(track) {
   if (!track?.receivers.length) return [];
   const receiving = { name: "receiving parts", points: track.receivers.map(([tick, parts]) => [tick, parts.length ? parts.map((p) => p + 1).join(", ") : "none"]) };
-  const several = new Set(track.lanes.map((c) => c.part)).size > 1;
-  return [receiving, ...track.lanes.map((c) => (several ? { ...c, label: `part ${c.part + 1} ${c.name}` } : c))];
+  const held = [...track.lanes, ...(track.user_drum_keys ?? [])];
+  const several = new Set(held.map((c) => c.part)).size > 1;
+  return [receiving, ...held.map((c) => (several ? { ...c, label: `part ${c.part + 1} ${c.name}` } : c)), ...settingLanes(track.synthesizer_settings)];
 }
 
 // What switches a lane off in a panel: its owner, its part (when it is a part's) and its name.

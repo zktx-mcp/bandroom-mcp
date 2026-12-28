@@ -26,11 +26,15 @@ SONG_ALWAYS_SET = ("title", "key", "bpm", "time_sig")
 # Lists of things placed on the song's bars. A rebar records not_played on a kept entry so that its written address
 # can stay the same even when the new grid would play it.
 SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
-SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset")  # song info with no default value: `unset` takes it away
+# Groups of settings held by name, each group only while something in it is set: a change lays its settings over the ones
+# held, null takes one back to its default, and `unset` takes the group away. ``synthesizer``: what the song or a track
+# sets on the synthesizer that no MIDI message carries (``export/synthesizer.py``).
+SONG_GROUPS = ("synthesizer",)
+SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset", *SONG_GROUPS)  # song info with no default value: `unset` takes it away
 TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusive", "sequencer_specific")
 # Track fields held only when the track has them, shown only then, and taken away by `unset` (they have no default
-# value): its tunings and GS part settings, and the names it sends. One membership; a track shows the settings first,
-# and `unset` lists the names first.
+# value): its tunings and groups of settings (``TRACK_GROUPS``: its GS and XG part settings and the synthesizer's), and
+# the names it sends. One membership; a track shows the settings first, and `unset` lists the names first.
 # A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): each by its name, with
 # (lowest, highest, whole numbers only). Their order is the order a track holds and shows them (``TRACK_TUNINGS``).
 TUNING_SETTINGS = {
@@ -39,7 +43,8 @@ TUNING_SETTINGS = {
     "modulation_depth_range": (DATA_BYTE_MIN, MAX_IN_128THS, False),  # semitones and 128ths of one (RPN 5's MSB and LSB)
 }
 TRACK_TUNINGS = tuple(TUNING_SETTINGS)
-_TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, "gs")
+TRACK_GROUPS = ("gs", "xg", "synthesizer")
+_TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, *TRACK_GROUPS)
 TRACK_NAMES_HELD = ("program_name", "device_name")
 TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
 TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
@@ -141,13 +146,16 @@ def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[
 def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     song = state["song"]
     for key in (*SONG_ALWAYS_SET, *SONG_UNSETTABLE):
-        if key in p:
+        if key in p and key not in SONG_GROUPS:
             song[key] = p[key]
     for key in SONG_PLACED:  # held only while there are some
         if key in p:
             hold(song, key, p[key])
     for key in p.get("unset", []):
         song.pop(key, None)
+    for key in SONG_GROUPS:
+        if key in p:
+            hold(song, key, merged_settings(song.get(key, {}), p[key]))
 
 
 def add_to_library(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -222,7 +230,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
             hold(track, key, p[key])
     for key in p.get("unset", []):
         track.pop(key, None)
-    for key in ("mix", "gs"):  # null takes a mix level back to the instrument's default, a GS setting to the synthesizer's
+    for key in ("mix", *TRACK_GROUPS):  # null takes a mix level back to the instrument's default, a setting of a group to the synthesizer's
         if key in p:
             hold(track, key, merged_settings(track.get(key, {}), p[key]))
     if "new_name" in p:  # the track keeps its id, so its order among the tracks and its tags
@@ -417,6 +425,13 @@ def body_drums(body: dict[str, Any]) -> bool:
 def written_patch(body: dict[str, Any]) -> tuple[int, int, int]:
     """An instrument body's program, bank and bank LSB as written, a bank it leaves out being 0."""
     return body["program"], body.get("bank", 0), body.get("bank_lsb", 0)
+
+
+def chosen_kit(body: dict[str, Any]) -> bool:
+    """Whether an instrument's body is a drum kit named by its program alone, as a soundfont's own kits are chosen:
+    where a soundfont keeps them (``sounds.DRUM_BANK``) is no number a bank select can send. A kit given with a bank is
+    asked for by those numbers."""
+    return body_drums(body) and written_patch(body)[1:] == (0, 0)
 
 
 def patch_numbers(patch: tuple[int, int, int]) -> dict[str, int]:

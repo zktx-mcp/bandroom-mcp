@@ -240,14 +240,24 @@ async function supply(generation, ids, schedule, vocalIds) {
 }
 
 // Whether a read of the song (its playback) changes only the mix of the performance an instance holds: the same banks,
-// and the same messages but the ones the build marks as mix levels (``mix``: their values, and a send set or no longer
-// set), at the same groups.
+// the same synthesizer settings (given to an instance only as it is made), and the same messages but the ones the build
+// marks as mix levels (``mix``: their values, and a send set or no longer set), at the same groups, with the same items
+// beside them at the same places among the unmarked messages.
 function mixOnly(held, playback) {
   if (!held?.schedule || !playback.schedule) return false;
   const banks = (p) => p.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
-  const unmarked = (p) => p.schedule.filter((m) => !m.mix);
-  const groups = (p) => [...new Set(p.schedule.map((m) => m.tick))];
-  return same(banks(held), banks(playback)) && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback));
+  const unmarked = ({ schedule: { messages } }) => messages.filter((m) => !m.mix);
+  const groups = ({ schedule: { messages } }) => [...new Set(messages.map((m) => m.tick))];
+  const placed = ({ schedule: { messages, beside } }) => {
+    let place = 0; // the unmarked messages before the message of index `at`
+    let at = 0;
+    return beside.map(({ before, ...item }) => {
+      for (; at < before; at++) if (!messages[at].mix) place++;
+      return { ...item, place };
+    });
+  };
+  return same(banks(held), banks(playback)) && same(held.schedule.synthesizer, playback.schedule.synthesizer)
+    && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback)) && same(placed(held), placed(playback));
 }
 
 // Whether a track's mix can be set on the instance that plays or waits where it is, in the song shown: the song sends

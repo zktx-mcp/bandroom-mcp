@@ -133,7 +133,7 @@ def test_thirty_one_tools_with_tempo_written_where_it_belongs(empty) -> None:
     assert tools["set_structure"] == {"sections", "occurrences", "occurrence_settings", "time_sig_resolution"}
     assert tools["set_song_info"] == {
         "title", "bpm", "key", "time_sig", "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts",
-        "system_exclusive", "sequencer_specific", "unset",
+        "system_exclusive", "sequencer_specific", "synthesizer", "unset",
     }  # fmt: skip
 
 

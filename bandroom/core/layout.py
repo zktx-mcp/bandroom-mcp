@@ -10,7 +10,7 @@ from bisect import bisect_left, bisect_right
 
 from bandroom.core.inputs import find_name
 from bandroom.dsl.automation import BEND_STEP, CONTROLLER_STEP, DEFAULT_BEND_RANGE, FILL, POINT, Curve, midi_value, sample
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE
+from bandroom.dsl.clip_fields import BENDS, CONTROLLER, KEYED
 from bandroom.dsl.compile import Compiled, compile_clip
 from bandroom.dsl.parse import Grid, TimeSig, parse_time_sig, shifted
 from bandroom.errors import BandroomError
@@ -204,7 +204,7 @@ def curve_events(curve: Curve, occurrence: Occurrence, song_end: int, rest: Any 
     before the curve's first point, which a later pass returns to: the controller's default, or for a parameter the
     value last sent, as sent; None when not known."""
     found: dict[int, tuple[Any, tuple[str, int]]] = {}
-    for tick, value, origin in sample(curve, BEND_STEP if curve.kind == BEND else CONTROLLER_STEP):
+    for tick, value, origin in sample(curve, BEND_STEP if curve.kind in BENDS else CONTROLLER_STEP):
         found[tick] = midi_value(curve, value, bend_range), origin
     laid = occurrence.lay([(tick, value, origin) for tick, (value, origin) in found.items()], rest)
     if curve.kind == CONTROLLER and curve.number == PORTAMENTO_CONTROL:
@@ -484,8 +484,8 @@ class Layout:
         return bool(curve_events(curve, occurrence, self.end))
 
     def curve_plays(self, curve: Curve, occurrence: Occurrence, *, drums: bool) -> bool:
-        """Whether a curve sends anything in the occurrence: its values reach what plays, and a key pressure's pitch,
-        transposed, is still a MIDI note."""
+        """Whether a curve sends anything in the occurrence: its values reach what plays, and the pitch of a key's
+        curve, transposed, is still a MIDI note."""
         return self.sends(curve, occurrence) and not curve_in(curve, occurrence, drums=drums)[1]
 
     def of(self, name: str) -> list[Occurrence]:
@@ -873,9 +873,9 @@ def transposed_pitch(pitch: int, occurrence: Occurrence, *, drums: bool) -> int 
 
 
 def curve_in(curve: Curve, occurrence: Occurrence, *, drums: bool) -> tuple[int | None, bool]:
-    """What a curve moves in an occurrence, and whether the occurrence's transposition takes it out of MIDI: a key
-    pressure's pitch, transposed; any other curve its own number."""
-    if curve.kind != KEY_PRESSURE:
+    """What a curve moves in an occurrence, and whether the occurrence's transposition takes it out of MIDI: the pitch
+    of a curve of one key (key pressure, key bend), transposed; any other curve its own number."""
+    if curve.kind not in KEYED:
         return curve.number, False
     pitch = transposed_pitch(curve.number, occurrence, drums=drums)
     return pitch, pitch is None

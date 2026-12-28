@@ -10,8 +10,8 @@ Clip shape::
 with a space when a word ends there, and with a newline when a line ends there.
 ``release_velocity`` is optional: the note-off (release) velocity, 0-127, 64 when left out.
 
-A notes clip may also carry automation (``controllers``, ``bend``, ``pressure``,
-``key_pressure``, ``parameters``); see ``automation.py``.
+A notes clip may also carry automation (``controllers``, ``bend``, ``key_bend``,
+``pressure``, ``key_pressure``, ``parameters``); see ``automation.py``.
 
 A note starts inside its section but may run on into the sections after it;
 what runs past the end of the song is cut there when it plays (``placed.py``).

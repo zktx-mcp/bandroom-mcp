@@ -125,8 +125,9 @@ def _instrument_item(
             return given.text
     if isinstance(instrument, dict):
         numbers = _numbers(instrument)
-        # numbers stand as given when the soundfont has no sound there, also when its list could not be read
-        found = None if numbers["bank_lsb"] else next((s for s in listed if all(numbers[k] == v for k, v in s.numbers.items())), None)
+        # numbers stand as given when the soundfont has no sound there, also when its list could not be read; so do a
+        # drum kit's with a bank, which a soundfont's own numbers for its kits do not have
+        found = None if numbers["bank_lsb"] or numbers["drums"] and numbers["bank"] else next((s for s in listed if all(numbers[k] == v for k, v in s.numbers.items())), None)
     elif other is None:
         assert given is not None
         numbers, found = _by_name(given, listed, lost)
@@ -134,7 +135,7 @@ def _instrument_item(
         assert given is not None
         numbers, found = None, _by_name_in(given, other, listed)
     if found is not None:
-        item_id, body = _library_item(found.program, bank=found.bank, drums=found.drums, name=found.name, soundfont=other)
+        item_id, body = _library_item(found.program, bank=0 if found.drums else found.bank, drums=found.drums, name=found.name, soundfont=other)
     else:
         assert numbers is not None
         item_id, body = _library_item(numbers["program"], bank=numbers["bank"], bank_lsb=numbers["bank_lsb"], drums=numbers["drums"], soundfont=other)
@@ -147,21 +148,22 @@ def _library_item(
     program: int, *, bank: int = 0, bank_lsb: int = 0, drums: bool = False, name: str | None = None, soundfont: str | None = None
 ) -> tuple[str, dict[str, Any]]:
     """The library id and body of a sound: the General MIDI program or drum kit when the numbers are those, from the
-    default soundfont; otherwise a sound named by its soundfont, or by its numbers."""
-    if soundfont is None and not bank_lsb and (drums and program == 0 or not drums and bank == 0):
+    default soundfont; otherwise a sound named by its soundfont, or by its numbers. ``bank`` is the bank select sent
+    (CC0): where a soundfont keeps its kits (``DRUM_BANK``) is no such number, so a listed kit has none."""
+    if soundfont is None and not bank_lsb and not bank and (program == 0 or not drums):
         return (DRUM_KIT_ID, {"program": 0, "drums": True}) if drums else (gm_item_id(program), {"program": program})
     body: dict[str, Any] = {"program": program}
     if name is not None:
         body["name"] = name
     if drums:
         body["drums"] = True
-    elif bank:
+    if bank:
         body["bank"] = bank
     if bank_lsb:
         body["bank_lsb"] = bank_lsb
     if soundfont is not None:
         body["soundfont"] = soundfont
-    numbers = ["drums" if drums else "", f"program_{program}", f"bank_{bank}" if bank and not drums else "", f"bank_lsb_{bank_lsb}" if bank_lsb else ""]
+    numbers = ["drums" if drums else "", f"program_{program}", f"bank_{bank}" if bank else "", f"bank_lsb_{bank_lsb}" if bank_lsb else ""]
     # each part of the id spelled as every id the song makes is (``slug``); a name with nothing left is the numbers
     own = (slug(name) if name is not None else "") or "_".join(part for part in numbers if part)
     path = slug(soundfont.rsplit(".", 1)[0]) if soundfont is not None else ""
@@ -267,6 +269,8 @@ def create_track(
     coarse_tuning: int | float | None = None,
     modulation_depth_range: int | float | None = None,
     gs: dict[str, Any] | None = None,
+    xg: dict[str, Any] | None = None,
+    synthesizer: dict[str, Any] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
     voice_color: str | None = None,
@@ -281,8 +285,8 @@ def create_track(
     _require_instrument_of(soundfont, instrument)
     given = supplied({
         "kind": kind, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
-        "modulation_depth_range": modulation_depth_range, "gs": gs, "voice": voice, "voice_color": voice_color, "vocoder": vocoder,
-        "pronunciation": pronunciation, "lexicons": lexicons,
+        "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "voice": voice,
+        "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
     })
     if kind == VOCAL:
         return write_answer(store.append(author, TRACK_CREATED, {"track": track, **supplied({"instrument": instrument}), **given}))
@@ -311,6 +315,8 @@ def set_track(
     coarse_tuning: int | float | None = None,
     modulation_depth_range: int | float | None = None,
     gs: dict[str, Any] | None = None,
+    xg: dict[str, Any] | None = None,
+    synthesizer: dict[str, Any] | None = None,
     new_name: str | None = None,
     owner: str | None = None,
     instrument_changes: list[dict[str, Any]] | None = None,
@@ -331,8 +337,8 @@ def set_track(
     offered: str | None = None,
 ) -> dict[str, Any]:
     """Change an instrument track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes
-    instrument during the song, its style, mix settings, bend range, tuning, GS part settings, mode messages, system
-    exclusive and meta events; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
+    instrument during the song, its style, mix settings, bend range, tuning, GS and XG part settings, settings of the
+    synthesizer itself, mode messages, system exclusive and meta events; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
     (the person only). ``offered``: the content (SHA-256) of the soundfont the instrument was offered from, when the
     person picked it from a list (``set_track_in_studio``).
 
@@ -367,7 +373,7 @@ def set_track(
         payload.update(supplied({
             "style": style, "program_name": program_name, "device_name": device_name, "texts": texts, "unset": unset,
             "mode_messages": mode_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
-            "modulation_depth_range": modulation_depth_range, "gs": gs, "system_exclusive": system_exclusive,
+            "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
             "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
         }))

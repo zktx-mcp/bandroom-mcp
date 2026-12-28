@@ -7,13 +7,24 @@
 // It parses no file, computes no tempo and keeps no clock: the frames it has serviced are its position.
 // The cursor names no engine; `managedEngine` below is the only translation to one.
 //
-// Schedule: { messages: [{ tick, seconds, data, origin, binding }] }
+// Schedule: { messages: [{ tick, seconds, data, origin, binding }], beside?: [{ tick, seconds, before, origin, and
+// channel, key, bend, or data }], synthesizer?: { song, parts } }
 // - messages: in the total order (tick; at one tick the conductor, then the file's track order; within a track
-//   event_order). Ticks never decrease. The messages of one tick are one group; groups are numbered 0, 1, 2… in order.
+//   event_order). Ticks never decrease. The messages of one tick and what goes beside them are one group; groups are
+//   numbered 0, 1, 2… in order.
+// - beside: what the song asks of the engine at a place in the song and the file does not have, so the messages keep
+//   the places they have in the file: each at its own tick and seconds, `before` the message of that index in the
+//   total order (the messages' count: after the last), in the order they are given. With `bend`, the bend of a single
+//   key, which no MIDI message carries: -8192 to 8191, 0 in the centre, over the channel's bend range. With `data`, a
+//   message, as a message's, that makes a choice only this engine has.
+// - synthesizer: the engine's own settings, which no message carries either: they hold from before the first message to
+//   the end, and whoever makes the instance sets them on it (`setSynthesizer` below). The cursor reads none.
 // - data: the message as sent: status and data bytes of a channel message, F0 … F7 of a System Exclusive,
 //   FF type bytes… of a meta event. A meta event stays in the schedule and is never delivered: a raw FF resets the
 //   receiver.
-// - origin: who sent it, as the schedule names it. binding: the bank of its use, on that use's CC0/CC32.
+// - origin: who sent it, as the schedule names it. binding: the bank of its use, on that use's CC0/CC32 and program
+//   change. kit: on the program change of a use that plays a drum kit by its program alone, which no bank number of
+//   GM2 or XG asks for (engine/__init__.py ``Performance.kit``).
 // - lacking: a channel message of a track whose sound cannot be played (its soundfont is missing, unreadable, another
 //   file now, or none was kept): it stays in the schedule and is never delivered, so nothing is synthesized in its place.
 // - mix: a controller message whose value is its track's mix level there (engine/__init__.py ``holds_mix``); the
@@ -22,7 +33,9 @@
 // Host (given to the cursor):
 // - deliver(message, group, index): one message (never a meta event, never a lacking one) with its group number and
 //   schedule index.
-// - delivered(group, tick, frame): optional, once every message of the group is delivered.
+// - bendKey(bend) and own(message, group): one item of `beside`, at its place among the messages: a key bend, or a
+//   message only this engine takes, which has no schedule index. Needed only for a schedule that has such items.
+// - delivered(group, tick, frame): optional, once every message of the group and all beside them is delivered.
 // - cut(onsetGroup): the cut at an audio start.
 // Advance (given to service and prepare): advance(offset, frames) moves the engine `frames` forward, rendered from
 // `offset` of the output of that call, or clock only.
@@ -41,28 +54,38 @@ export class ScheduleCursor {
      * @param host The host, see above.
      */
     constructor(schedule, sampleRate, host) {
-        const { messages } = schedule;
+        const { messages, beside = [] } = schedule;
         this.messages = messages;
+        this.beside = beside;
         this.sampleRate = sampleRate;
         this.host = host;
-        // Each group's first message, tick and frame
+        // Each group's first message and first item beside them, tick and frame
         this.groupStart = [];
+        this.groupBeside = [];
         this.groupTick = [];
         this.groupFrame = [];
         let tick = -Infinity;
-        for (let i = 0; i < messages.length; i++) {
-            const m = messages[i];
-            if (m.tick === tick) continue;
-            if (m.tick < tick)
+        for (let i = 0, b = 0; i < messages.length || b < beside.length; ) {
+            const aside =
+                b < beside.length &&
+                (i === messages.length || beside[b].before <= i);
+            const next = aside ? beside[b] : messages[i];
+            if (next.tick < tick)
                 throw new Error(
-                    `Schedule message ${i} is at tick ${m.tick}, after tick ${tick}`
+                    `Schedule ${aside ? `item ${b} beside the messages` : `message ${i}`} is at tick ${next.tick}, after tick ${tick}`
                 );
-            tick = m.tick;
-            this.groupStart.push(i);
-            this.groupTick.push(tick);
-            this.groupFrame.push(this.frameOf(m.seconds));
+            if (next.tick !== tick) {
+                tick = next.tick;
+                this.groupStart.push(i);
+                this.groupBeside.push(b);
+                this.groupTick.push(tick);
+                this.groupFrame.push(this.frameOf(next.seconds));
+            }
+            if (aside) b++;
+            else i++;
         }
         this.groupStart.push(messages.length);
+        this.groupBeside.push(beside.length);
         this.groupCount = this.groupTick.length;
         // The frames serviced since the schedule's origin
         this.frame = 0;
@@ -199,11 +222,16 @@ export class ScheduleCursor {
     /** @private */
     deliverGroup() {
         const group = this.next++;
-        for (
-            let i = this.groupStart[group];
-            i < this.groupStart[group + 1];
-            i++
-        ) {
+        const end = this.groupStart[group + 1];
+        let b = this.groupBeside[group];
+        const last = this.groupBeside[group + 1];
+        for (let i = this.groupStart[group]; i <= end; i++) {
+            while (b < last && this.beside[b].before <= i) {
+                const item = this.beside[b++];
+                if (item.data) this.host.own(item, group);
+                else this.host.bendKey(item);
+            }
+            if (i === end) break;
             const m = this.messages[i];
             if (m.data[0] !== META && !m.lacking) this.host.deliver(m, group, i);
         }
@@ -243,14 +271,20 @@ export class ScheduleCursor {
  */
 export function managedEngine(synth) {
     const block = synth.maxBufferSize;
+    const deliver = (message, group) =>
+        synth.processMessage(message.data, 0, {
+            time: synth.currentTime,
+            origin: message.origin,
+            binding: message.binding,
+            kit: message.kit,
+            group
+        });
     return {
-        deliver(message, group) {
-            synth.processMessage(message.data, 0, {
-                time: synth.currentTime,
-                origin: message.origin,
-                binding: message.binding,
-                group
-            });
+        deliver,
+        own: deliver,
+        bendKey({ channel, key, bend }) {
+            // the engine's wheel is 0 to 16383, 8192 in the centre
+            synth.pitchWheel(channel, bend + 8192, key);
         },
         cut(onsetGroup) {
             synth.cut(onsetGroup);
@@ -266,4 +300,65 @@ export function managedEngine(synth) {
             synth.currentTime += frames * synth.sampleTime;
         }
     };
+}
+
+// The engine's own settings a song and its tracks may give (bandroom/export/synthesizer.py), by Bandroom's name for
+// each, with the managed engine's name for it (its system parameters: a reset of the system leaves them as they are).
+const PART_SETTINGS = {
+    gain: "gain",
+    pan: "pan",
+    key_shift: "keyShift",
+    fine_tuning: "fineTune",
+    interpolation: "interpolationType",
+    retrigger: "monophonicRetrigger"
+};
+const SONG_SETTINGS = {
+    ...PART_SETTINGS,
+    pitch_based_key_shift: "pitchBasedKeyShift",
+    custom_vibrato: "customVibrato",
+    effects: "effectsEnabled",
+    reverb_gain: "reverbGain",
+    chorus_gain: "chorusGain",
+    delay_gain: "gsDelayGain",
+    variation_gain: "xgVariationGain"
+};
+// The one way of reading samples between their points that the managed engine (its InterpolationTypes) names otherwise.
+const NEAREST = { ours: "nearest", engines: "nearestNeighbor" };
+
+/**
+ * Sets a schedule's `synthesizer` settings on a new instance, before its first message. Names it does not know fail.
+ * `interpolations` is the engine's own InterpolationTypes, from whoever made the instance: this module loads no engine.
+ */
+export function setSynthesizer(synth, settings, interpolations) {
+    const set = (target, names, given) => {
+        for (const [name, value] of Object.entries(given ?? {})) {
+            const known = names[name];
+            const as = name === "interpolation" ? interpolations[value === NEAREST.ours ? NEAREST.engines : value] : value;
+            if (!known || as === undefined)
+                throw new Error(`The synthesizer has no setting ${name}: ${value}`);
+            target.setSystemParameter(known, as);
+        }
+    };
+    set(synth, SONG_SETTINGS, settings?.song);
+    for (const [channel, given] of Object.entries(settings?.parts ?? {}))
+        set(synth.midiChannels[channel], PART_SETTINGS, given);
+}
+
+/**
+ * The same settings as the instance holds them, by the same names: { song, parts: [settings, …] }. A part's setting the
+ * song's holds for it is null.
+ */
+export function heldSynthesizer(synth, interpolations) {
+    const named = (value) => {
+        const engines = Object.keys(interpolations).find((type) => interpolations[type] === value);
+        return engines === NEAREST.engines ? NEAREST.ours : engines;
+    };
+    const read = (holder, names) =>
+        Object.fromEntries(
+            Object.entries(names).map(([name, known]) => {
+                const value = holder.systemParameters[known];
+                return [name, name === "interpolation" && value !== null ? named(value) : value];
+            })
+        );
+    return { song: read(synth, SONG_SETTINGS), parts: synth.midiChannels.map((c) => read(c, PART_SETTINGS)) };
 }

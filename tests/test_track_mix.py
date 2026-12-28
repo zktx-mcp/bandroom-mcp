@@ -169,7 +169,7 @@ def test_the_studio_is_told_where_the_song_holds_a_tracks_mix_level(empty) -> No
         payload(tool(empty, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{**dip, "points": points}]}]}))
         song = studio_song(studio)
         keys = song["tracks"][0]["id"]
-        held = {m["tick"]: (m["data"][2], m.get("mix", False)) for m in song["playback"]["schedule"]
+        held = {m["tick"]: (m["data"][2], m.get("mix", False)) for m in song["playback"]["schedule"]["messages"]
                 if m["origin"] == keys and m["data"][0] & 0xF0 == 0xB0 and m["data"][1] == VOLUME}
         return song["playback"], {tick: held.get(tick) for tick in (0, 480, 1920, 2400, 3840)}
 

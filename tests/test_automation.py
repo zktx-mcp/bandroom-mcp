@@ -7,7 +7,7 @@ import pytest
 
 from bandroom.dsl.automation import FILL, POINT, Curve, sample
 from bandroom.export.mix import PEDAL_GAP_TICKS as GAP
-from bandroom.export.smf import sending
+from bandroom.export.smf import export_bytes, sending
 from bandroom.midi.numbers import PAN, REVERB, SUSTAIN, VOLUME
 
 from .conftest import new_occurrences, error, payload, tool
@@ -105,6 +105,43 @@ def test_key_pressure_follows_transposed_pitches_and_reports_out_of_range(empty)
     assert changed["not_played"] == [f"Lead@A ({id_}): key_pressure[1]"]
     pressure = [(t, m.note) for t, m in track_events(empty) if m.type == "polytouch" and m.value == 90]
     assert pressure == [(480, 60), (480, 127), (6240, 61)]
+
+
+def test_a_key_bend_goes_beside_the_messages_and_changes_none_of_the_file(empty) -> None:
+    build(empty)
+    clip = {"notes": [{**NOTE, "pitch": 60}, {**NOTE, "pitch": 64}], "bend": {"points": [["1:1:0", 0.5]]}}
+    payload(write(empty, clip))
+    plain = export_bytes(empty["store"].state)
+    curves = [{"pitch": pitch, "shape": "step", "points": [["1:1:0", 1], ["1:2:0", -2]]} for pitch in ("E4", 127)]
+    written = payload(write(empty, {**clip, "key_bend": curves}))
+    assert set(written["written"][0]["automation"]) == {"bend", "key_bend E4", "key_bend G9"}
+    made = export_bytes(empty["store"].state)
+    assert made.data == plain.data and [m.data for m in made.schedule] == [m.data for m in plain.schedule]
+    assert (plain.beside, plain.not_in_file, made.not_in_file) == ([], [], ["Lead.key_bend"])
+    # over the bend range of 2 semitones, in each A
+    assert [(b.tick, b.bend) for b in made.beside if b.key == 64] == [(0, 4096), (480, -8192), (5760, 4096), (6240, -8192)]
+    # the track's own bend ends every key's, so where both start it goes first, and the notes that start there after both;
+    # its return to rest where B starts ends the key's too
+    opening = next(b.before for b in made.beside if b.key == 64)
+    kinds = [(m.tick, m.data[0]) for m in made.schedule]
+    assert (0, 0xE0) in kinds[:opening] and (0, 0x90) not in kinds[:opening] and (3840, 0xE0) in kinds
+
+    changed = payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 1}]}))
+    assert changed["not_played"] == [f"Lead@A ({changed['occurrences'][-1]['id']}): key_bend[1]"]
+    moved = export_bytes(empty["store"].state).beside
+    assert [(b.tick, b.key) for b in moved if b.tick >= 5760] == [(5760, 65), (6240, 65)]
+
+
+def test_a_key_bend_alone_puts_no_bend_of_the_whole_track_in_the_file(empty) -> None:
+    # A bend message would be heard by whatever else a synthesizer moves by the track's bend, so each key returns by itself.
+    build(empty)
+    clip = {"notes": [{**NOTE, "pitch": 64}]}
+    payload(write(empty, clip))
+    plain = export_bytes(empty["store"].state)
+    payload(write(empty, {**clip, "key_bend": [{"pitch": "E4", "points": [["1:2:0", 1]]}]}))
+    made = export_bytes(empty["store"].state)
+    assert made.data == plain.data and not any(m.data[0] & 0xF0 == 0xE0 for m in made.schedule)
+    assert [(b.tick, b.key, b.bend) for b in made.beside] == [(0, 64, 0), (480, 64, 4096), (3840, 64, 0), (5760, 64, 0), (6240, 64, 4096)]
 
 
 def test_a_kept_note_whose_place_comes_back_out_of_range_is_not_returned(empty) -> None:

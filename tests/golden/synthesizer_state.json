@@ -1,0 +1,452 @@
+{
+ "clips": {
+  "Air": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "key_bend": [
+      {
+       "pitch": "E5",
+       "points": [
+        [
+         "1:1:0",
+         0
+        ],
+        [
+         "1:3:0",
+         1.5,
+         "step"
+        ],
+        [
+         "2:1:0",
+         0
+        ]
+       ],
+       "shape": "smooth"
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "B4",
+       "position": "1:1:0",
+       "velocity": 90
+      },
+      {
+       "duration": "1n",
+       "pitch": "E5",
+       "position": "1:1:0",
+       "velocity": 84
+      }
+     ],
+     "parameters": [
+      {
+       "nrpn": [
+        120,
+        8
+       ],
+       "points": [
+        [
+         "1:1:0",
+         74
+        ]
+       ]
+      },
+      {
+       "nrpn": [
+        127,
+        11
+       ],
+       "points": [
+        [
+         "1:1:0",
+         64.78125
+        ]
+       ]
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "686e5c48b00aac3587745908839077020ac0bcf3843be44764a1f1c042100db2",
+    "compiler": "notes/1",
+    "revision": 12
+   }
+  },
+  "Kit": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "8n",
+       "pitch": 38,
+       "position": "1:1:0",
+       "velocity": 100
+      },
+      {
+       "duration": "8n",
+       "pitch": 46,
+       "position": "1:3:0",
+       "velocity": 80
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "6fcfa16810313c5c6df41997c464f060f24eaa5963c09fdd7451f4535d1d5e82",
+    "compiler": "notes/1",
+    "revision": 13
+   },
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "8n",
+       "pitch": 42,
+       "position": "1:1:0",
+       "velocity": 90
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "e6bdc1dbe46e8b20268442753ba165ade594e179a010d99f8840ab57f82c1b6b",
+    "compiler": "notes/1",
+    "revision": 13
+   }
+  }
+ },
+ "effects": {
+  "gs_insertion": {
+   "control1_depth": 20,
+   "control1_source": "bend",
+   "control2_source": 11,
+   "to_reverb": 20,
+   "type": "phaser"
+  },
+  "reverb": {
+   "type": "plate"
+  },
+  "xg_chorus": {
+   "return": 50,
+   "to_reverb": 10,
+   "type": "chorus1"
+  },
+  "xg_insertion1": {
+   "parameters": {
+    "drive": 90
+   },
+   "track": 4,
+   "type": "distortion"
+  },
+  "xg_insertion2": {
+   "parameters": {
+    "left_delay": 4000
+   },
+   "type": "delay_lcr"
+  },
+  "xg_insertion3": {
+   "type": "auto_wah"
+  },
+  "xg_reverb": {
+   "pan": 40,
+   "return": 70,
+   "type": "hall1"
+  },
+  "xg_variation": {
+   "connection": "system",
+   "parameters": {
+    "feedback": 70
+   },
+   "return": 80,
+   "type": "delay_lcr"
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "The main agent: the AI app the person talks to.",
+     "revision": 2
+    }
+   }
+  },
+  "gm.drum_kit": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "drums": true,
+      "program": 0
+     },
+     "description": "",
+     "revision": 5
+    }
+   }
+  },
+  "gm.flute": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 73
+     },
+     "description": "",
+     "revision": 4
+    }
+   }
+  },
+  "sound.program_64_drums": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "drums": true,
+      "program": 64
+     },
+     "description": "",
+     "revision": 6
+    }
+   }
+  }
+ },
+ "revision": 19,
+ "song": {
+  "bpm": 90,
+  "key": "G",
+  "synthesizer": {
+   "custom_vibrato": true,
+   "fine_tuning": -3.5,
+   "retrigger": true,
+   "reverb_gain": 0
+  },
+  "system_exclusive": [
+   {
+    "bar": 1,
+    "message": "gs_reset"
+   },
+   {
+    "bar": 1,
+    "master": {
+     "balance": -100,
+     "coarse_tuning": -2,
+     "fine_tuning": 12.5,
+     "volume": 12000
+    }
+   },
+   {
+    "bar": 1,
+    "key_tuning": {
+     "keys": [
+      {
+       "cents": -14,
+       "key": 64
+      },
+      {
+       "cents": 50,
+       "key": 71
+      }
+     ],
+     "program": 73
+    }
+   },
+   {
+    "bar": 1,
+    "user_drum_set": {
+     "keys": [
+      {
+       "key": 38,
+       "level": 100,
+       "note_off": true,
+       "pitch": -3,
+       "source_key": 40,
+       "source_program": 25
+      }
+     ],
+     "set": 1
+    }
+   },
+   {
+    "bar": 2,
+    "beat": 3,
+    "effects": {
+     "gs_insertion": {
+      "of_type": "overdrive",
+      "parameters": {
+       "drive": 110
+      }
+     },
+     "reverb": {
+      "level": 90
+     },
+     "xg_insertion1": {
+      "track": null
+     }
+    }
+   },
+   {
+    "bar": 3,
+    "effects": {
+     "reverb": {
+      "type": "spessa1"
+     },
+     "xg_insertion1": {
+      "track": 4
+     }
+    }
+   },
+   {
+    "bar": 4,
+    "data": [
+     65,
+     16,
+     66,
+     18,
+     64,
+     3,
+     4,
+     2,
+     55
+    ]
+   }
+  ],
+  "template": null,
+  "time_sig": "4/4",
+  "title": "Synthesizer"
+ },
+ "structure": {
+  "occurrence_settings": [],
+  "occurrences": [
+   {
+    "id": "3.0/3:1",
+    "section": "A"
+   },
+   {
+    "id": "3.1/3:2",
+    "section": "B"
+   }
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "G | C",
+    "id": "3.0",
+    "time_sig": "4/4"
+   },
+   "B": {
+    "bars": 2,
+    "chords": "D | G",
+    "id": "3.1",
+    "time_sig": "4/4"
+   }
+  }
+ },
+ "tracks": {
+  "Air": {
+   "bend_range": 12,
+   "fine_tuning": -25,
+   "gs": {
+    "velocity_sense_depth": 80
+   },
+   "id": 4,
+   "instrument": "gm.flute@1",
+   "owner": "ai.main",
+   "style": "",
+   "synthesizer": {
+    "gain": 0.8,
+    "interpolation": "sinc32"
+   },
+   "system_exclusive": [
+    {
+     "bar": 2,
+     "settings": {
+      "fine_tuning": 50,
+      "gs": {
+       "scale_tuning": [
+        0,
+        0,
+        0,
+        0,
+        -14,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -12
+       ]
+      },
+      "modulation_depth_range": 0.75,
+      "xg": {
+       "dry_level": 60
+      }
+     }
+    },
+    {
+     "bar": 3,
+     "message": "xg_on"
+    },
+    {
+     "bar": 3,
+     "settings": {}
+    }
+   ],
+   "xg": {
+    "cc1_to_filter_cutoff": 10,
+    "dry_level": 100
+   }
+  },
+  "Kit": {
+   "gs": {
+    "drum_map": 2
+   },
+   "id": 5,
+   "instrument": "gm.drum_kit@1",
+   "owner": "ai.main",
+   "style": "",
+   "system_exclusive": [
+    {
+     "bar": 1,
+     "drum_keys": {
+      "gs_map": 2,
+      "keys": [
+       {
+        "assign_group": 1,
+        "key": 46
+       },
+       {
+        "key": 42,
+        "level": 90,
+        "pitch": 4
+       }
+      ]
+     }
+    },
+    {
+     "bar": 3,
+     "settings": {
+      "gs": {
+       "drum_map": 1
+      }
+     }
+    }
+   ]
+  }
+ }
+}

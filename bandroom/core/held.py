@@ -14,7 +14,11 @@ receive channel, ``receivers``), and can change over the song or be none. A part
 them (``curve_name``) and given on the 0-127 scale with the low byte as a fraction; its pitch wheel is given as a bend
 in semitones; both are rounded to three decimal places before the changes are found, so two values that round alike
 are one value here and a change between them is not listed (a wheel step is under 0.001 semitone at a bend range under
-8.192 semitones). Its other parameters and its drum keys' settings keep the engine's own names and values. Controllers
+8.192 semitones). A key's own bend is given while it is not the channel's. How far controllers move the sound, the
+effects whose settings depend on their type, the keys tuned and the GS user drum sets have the names the song sets them
+by; a part's other parameters, its drum keys' settings, the other effects and the generators messages moved keep the
+engine's own names and values. The synthesizer's own settings, which no message moves, are no series
+(``Held.synthesizer``). Controllers
 that choose what a later message changes (bank select, data entry, parameter numbers) and channel mode messages hold
 no value of their own and are left out (``RESERVED``). A part's sound is what its last recorded selection gave: the
 preset it chose, with the soundfont it came from; that it found none, with the numbers it was asked for; or nothing
@@ -29,13 +33,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from bandroom.dsl.automation import RESERVED, curve_name
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PRESSURE
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, PRESSURE
+from bandroom.export.effect_types import GS_INSERTION, TYPED_BLOCKS, XG_CHORUS, XG_INSERTIONS, XG_REVERB, XG_VARIATION, type_numbered
+from bandroom.export.effects import ENGINE_FIELDS, FIELDS, PART_NUMBER, TARGETS
 from bandroom.export.mix import MIX_LEVELS
+from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, PART_SETTINGS
 from bandroom.jsonutil import canonical_json
-from bandroom.midi.numbers import EXPRESSION
+from bandroom.midi.numbers import CHANNELS, EXPRESSION
 from bandroom.spans import value_at
 
 if TYPE_CHECKING:
@@ -47,15 +55,23 @@ Point = tuple[int, Any]  # (tick, value): the value held after the messages of t
 DEFAULT = "default"
 ALTERNATE = "alternate"
 
+# The test of a selection (``Selection.test``) that took the drum kit its use chose in GM2 or XG, where the numbers a
+# part received do not name it (``engine.Performance.kit``): a player of those numbers alone may select another sound.
+CHOSEN_KIT = "chosenKit"
+
 BANK_FIELDS = ("id", "soundfont", "sha256", "role", "name")  # what a bank is described by, in order
 BANK_ID = {"id": "bank_id"}  # the name a bank's id has where it stands beside a soundfont's or a sound's own fields
 
 # What the reads always show of a part, held or not: its mix levels and expression, by their controllers' order
 # (volume, pan, expression, reverb, chorus, delay).
 TRACK_ALWAYS = tuple(curve_name(CONTROLLER, number, drums=False) for number in sorted({*MIX_LEVELS.values(), EXPRESSION}))
-# What the reads always show of the song, by the start of each name: the system and the GS reverb, chorus, delay and
-# equalizer settings.
-SONG_ALWAYS = ("system", "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ")
+# Which effects the synthesizer runs in the system it plays in: its GS ones or its XG ones ("gs", "xg": how each
+# effect's name starts), or none while its own effects setting is off ("off"). The others keep their settings and
+# process nothing. It says nothing of which of them a track reaches, or of what is heard.
+EFFECTS_RUN = "effects run"
+# What the reads always show of the song, by the start of each name: the system, which effects run in it, the GS reverb,
+# chorus, delay and equalizer settings, and the type of each effect that has types.
+SONG_ALWAYS = ("system", EFFECTS_RUN, "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ", *(f"{block} type" for block in TYPED_BLOCKS))
 # The name a part's bend range is shown by.
 BEND_RANGE = "bend range"
 
@@ -123,6 +139,28 @@ class Selection:
 
 
 @dataclass(frozen=True)
+class KeySource:
+    """Where a key of a GS user drum set was taken from as a note played it, as the receiver decided it as the note
+    started: given at the first such note, and at each where it is another than before, for each track, part and key
+    apart. The schedule message that started it and its tick, the track (its id), the part, the set (its program, 64 or
+    65), the key the part received (``struck``), the set's key that is (``key``: another where the part shifts its
+    keys), the preset that key's sound is of (``source``, as a ``Selection``'s ``sound``; None when it had none), the key
+    of that preset, and whether the preset had a zone for the note (``zones``). It is no sound heard, and a key no note
+    has played has none: what the set's keys are set to is among the song-wide values."""
+
+    index: int
+    tick: int
+    track: int
+    part: int
+    program: int
+    struck: int
+    key: int
+    source: dict[str, Any] | None
+    source_key: int
+    zones: bool
+
+
+@dataclass(frozen=True)
 class Held:
     """What the engine recorded and held over one studio performance."""
 
@@ -147,6 +185,11 @@ class Held:
     # the tracks whose sound cannot be played, as the performance tells them (``Performance.lacking``: track, track_id,
     # soundfont, code, message): they send the synthesizer nothing, so nothing held is theirs
     lacking: tuple[dict[str, Any], ...] = ()
+    # the synthesizer's own settings as the engine holds them from before the first message to the end: {song, parts by
+    # index} by the song's names for them (``export/synthesizer.py``); a part's None follows the song's. No message
+    # moves them, so they are no series. None when there is no held state.
+    synthesizer: dict[str, Any] | None = None
+    key_sources: tuple[KeySource, ...] = ()  # in the order struck
 
     def lacking_of(self, track_id: int) -> list[dict[str, Any]]:
         """Why the track ``track_id`` cannot be played (one entry per sound of it that cannot be); empty when it can."""
@@ -184,6 +227,19 @@ class HeldSeries:
             requested = {key: asked[key] for key in ("program", "bank", "bank_lsb")}
             requested["drum_bank"] = asked["drums"]
             return {"sound": None, "sound_reason": {"code": "no_preset", "requested": requested}}
+        return {"sound": self._preset(chosen, marked=marked)}
+
+    def key_sources(self, track: int) -> list[dict[str, Any]]:
+        """Where the keys of the GS user drum sets a track (its id) played were taken from (``KeySource``), in the order
+        played: {tick, part, program, struck, key, sound (None: none), source_key, zones}."""
+        return [
+            {"tick": made.tick, "part": made.part, "program": made.program, "struck": made.struck, "key": made.key,
+             "sound": made.source and self._preset(made.source), "source_key": made.source_key, "zones": made.zones}
+            for made in self.held.key_sources if made.track == track
+        ]
+
+    def _preset(self, chosen: dict[str, Any], *, marked: bool = False) -> dict[str, Any]:
+        """A preset the engine chose, with the soundfont it came from when that is a listed bank."""
         out: dict[str, Any] = {key: chosen[key] for key in ("name", "program", "bank", "bank_lsb")}
         out["drums"] = chosen["drum_kit"]
         out["drum_bank"] = chosen["drums"]
@@ -192,7 +248,7 @@ class HeldSeries:
             out.update(bank.describe(("soundfont", "id"), BANK_ID))
             if marked:
                 out["mark"] = sound_mark(bank.soundfont, bank.sha256, chosen["name"], chosen["program"], chosen["bank"], chosen["drums"])
-        return {"sound": out}
+        return out
 
     def sounds(self, part: int, *, marked: bool = False) -> list[Point]:
         """The selection result from tick 0 and wherever it changes, including changes to the reason alone."""
@@ -356,18 +412,83 @@ def _part_values(state: dict[str, Any]) -> dict[str, Any]:
     out[curve_name(PRESSURE, None, drums=drums)] = state["pressure"]
     for key, value in enumerate(state["key_pressures"]):
         out[curve_name(KEY_PRESSURE, key, drums=drums)] = value
+    for key, value in enumerate(state.get("key_bends") or ()):  # a key's own bend, while it is not the channel's
+        if (own := round(value, 3)) != out[curve_name(BEND, None, drums=drums)]:
+            out[curve_name(KEY_BEND, key, drums=drums)] = own
     out.update({name: _number(value) for name, value in state["parameters"].items()})
+    out.update({f"custom_vibrato {name}": round(value, 4) for name, value in state["custom_vibrato"].items()})
+    out["scale_tuning"] = tuple(state["scale_tuning"])
+    out.update(_matrix(tuple(state["matrix"]["depths"])))
+    out["matrix system"] = state["matrix"]["system"]
+    out.update({f"generator {name} moved by": value for name, value in (state.get("generator_offsets") or {}).items()})
+    out.update({f"generator {name}": value for name, value in (state.get("generator_values") or {}).items()})
     for key, fields in enumerate(state.get("drum_keys") or ()):
         out.update({f"drum {key} {name}": _number(value) for name, value in fields.items()})
     return out
 
 
+@lru_cache(maxsize=64)
+def _matrix(depths: tuple[int, ...]) -> dict[str, Any]:
+    """How far each controller moves each destination of the sound, by the names a track's part settings have and in
+    their units, whichever system's message set it (GS and XG count alike). A bend's pitch is the bend range."""
+    names = [f"{source}_to_{destination}" for source in CONTROL_SOURCES for destination in CONTROL_DESTINATIONS]
+    return {f"matrix {name}": depth - PART_SETTINGS[name].offset for name, depth in zip(names, depths, strict=True) if name in PART_SETTINGS}
+
+
+# The effects whose settings depend on their type, by the engine run's name for each block.
+_TYPED = {"gsInsertion": GS_INSERTION, "xgReverb": XG_REVERB, "xgChorus": XG_CHORUS, "xgVariation": XG_VARIATION}
+_NOT_SENT = 255  # the GS insertion effect's record of a parameter no message set since its type was chosen
+
+
 def _song_values(song: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {"system": song["system"]}
+    out: dict[str, Any] = {"system": song["system"], EFFECTS_RUN: song["effects_run"]}
     out.update({f"master {name}": _number(value) for name, value in song["master"].items()})
     for block, fields in song["effects"].items():
-        if isinstance(fields, dict):
-            out.update({f"{block} {name}": tuple(value) if isinstance(value, list) else _number(value) for name, value in fields.items()})
+        if block in _TYPED:
+            out.update(_typed_values(_TYPED[block], fields))
+        elif isinstance(fields, list):
+            for name, insertion in zip(XG_INSERTIONS, fields, strict=True):
+                out.update(_typed_values(name, insertion))
         else:
-            out[block] = tuple(tuple(sorted((k, tuple(v) if isinstance(v, list) else v) for k, v in part.items())) for part in fields)
+            out.update({f"{block} {name}": tuple(value) if isinstance(value, list) else _number(value) for name, value in fields.items()})
+    for program, keys in song["tunings"].items():
+        out.update({f"key_tuning {program} {key}": round(pitch, 4) for key, pitch in keys.items()})
+    for number, kit in enumerate(song["user_drum_sets"], 1):
+        for state, keys in kit.items():
+            out.update({f"user_drum_set {number} {key} {state}": {name: fields[known] for name, known in _USER_KEY.items()} for key, fields in keys.items()})
     return out
+
+
+def _typed_values(block: str, held: dict[str, Any]) -> dict[str, Any]:
+    """What an effect with types holds, by the names and values the song sets it with: its type, the type that runs in
+    its place where the engine has none for it ("type run"), the running type's parameters as its processor plays
+    them, what it has whatever its type, and the channel it plays on (1-16; "off" for none). A type Bandroom has no
+    name for is its number. Kept apart from these, what the GS insertion effect was only sent: a parameter's byte its
+    processor did not take ("<name> received"; by its number, from 1, where the running type has no such setting), and
+    the value each of its control sources last had."""
+    kind, running = type_numbered(block, held["type"]), type_numbered(block, held["runs"])
+    out: dict[str, Any] = {"type": kind.name if kind else held["type"]}
+    if held["runs"] != held["type"]:
+        out["type run"] = running.name if running else held["runs"]
+    named = {parameter.slot: (name, parameter) for name, parameter in running.parameters.items()} if running else {}
+    out.update({name: parameter.value(held["params"][slot]) for slot, (name, parameter) in named.items()})
+    for slot, sent in enumerate(held.get("received", ())):
+        if sent != _NOT_SENT and (slot not in named or sent != held["params"][slot]):
+            out[f"{named[slot][0] if slot in named else f'parameter {slot + 1}'} received"] = sent
+    out.update({f"control{number}_value": value for number, value in enumerate(held.get("controlValues", ()), 1)})
+    for name, known in ENGINE_FIELDS[block].items():
+        if name == "connection":  # the engine keeps it as whether it is an insertion's
+            out[name] = "insertion" if held["insertionMode"] else "system"
+        else:
+            out[name] = FIELDS[block][name].value_of([int(held[known])])
+    if block in TARGETS:
+        part = held[PART_NUMBER]
+        out["channel"] = part + 1 if part < CHANNELS else "off"
+    return {f"{block} {name}": value for name, value in out.items()}
+
+
+# The settings of a user drum set's key by the names an entry sets them with, each with the engine's name for it.
+_USER_KEY = {
+    "source_map": "sourceDrumSet", "source_program": "program", "source_key": "sourceNoteNumber", "pitch": "pitchCoarse", "level": "level", "pan": "pan",
+    "to_reverb": "reverbSend", "to_chorus": "chorusSend", "to_delay": "variationSend", "assign_group": "assignGroup", "note_off": "rxNoteOff", "note_on": "rxNoteOn",
+}  # fmt: skip

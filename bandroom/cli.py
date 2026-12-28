@@ -153,6 +153,8 @@ async def _export(args: argparse.Namespace) -> int:
     with EventStore.open(ws) as store:
         result = await export_project(store, ws, at_revision=args.at_revision, out=args.output)
     print(f"Wrote {result['path']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
+    if "not_in_file" in result:
+        print(f"Not in the file, which has no place for it: {', '.join(result['not_in_file'])}")
     for warning in result["warnings"]:
         print(f"warning: {warning}", file=sys.stderr)
     return 0

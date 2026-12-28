@@ -96,11 +96,17 @@ def _structure(appended: Appended, layout: Layout) -> dict[str, Any]:
 
 def _song_info(appended: Appended, layout: Layout) -> dict[str, Any]:
     song = song_written(appended.after, layout)  # what it keeps is the answer's own (``write_answer``)
-    return {k: song[k] for k in (*SONG_INFO_FIELDS, "starting_values", "bar_count", "seconds") if k in song}
+    return {k: song[k] for k in (*SONG_INFO_FIELDS, "shared_addresses", "starting_values", "bar_count", "seconds") if k in song}
 
 
 def _effects(appended: Appended, layout: Layout) -> dict[str, Any]:
-    return {"effects": effects_view(appended.after)}
+    """Every effect as the song holds it now, and the parameters that went with a type another one replaced
+    (``parameters_gone``: their names, by effect)."""
+    before, after = (state.get("effects") or {} for state in (appended.before, appended.after))
+    gone = {effect: names for effect, held in before.items()
+            if effect in after and held.get("type") != after[effect].get("type")
+            and (names := [name for name in held.get("parameters", {}) if name not in after[effect].get("parameters", {})])}
+    return {"effects": effects_view(appended.after), **({"parameters_gone": gone} if gone else {})}
 
 
 def _track(appended: Appended, layout: Layout) -> dict[str, Any]:

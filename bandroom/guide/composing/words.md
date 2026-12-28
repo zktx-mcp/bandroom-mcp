@@ -25,7 +25,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | appended bars | `appended_bars` extends an occurrence with bars in a stored signature. `appended_bar` addresses a bar in that extension. |
 | tempo map | `tempo_map` is the occurrence's tempo points, including ramp targets. |
 | key changes | `key_changes` sets key signatures within an occurrence. |
-| transpose | `transpose` shifts pitched notes, key pressure and key signatures by semitones. |
+| transpose | `transpose` shifts pitched notes, the curves of single keys (key pressure, key bend) and key signatures by semitones. |
 | chords | A chart written bar by bar on the section grid. |
 | rebar | Redraw barlines with performance ticks fixed. |
 | time signature resolution | `time_sig_resolution` supplies choices after `TIME_SIG_RESOLUTION_REQUIRED`, which lists `affected` sections, items and `choices`. A deletion reports `deleted`. |
@@ -46,18 +46,27 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
 | input | What a vocal track is rendered from while its fit is current: the sung notes with their seconds, what each sung span says and how, and what sings them, as `detail="lyrics"` gives it (`input`); it changes when any of these does. |
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
-| automation | Values that change over time while notes sound: controllers, pitch bend, pressure (on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
+| automation | Values that change over time while notes sound: controllers, pitch bend and pressure (each on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
 | mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. An instrument track’s `mode_messages`. |
-| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content) and plays only that file. |
+| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
 | mix | A track's mix settings: volume, pan and, on an instrument track, the reverb, chorus and delay sends. See `mix`. |
-| effects | The reverb, chorus and delay the whole song uses, and its equalizer. |
-| GS part settings | Settings a Roland GS synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. An instrument track’s `gs`. |
-| system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or an instrument track. |
-| reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gs_reset` (GS Reset). It can clear earlier settings. Put an initial reset first in the song. |
+| system | The rules the synthesizer plays by: General MIDI 1 or 2, Roland GS or Yamaha XG. A reset message chooses it. It decides which bank finds a sound and which effects run. |
+| effects | What `set_effects` chooses: the reverb, chorus and delay the whole song shares and its equalizer, the insertion effects, and XG's own (see `effects`). |
+| insertion effect | An effect a track's whole sound goes through, instead of being sent to beside the dry sound. |
+| effect type | Which effect a block plays, by name (`type`). The GS insertion and XG effects have `parameters` of their own for each type. |
+| GS part settings, XG part settings | Settings a Roland GS or Yamaha XG synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. An instrument track’s `gs` and `xg`. |
+| synthesizer settings | What the studio's own synthesizer can do that no MIDI message carries, such as the song's `gain`. `synthesizer` on the song or an instrument track. No MIDI file has them. |
+| drum map, drum setup | Where a drum part keeps the settings of its kit's single keys: drum map 1 or 2 in GS (`drum_map`), drum setup 1 to 16 in XG (`part_mode`). Tracks on the same one share them; drum map 2 and drum setup 1 are one in the studio's synthesizer. |
+| user drum set | One of two GS drum kits put together key by key from other kits: `user_drum_set` in the song's `system_exclusive`. |
+| key tuning | The pitch of single keys of a program, for every track that plays it: `key_tuning` in the song's `system_exclusive`. |
+| key bend | One key's own pitch curve while the track's other notes hold: `key_bend` in a clip. No MIDI file has it. |
+| generator | One value of a soundfont's sound, such as its filter cutoff, which an NRPN can move. |
+| system exclusive | A message to the synthesizer itself rather than to one channel. `system_exclusive` on the song or an instrument track, by name or as bytes. |
+| reset message | A system exclusive message that sets the whole synthesizer to a format's basic settings: `gm_on` (General MIDI 1 System On), `gm2_on` (General MIDI 2 System On), `gs_reset` (GS Reset), `xg_on` (XG System On). It can clear earlier settings. Put an initial reset first in the song. |
 | tick | The unit of time: 480 ticks per quarter note. |
 | revision | A recorded edit’s number within a work. |
 | agent | Who works through the tools: each connected AI app is the main agent, `ai.main`. |

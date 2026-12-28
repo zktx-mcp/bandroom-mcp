@@ -12,7 +12,10 @@ import bandroom
 from bandroom import mcp_tools
 from bandroom.core.project import guide_text
 from bandroom.midi import numbers
-from bandroom.export.system_exclusive import PART_SETTINGS
+from bandroom.core.lookup import BLOCKS, block_guide
+from bandroom.export.effect_types import TYPES
+from bandroom.export.effects import EFFECTS
+from bandroom.export.system_exclusive import PART_SETTINGS, XG_PART_MODES, XG_PART_SETTINGS
 from bandroom.mcp_tools import guide, guide_topics
 from bandroom.server import INSTRUCTIONS
 
@@ -38,6 +41,30 @@ def test_each_topic_reads_whole_in_one_call(song):
 def test_unknown_topic_lists_the_topics(song):
     err = error(tool(song, "get_guide", {"topic": "orchestration"}))
     assert err["code"] == "UNKNOWN_TOPIC" and "performance" in err["hint"]
+
+
+def test_a_block_of_settings_is_read_from_the_tables_that_send_it(song):
+    """Every block answers, and a type's parameters come with what each takes, starts with and does."""
+    assert set(EFFECTS) <= set(BLOCKS)
+    for block in BLOCKS:
+        page = payload(tool(song, "get_guide", {"block": block}))
+        assert page["block"] == block and page["set_by"] and page["runs_in"], block
+        for kind in page.get("types", []):
+            read = block_guide(block, kind)
+            assert read["type"] == kind and list(read["parameters"]) == list(TYPES[block][kind].parameters)
+            assert all(row["takes"] and "default" in row for row in read["parameters"].values())
+    overdrive = payload(tool(song, "get_guide", {"block": "gs_insertion", "type": "overdrive"}))
+    assert overdrive["parameters"]["amp_type"]["takes"] == "one of small, built_in, two_stack, three_stack" and "meaning" in overdrive["parameters"]["drive"]
+    assert overdrive["controls"] == {"control1_source": "drive", "control2_source": "pan"}
+    for args, code, where in (
+        ({"block": "reverbs"}, "UNKNOWN_TOPIC", "block"),
+        ({"block": "reverb", "type": "hall1"}, "UNKNOWN_TOPIC", "type"),  # its types have no settings of their own
+        ({"block": "xg_reverb", "type": "overdrive"}, "UNKNOWN_TOPIC", "type"),
+        ({"type": "overdrive"}, "BAD_ARGUMENT", "type"),
+        ({"topic": "mix", "block": "reverb"}, "BAD_ARGUMENT", "topic"),
+    ):
+        err = error(tool(song, "get_guide", args))
+        assert (err["code"], err["where"]) == (code, where), args
 
 
 def test_server_instructions_point_to_the_guide():
@@ -73,7 +100,9 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
     names = {t["name"] for t in tools}
     assert {tool for listing in TOOL_LISTS for tool in getattr(mcp_tools, listing)} <= names
     known = names | {a for t in tools for a in t["inputSchema"].get("properties") or {}}
-    known |= {"index", *guide_topics(), "true", "false", "null"} | code_words() | set(PART_SETTINGS)  # GS part settings: some names are composed
+    known |= {"index", *guide_topics(), "true", "false", "null"} | code_words()
+    known |= {*PART_SETTINGS, *XG_PART_SETTINGS, *XG_PART_MODES}  # some of these names are composed
+    known |= {name for types in TYPES.values() for kind in types.values() for name in (kind.name, *kind.parameters)}  # written together in one text
     launchers = json.loads((root / "plugins" / "bandroom" / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
     known |= {server["command"] for server in launchers.values()}
     texts = {

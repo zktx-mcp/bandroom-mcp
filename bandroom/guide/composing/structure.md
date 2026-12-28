@@ -18,7 +18,7 @@ Use `set_structure` to edit sections and the order in which they play.
 
 Each row in `occurrence_settings` uses an `occurrence` selector of `{id}` or `{last: section}`. A setting on an id follows that id. A `last` setting follows the final occurrence of the section, including an insertion in the same call. Each setting on the id takes precedence over the corresponding `last` setting.
 
-- `transpose` shifts pitched notes, key pressure and key signatures by a whole number of semitones. Drums keep their pitches. Look in `not_played` in track detail for out-of-range material, identified by occurrence.
+- `transpose` shifts pitched notes, key pressure, key bend and key signatures by a whole number of semitones. Drums keep their pitches. Look in `not_played` in track detail for out-of-range material, identified by occurrence.
 - `repeat_bars` traverses `from_bar` through `to_bar` inclusively, `count` times total. Bars are counted inside the section from 1.
 - Set `appended_bars` to `{"bars": 1}` to add one bar with no new clip starts. A `time_sig` given inside `appended_bars` is checked and stored. Without one, it keeps the signature it has, and a new one stores the `time_sig` of the last bar the section plays at that moment. A signature that would leave an entry at the appended bars without its beat or tick asks first (see Editing signatures).
 - `tempo_map` and `key_changes` address section `bar`, optional `pass` (default 1), or `appended_bar`, with optional `beat` and `tick`. See `tempo`.

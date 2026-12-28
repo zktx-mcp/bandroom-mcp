@@ -1,10 +1,11 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): the part selects with the LSB binding stored with
-// its bank LSB (SoundBankManager.selectPreset), and its own replacement of a GS drum request in GM2 or XG stores
-// bank LSB 0 without one. Every selection is recorded on the part and reported where it is decided ("select"),
-// with its cause, including the selections the receiver makes by itself (reset, drum switch, part mode), with the
-// preset it selected or none. A selected GS user drum set commits a new mapping, and the voices cached for the
-// replaced one are dropped. In the GS system the drum setup is initialized when the selection replaces the kit, not
-// when it selects the same kit again (SC-8850). The other systems initialize it at every selection, as before.
+// its bank LSB and whether the program is a chosen drum kit's (SoundBankManager.selectPreset), and its own
+// replacement of a GS drum request in GM2 or XG stores bank LSB 0 without a binding. Every selection is
+// recorded on the part and reported where it is decided ("select"), with its cause, including the selections the
+// receiver makes by itself (reset, drum switch, part mode), with the preset it selected or none. A
+// selected GS user drum set commits a new mapping, and the voices cached for the replaced one are dropped. In the GS
+// system the drum setup is initialized when the selection replaces the kit, not when it selects the same kit again
+// (SC-8850). The other systems initialize it at every selection, as before.
 import type { MIDIChannel } from "./midi_channel";
 import {
     GS_USER_DRUM_1,
@@ -47,11 +48,14 @@ export function programChange(
     }
 
     this.patch.program = program;
+    // A refresh selects the same program again
+    if (cause !== "refresh") this.kitProgram = this.synthCore.currentKit;
     const selection = this.synthCore.soundBankManager.selectPreset(
         this.patch,
         this.channelSystem,
         this.channel % 16 === MIDI_DRUM_CHANNEL,
-        this.bankLSBBinding
+        this.bankLSBBinding,
+        this.kitProgram
     );
     const record = selectionRecord(selection);
     this.selection = { cause, record };

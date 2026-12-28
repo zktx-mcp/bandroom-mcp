@@ -3,9 +3,9 @@
 // flag are replaced by the notes, the sounding mono note and an armed Portamento Control. Stops end the notes,
 // `killNote` is replaced by ending the notes of a key, `restartHeldNotes` sounds the held notes again at the cut and
 // `muteAllNotes` mutes them for GM1/GM2 System On. With its bank LSB the part keeps the operation that stored it and
-// the LSB binding a use stored with it (`bankLSBStore`, `bankLSBBinding`), which its selections read, and the record
-// of its last selection (`selection`). A part mode change stores its bank LSB through the same store, and a GS map
-// or rhythm mode change initializes the drum setup itself. The part reports where it becomes rhythmic or melodic, and
+// the LSB binding a use stored with it (`bankLSBStore`, `bankLSBBinding`), and with its program whether a use chose a
+// drum kit by it (`kitProgram`). Its selections read both, and it keeps the record of its last selection (`selection`).
+// A part mode change stores its bank LSB through the same store, and a GS map or rhythm mode change initializes the drum setup itself. The part reports where it becomes rhythmic or melodic, and
 // keeps the mode the Legato Footswitch returns to. A graceful stop releases only the voices whose release is not
 // decided yet. The key shift and the channel tuning of a note are those of the role it was accepted in (`keyShiftOf`,
 // `melodicTuning` and `rhythmTuning`), not a cached value of the part's current role.
@@ -142,6 +142,11 @@ export class MIDIChannel {
      * the part reads it.
      */
     public bankLSBBinding: string | undefined = undefined;
+    /**
+     * If the program of {@link patch} asks for a drum kit its use chose ({@link SynthMethodOptions.kit}).
+     * Every program change writes it, and a refresh of the presets reads it again.
+     */
+    public kitProgram = false;
     /**
      * The record of the part's last selection and what caused it, undefined before the first one.
      */

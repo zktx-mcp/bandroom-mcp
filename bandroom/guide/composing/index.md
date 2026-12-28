@@ -7,10 +7,11 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `words` | A term in the tools or this guide is new to you: what section, clip, automation, revision, agent, role and the rest mean. |
 | `tools` | Before you write anything: what each tool does, how to read and build a song, the structure, how notes are written, the limits. |
 | `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
-| `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend, pedals, tone, pressure on one key, NRPN parameters. |
-| `channel` | You tune an instrument track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS synthesizer responds, make it play one note at a time, or send all notes off. |
-| `mix` | Balance instrument and vocal tracks, understand studio Mix picks and linked volume, or set instrument sends and song effects. |
-| `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; system exclusive (a reset message such as GS Reset) or sequencer-specific events. |
+| `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend of the track or of one key, pedals, tone, pressure on one key, NRPN parameters and a sound's generators. |
+| `channel` | You tune an instrument track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS or XG synthesizer responds, set single keys of its drum kit, make it play one note at a time, or send all notes off. |
+| `mix` | Balance instrument and vocal tracks, understand studio Mix picks and linked volume, or set instrument sends and the song's reverb, chorus, delay and equalizer. |
+| `effects` | A track is to play through an overdrive, a rotary speaker, a wah or another insertion effect, the song uses Yamaha XG's effects, or an effect changes during the song. |
+| `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; what the whole synthesizer keeps (a reset message such as GS Reset, master volume and tuning, the pitch of single keys, a drum kit of your own, the studio synthesizer's own settings) or sequencer-specific events. |
 | `structure` | Edit section grids, occurrence order and settings, chords, or rebar. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
 | `performed` | After a change, you check what plays where you did not write: shared clips, moved `last` settings, starting values that reach later bars, transitions, kept points. |
@@ -23,7 +24,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `listening` | You want to listen, or the person asks for the finished song as a WAV file: what `listen` and `export_wav` give, what the person hears, and what you may say you heard. |
 | `errors` | A call was refused: what each error code means and what to do. |
 
-Call `get_guide` with one of these names to read it. Each example in the guide starts with the tool it is for (`json set_structure`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
+Call `get_guide` with one of these names to read it. With `block` instead (`get_guide(block="gs_insertion")`, and `type` for one of its types) it lists every setting of one part of the synthesizer, the values each takes and the system it plays in. Each example in the guide starts with the tool it is for (`json set_structure`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
 
 ## Listening, and working without it
 

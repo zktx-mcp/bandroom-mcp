@@ -22,7 +22,7 @@ from typing import Any
 from bandroom.core.layout import RETURN, Layout, curve_events
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of, controller_rest
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE
 from bandroom.export.mix import MIX_LEVELS, pedal_changes, section_lifts, track_mix
 
 # The controllers that carry a track's mix levels (``MIX_LEVELS``).
@@ -35,14 +35,17 @@ from bandroom.midi.numbers import PORTAMENTO_CONTROL, SUSTAIN
 class Automation:
     controllers: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, controller) -> value
     bends: dict[int, int] = field(default_factory=dict)  # tick -> -8192..8191
+    # (tick, pitch) -> -8192..8191: the bend of one key, which no MIDI message carries. The engine takes it by a call of
+    # its own (``smf.KeyBend``), after the channel's bend at the same tick, which ends every key's own.
+    key_bends: dict[tuple[int, int], int] = field(default_factory=dict)
     pressures: dict[int, int] = field(default_factory=dict)  # tick -> 0..127
     key_pressures: dict[tuple[int, int], int] = field(default_factory=dict)  # (tick, pitch) -> 0..127
     parameters: dict[tuple[int, int], tuple[int, int | None]] = field(default_factory=dict)  # (tick, NRPN) -> data entry MSB, LSB or None
     bend_range: int | float = DEFAULT_BEND_RANGE
     written: set[int] = field(default_factory=set)  # the controllers the clips write
     pedalled: bool = False  # the sustain pedal was added automatically somewhere
-    # where each value above comes from, by (kind, tick, number: the controller, the pitch of a key pressure, the NRPN;
-    # None for bend and pressure), written by the same step that lays the value, so the one that wins a tick names it:
+    # where each value above comes from, by (kind, tick, number: the controller, the pitch of a key pressure or a key's
+    # bend, the NRPN; None for bend and pressure), written by the same step that lays the value, so the one that wins a tick names it:
     # ("mix",), ("reset", occurrence id), ("pedal", occurrence id), or ("curve", occurrence id, the curve's kind and
     # number, its place in the clip (``Curve.place``), where its value was laid: ``Laid``, as ``curve_events`` keeps it
     # with the value). Not sent and no part of the sound: it is for comparing what is written with what is sent
@@ -82,7 +85,8 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
         return defaults.get(number, controller_rest(number))
 
     out = Automation(bend_range=bend_range_of(track))
-    lanes = {CONTROLLER: out.controllers, BEND: out.bends, PRESSURE: out.pressures, KEY_PRESSURE: out.key_pressures, PARAMETER: out.parameters}
+    lanes = {CONTROLLER: out.controllers, BEND: out.bends, KEY_BEND: out.key_bends, PRESSURE: out.pressures, KEY_PRESSURE: out.key_pressures,
+             PARAMETER: out.parameters}
 
     def lay(kind: str, at: int, number: int | None, value: Any, source: tuple[Any, ...]) -> None:
         """A value of a lane from a tick on, and where it comes from: a later one at the same tick replaces both."""
@@ -97,11 +101,14 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
     uses_bend = any(c.kind == BEND for found in automation.values() for c in found)
     uses_pressure = any(c.kind == PRESSURE for found in automation.values() for c in found)
     drums = body_drums(instrument)
-    pressed = sorted({
-        pitch for occurrence in layout.occurrences if occurrence.section in compiled
+    keyed = {
+        (curve.kind, pitch) for occurrence in layout.occurrences if occurrence.section in compiled
         for curve, pitch, outside in layout.standing(compiled[occurrence.section], occurrence, drums=drums).curves
-        if curve.kind == KEY_PRESSURE and not outside
-    })
+        if curve.kind in KEYED and not outside
+    }
+    # A bend of the whole channel ends every key's own, so only a track that never sends one ends them key by key: the
+    # MIDI file, which has none of them, gets no bend for them either.
+    rested = sorted((kind, pitch) for kind, pitch in keyed if kind == KEY_PRESSURE or not uses_bend)
     sections = (state.get("structure") or {}).get("sections", {})
     parameters: dict[int, tuple[int, int | None]] = {}
 
@@ -114,8 +121,8 @@ def track_automation(state: dict[str, Any], track: dict[str, Any], instrument: d
             lay(BEND, at, None, 0, source)
         if uses_pressure:
             lay(PRESSURE, at, None, 0, source)
-        for pitch in pressed:
-            lay(KEY_PRESSURE, at, pitch, 0, source)
+        for kind, pitch in rested:
+            lay(kind, at, pitch, 0, source)
 
     for occurrence in layout.occurrences:
         at = occurrence.start_tick

@@ -4,13 +4,15 @@ A clip gives a few points; the export fills in between them::
 
     "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 110, "smooth"], ["3:1:0", 90]], "shape": "linear"}],
     "bend": {"points": [["1:1:0", -1.0], ["1:1:120", 0]]},
+    "key_bend": [{"pitch": "E4", "points": [["1:1:0", 0], ["1:2:0", 2]]}],
     "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]},
     "key_pressure": [{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 70]]}],
     "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 90]]}]
 
 Positions are ``bar:beat:tick`` from the start of the section, like notes.
-Controller and pressure values are 0-127; bend values are semitones; a
-parameter's value runs up to 127 and 127/128 (``MAX_IN_128THS``): its whole
+Controller and pressure values are 0-127; bend values are semitones, of the
+whole channel (``bend``) or of one key (``key_bend``, which only the engine
+plays: MIDI has no message for it); a parameter's value runs up to 127 and 127/128 (``MAX_IN_128THS``): its whole
 part is the data entry MSB, a fraction adds the LSB in 128ths. A point may name the shape of the move to the next point;
 otherwise the curve's ``shape`` applies.
 """
@@ -22,7 +24,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVES, KEY_PRESSURE, PARAMETER, PRESSURE, clip_curves
+from bandroom.dsl.clip_fields import BEND, BENDS, CONTROLLER, CURVES, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE, clip_curves
 from bandroom.dsl.parse import Grid, parse_pitch, pitch_name, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError
@@ -77,11 +79,11 @@ def bend_range_of(track: dict[str, Any]) -> int | float:
 
 def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
     """The one name of a curve, the same in tool results and in the studio: "expression", "cc 3", "bend", "pressure",
-    "key_pressure C5" (a drum number on a drum track), "nrpn 1:32"."""
+    "key_pressure C5" or "key_bend C5" (a drum number on a drum track), "nrpn 1:32"."""
     if kind == CONTROLLER:
         return _NAME_OF_CONTROLLER.get(number, f"cc {number}")
-    if kind == KEY_PRESSURE:
-        return f"key_pressure {number if drums else pitch_name(number)}"
+    if kind in KEYED:
+        return f"{kind} {number if drums else pitch_name(number)}"
     if kind == PARAMETER:
         msb, lsb = split_14_bit(number)
         return f"nrpn {msb}:{lsb}"
@@ -105,13 +107,13 @@ BEND_STEP = 10
 
 # The kinds of curve (``clip_fields``), in the order a clip's compiled curves are listed and sent; the order a clip's
 # fields are read in is ``CURVES``'.
-CURVE_KINDS = (CONTROLLER, BEND, PRESSURE, KEY_PRESSURE, PARAMETER)
+CURVE_KINDS = (CONTROLLER, BEND, KEY_BEND, PRESSURE, KEY_PRESSURE, PARAMETER)
 
 
 @dataclass(frozen=True)
 class Curve:
     kind: str  # one of ``CURVE_KINDS``
-    number: int | None  # the controller number, the pitch for key pressure, the NRPN number (MSB * 128 + LSB) for a parameter
+    number: int | None  # the controller number, the pitch for key pressure and key bend, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
     shapes: tuple[str, ...]  # the shape of the move from each point to the next
     indices: tuple[int, ...]  # each point's index in the curve's written 'points' list, so a point stays the one written
@@ -228,6 +230,7 @@ _VALUES: dict[str, tuple[float, float, tuple[bool, str]]] = {
     "key_pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
     "parameters": (DATA_BYTE_MIN, MAX_IN_128THS, DATA_ENTRY),  # the MSB, and the LSB in 128ths (``midi_value``)
     "bend": (-MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES),
+    "key_bend": (-MAX_BEND_RANGE, MAX_BEND_RANGE, SEMITONES),
     "pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
 }
 # What turns a curve's key (``CurveField.key``) into the number the curve moves.
@@ -295,7 +298,7 @@ def sample(curve: Curve, step: int) -> list[tuple[int, float, tuple[str, int]]]:
 def midi_value(curve: Curve, value: float, bend_range: float) -> Any:
     """A curve's value as MIDI carries it: bend in its 14 bits, a fine NRPN value as data entry MSB and LSB, an NRPN
     value as the MSB alone (LSB None), the rest as whole numbers."""
-    if curve.kind == BEND:
+    if curve.kind in BENDS:
         return rounded_within(value / bend_range * CENTER_14_BIT, -CENTER_14_BIT, CENTER_14_BIT - 1) if value else 0
     if curve.fine:
         return data_entry_in_128ths(value)

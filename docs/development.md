@@ -17,6 +17,8 @@ npm run test:node
 
 The Node tests check the protocol, Studio server and operations that wait on the host in `tests/waiting/`. Both workflows [build the singing engine](#build-the-singing-engine) before testing and use `npm run test:node` to run the two test files sequentially.
 
+`bandroom/export/engine_effects.py` holds what the vendored synthesizer engine takes for each effect type and generator. When that engine changes, write it again with `node scripts/engine-effects.mjs` and check by hand what no message of the engine gives: the names, meanings and units in `bandroom/export/effect_types.py` and the generator tables in `bandroom/core/lookup.py`. The tests fail while the file is of another engine.
+
 ## Build the singing engine
 
 The npm package includes the singing engine for all three targets in [`RELEASED`](../engine/vocal/system.mjs) (`linux-x64`, `osx-arm64` and `win-x64`). CI and Publish build all three on Ubuntu x64. You can also build them locally on a Mac with Apple silicon.

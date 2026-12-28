@@ -25,8 +25,8 @@ def test_engine_is_the_changed_build_its_notice_names():
     # The vendor notice names the changed file by the same digest.
     notice = (CORE.parent / "README.md").read_text(encoding="utf-8")
     for name, digest in {
-        "index.js": "26753e012374e52498969857dd3bc3dd87efc4a0db121b28c5f265569cf28576",
+        "index.js": "8c5ccdff59e7172e44f881c4a5e3e9f947ba6a2c140c7b774bf35573601f6f48",
         "rolldown-runtime-D8jQpDG7.js": "a83931411698d3bbecc61f7d68f11b1653219778388942ccee581b460e5417ba",
     }.items():
         assert hashlib.sha256((CORE / name).read_bytes()).hexdigest() == digest
-    assert "26753e012374e52498969857dd3bc3dd87efc4a0db121b28c5f265569cf28576" in notice
+    assert "8c5ccdff59e7172e44f881c4a5e3e9f947ba6a2c140c7b774bf35573601f6f48" in notice

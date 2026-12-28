@@ -185,6 +185,15 @@ function difference(a, b) {
   }
 }
 
+// The selections that gave another source, as [delivery, part, whether it is a drum kit]. None where the two
+// performances do not line up.
+function replaced(a, b) {
+  if (!equal(a.deliveries, b.deliveries) || a.rows.length !== b.rows.length) return [];
+  return a.rows.map((row, n) => [row, b.rows[n]])
+    .filter(([row, other]) => row.index === other.index && row.part === other.part && row.source !== other.source)
+    .map(([row, other]) => [row.index, row.part, !!other.sound?.drum_kit]);
+}
+
 const effective = (...lists) => Modulator.getLatestOnly(lists.flat());
 
 function assemble(title, copies, presets) {
@@ -297,7 +306,7 @@ async function candidate(run, job, reference, presets, next) {
   }
   const changed = difference(reference, actual);
   if (changed) {
-    await reply({ changed });
+    await reply({ changed, replaced: replaced(reference, actual) });
     return;
   }
   await reply({ matched: true, size: file.byteLength });
@@ -311,8 +320,8 @@ export async function checkFile(run, sound) {
   const { identify, sources, presets } = inventory(banks, sound);
   const reference = await observe(run, job, banks, identify);
   const { rows, deliveries, material, missing } = reference;
-  const selections = rows.map(({ index, part, tick, source, request, cause }) =>
-    ({ index, part, tick, source, request, cause }));
+  const selections = rows.map(({ index, part, tick, source, request, cause, test }) =>
+    ({ index, part, tick, source, request, cause, test }));
   await reply({ rows: selections, deliveries, material, missing, sources });
   for (let next; (next = request());) {
     await candidate(run, job, reference, presets, next);

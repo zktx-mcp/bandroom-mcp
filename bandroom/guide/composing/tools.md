@@ -9,13 +9,13 @@ Read `words` first if a term here is new to you.
 | `join` | Read your agent id, role, song summary and work ID first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | Tracks and bars marked with Shift. See `directions`. |
-| `get_guide` | This guide. |
+| `get_guide` | This guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
 | `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
-| `set_song_info` | Change the title, the starting tempo, key and time signature, and what else the MIDI file carries. See `song_info`. |
-| `set_effects` | Choose the song's reverb, chorus, delay and equalizer. See `mix`. |
+| `set_song_info` | Change the title, the starting tempo, key and time signature, what the song sends to the whole synthesizer, and what else the MIDI file carries. See `song_info`. |
+| `set_effects` | Choose the song's effects: reverb, chorus, delay and equalizer (see `mix`), and the insertion and XG effects (see `effects`). |
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
 | `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
-| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
+| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs`, `xg`, `synthesizer` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
 | `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
 | `write_lyrics` | Write a vocal track's words apart from the notes and fit them to one instrument track's melody. See `lyrics`. |
@@ -38,7 +38,7 @@ See `errors` for refusals and next steps.
 | `get_state` with | Returns |
 |---|---|
 | `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `work` (the active work's ID). Names are never shortened; `read_more` says where the rest is. |
-| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`) and any `not_played`. |
+| `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`), `shared_addresses` (the tracks that can play from what the song's entries set, as written and with no reset followed, see `song_info`; a track's detail has its own entries') and any `not_played`. |
 | `detail="track"`, `track` | An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
 | `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
 | `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
@@ -64,6 +64,8 @@ See `errors` for refusals and next steps.
 
 Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes the latest state to `common.mid`, or with `at_revision` the song after that revision to `exports/at-NNNNNN.mid`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
+A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain` or `Lead.key_bend`: tell the person that the file plays without them.
+
 ## Writing notes
 
 ```json write_clips clip
@@ -72,7 +74,7 @@ Edits change the song, not a file: no MIDI file is written until someone asks fo
 ]}
 ```
 
-A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automation `controllers`, `bend`, `pressure`, `key_pressure` and `parameters` (see `automation`), and `unset`, the automation fields to take away whole. Any other field is refused. A clip replaces the track's earlier clip for that section.
+A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automation `controllers`, `bend`, `pressure`, `key_pressure`, `key_bend` and `parameters` (see `automation`), and `unset`, the automation fields to take away whole. Any other field is refused. A clip replaces the track's earlier clip for that section.
 
 | Field | Values |
 |---|---|

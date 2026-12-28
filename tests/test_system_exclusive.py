@@ -1,4 +1,4 @@
-"""System exclusive and sequencer-specific events on the song's bars, a track's GS part settings and
+"""System exclusive and sequencer-specific events on the song's bars, a track's GS and XG part settings and
 its delay send, from the tool to the bytes in the file."""
 
 from __future__ import annotations
@@ -6,7 +6,7 @@ from __future__ import annotations
 from bandroom.core.state import state_hash
 from bandroom.core.views import timeline
 from bandroom.midi.numbers import DELAY
-from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages
+from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages, xg_data
 
 from .conftest import nothing_held
 from .conftest import new_occurrences, error, payload, tool
@@ -26,6 +26,7 @@ def sysex(events) -> list[tuple[int, tuple[int, ...]]]:
     return [(t, m.data) for t, m in events if m.type == "sysex"]
 
 
+GM_OFF = [0x7E, 0x7F, 0x09, 0x02]  # one Bandroom has no name for
 GM2_ON = [0x7E, 0x7F, 0x09, 0x03]
 XG_ON = [0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E, 0x00]
 
@@ -36,8 +37,11 @@ def test_system_messages_are_the_standard_bytes() -> None:
     # The Roland checksum makes address, data and checksum add up to a multiple of 128 (SC-8850 manual's example).
     assert gs_data((0x40, 0x11, 0x1C), 0x00) == [0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x00, 0x13]
     # Parts 1-9 are channels 1-9, part 0 is channel 10 and parts A-F are channels 11-16.
-    assert [part_messages(channel, {"eq": True})[0][5] for channel in (0, 8, 9, 10, 15)] == [0x41, 0x49, 0x40, 0x4A, 0x4F]
+    assert [part_messages(channel, {"gs": {"eq": True}})[0][5] for channel in (0, 8, 9, 10, 15)] == [0x41, 0x49, 0x40, 0x4A, 0x4F]
     assert drum_part_data(10) == gs_data((0x40, 0x1A, 0x15), 1)
+    # XG's parts are the channels as they are, and its messages have no checksum.
+    assert [part_messages(channel, {"xg": {"velocity_sense_depth": 90}}) for channel in (0, 9)] == [[[0x43, 0x10, 0x4C, 0x08, channel, 0x0C, 90]] for channel in (0, 9)]
+    assert (RESET_MESSAGES["gm2_on"], RESET_MESSAGES["xg_on"]) == (GM2_ON, XG_ON)
 
 
 def test_the_song_sends_its_system_exclusive_first_on_the_conductor(empty) -> None:
@@ -55,9 +59,11 @@ def test_the_song_sends_its_system_exclusive_first_on_the_conductor(empty) -> No
     assert sysex(conductor)[:2] == [(0, GS_RESET), (0, tuple(gs_data((0x40, 0x01, 0x30), 3)))]
     assert sysex(conductor)[-1] == (2 * 1920 + 480, EFX_TYPE)
     # One Bandroom does not name goes as bytes, at the start too; bytes that are a named one are kept by its name.
-    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": XG_ON}]}))["system_exclusive"] == [{"bar": 1, "data": XG_ON}]
-    assert sysex(track(exported(empty), 0))[0] == (0, tuple(XG_ON))
-    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": list(GS_RESET)}]}))["system_exclusive"] == [{"bar": 1, "message": "gs_reset"}]
+    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": GM_OFF}]}))["system_exclusive"] == [{"bar": 1, "data": GM_OFF}]
+    assert sysex(track(exported(empty), 0))[0] == (0, tuple(GM_OFF))
+    for name, data in {"gs_reset": list(GS_RESET), "gm2_on": GM2_ON, "xg_on": XG_ON}.items():
+        assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": data}]}))["system_exclusive"] == [{"bar": 1, "message": name}]
+        assert sysex(track(exported(empty), 0))[0] == (0, tuple(data))
     assert [(t, m.data) for t, m in conductor if m.type == "sequencer_specific"] == [(0, (0x00, 0x00, 0x41, 0x01, 0xFF))]
     # An empty list takes them away.
     payload(tool(empty, "set_song_info", {"system_exclusive": [], "sequencer_specific": []}))
@@ -187,10 +193,194 @@ def test_a_second_drum_track_becomes_a_drum_part_before_its_gs_settings(empty) -
     kit = named(exported(empty), "Kit")
     channel = next(m.channel for _, m in kit if m.type == "program_change")
     assert channel != 9
-    assert sysex(kit) == [(0, tuple(drum_part_data(channel))), (0, tuple(part_messages(channel, {"velocity_sense_depth": 100})[0]))]
+    assert sysex(kit) == [(0, tuple(drum_part_data(channel))), (0, tuple(part_messages(channel, {"gs": {"velocity_sense_depth": 100}})[0]))]
     # The drum part message comes before the kit's bank and program, which a GS synthesizer reads as a drum kit then.
     first_program = next(i for i, (_, m) in enumerate(kit) if m.type == "program_change")
     assert next(i for i, (_, m) in enumerate(kit) if m.type == "sysex") < first_program
+
+
+def before_the_program(events) -> list[tuple[int, ...]]:
+    first_program = next(i for i, (_, m) in enumerate(events) if m.type == "program_change")
+    return [data for _, data in sysex(events[:first_program])]
+
+
+def after_the_program(events) -> list[tuple[int, ...]]:
+    return [data for _, data in sysex(events)][len(before_the_program(events)):]
+
+
+def test_xg_part_settings_reach_the_channel_as_it_is(empty) -> None:
+    build(empty, ("Keys", 0), ("Bass", 33))
+    chosen = {"assign_mode": "multi", "cc1_controller": 16, "bend_to_filter_cutoff": 10}
+    made = payload(tool(empty, "set_track", {"track": "Bass", "xg": chosen, "gs": {"eq": False}}))
+    assert made["xg"] == chosen and made["gs"] == {"eq": False}
+    # The GS settings first, then XG's in address order; the bass is on channel 2, which is GS part 2 and XG part 1 of 0-15.
+    assert after_the_program(named(exported(empty), "Bass")) == [
+        tuple(gs_data((0x40, 0x42, 0x20), 0)), tuple(xg_data((0x08, 1, 0x06), 1)), tuple(xg_data((0x08, 1, 0x59), 16)), tuple(xg_data((0x08, 1, 0x24), 74)),
+    ]
+    assert "xg" not in payload(tool(empty, "set_track", {"track": "Bass", "unset": ["xg"]}))
+
+
+def test_a_drum_track_chooses_the_drum_part_it_plays_as(empty) -> None:
+    build(empty, ("Drums", "drums"), ("Kit", "drums"), ("Keys", 0))
+    payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 2}}))
+    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum_setup2"}}))
+    midi = exported(empty)
+    # What a track chooses is sent before its bank and program and in place of the drum part a second kit is given.
+    assert before_the_program(named(midi, "Drums")) == [tuple(gs_data((0x40, 0x10, 0x15), 2))]
+    assert before_the_program(named(midi, "Kit")) == [tuple(xg_data((0x08, 0, 0x07), 3))]
+    for group, setting, value, code in (("gs", "drum_map", 1, "BAD_GS"), ("xg", "part_mode", "drum", "BAD_XG")):
+        err = error(tool(empty, "set_track", {"track": "Keys", group: {setting: value}}))  # a pitched track is no drum part
+        assert (err["code"], err["where"]) == (code, f"{group}.{setting}")
+
+
+def test_a_drum_kit_keeps_the_bank_it_is_written_with(empty) -> None:
+    build(empty, ("Drums", "drums"))
+    made = payload(tool(empty, "set_track", {"track": "Drums", "instrument": {"program": 25, "bank": 127, "drums": True}}))
+    assert made["drums"] and made["bank"] == 127
+    at_start = [m for t, m in named(exported(empty), "Drums") if t == 0]
+    assert [m.value for m in at_start if m.type == "control_change" and m.control == 0] == [127]
+    assert [m.program for m in at_start if m.type == "program_change"] == [25]
+
+
+def test_a_song_s_named_entries_send_the_standard_messages(empty) -> None:
+    build(empty, ("Drums", {"program": 64, "drums": True}), ("Keys", 0))
+    entries = [
+        {"bar": 1, "master": {"volume": 8192, "balance": -100, "fine_tuning": 50, "coarse_tuning": -2}},
+        {"bar": 1, "key_tuning": {"program": 0, "keys": [{"key": 64, "cents": -14}]}},
+        {"bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "source_program": 25, "source_key": 40, "level": 100}]}},
+        {"bar": 1, "user_drum_set": {"set": 2, "keys": [{"key": 38, "note_off": True}]}},
+        {"bar": 3, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 100}}, "reverb": {"level": 20}}},
+    ]
+    made = payload(tool(empty, "set_song_info", {"system_exclusive": entries}))
+    assert made["system_exclusive"] == entries
+    # Each address any track can play from, with the tracks whose written instrument is there.
+    assert made["shared_addresses"] == {"key_tuning 0": ["Keys"], "user_drum_set 1": ["Drums"], "user_drum_set 2": []}
+    sent = sysex(track(exported(empty), 0))
+    assert sent == [
+        # MIDI 1.0 Device Control: volume, balance, fine and coarse tuning, the low byte first
+        (0, (0x7F, 0x7F, 0x04, 0x01, 0, 64)), (0, (0x7F, 0x7F, 0x04, 0x02, 28, 63)), (0, (0x7F, 0x7F, 0x04, 0x03, 0, 96)), (0, (0x7F, 0x7F, 0x04, 0x04, 0, 62)),
+        # MIDI Tuning Standard, one key's: E4 at 63 semitones and 14090 of 16384 parts
+        (0, (0x7F, 0x7F, 0x08, 0x02, 0, 1, 64, 63, 110, 10)),
+        *((0, tuple(gs_data((0x21, address, 38), value))) for address, value in ((0x0B, 25), (0x0C, 40), (0x02, 100), (0x17, 1))),
+        # Only what the entry sets: neither the effect's type nor its other parameters, which would start them again
+        (2 * 1920, tuple(gs_data((0x40, 0x01, 0x33), 20))), (2 * 1920, tuple(gs_data((0x40, 0x03, 0x03), 100))),
+    ]
+    # A pitch name is kept as its number, and reads the same way.
+    again = [{"bar": 1, "key_tuning": {"program": 0, "keys": [{"key": "E4", "cents": -14}]}}]
+    assert payload(tool(empty, "set_song_info", {"system_exclusive": again}))["system_exclusive"] == [entries[1]]
+
+
+def test_a_drum_track_sets_keys_of_its_kit_after_choosing_it(empty) -> None:
+    build(empty, ("Drums", "drums"), ("Kit", "drums"))
+    payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 1}, "system_exclusive": [
+        {"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1, "note_off": True}, {"key": 42, "assign_group": 1}]}}]}))
+    made = payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum_setup2"}, "system_exclusive": [
+        {"bar": 1, "drum_keys": {"xg_setup": 2, "keys": [{"key": 46, "note_off": True}]}}]}))
+    assert made["shared_addresses"] == {"xg_setup 2": ["Kit"]}
+    midi = exported(empty)
+    assert after_the_program(named(midi, "Drums")) == [tuple(gs_data(address, 1)) for address in ((0x41, 0x03, 46), (0x41, 0x07, 46), (0x41, 0x03, 42))]
+    assert after_the_program(named(midi, "Kit")) == [tuple(xg_data((0x31, 46, 0x09), 1))]
+
+
+def test_a_drum_key_is_tuned_and_mixed_where_no_nrpn_is_taken_and_a_kit_that_chooses_no_map_shares_the_first(empty) -> None:
+    # General MIDI 2 ignores NRPNs, so there these addresses are the only way to one drum's pitch, level, pan and sends.
+    build(empty, ("Drums", "drums"), ("Kit", "drums"))
+    payload(tool(empty, "set_track", {"track": "Kit", "gs": {"drum_map": 2}}))
+    made = payload(tool(empty, "set_track", {"track": "Drums", "system_exclusive": [
+        {"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "pitch": 2, "level": 100, "pan": 40, "to_reverb": 10, "to_chorus": 20, "to_delay": 30}]}}]}))
+    assert made["shared_addresses"] == {"gs_map 1": ["Drums"]}
+    assert sorted(after_the_program(named(exported(empty), "Drums"))) == sorted(
+        tuple(gs_data((0x41, address, 38), value)) for address, value in ((0x01, 62), (0x02, 100), (0x04, 40), (0x05, 10), (0x06, 20), (0x09, 30)))
+
+
+def test_a_tracks_settings_go_out_again_where_an_entry_places_them(empty) -> None:
+    build(empty, ("Keys", 0), ("Drums", "drums"))
+    payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 12, "fine_tuning": -25, "gs": {"eq": False, "velocity_sense_depth": 80}}))
+    entries = [{"bar": 2, "settings": {"fine_tuning": 50, "gs": {"velocity_sense_depth": 90}}}, {"bar": 3, "settings": {}}]
+    assert payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": entries}))["system_exclusive"] == entries
+    payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 2}, "system_exclusive": [{"bar": 2, "settings": {"gs": {"drum_map": 1}}}]}))
+    midi = exported(empty)
+    keys = named(midi, "Keys")
+
+    def sent(tick):
+        return [m.data if m.type == "sysex" else (m.control, m.value) for t, m in keys
+                if t == tick and (m.type == "sysex" or m.type == "control_change" and m.control in (100, 101, 6, 38))]
+
+    # RPN 0 (12 semitones) and 1 (the fine tuning's 14 bits), none selected, then the GS part settings.
+    bend_range, none = [(101, 0), (100, 0), (6, 12), (38, 0)], [(101, 127), (100, 127)]
+    own = [*bend_range, (101, 0), (100, 1), (6, 48), (38, 0), *none, *map(tuple, part_messages(0, {"gs": {"eq": False, "velocity_sense_depth": 80}}))]
+    # An entry sends what it gives and nothing else; an empty one sends the track's own again.
+    given = [(101, 0), (100, 1), (6, 96), (38, 0), *none, *map(tuple, part_messages(0, {"gs": {"velocity_sense_depth": 90}}))]
+    assert [sent(bar * 1920) for bar in range(4)] == [own, given, own, []]
+    # The map a drum track's entry gives is sent as it is given; the track can be on either, so it is told with both.
+    assert sysex(named(midi, "Drums")) == [(0, tuple(gs_data((0x40, 0x10, 0x15), 2))), (1920, tuple(gs_data((0x40, 0x10, 0x15), 1)))]
+    payload(tool(empty, "create_track", {"track": "Kit", "instrument": "drums"}))
+    made = payload(tool(empty, "set_track", {"track": "Kit", "gs": {"drum_map": 2}, "system_exclusive": [
+        {"bar": 1, "drum_keys": {"gs_map": number, "keys": [{"key": 46, "assign_group": 1}]}} for number in (1, 2)]}))
+    assert made["shared_addresses"] == {"gs_map 1": ["Drums"], "gs_map 2": ["Drums", "Kit"]}
+
+
+def test_an_entry_sends_a_drum_part_only_where_it_gives_one_or_the_kit_is_selected_after_it(empty) -> None:
+    # A drum part message can select another kit by its numbers alone, so changing another setting sends none.
+    build(empty, ("Drums", "drums"), ("Kit", "drums"))
+    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"dry_level": 100}, "instrument_changes": [{"bar": 4, "instrument": "drums"}], "system_exclusive": [
+        {"bar": 2, "settings": {"xg": {"velocity_sense_depth": 82}}}, {"bar": 3, "settings": {}}, {"bar": 4, "message": "gs_reset"}, {"bar": 4, "settings": {}}]}))
+    kit = named(exported(empty), "Kit")
+    dry, velocity = tuple(xg_data((0x08, 0, 0x11), 100)), tuple(xg_data((0x08, 0, 0x0C), 82))
+    assert [(t, data) for t, data in sysex(kit) if t] == [
+        (1920, velocity), (2 * 1920, dry), (3 * 1920, GS_RESET), (3 * 1920, tuple(drum_part_data(0))), (3 * 1920, dry)]
+    # After a reset the channel is a drum part again before its kit is selected, as at the start.
+    restored = [m.data if m.type == "sysex" else m.type for t, m in kit if t == 3 * 1920 and m.type in ("sysex", "program_change")]
+    assert restored == [GS_RESET, tuple(drum_part_data(0)), "program_change", dry]
+
+
+def test_a_drum_map_and_a_drum_setup_the_synthesizer_keeps_as_one_are_told_as_shared(empty) -> None:
+    build(empty, ("Drums", "drums"), ("Kit", "drums"), ("Third", "drums"))
+    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum_setup1"}}))
+
+    def shared(track, kit, number, key=38):
+        entries = [{"bar": 1, "drum_keys": {kit: number, "keys": [{"key": key, "note_on": False}]}}]
+        return payload(tool(empty, "set_track", {"track": track, "system_exclusive": entries}))["shared_addresses"][f"{kit} {number}"]
+
+    payload(tool(empty, "set_track", {"track": "Third", "gs": {"drum_map": 2}}))
+    assert shared("Third", "gs_map", 2) == ["Kit", "Third"] == shared("Kit", "xg_setup", 1)
+    payload(tool(empty, "set_track", {"track": "Third", "gs": {"drum_map": 1}}))
+    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum"}}))
+    assert shared("Third", "gs_map", 1) == ["Drums", "Kit", "Third"] and shared("Kit", "xg_setup", 1, key=40) == []
+    # In XG the track on channel 10 starts on the setup GS calls map 2.
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "xg_on"}]}))
+    assert shared("Third", "gs_map", 2) == ["Drums"]
+
+
+def test_wrong_named_entries_and_settings_are_refused(empty) -> None:
+    build(empty, ("Drums", "drums"), ("Keys", 0))
+    revision = empty["store"].latest_revision()
+    song, keys = "set_song_info", "set_track"
+    for tool_name, args, code, where in (
+        (song, {"master": {}}, "BAD_SYSTEM_EXCLUSIVE", "master"),
+        (song, {"master": {"volume": 16384}}, "BAD_SYSTEM_EXCLUSIVE", "master.volume"),
+        (song, {"master": {"volume": None}}, "BAD_SYSTEM_EXCLUSIVE", "master.volume"),
+        (song, {"key_tuning": {"program": 0, "keys": [{"key": 0, "cents": -1}]}}, "BAD_SYSTEM_EXCLUSIVE", "key_tuning.keys[0].cents"),
+        (song, {"user_drum_set": {"set": 3, "keys": [{"key": 38, "level": 1}]}}, "BAD_SYSTEM_EXCLUSIVE", "user_drum_set.set"),
+        (song, {"user_drum_set": {"set": 1, "keys": [{"key": 38, "soundfont": "a.sf2"}]}}, "BAD_SYSTEM_EXCLUSIVE", "user_drum_set.keys[0]"),
+        (song, {"effects": {"gs_insertion": {"parameters": {"drive": 1}}}}, "BAD_SYSTEM_EXCLUSIVE", "effects.gs_insertion"),
+        (song, {"effects": {"gs_insertion": {"type": "overdrive", "parameters": {"drive": 128}}}}, "BAD_SYSTEM_EXCLUSIVE", "effects.gs_insertion.parameters.drive"),
+        (song, {"drum_keys": {"gs_map": 1, "keys": [{"key": 46, "note_off": True}]}}, "BAD_SYSTEM_EXCLUSIVE", "drum_keys"),  # a track's
+        (keys, {"master": {"volume": 1}}, "BAD_SYSTEM_EXCLUSIVE", "master"),  # the song's
+        (keys, {"drum_keys": {"gs_map": 1, "keys": [{"key": 46, "note_off": True}]}}, "BAD_SYSTEM_EXCLUSIVE", "drum_keys"),  # a drum track's
+    ):
+        err = error(tool(empty, tool_name, {**({"track": "Keys"} if tool_name == keys else {}), "system_exclusive": [{"bar": 1, **args}]}))
+        assert (err["code"], err["where"]) == (code, f"system_exclusive[0].{where}"), args
+    for args, code, where in (
+        ({"xg": {"dry_level": 128}}, "BAD_XG", "xg.dry_level"),
+        ({"xg": {"modulation_to_lfo1_pitch": 10}}, "BAD_XG", "xg.modulation_to_lfo1_pitch"),  # XG's is the track's modulation_depth_range
+        ({"xg": {"eq": True}}, "BAD_XG", "xg"),
+        ({"synthesizer": {"gain": -0.5}}, "BAD_SYNTHESIZER", "synthesizer.gain"),
+        ({"synthesizer": {"reverb_gain": 1}}, "BAD_SYNTHESIZER", "synthesizer"),  # the song's
+    ):
+        err = error(tool(empty, "set_track", {"track": "Keys", **args}))
+        assert (err["code"], err["where"]) == (code, where), args
+    assert empty["store"].latest_revision() == revision
 
 
 def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:

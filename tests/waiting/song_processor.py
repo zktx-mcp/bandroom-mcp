@@ -378,7 +378,7 @@ async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_nev
                         controllers=[{"controller": name, "shape": "step", "points": [["1:1:0", starts[name]]]} for name in curved])
             song = await studio(empty)
             origin = track_row(song)["id"]
-            sent = [m for m in song["playback"]["schedule"] if m["origin"] == origin and m["data"][0] & 0xF0 == 0xB0]
+            sent = [m for m in song["playback"]["schedule"]["messages"] if m["origin"] == origin and m["data"][0] & 0xF0 == 0xB0]
             assert [(m["tick"], m["data"][1:], m.get("mix", False)) for m in sent if m["data"][1] in (7, 10, 91, 93)] == [
                 (0, [7, 60], False), (0, [10, 64], "pan" not in curved), (0, [91, 0], "reverb" not in curved)]
 
@@ -624,7 +624,7 @@ async def check_a_run_that_cannot_be_made_leaves_the_playback():
             with patch.object(host, "run", side_effect=OSError(errno.ENOENT, "No such file or directory", "node")):
                 song = await studio(empty)
             assert song["held_unavailable"]["code"] == "ENGINE_FAILED"
-            assert song["playback"]["performance"] and song["playback"]["schedule"]
+            assert song["playback"]["performance"] and song["playback"]["schedule"]["messages"]
             row = track_row(song)
             assert row["channel"] is not None and row["program"] == 73 and row["sounds"] == []
             again = await studio(empty)

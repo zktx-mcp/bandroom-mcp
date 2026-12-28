@@ -1,6 +1,6 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): a processed message may carry the sender's origin,
-// the sound bank a bank select names (binding) and its group (SynthMethodOptions); a listed sound bank may have a
-// role in a performance (SoundBankRole).
+// the sound bank a bank select names (binding), whether a program change asks for a drum kit chosen from it (kit) and
+// its group (SynthMethodOptions); a listed sound bank may have a role in a performance (SoundBankRole).
 import type { MIDIPatchFull } from "../soundbank/basic_soundbank/midi_patch";
 
 import type { BasicSoundBank } from "../soundbank/basic_soundbank/basic_soundbank";
@@ -84,6 +84,12 @@ export interface SynthMethodOptions {
      * Exclusive, a reset, a part mode change) leaves the part without one.
      */
     binding?: string;
+    /**
+     * If this message asks for a drum kit its use chose by its program, without a bank number.
+     * Only a Program Change carries it. GM2 and XG ask for drums by a bank number, and a GM/GS kit has none, so there
+     * the part selects the kit the bound sound bank holds at the program. Without such a kit it selects by its numbers.
+     */
+    kit?: boolean;
     /**
      * The sequence number of the group of messages this message belongs to, in schedule order.
      * Every decision the message causes is stamped with it, and a cut separates the onsets of its group from earlier

@@ -40,7 +40,7 @@ Each instrument track has five mix settings: volume, pan, and the reverb, chorus
 
 These effects apply to the instruments. Vocal tracks have no sends and their saved audio is mixed separately.
 
-Every instrument track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer:
+Every instrument track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer. These four play unless the song chooses the XG system, which has effects of its own; those, the insertion effects and effects that change during the song are in `effects`.
 
 ```json set_effects
 {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2", "level": 50}}
@@ -50,13 +50,13 @@ Reverb:
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` | The space. Rooms are small and close, halls large, plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. |
-| `time` | 0–127 | How long the tail rings. Each type has its own: room1 80, room2 56, room3 72, hall1 72, hall2 64, plate 88. |
+| `type` | `room1` `room2` `room3` `hall1` `hall2` `plate` `delay` `panning_delay` `spessa1` | The space. Rooms are small and close, halls large, plate is bright and dense. `delay` and `panning_delay` are echoes rather than a room. `spessa1` is the studio synthesizer's own ninth, `hall2` with another algorithm: no file carries that choice, see below. |
+| `time` | 0–127 | How long the tail rings; in the studio's synthesizer a room, hall or plate grows no longer from 108. Each type has its own: room1 80, room2 56, room3 72, hall1 72, hall2 64, plate 88. With `delay` (32) and `panning_delay` (64) it is the echo's time, 3.5 ms a number, 445 ms at 127. |
 | `level` | 0–127 | How loud the reverb returns overall. Every type starts at 64. |
 | `damping` | 0–7 | How much of the highs are removed before the reverb; higher is darker and softer. Room1 3, room2 and hall1 4, the others 0. |
-| `pre_delay` | 0–127 | A gap before the reverb starts, which keeps the dry sound clear in front of a long tail. |
-| `character` | 0–7 | The reverb's algorithm, numbered as the types; the type sets it. |
-| `delay_feedback` | 0–127 | How often the echoes of `delay` and `panning_delay` repeat. |
+| `pre_delay` | 0–127 | A gap in ms before the reverb starts, which keeps the dry sound clear in front of a long tail. |
+| `character` | 0–7 | The reverb's algorithm, numbered as the eight GS types from `room1` (0) to `panning_delay` (7); the type sets it. Set beside `spessa1`, it takes that type's own algorithm away. |
+| `delay_feedback` | 0–127 | How often the echoes of `delay` and `panning_delay` repeat; in the studio's synthesizer no more from 95. |
 
 Chorus:
 
@@ -64,8 +64,8 @@ Chorus:
 |---|---|---|
 | `type` | `chorus1` `chorus2` `chorus3` `chorus4` `feedback_chorus` `flanger` `short_delay` `short_delay_feedback` | Chorus 1–4 go from light to deep. |
 | `level` | 0–127 | How loud the chorus returns. Every type starts at 64. |
-| `rate`, `depth` | 0–127 | How fast and how far the pitch wavers. |
-| `feedback`, `delay` | 0–127 | Feedback makes it more metallic; delay sets the offset of the doubled sound. |
+| `rate`, `depth` | 0–127 | How fast and how far the pitch wavers: 0.12 Hz a number (15.5 at 127), and up to 20 ms of swing. |
+| `feedback`, `delay` | 0–127 | Feedback makes it more metallic; delay sets the offset of the doubled sound, 0.19 ms a number (23.8 at 127). |
 | `damping` | 0–7 | Highs removed before the chorus. |
 | `to_reverb`, `to_delay` | 0–127 | How much of the chorus goes on into the reverb and the delay. |
 
@@ -92,11 +92,12 @@ Equalizer, for the whole song:
 | `high_gain` | −12 to 12 | dB added above it. |
 
 - Changing an effect type keeps your explicit settings. For instance, after you set `time: 90` and switch to `plate`, the MIDI still sends `time: 90` after the type. Give `null` for an individual setting to remove that override.
-- Give only what should change. `unset: ["reverb"]` (or `"chorus"`, `"delay"`, `"eq"`) removes the stored settings for that effect before applying new ones from the same call. Passing `reverb: null` alone does not clear it.
+- Give only what should change. `unset: ["reverb"]` (or any other effect's name) removes the stored settings for that effect before applying new ones from the same call. Passing `reverb: null` alone does not clear it.
 - A call that would change nothing is refused with `NO_CHANGE`.
 - Read `get_state` with `detail="song"` for the settings you wrote. Read `detail="performed"` for available values after the synthesizer processes messages, including events at the start of the requested bar. The studio draws the same series for `gsReverb`, `gsChorus`, `gsDelay` and `gsEq`. See `performed`.
 - The track sends and the song’s effect settings are separate. Check the held values after a reset and see `channel` for the track’s `gs.eq` setting.
 - The settings travel in the MIDI file as Roland GS messages. A synthesizer that does not follow GS uses its own effects instead.
+- GS has no message for `spessa1`. The studio, `listen` and the WAV file play it; a MIDI or RMIDI file has the reverb's other settings without that type, so it plays them on the reverb it had before (`hall2` at the start), and `export_midi` lists `reverb.type` in `not_in_file`. Where the file must sound alike, choose one of the eight.
 
 ## How to use it
 

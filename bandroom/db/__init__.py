@@ -24,7 +24,7 @@ from bandroom import host
 from bandroom.errors import BandroomError
 from bandroom.host import Db
 
-FORMAT = 2  # the work format this Bandroom makes and reads: a work file's SQLite user_version
+FORMAT = 3  # the work format this Bandroom makes and reads: a work file's SQLite user_version
 
 
 def schema() -> str:

@@ -25,8 +25,10 @@ for (const name of fs.readdirSync(sitePackages)) {
   else py.FS.writeFile(`${PACKAGES}/${name}`, fs.readFileSync(source));
 }
 
+// Pyodide starts with an environment of its own: the one variable the tests read from the command line is handed on
 const code = py.runPython(`
 import os, sys
+os.environ["BANDROOM_UPDATE_GOLDEN"] = ${JSON.stringify(process.env.BANDROOM_UPDATE_GOLDEN ?? "")}
 sys.path.insert(0, ${JSON.stringify(PACKAGES)})
 os.chdir(${JSON.stringify(REPO)})
 import pytest

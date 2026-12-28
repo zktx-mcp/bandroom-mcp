@@ -1,7 +1,8 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): every preset of a sound bank with a role in a
 // performance stays a candidate of its own bank, and the first preset at a number wins only within that bank; banks
 // without a role keep the shared first-bank override. Selection takes the request's LSB binding and records what it
-// selected and why (selectPreset). The GS user drum sets resolve against the current presets again after a change of
+// selected and why (selectPreset). A drum kit a use chose from the bound bank is that bank's own in GM2 and XG too,
+// which have no bank number for it. The GS user drum sets resolve against the current presets again after a change of
 // the list. Removing the banks releases them without destroying them, since other holders may still use them.
 import type { MIDISystem } from "../../soundbank/types";
 import type { BasicSoundBank } from "../../soundbank/basic_soundbank/basic_soundbank";
@@ -101,9 +102,10 @@ export interface PresetSelection {
      */
     readonly soundBank: string | undefined;
     /**
-     * The first test that selected it, `userDrumSet` for a GS user drum set, undefined for none.
+     * The first test that selected it, `chosenKit` for a drum kit a use chose from the bound bank (GM2 and XG),
+     * `userDrumSet` for a GS user drum set, undefined for none.
      */
-    readonly test: PatchSelectionTest | "userDrumSet" | undefined;
+    readonly test: PatchSelectionTest | "chosenKit" | "userDrumSet" | undefined;
     /**
      * The comparison of that test that admitted the preset.
      */
@@ -313,6 +315,8 @@ export class SoundBankManager {
      * @param system The MIDI system to select the preset for.
      * @param channel10 If the request comes from channel 10, see {@link MIDIPatchTools.selectPatch}.
      * @param binding The LSB binding of the request: the ID of the sound bank its bank LSB names, or undefined.
+     * @param kit If the request's use asks for a GM/GS drum kit of that bank by its program, see
+     * {@link SynthMethodOptions.kit}.
      * @returns The selection.
      * @internal
      */
@@ -320,7 +324,8 @@ export class SoundBankManager {
         patch: MIDIPatch,
         system: MIDISystem,
         channel10: boolean,
-        binding: string | undefined
+        binding: string | undefined,
+        kit = false
     ): PresetSelection {
         // The numbers only: a preset can be the request (a locked part)
         const request: MIDIPatch = {
@@ -348,6 +353,27 @@ export class SoundBankManager {
         const bound = this.soundBankList.find(
             (s) => s.id === binding && s.role !== undefined
         );
+        // GM2 and XG ask for drums by a bank number, and a GM/GS kit has none.
+        // Its program alone would lose the bank it was chosen from, or its being a kit
+        if (kit && bound && BankSelectHacks.isSystemXG(system)) {
+            const chosen = this.selectablePresetList.find(
+                (p) =>
+                    p.soundBankID === bound.id &&
+                    p.isGMGSDrum &&
+                    p.program === patch.program
+            );
+            if (chosen)
+                return {
+                    request,
+                    system,
+                    binding,
+                    preset: chosen,
+                    soundBank: chosen.soundBankID,
+                    test: "chosenKit",
+                    term: "program",
+                    ground: "source"
+                };
+        }
         const selection = MIDIPatchTools.select(
             this.selectablePresetList,
             patch,

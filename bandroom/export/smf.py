@@ -6,19 +6,26 @@ wrote it (a text meta event), a program change and its notes, on a channel of
 its own (see ``sending``). Lyric meta events carry each note lyric on its
 note and each syllable of the lyrics a track sings at the note it starts on
 (``lyric_events``; see ``core/lyrics.py``). The first drum track plays on channel 10; another drum
-track is made a drum part on its own channel with a GS message. Each
+track is made a drum part on its own channel with a GS message, or with the
+drum map or part mode a drum track chooses. Each
 track also starts with its mix (volume, pan, reverb, chorus and delay sends: the
 instrument family's defaults unless the track sets its own), and piano
 tracks get sustain pedal changes that follow the chords (see ``mix.py``).
-The song's effects (reverb, chorus, delay, equalizer), when set, are system
+The song's effects, when set, are system
 exclusive messages at the start of the conductor track (see ``effects.py``); a
-track's GS part settings are system exclusive messages addressed to its channel
-at its start (see ``system_exclusive.py``). System exclusive and
+track's GS and XG part settings are system exclusive messages addressed to its
+channel at its start (see ``system_exclusive.py``). System exclusive and
 sequencer-specific events the song or a track places on its bars go out as
-given.
+given, or as the messages of what an entry names (see ``exclusive_entries.py``).
+
+What the synthesizer plays that no MIDI message carries (the bends of single
+keys, a choice only it has and the synthesizer's own settings) is decided here
+too, and handed on beside the file (``ExportResult``).
 
 A track's tuning, modulation depth range and bend range are registered
-parameters at its start; its channel mode messages sit on the song's bars.
+parameters at its start; an entry of the track can set any of them and of its
+part settings later, or send its own again (``settings_messages``). Its channel
+mode messages sit on the song's bars.
 
 Names, texts, markers and lyrics are meta events whose text is written as UTF-8
 bytes where each event is made (``text_meta``), so the file and the schedule
@@ -49,13 +56,15 @@ from bandroom.core.lyrics import FIRST_NOTE, LINE_END, Fitted, sung_on, with_lin
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.state import body_drums, instrument_tracks, library_body, require_project, written_patch
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_PRESSURE, PARAMETER, PRESSURE
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, PARAMETER, PRESSURE
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError
 from bandroom.export.automation import Automation, track_automation
-from bandroom.export.effects import effect_messages
-from bandroom.export.system_exclusive import drum_part_data, entry_data, part_messages
+from bandroom.export.effects import OWN_REVERB, OWN_REVERB_DATA, effect_messages
+from bandroom.export.exclusive_entries import entry_messages
+from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, synthesizer_settings
+from bandroom.export.system_exclusive import chosen_drum_part, drum_part_messages, part_messages
 from bandroom.export.tempo import key_points, microseconds_per_quarter, signature_points, tempo_points, time_map
 from bandroom.midi.numbers import (
     BANK_SELECT, BANK_SELECT_LSB, CENTER_7_BIT, CENTER_14_BIT, CHANNELS, DATA_ENTRY, DATA_ENTRY_LSB, DRUM_CHANNEL, MODE_CONTROLLERS, NRPN,
@@ -68,11 +77,13 @@ OTHER_CHANNELS = [c for c in range(CHANNELS) if c != DRUM_CHANNEL]
 
 # The order of events on one tick, the one place it is decided: meta (a sequence number must be first);
 # sequencer-specific meta events; the system exclusive placed on the song's bars (a reset before what it would undo);
-# the song's effects; a second drum track's drum part message (it sets the part's bank and program to its own, so
-# before the program change); bank select and program change, the opening one after the track's program name; channel mode messages (a reset of all controllers before
-# the setup it would undo); registered parameters; GS part settings (none of the registered parameters undoes them);
-# controllers; note off; lyric; note on.
-_META, _SEQUENCER_SPECIFIC, _EXCLUSIVE, _EFFECT, _DRUM_PART, _PROGRAM, _MODE, _REGISTERED, _PART_SETTING, _AUTOMATION, _OFF, _LYRIC, _ON = range(13)
+# the song's effects; the messages that make a drum track's part the drum part it plays as (they set the part's bank and
+# program to their own, so before the program change); bank select and program change, the opening one after the track's
+# program name; what a track's entries set on single keys of its drum kit (selecting a kit sets its keys to the kit's
+# own); channel mode messages (a reset of all controllers before the setup it would undo); registered parameters; GS and
+# XG part settings (none of the registered parameters undoes them); controllers; note off; lyric; note on.
+(_META, _SEQUENCER_SPECIFIC, _EXCLUSIVE, _EFFECT, _DRUM_PART, _PROGRAM, _DRUM_KEY, _MODE, _REGISTERED, _PART_SETTING, _AUTOMATION, _OFF, _LYRIC,
+ _ON) = range(14)
 
 # An event as the build places it on a track: (tick, kind, index within the kind, message), and for the bank select and
 # program change of an instrument use, that use (``InstrumentUse``) as a fifth item; for a note's or a lane value's
@@ -113,6 +124,57 @@ class Scheduled:
     source: tuple[Any, ...] | None = None
 
 
+@dataclass(frozen=True)
+class KeyBend:
+    """A bend of one key (a clip's ``key_bend``), which no MIDI message carries: the file has none of it, so the
+    schedule stays the file's messages one for one, and the engine takes these beside it. Its tick and seconds, as a
+    ``Scheduled``'s; the schedule message it goes before, by its index (the schedule's length: after the last), where its
+    track's own order puts it (``event_order``: after the channel's bend, before the notes); the channel, the key, the
+    bend (-8192 to 8191 over the bend range), its track by its id, and its source, as a lane value's."""
+
+    tick: int
+    seconds: float
+    before: int
+    channel: int
+    key: int
+    bend: int
+    origin: int
+    source: tuple[Any, ...] | None = None
+
+
+@dataclass(frozen=True)
+class OwnMessage:
+    """A message that makes a choice only Bandroom's synthesizer has (``effects.OWN_REVERB``): in a file it would claim
+    a value its standard does not have, so the file has none of it and the engine takes it beside the schedule, as a
+    ``KeyBend``: its tick and seconds, the schedule message it goes before, its bytes, and who sends it (a track's id,
+    None for the conductor)."""
+
+    tick: int
+    seconds: float
+    before: int
+    data: bytes
+    origin: int | None
+
+
+class _Bend(NamedTuple):
+    """A key's bend among a track's events, in the place of a message (``_timed``), which ``export_bytes`` keeps apart."""
+
+    channel: int
+    key: int
+    bend: int
+
+
+class _Own(NamedTuple):
+    """An ``OwnMessage`` among a track's events, as ``_Bend``."""
+
+    message: mido.Message
+
+    @property
+    def is_meta(self) -> bool:
+        """As every message of ``Sending.exclusive`` answers, where one of these may be."""
+        return False
+
+
 @dataclass
 class ExportResult:
     data: bytes
@@ -122,6 +184,11 @@ class ExportResult:
     # Every message of ``data`` in the one order they are sent in: by tick, then the conductor and the tracks in file
     # order, then each track's own order (``event_order``), End of Track last. What the studio plays and reads.
     schedule: list[Scheduled] = field(default_factory=list)
+    # What the engine plays and the file cannot carry: what it takes at a place among the messages, in order, and the
+    # synthesizer's own settings, the song's and each channel's (``synthesizer_settings``).
+    beside: list[KeyBend | OwnMessage] = field(default_factory=list)
+    synthesizer: dict[str, dict[str, Any]] = field(default_factory=lambda: synthesizer_settings(None, {}))
+    not_in_file: list[str] = field(default_factory=list)  # those two as the replies name them (``_not_in_file``)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -176,7 +243,7 @@ class TrackSending:
     # changes the song plays (one whose position is no longer in the song is kept but not played); none without a channel.
     instruments: list[tuple[int, InstrumentUse, dict[str, Any]]]
     mode: list[tuple[int, dict[str, Any]]]  # its channel mode messages sent, as (tick, entry); none without a channel
-    exclusive: list[tuple[int, int, int, mido.Message | mido.MetaMessage]]  # its exclusive events sent; no channel needed
+    exclusive: list[Event]  # its exclusive events sent; no channel needed
     automation: Automation | None  # what its lanes send (the mix, the pedal, the clips' curves); None without a channel
 
 
@@ -187,7 +254,8 @@ class Sending:
     revision: int
     layout: Layout
     tracks: dict[str, TrackSending]  # in track order
-    exclusive: list[tuple[int, int, int, mido.Message | mido.MetaMessage]]  # the song's own exclusive events sent
+    channels: dict[int, int]  # each channel given, by its track's id: where an effect that names a track finds it
+    exclusive: list[Event]  # the song's own exclusive events sent
     refused: BandroomError | None  # why the song cannot be sent (a track that plays found no channel); then nothing is
 
 
@@ -212,6 +280,7 @@ def sending(state: dict[str, Any]) -> Sending:
         )
         for name, _ in tracks if channels[name] is None and plays[name]
     ), None)
+    by_id = {track["id"]: channel for name, track in tracks if (channel := channels[name]) is not None}
     out: dict[str, TrackSending] = {}
     for name, track in tracks:
         channel = channels[name]
@@ -227,10 +296,10 @@ def sending(state: dict[str, Any]) -> Sending:
             instruments=[(at, InstrumentUse(track["id"], n, ref, body.get("soundfont") or ""), body) for at, ref, n, body in uses] if sends else [],
             # one whose position is no longer in the song is kept but not sent
             mode=[(at, entry) for _, at, entry in played_entries(layout, track.get("mode_messages"))] if sends else [],
-            exclusive=placed_exclusive(layout, track),
+            exclusive=placed_exclusive(layout, track, by_id, {at for at, *_ in uses} if name in drums else None),
             automation=track_automation(state, track, bodies[name], layout, compiled[name]) if sends else None,
         )
-    return Sending(state["revision"], layout, out, placed_exclusive(layout, state.get("song") or {}), refused)
+    return Sending(state["revision"], layout, out, by_id, placed_exclusive(layout, state.get("song") or {}, by_id), refused)
 
 
 def rpn_values(track: dict[str, Any]) -> list[tuple[int, int, int]]:
@@ -285,15 +354,53 @@ def mode_message(channel: int, entry: dict[str, Any]) -> mido.Message:
     return mido.Message("control_change", channel=channel, control=MODE_CONTROLLERS[entry["message"]], value=entry.get("channels", 0))
 
 
-def placed_exclusive(layout: Layout, owner: dict[str, Any]) -> list[tuple[int, int, int, mido.Message | mido.MetaMessage]]:
+def settings_messages(channel: int, settings: dict[str, Any], drum_part: list[list[int]]) -> list[tuple[int, mido.Message]]:
+    """What sets ``settings`` (a track's, or an entry's of it) on its channel, each message with its kind
+    (``event_order``): the bend range, tuning and GS and XG part settings among them, after the messages that make the
+    channel a drum part (``drum_part``)."""
+    return [
+        *((_DRUM_PART, mido.Message("sysex", data=data)) for data in drum_part),
+        *((_REGISTERED, message) for message in rpn_messages(channel, rpn_values(settings))),
+        *((_PART_SETTING, mido.Message("sysex", data=data)) for data in part_messages(channel, settings)),
+    ]
+
+
+def _entry_events(entry: dict[str, Any], owner: dict[str, Any], channels: dict[int, int], kit: bool | None) -> list[tuple[int, Any]]:
+    """What an entry of a ``system_exclusive`` list sends, each message with its kind. ``settings`` send what they give
+    and nothing the entry does not name; empty, they send the track's own again. A drum part message can select another
+    kit (``chosen_drum_part``), so besides one the entry gives there is only the track's own, with its settings where
+    its instrument is selected after them. ``kit``: whether that is at the entry's place, None for no drum track. A
+    track without a channel has none to set."""
+    if "settings" in entry:
+        given, channel = entry["settings"], channels.get(owner["id"])
+        if channel is None:
+            return []
+        if given:
+            return settings_messages(channel, given, [] if kit is None else chosen_drum_part(channel, given))
+        return settings_messages(channel, owner, drum_part_messages(channel, owner) if kit else [])
+    kind = _DRUM_KEY if "drum_keys" in entry else _EXCLUSIVE
+    # an entry of effects can choose what only the synthesizer has; bytes an entry gives itself go out as given
+    return [(kind, _effect_message(data) if "effects" in entry else mido.Message("sysex", data=data)) for data in entry_messages(entry, channels)]
+
+
+def placed_exclusive(layout: Layout, owner: dict[str, Any], channels: dict[int, int], kits: set[int] | None = None) -> list[Event]:
     """The system exclusive and sequencer-specific events the song or a track places on the song's bars, in the order
-    given; one whose position is no longer in the song is kept but not sent."""
-    out: list[tuple[int, int, int, mido.Message | mido.MetaMessage]] = []
+    given, an entry's messages together (their index: the entry's in its list, then the message's in the entry); one
+    whose position is no longer in the song is kept but not sent. ``channels``: ``Sending.channels``; ``kits``: the
+    ticks where a drum track selects its instrument, None for any other track and the song."""
+    out: list[Event] = []
     for n, at, entry in played_entries(layout, owner.get("system_exclusive")):
-        out.append((at, _EXCLUSIVE, n, mido.Message("sysex", data=entry_data(entry))))
+        kit = None if kits is None else at in kits
+        out += [(at, kind, (n, k), message) for k, (kind, message) in enumerate(_entry_events(entry, owner, channels, kit))]
     for n, at, entry in played_entries(layout, owner.get("sequencer_specific")):
         out.append((at, _SEQUENCER_SPECIFIC, n, mido.MetaMessage("sequencer_specific", data=entry["data"])))
     return out
+
+
+def _effect_message(data: list[int]) -> mido.Message | _Own:
+    """An effect setting's message, kept out of the file when it chooses what only the synthesizer has."""
+    message = mido.Message("sysex", data=data)
+    return _Own(message) if data == OWN_REVERB_DATA else message
 
 
 def played_entries(layout: Layout, entries: list[dict[str, Any]] | None) -> Iterator[tuple[int, int, dict[str, Any]]]:
@@ -335,10 +442,10 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
 
     def add(origin: int | None, events: list[Event]) -> None:
         timed = _timed(events, layout.end)
-        midi.tracks.append(_to_track(timed))
+        midi.tracks.append(_to_track([row for row in timed if not isinstance(row[1], (_Bend, _Own))]))
         sent_tracks.append((origin, timed))
 
-    add(None, _conductor(state, layout, decided.exclusive))
+    add(None, _conductor(state, decided))
     singing = sung_on(state, decided)  # the lyrics each track sings, fitted to its melody as it is sent
 
     note_count = 0
@@ -365,16 +472,15 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
             if own:
                 add(track["id"], events)
             continue
-        if body_drums(sent.instruments[0][2]) and channel != DRUM_CHANNEL:
-            events.append((0, _DRUM_PART, 0, mido.Message("sysex", data=drum_part_data(channel))))
+        # its settings, before an entry's own at the start, whose index is a pair too (``placed_exclusive``)
+        opening = settings_messages(channel, track, drum_part_messages(channel, track) if body_drums(sent.instruments[0][2]) else [])
+        events += [(0, kind, (-1, n), message) for n, (kind, message) in enumerate(opening)]
         if program_name is not None:  # immediately before the opening use's bank select, with no use of its own
             events.append((0, _PROGRAM, -1, program_name))
         for at, use, body in sent.instruments:
             events.append((at, _META, 2, text_meta("instrument_name", midi_instrument_name(body))))
             # the use goes with the messages that make it, into the schedule
             events += [(at, _PROGRAM, n, message, use) for n, message in enumerate(program_messages(channel, patches.get(use, written_patch(body))))]
-        events += [(0, _REGISTERED, n, message) for n, message in enumerate(rpn_messages(channel, rpn_values(track)))]
-        events += [(0, _PART_SETTING, n, mido.Message("sysex", data=data)) for n, data in enumerate(part_messages(channel, track.get("gs")))]
         # A reset of all controllers leaves registered parameters as they are (RP-015), so the tuning and bend range
         # need not go out again.
         events += [(at, _MODE, n, mode_message(channel, entry)) for n, (at, entry) in enumerate(sent.mode)]
@@ -406,6 +512,8 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
                            came[(CONTROLLER, tick, number)]))
         for tick, value in lanes.bends.items():
             events.append((tick, _AUTOMATION, 200, mido.Message("pitchwheel", channel=channel, pitch=value), None, came[(BEND, tick, None)]))
+        for (tick, pitch), value in lanes.key_bends.items():  # after the channel's bend, which ends every key's own
+            events.append((tick, _AUTOMATION, 500 + pitch, _Bend(channel, pitch, value), None, came[(KEY_BEND, tick, pitch)]))
         for tick, value in lanes.pressures.items():
             events.append((tick, _AUTOMATION, 201, mido.Message("aftertouch", channel=channel, value=value), None, came[(PRESSURE, tick, None)]))
         for (tick, pitch), value in lanes.key_pressures.items():
@@ -423,12 +531,41 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
     # at one tick, the conductor first, then the tracks in file order, each in its own order (sorted keeps it)
     ordered = sorted(((tick, place, origin, message, use, source) for place, (origin, timed) in enumerate(sent_tracks) for tick, message, use, source in timed),
                      key=lambda row: (row[0], row[1]))
-    schedule = [Scheduled(tick, times.seconds(tick), bytes(message.bin()), origin, use, source) for tick, _, origin, message, use, source in ordered]
-    return ExportResult(buf.getvalue(), len(midi.tracks), note_count, decided.revision, schedule=schedule, warnings=warnings)
+    schedule: list[Scheduled] = []
+    beside: list[KeyBend | OwnMessage] = []
+    for tick, _, origin, message, use, source in ordered:
+        if isinstance(message, _Bend):
+            beside.append(KeyBend(tick, times.seconds(tick), len(schedule), message.channel, message.key, message.bend, origin, source))
+        elif isinstance(message, _Own):
+            beside.append(OwnMessage(tick, times.seconds(tick), len(schedule), bytes(message.message.bin()), origin))
+        else:
+            schedule.append(Scheduled(tick, times.seconds(tick), bytes(message.bin()), origin, use, source))
+    settings = synthesizer_settings(state["song"].get("synthesizer"), {
+        decided.channels[track["id"]]: track.get("synthesizer") for _, track in instrument_tracks(state) if track["id"] in decided.channels})
+    return ExportResult(buf.getvalue(), len(midi.tracks), note_count, decided.revision, schedule=schedule, beside=beside, synthesizer=settings,
+                        not_in_file=_not_in_file(state, decided, beside), warnings=warnings)
 
 
-def _conductor(state: dict[str, Any], layout: Layout, exclusive: list[Event]) -> list[Event]:
-    song = state["song"]
+def _not_in_file(state: dict[str, Any], decided: Sending, beside: list[KeyBend | OwnMessage]) -> list[str]:
+    """What the song asks of Bandroom's synthesizer that no MIDI message carries, so that a player of the file plays
+    without it, each by the field that sets it: "synthesizer.gain" (the song's), "reverb.type", "system_exclusive.reverb.type"
+    (one placed in the song), "Lead.synthesizer.pan", "Lead.key_bend". A setting left at what the synthesizer starts with
+    asks for nothing."""
+    out = [f"synthesizer.{name}" for name, value in state["song"].get("synthesizer", {}).items() if value != SONG_SYNTHESIZER[name].default]
+    from_the_start = ((state.get("effects") or {}).get("reverb") or {}).get("type") == OWN_REVERB
+    out += ["reverb.type"] if from_the_start else []
+    if sum(isinstance(row, OwnMessage) for row in beside) > from_the_start:
+        out.append("system_exclusive.reverb.type")
+    bent = {row.origin for row in beside if isinstance(row, KeyBend)}
+    for track_name, track in instrument_tracks(state):
+        if track["id"] in decided.channels:
+            out += [f"{track_name}.synthesizer.{name}" for name, value in track.get("synthesizer", {}).items() if value != PART_SYNTHESIZER[name].default]
+            out += [f"{track_name}.{KEY_BEND}"] if track["id"] in bent else []
+    return out
+
+
+def _conductor(state: dict[str, Any], decided: Sending) -> list[Event]:
+    song, layout = state["song"], decided.layout
     # At tick 0, in the order the SMF specification asks: sequence number first, then the name, copyright and the
     # SMPTE start, then time signature, key and tempo.
     events: list[Event] = [(0, _META, 1, text_meta("track_name", song["title"]))]
@@ -453,9 +590,9 @@ def _conductor(state: dict[str, Any], layout: Layout, exclusive: list[Event]) ->
     for field, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):
         events += _timed_texts(layout, song.get(field), kind, rank)
     # The song's own system exclusive first, then its effects in the order they must arrive.
-    events += exclusive
-    for n, data in enumerate(effect_messages(state.get("effects"))):
-        events.append((0, _EFFECT, n, mido.Message("sysex", data=data)))
+    events += decided.exclusive
+    for n, data in enumerate(effect_messages(state.get("effects"), decided.channels)):
+        events.append((0, _EFFECT, n, _effect_message(data)))
     return events
 
 
@@ -464,9 +601,10 @@ def _timed_texts(layout: Layout, items: list[dict[str, Any]] | None, kind: str, 
     return [(at, _META, rank, text_meta(kind, item["text"])) for _, at, item in played_entries(layout, items)]
 
 
-def event_order(event: tuple[Any, ...]) -> tuple[int, int, int]:
+def event_order(event: tuple[Any, ...]) -> tuple[int, int, Any]:
     """The order a track's events go out in, the one order of what is sent: by tick, then by kind (``_META`` ...
-    ``_ON``), then by their index within the kind (for lyrics, the note's place in ``TrackSending.placed``)."""
+    ``_ON``), then by their index within the kind (for lyrics, the note's place in ``TrackSending.placed``; for the
+    messages of an exclusive entry, a pair, ``placed_exclusive``)."""
     return event[0], event[1], event[2]
 
 

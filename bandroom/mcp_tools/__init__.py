@@ -18,7 +18,7 @@ import json
 import logging
 import math
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import groupby
@@ -47,6 +47,7 @@ from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.layout import song_layout
+from bandroom.core.lookup import BLOCKS, block_guide
 from bandroom.core.lyrics import VOCAL_MIX
 from bandroom.core.state import (
     CLIPS_WRITTEN, EFFECTS_SET, INSTRUMENT, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS,
@@ -57,8 +58,10 @@ from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.compile_notes import MIN_VELOCITY
 from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError, require
-from bandroom.export.effects import SETTINGS
+from bandroom.export.effect_types import TYPED_BLOCKS
+from bandroom.export.effects import FIELDS, SETTINGS
 from bandroom.export.mix import MIX_LEVELS
+from bandroom.export.system_exclusive import RESET_MESSAGES
 from bandroom.jsonutil import base64_text, either, json_number
 from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
@@ -285,8 +288,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "detail='clip': that clip exactly as written, with note lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
         "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here. "
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
-        "tempo and key, and what the synthesizer holds: the system and effects, and each track's sound and values. The first bar gives every value, "
-        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start (get_guide('performed')). "
+        "tempo and key, and what the synthesizer holds: the system, which effects it runs and how they are set, and each track's sound and values. The first bar gives every value, "
+        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start. Beside the bars: synthesizer_settings (the ones no message moves) and "
+        "user_drum_keys (where each struck key of a GS user drum set came from, by track) (get_guide('performed')). "
         "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
         "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
@@ -365,7 +369,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"{{'frame_rate': {'|'.join(map(str, SMPTE_RATES))}, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}}), and the whole lists of "
         "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
         "an empty list removes them; section names are already markers). "
-        "system_exclusive: the whole list of system exclusive messages, each at a position: {'bar': 1, 'message': 'gs_reset'} (a reset message, gs_reset or gm_on: it undoes what was sent before it, so put it first at bar 1) or {'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "), sent before the channel messages at that point; an empty list removes them. sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-" f"{BYTE_MAX}" "). "
+        "system_exclusive: the whole list of what the song sends to the whole synthesizer, each at a position (bar; beat and tick optional), before the channel messages there: "
+        f"{{'bar': 1, 'message': 'gs_reset'}} (a reset message, {either(tuple(RESET_MESSAGES))}: it chooses the system the synthesizer plays in and undoes what was sent before it, so put it first at bar 1); "
+        "{'bar': 17, 'effects': {...}} (effects from there on, as set_effects takes them); 'master' (volume, balance and tuning of everything), "
+        "'key_tuning' (the pitch of single keys of a program) or 'user_drum_set' (a drum kit put together key by key), each described by get_guide(block=its name); or "
+        "{'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "). An empty list removes them. "
+        "sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-" f"{BYTE_MAX}" "). "
+        "synthesizer: settings of Bandroom's own synthesizer that no MIDI message carries, for the whole song, such as {'gain': 0.8} (get_guide(block='synthesizer')); "
+        "null for one returns it to the synthesizer's own. "
         "A whole list replaces its playing entries; entries listed in not_played stay. "
         f"unset: names of {either(SONG_UNSETTABLE)} to take away, or of a list to take away whole, what is kept included. Main agent only."
     )
@@ -382,20 +393,23 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         texts: list[dict[str, Any]] | None = None,
         system_exclusive: list[dict[str, Any]] | None = None,
         sequencer_specific: list[dict[str, Any]] | None = None,
+        synthesizer: dict[str, Any] | None = None,
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
         given = {
             "title": title, "key": key, "time_sig": time_sig, "bpm": bpm,
             "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
             "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
-            "sequencer_specific": sequencer_specific, "unset": unset,
+            "sequencer_specific": sequencer_specific, "synthesizer": synthesizer, "unset": unset,
         }
         return write_answer(store.append(caller(), SONG_INFO_SET, supplied(given)))
 
     @tool(
         "Change song effects",
-        "Choose the reverb, chorus and delay the whole song uses (tracks send into them with their mix settings) and set its equalizer; "
-        "these are Roland GS effects. Give only what should change. "
+        "Choose the effects the song starts with. Give only what should change. In every system but XG the synthesizer runs the Roland GS ones: "
+        "reverb, chorus and delay (tracks send into them with their mix settings), eq, and gs_insertion for the tracks whose gs.efx is on. "
+        "After an xg_on reset (set_song_info) it runs the Yamaha XG ones alone: xg_reverb, xg_chorus, xg_variation, xg_insertion1, xg_insertion2, xg_insertion3 and xg_insertion4. "
+        "What is set for the others stays set and is not heard. "
         f"reverb: {{'type': {_choices('reverb', 'type')}, 'time': {_span('reverb', 'time')} (length), 'level': {_span('reverb', 'level')}, "
         f"'character': {_span('reverb', 'character')}, 'damping': {_span('reverb', 'damping')} (higher is darker), {_spans('reverb', 'pre_delay', 'delay_feedback')}}}. "
         f"chorus: {{'type': {_choices('chorus', 'type')}, "
@@ -404,18 +418,36 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"{_spans('delay', 'left_ratio', 'right_ratio')} (24ths of time), {_spans('delay', 'center_level', 'left_level', 'right_level', 'level', 'to_reverb')}, "
         f"'feedback': {_span('delay', 'feedback')}, 'damping': {_span('delay', 'damping')}}}. eq: {{'low_frequency': {_choices('eq', 'low_frequency')}, 'low_gain': {_span('eq', 'low_gain')} (dB), "
         f"'high_frequency': {_choices('eq', 'high_frequency')}, 'high_gain': {_span('eq', 'high_gain')}}}; it shapes the tracks whose gs.eq is on (the default). "
-        "A type brings its own values for every setting you have not set yourself; settings you set stay when the type changes. "
+        "A type of these brings its own values for every setting you have not set yourself; settings you set stay when the type changes. reverb type spessa1 is "
+        "this synthesizer's own: no file carries that choice, only the settings beside it. "
+        "gs_insertion and the xg_ effects take {'type': a name, 'parameters': {that type's own, by name}} and what the block has whatever its type: gs_insertion "
+        f"{_fields('gs_insertion')}; xg_reverb {_fields('xg_reverb')}; xg_chorus {_fields('xg_chorus')}; xg_variation {_fields('xg_variation')}; "
+        "xg_variation (connection 'insertion') and each xg_insertion also 'track', the name of the one track it plays on (naming it needs no ownership; null for none). "
+        "get_guide(block='gs_insertion') lists a block's types and the values its settings take, get_guide(block, type) a type's parameters. "
+        "A new type drops the parameters of the type before it (parameters_gone in the answer) and keeps the rest. "
         "null for a setting returns it to the type's own value. unset: names of effects to return whole to the synthesizer's own (a GS synthesizer starts with hall2, chorus3, delay1 and a flat eq; get_state detail='performed' shows the studio's); "
-        "settings given for it in the same call are applied after it is unset. Main agent only."
+        "settings given for it in the same call are applied after it is unset. To change an effect during the song, place it: set_song_info(system_exclusive=[{'bar': 17, 'effects': {...}}]). Main agent only."
     )
     def set_effects(
         reverb: dict[str, Any] | None = None,
         chorus: dict[str, Any] | None = None,
         delay: dict[str, Any] | None = None,
         eq: dict[str, Any] | None = None,
+        gs_insertion: dict[str, Any] | None = None,
+        xg_reverb: dict[str, Any] | None = None,
+        xg_chorus: dict[str, Any] | None = None,
+        xg_variation: dict[str, Any] | None = None,
+        xg_insertion1: dict[str, Any] | None = None,
+        xg_insertion2: dict[str, Any] | None = None,
+        xg_insertion3: dict[str, Any] | None = None,
+        xg_insertion4: dict[str, Any] | None = None,
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
-        payload = {"reverb": reverb, "chorus": chorus, "delay": delay, "eq": eq, "unset": unset}
+        payload = {
+            "reverb": reverb, "chorus": chorus, "delay": delay, "eq": eq, "gs_insertion": gs_insertion, "xg_reverb": xg_reverb,
+            "xg_chorus": xg_chorus, "xg_variation": xg_variation, "xg_insertion1": xg_insertion1, "xg_insertion2": xg_insertion2,
+            "xg_insertion3": xg_insertion3, "xg_insertion4": xg_insertion4, "unset": unset,
+        }
         return write_answer(store.append(caller(), EFFECTS_SET, payload))
 
     @tool(
@@ -425,14 +457,17 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "({'volume', 'pan'}) and what sings it, voice, voice_color, vocoder, pronunciation and lexicons (as set_track takes them), and starts muted until the person switches it on. "
         "An instrument track needs instrument: a General MIDI program number (" f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" ") or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
-        "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit. "
+        "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit (an XG device wants "
+        "a drum bank too, such as 127, which can change the kit heard here: get_guide('instruments')). "
         "style: free text on how the track should be played, kept with the track (it does not change the sound). "
         f"mix: the track's own mix settings, any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right; "
         "reverb, chorus and delay are how much it sends into the song's effects); "
         f"left out, the instrument's default is used. bend_range: how far pitch bends reach, in semitones (default {DEFAULT_BEND_RANGE}, 0 to {MAX_BEND_RANGE}; a fraction is sent as cents). "
         f"fine_tuning (cents, {_tuning_span('fine_tuning')}), coarse_tuning (semitones, {_tuning_span('coarse_tuning')}) and modulation_depth_range (semitones, the vibrato depth "
         "asked for at full modulation; the synthesizer decides how far the pitch moves) tune the track's channel. "
-        "gs: settings a Roland GS synthesizer keeps for the track's part (get_guide('channel')), e.g. {'scale_tuning': [0, -10, ...], 'eq': false}. "
+        "gs, xg: settings a Roland GS or Yamaha XG synthesizer keeps for the track's part (get_guide('channel'); every one: get_guide(block='gs'), 'xg'), e.g. gs "
+        "{'scale_tuning': [0, -10, ...], 'efx': true}; on a drum track also which drum map (gs 'drum_map') or drum setup (xg 'part_mode') it plays as, which tracks naming the same one share. "
+        "synthesizer: the track's settings of Bandroom's own synthesizer that no MIDI message carries, such as {'key_shift': 12} (get_guide(block='synthesizer')). "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
         "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only.",
         additive=True,
@@ -448,6 +483,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         coarse_tuning: int | float | None = None,
         modulation_depth_range: int | float | None = None,
         gs: dict[str, Any] | None = None,
+        xg: dict[str, Any] | None = None,
+        synthesizer: dict[str, Any] | None = None,
         soundfont: str | None = None,
         voice: str | None = None,
         voice_color: str | None = None,
@@ -457,7 +494,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     ) -> dict[str, Any]:
         made = add_track(
             store, caller(), track, instrument, style, kind=kind, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
-            modulation_depth_range=modulation_depth_range, gs=gs, soundfont=soundfont, voice=voice, voice_color=voice_color,
+            modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, soundfont=soundfont, voice=voice, voice_color=voice_color,
             vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
         )
         return made
@@ -469,7 +506,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
         f"position is bar:beat:tick from the section start ({PPQ} ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
         f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (a note lyric: text the MIDI file carries on that note; words a voice sings are write_lyrics'). A clip may also hold automation: controllers, bend, pressure, "
-        "key_pressure (per pitch) and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
+        "key_pressure (per pitch), key_bend (per pitch: one key's own pitch curve, within the track's bend_range; only Bandroom's synthesizer plays it, no MIDI file carries it) "
+        "and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
         "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
@@ -506,7 +544,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
         f"mix: any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right); null for a setting returns it to the instrument's default. "
         f"bend_range: how far pitch bends reach, in semitones (0 to {MAX_BEND_RANGE}). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
-        "the channel's tuning. gs: GS part settings, as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
+        "the channel's tuning. gs, xg, synthesizer: as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
         "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
         "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
@@ -515,7 +553,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"({_mode_names()}). "
         "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
         "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
-        "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track. "
+        "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track; there system_exclusive takes 'message', 'data', "
+        "{'bar': 9, 'settings': {...}} (from there on, the fine_tuning, coarse_tuning, modulation_depth_range, gs or xg settings it gives and no other; {} sends the track's own "
+        "again: get_guide('channel')) and, on a drum track, 'drum_keys' (settings of single keys of the drum map or drum setup it plays as: "
+        "get_guide(block='drum_keys')). "
         "A whole list replaces its playing entries; entries listed in not_played stay. "
         f"unset: names of {either(TRACK_UNSETTABLE)} to take away, or of a list to take away whole, what is kept included. "
         "The notes stay as they are. "
@@ -542,6 +583,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         coarse_tuning: int | float | None = None,
         modulation_depth_range: int | float | None = None,
         gs: dict[str, Any] | None = None,
+        xg: dict[str, Any] | None = None,
+        synthesizer: dict[str, Any] | None = None,
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
         mode_messages: list[dict[str, Any]] | None = None,
@@ -560,7 +603,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     ) -> dict[str, Any]:
         return change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
-            coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, new_name=new_name,
+            coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, new_name=new_name,
             instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
             device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset,
             voice=voice, voice_color=voice_color, vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
@@ -729,15 +772,22 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Read the composing guide",
         "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
         "notes sound played rather than mechanical. Without topic: the overview and the list of topics. "
-        "Read it before writing or changing music."
+        "Read it before writing or changing music. "
+        "block, in place of topic: every setting of one block of the synthesizer, with the values it takes and the systems it runs in: "
+        f"{', '.join(BLOCKS)}. type, with a block that lists types: that type's parameters, with their defaults, what they do and what their numbers stand for (scale)."
     )
-    def get_guide(topic: str | None = None) -> dict[str, Any]:
-        return guide(topic)
+    def get_guide(topic: str | None = None, block: str | None = None, type: str | None = None) -> dict[str, Any]:
+        if block is None:
+            require(type is None, "BAD_ARGUMENT", "type is one of a block's types: give block too", where="type", hint=f"Blocks with types: {', '.join(TYPED_BLOCKS)}.")
+            return guide(topic)
+        require(topic is None, "BAD_ARGUMENT", "Give a topic or a block, not both", where="topic")
+        return block_guide(block, type)
 
     @tool(
         "Save a MIDI file",
         "Export MIDI when the person asks for a file. Without at_revision, writes the latest state to common.mid in the project folder. "
         "With at_revision, writes the song as it was after that revision to exports/at-NNNNNN.mid. The answer's revision is the one the file holds. "
+        "not_in_file: what the song sets that no MIDI message carries (key_bend curves, synthesizer settings, the reverb type spessa1), so other players play the file without it. "
         "A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
     )
     async def export_midi(at_revision: int | None = None) -> dict[str, Any]:
@@ -924,9 +974,19 @@ def _choices(effect: str, setting: str) -> str:
     return "|".join(map(str, SETTINGS[effect][setting].choices))
 
 
+def _names(table: Iterable[str]) -> str:
+    """The names of a table's settings, as a tool's description writes them: {'volume','pan',...}."""
+    return "{" + ",".join(f"'{name}'" for name in table) + "}"
+
+
+def _fields(effect: str) -> str:
+    """What a typed effect has whatever its type (``_names``)."""
+    return _names(FIELDS[effect])
+
+
 def _mix_names() -> str:
-    """A track's mix settings, as a tool's description writes them: {'volume','pan',...}."""
-    return "{" + ",".join(f"'{name}'" for name in MIX_LEVELS) + "}"
+    """A track's mix settings (``_names``)."""
+    return _names(MIX_LEVELS)
 
 
 def _mode_names() -> str:

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
+from bandroom.core.held import CHOSEN_KIT
 from bandroom.core.sounds import DRUM_BANK
 from bandroom.core.state import library_body, patch_numbers, track_names_by_id, written_patch
 from bandroom.engine import FileCheck, Performance, file_check, performance
@@ -37,6 +38,7 @@ class RequiredSound:
     use: InstrumentUse | None
     request: Patch
     cause: str
+    chosen: bool = False  # the drum kit its use chose, in a system whose bank numbers do not name it
 
 
 def _selections(played: Performance, evidence: dict[str, Any]) -> list[RequiredSound]:
@@ -52,7 +54,7 @@ def _selections(played: Performance, evidence: dict[str, Any]) -> list[RequiredS
             raise BandroomError("NOT_AVAILABLE", f"No sound was selected at tick {max(0, row['tick'])} on receiver part {part} (counting from zero).",
                                 where="rmidi", hint="Check the soundfont and requested instrument.")
         if isinstance(row["source"], int):
-            selections.append(RequiredSound(row["source"], index, part, use, written_patch(row["request"]), row["cause"]))
+            selections.append(RequiredSound(row["source"], index, part, use, written_patch(row["request"]), row["cause"], row["test"] == CHOSEN_KIT))
     # A user set is committed inside the receiver. Its label has no file. The actual
     # key resolution names the source header that must travel with the fixed mapping.
     for row in evidence["material"]:
@@ -70,12 +72,14 @@ def _selections(played: Performance, evidence: dict[str, Any]) -> list[RequiredS
     return selections
 
 
-def _addresses(sound: dict[str, Any], request: Patch) -> tuple[Address, ...]:
+def _addresses(sound: dict[str, Any], selected: RequiredSound) -> tuple[Address, ...]:
     """Candidate words, not a prediction of a receiver's fallback or variation rules."""
-    program, bank, lsb = request
+    program, bank, lsb = selected.request
     native = sound["program"], DRUM_BANK if sound["drums"] else sound["bank"]
     if sound["drums"]:
-        return tuple(dict.fromkeys((native, (program, DRUM_BANK))))
+        # a chosen kit can also stand at the drum bank the receiver itself asked for (channel 10 in XG)
+        asked = ((program, bank),) if selected.chosen and bank else ()
+        return tuple(dict.fromkeys((native, (program, DRUM_BANK), *asked)))
     choices = [native, (program, bank)]
     if lsb:
         choices.append((program, lsb))
@@ -110,7 +114,7 @@ def _headers(rows: list[RequiredSound], sources: list[dict[str, Any]], moved: Pa
         if moved:
             options = ((moved[0], DRUM_BANK if sound["drums"] else moved[1]),)
         else:
-            options = _addresses(sound, s.request)
+            options = _addresses(sound, s)
         demands.setdefault((s.source, options), (s, moved))
 
     def reserve(word: Address, claim: Claim) -> bool:
@@ -176,7 +180,7 @@ def _placements(selections: list[RequiredSound], sources: list[dict[str, Any]], 
         forced: dict[Address, set[int]] = defaultdict(set)
         for (((program, bank, _), kit, _), _), rows in zip(groups, demands):
             word = program, DRUM_BANK if kit else bank
-            choices = {(s.source, _addresses(sources[s.source], s.request)) for s in rows}
+            choices = {(s.source, _addresses(sources[s.source], s)) for s in rows}
             if len(choices) == 1:
                 (source, options), = choices
                 if options == (word,):
@@ -294,7 +298,7 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
     claims: dict[Address, set[int]] = defaultdict(set)
     fixed: dict[Address, Claim] = {}
     for s in selections:
-        options = _addresses(sources[s.source], s.request)
+        options = _addresses(sources[s.source], s)
         for word in options:
             claims[word].add(s.source)
         if s.use is None and len(options) == 1:
@@ -303,8 +307,28 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
                 raise conflict(collision, "Two fixed selections require different sounds at the same number.")
     competing = {i for ids in claims.values() if len(ids) > 1 for i in ids}
 
+    # Chosen kits whose parts took bank 0, which asks for no kit in GM2 or XG: only the use says they are kits. What one
+    # file played instead is the receiver's answer (``replaced``). That no other numbers change it is the engine's own
+    # selection, not seen in each file (basic_soundbank/midi_patch.ts): ``select`` looks among pitched sounds alone for
+    # such a request and else takes the file's first sound, and ``compare`` puts a kit at the drum bank after every other
+    # sound. Each file holds every sound the song needs, so none plays two such kits, nor one that can stand at the drum
+    # bank alone where a pitched sound took its place. The search ends there instead of trying every number in vain.
+    unsaid = [s for s in selections if s.chosen and not s.request[1]]
+    elsewhere = {source for (_, bank), ids in claims.items() if bank != DRUM_BANK for source in ids}
+
+    def unplayed(kits: list[RequiredSound]) -> BandroomError:
+        return BandroomError(
+            "NOT_AVAILABLE", "From the file alone, Bandroom's synthesizer played other sounds than these drum kits. They were chosen by their program, without "
+            "a bank; in XG and General MIDI 2 that asks it for no kit, and it finds one only as the first sound of the file. "
+            "Each selection is listed once, with one of the parts it lost its kit on.", where="rmidi",
+            affected=[describe(s) for s in {s.use: s for s in kits}.values()],
+            hint="The studio, listen and the WAV file play them as chosen. Numbers with a drum bank (127 in XG, 120 in General MIDI 2) do ask for a kit, but by "
+                 "number alone, which can give another file's kit: the performed read names the one selected. In GS a drum part asks for its kit without a bank. "
+                 "Either changes the song: the person's choice unless they left it to the AI.")
+
     blocked: list[Collision] = []
     changed = incomplete = None
+    lost: list[RequiredSound] | None = None  # the chosen kits the first file tried did not play; empty once one played them all
     for moves, headers in _placements(selections, sources, written, competing, deadline, blocked):
         copies = [{"program": program, "bank": bank, "source": source} for (program, bank), source in headers.items()]
         built = export_bytes(state, moves=moves) if moves else None
@@ -314,11 +338,19 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
             return reported, answer["data"]
         if "incomplete" in answer:
             incomplete = answer["incomplete"]
-        else:
-            changed = answer["changed"]
+            continue
+        changed = answer["changed"]
+        instead = {(index, part): kit for index, part, kit in answer.get("replaced", [])}
+        here = [s for s in unsaid if (s.index, s.part) in instead]
+        if here and (len({s.source for s in unsaid}) > 1 or any(not instead[s.index, s.part] and s.source not in elsewhere for s in here)):
+            raise unplayed(here)
+        if lost is None or not here:
+            lost = here
 
     if incomplete:
         raise BandroomError("NOT_AVAILABLE", incomplete, where="rmidi")
+    if lost:
+        raise unplayed(lost)
     if not blocked:
         raise BandroomError("NOT_AVAILABLE", changed or "The selected sounds could not be verified.", where="rmidi")
     reason = "No placement was verified. The sounds shown collided in one attempted placement."
@@ -328,8 +360,10 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
 
 
 async def rmidi(ws: Workspace, state: dict[str, Any]) -> tuple[dict[str, Any], bytes | None]:
-    """Check the whole song for this download: what is said of it (the numbers changed in the file, ``moves``, or why
-    there is none, ``error``), and the verified file, None when there is none."""
+    """Check the whole song for this download: what is said of it (the numbers changed in the file, ``moves``, and what
+    the song asks of Bandroom's synthesizer that no such file carries, ``not_in_file``; or why there is none, ``error``),
+    and the verified file, None when there is none. The check plays the song's messages and the file's, both on the
+    synthesizer as it starts: it says nothing of what is not in the file."""
     said: dict[str, Any] = {"revision": state["revision"]}
     title = (state.get("song") or {}).get("title") or ws.root.name
     deadline = monotonic() + 120
@@ -340,7 +374,7 @@ async def rmidi(ws: Workspace, state: dict[str, Any]) -> tuple[dict[str, Any], b
             raise why
         async with file_check(ws, played, title, deadline) as (check, evidence):
             moves, file = await _assess(check, state, played, evidence, deadline)
-        return {**said, "moves": moves, "title": title}, file
+        return {**said, "moves": moves, **({"not_in_file": list(played.not_in_file)} if played.not_in_file else {}), "title": title}, file
     except BandroomError as exc:
         return {**said, "error": exc.to_dict()}, None
     except Exception:

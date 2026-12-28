@@ -15,8 +15,7 @@ import type { MIDISystem } from "../../../soundbank/types";
 import type {
     MIDIPatch,
     PatchAdmissionGround,
-    PatchSelectionTerm,
-    PatchSelectionTest
+    PatchSelectionTerm
 } from "../../../soundbank/basic_soundbank/midi_patch";
 import {
     type PresetSelection,
@@ -345,7 +344,7 @@ export interface SelectionRecord {
     /**
      * The first test that selected it.
      */
-    readonly test: PatchSelectionTest | "userDrumSet" | undefined;
+    readonly test: PresetSelection["test"];
     /**
      * The comparison of that test that admitted it, and its ground.
      */

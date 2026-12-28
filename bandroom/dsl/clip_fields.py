@@ -7,7 +7,12 @@ from typing import Any, NamedTuple
 
 # The kinds of curve a clip carries, each by its one name (``Curve.kind``), wherever a curve of that kind is read,
 # compiled, listed or sent.
-CONTROLLER, KEY_PRESSURE, PARAMETER, BEND, PRESSURE = "controller", "key_pressure", "parameter", "bend", "pressure"
+CONTROLLER, KEY_PRESSURE, PARAMETER, BEND, KEY_BEND, PRESSURE = (
+    "controller", "key_pressure", "parameter", "bend", "key_bend", "pressure")
+# The kinds that bend pitch, in semitones, up to the track's bend range: the whole channel, or one of its keys.
+BENDS = frozenset({BEND, KEY_BEND})
+# The kinds whose curve names a key, so that it moves with the notes of a section played in another key.
+KEYED = frozenset({KEY_PRESSURE, KEY_BEND})
 
 
 class CurveField(NamedTuple):
@@ -27,6 +32,7 @@ CURVES: dict[str, CurveField] = {
     "key_pressure": CurveField(KEY_PRESSURE, "pitch", '{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 80]]}'),
     "parameters": CurveField(PARAMETER, "nrpn", '{"nrpn": [1, 32], "points": [["1:1:0", 64]]}'),
     "bend": CurveField(BEND),
+    "key_bend": CurveField(KEY_BEND, "pitch", '{"pitch": "E4", "points": [["1:1:0", 0], ["1:2:0", 2]]}'),
     "pressure": CurveField(PRESSURE),
 }
 CURVE_FIELDS = tuple(CURVES)

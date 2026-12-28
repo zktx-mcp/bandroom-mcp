@@ -224,8 +224,9 @@ def test_each_track_plays_the_soundfont_its_sound_was_chosen_from(studio: Studio
     assert status == 200, data
     played = studio_song(studio)["playback"]
     # switched off, they send the synthesizer nothing: no default sound is chosen for them, muted or not
-    assert all(row.get("lacking") for row in played["schedule"] if row["origin"] in (ids["Piano"], ids["Drums"]) and row["data"][0] < 0xF0)
-    assert not any(row.get("lacking") for row in played["schedule"] if row["origin"] not in (ids["Piano"], ids["Drums"]))
+    messages = played["schedule"]["messages"]
+    assert all(row.get("lacking") for row in messages if row["origin"] in (ids["Piano"], ids["Drums"]) and row["data"][0] < 0xF0)
+    assert not any(row.get("lacking") for row in messages if row["origin"] not in (ids["Piano"], ids["Drums"]))
     # the banks it is played with: the default one, the one the tracks that named none play from, first
     assert [(b["soundfont"], b["role"], b["sha256"]) for b in played["banks"]] == [
         ("Default.sf2", "default", listed[0]["sha256"]), ("piano/Other.sf2", "alternate", listed[2]["sha256"])]
@@ -236,7 +237,7 @@ def test_each_track_plays_the_soundfont_its_sound_was_chosen_from(studio: Studio
     assert playback["Bright Grand (piano/Other.sf2)"] == [("msb", 1), ("lsb", 0), ("program", 0)]
 
     def bound(playback: dict[str, Any], name: str) -> set[str]:
-        return {row["binding"] for row in playback["schedule"] if row["origin"] == ids[name] and "binding" in row}
+        return {row["binding"] for row in playback["schedule"]["messages"] if row["origin"] == ids[name] and "binding" in row}
 
     assert (bound(played, "Keys"), bound(played, "Grand")) == ({played["banks"][0]["id"]}, {played["banks"][1]["id"]})
     # Another file put at that path, even with its old times, is a change: the track keeps its sound as chosen and is

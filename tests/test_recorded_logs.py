@@ -18,10 +18,12 @@ the two occurrences of one melody (with a held syllable, a note not sung, and ma
 makes them stale with a melody change, writes the melody back and clears the first vocal track's words; then the
 person moves the volumes of the instrument track and a vocal track together in one change, as the Mix view's linked
 volume does; last, the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one, voice color and
-pronunciation of the other).
+pronunciation of the other); `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
+kind of ``system_exclusive`` entry, XG part settings, drum parts, the synthesizer's own settings and a single key's bend.
 
-A failure lists every file that changed and what changed in it. After an intended change, write the expected
-files again with ``BANDROOM_UPDATE_GOLDEN=1 pytest tests/test_recorded_logs.py`` and inspect the diff.
+A failure lists every file that changed and what changed in it. After an intended change, write the expected files again
+with ``BANDROOM_UPDATE_GOLDEN=1 node tests/pyodide.mjs <python site-packages dir> tests/test_recorded_logs.py -k <name>``
+and inspect the diff.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ from bandroom.core.events import EventStore
 from bandroom.core.fold import fold
 from bandroom.core.state import EVENT_TYPES, state_hash
 from bandroom.dsl.compile_notes import NOTE_FIELDS
+from bandroom.export.effect_types import TYPED_BLOCKS
+from bandroom.export.exclusive_entries import SONG_ENTRIES, TRACK_ENTRIES
 from bandroom.export.smf import export_bytes
 from bandroom.midi.compare import compare
 from bandroom.midi.read import read_midi
@@ -213,6 +217,22 @@ def test_the_written_form_log_holds_what_it_is_for() -> None:
     # Only the notes A plays sound, transposed: C4 and E4 a semitone up; the G4 written past A's played bars stays silent.
     keys = [event.values for event in read_midi((GOLDEN / "written_form.mid").read_bytes()).track(1) if event.kind == "note_on"]
     assert [dict(values)["note"] for values in keys] == [60 + 1, 64 + 1]
+
+
+def test_the_synthesizer_log_holds_what_it_is_for() -> None:
+    """Every kind of entry and every effect with types, by the tables that send them, and the other fields of the song,
+    a track and a clip that reach the synthesizer; an effect on a track names it by its id, whatever it is called."""
+    rows, state = expected_rows("synthesizer"), expected_state("synthesizer")
+    entries = [entry for row in rows for entry in row["payload"].get("system_exclusive", [])]
+    assert set().union(*entries) == {"bar", "beat", *SONG_ENTRIES, *TRACK_ENTRIES}
+    assert set().union(*(row["payload"] for row in rows if row["type"] == "effects_set")) == {"reverb", *TYPED_BLOCKS, "unset"}
+    of_tracks = [row["payload"] for row in rows if row["type"] in ("track_created", "track_updated")]
+    assert {"gs", "xg", "synthesizer"} <= set().union(*of_tracks) and any("part_mode" in given.get("xg", {}) for given in of_tracks)
+    assert any("key_bend" in entry["clip"] for row in rows if row["type"] == "clips_written" for entry in row["payload"]["clips"])
+    assert state["song"]["synthesizer"] == {"custom_vibrato": True, "fine_tuning": -3.5, "reverb_gain": 0, "retrigger": True}
+    lead = state["tracks"]["Air"]["id"]
+    placed = [entry["effects"]["xg_insertion1"]["track"] for entry in state["song"]["system_exclusive"] if "xg_insertion1" in entry.get("effects", {})]
+    assert state["effects"]["xg_insertion1"]["track"] == lead and placed == [None, lead]
 
 
 def test_the_song_meta_log_holds_what_it_is_for() -> None:

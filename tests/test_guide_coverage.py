@@ -21,8 +21,10 @@ from bandroom.core.tracks import PATCH_FIELDS
 from bandroom.core.state import EVENT_TYPES
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.dsl.compile_notes import CLIP_FIELDS, NOTE_FIELDS
-from bandroom.export.effects import EFFECTS, SETTINGS
-from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, PART_SETTINGS, RESET_MESSAGES
+from bandroom.export.effects import EFFECTS, SETTINGS, block_fields
+from bandroom.export.exclusive_entries import DRUM_KEY, MASTER, SONG_ENTRIES, TRACK_ENTRIES, USER_DRUM_KEY
+from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER
+from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, DRUM_PART_SETTINGS, PART_SETTINGS, RESET_MESSAGES, XG_PART_SETTINGS
 from bandroom.mcp_tools import guide, guide_topics
 
 from .conftest import new_occurrences, payload, registered_tools, tool, use_soundfonts
@@ -101,11 +103,16 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("note and clip fields", [*NOTE_FIELDS, *sorted(CLIP_FIELDS), "nrpn", "points", "shape", "controller"]),
         ("curve shapes", list(SHAPES)),
         ("controller names", list(CONTROLLER_NAMES)),
-        *((f"{effect} types and settings", [effect, *(SETTINGS[effect]["type"].choices if "type" in SETTINGS[effect] else ()), *SETTINGS[effect]]) for effect in EFFECTS),
-        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "mode_messages", "channels", "bank_lsb"]),
+        *((f"{effect} types and settings", [effect, *(settings["type"].choices if "type" in settings else ()), *settings]) for effect, settings in SETTINGS.items()),
+        # An effect whose settings depend on its type: get_guide(block, type) lists the types and their own settings.
+        *((f"{effect} settings", [effect, *block_fields(effect)]) for effect in EFFECTS if effect not in SETTINGS),
+        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "xg", "synthesizer", "mode_messages", "channels", "bank_lsb"]),
         # The controller settings are named by the rule <source>_to_<destination>, from its sources and destinations.
-        ("GS part settings", [*(name for name in PART_SETTINGS if "_to_" not in name), *CONTROL_SOURCES, *CONTROL_DESTINATIONS]),
-        ("system exclusive", [*RESET_MESSAGES, "system_exclusive", "sequencer_specific"]),
+        ("GS and XG part settings", [*(name for name in (*PART_SETTINGS, *XG_PART_SETTINGS) if "_to_" not in name), *CONTROL_SOURCES, *CONTROL_DESTINATIONS,
+                                     *(name for settings in DRUM_PART_SETTINGS.values() for name in settings)]),
+        ("synthesizer settings", [*SONG_SYNTHESIZER, *PART_SYNTHESIZER, "synthesizer_settings", "not_in_file"]),
+        ("system exclusive", [*RESET_MESSAGES, *SONG_ENTRIES, *TRACK_ENTRIES, *MASTER, *USER_DRUM_KEY, *DRUM_KEY, *(name for keys in DRUM_KEY.values() for name in keys),
+                              "of_type", "cents", "shared_addresses", "system_exclusive", "sequencer_specific"]),
         ("mode messages", list(MODE_MESSAGES)),
         ("an instrument by its numbers", list(PATCH_FIELDS)),
         ("song info fields", list(SONG_INFO_FIELDS)),

@@ -50,7 +50,8 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
     """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
     once, so the file, its revision and its counts are of that state whatever is recorded meanwhile; it is put in place
     only while the work it was read from is still the active one (``install``). Without ``out`` the latest state goes
-    to common.mid and an earlier one to exports/at-NNNNNN.mid."""
+    to common.mid and an earlier one to exports/at-NNNNNN.mid. What the song asks of Bandroom's synthesizer that no
+    MIDI file carries is named (``not_in_file``)."""
     deadline = monotonic() + CALL_SECONDS
     if at_revision is not None:
         require_whole(
@@ -64,7 +65,8 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
     if out is None:
         out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
     entry, left = await install(ws, store, PurePosixPath(str(out)), built.data, built.revision, deadline, work=work.id)
-    return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes, "warnings": [*built.warnings, *left]}
+    return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes,
+            **({"not_in_file": built.not_in_file} if built.not_in_file else {}), "warnings": [*built.warnings, *left]}
 
 
 async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: bytes, revision: int, deadline: float, *,

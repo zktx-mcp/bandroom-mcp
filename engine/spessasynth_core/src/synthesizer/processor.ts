@@ -1,8 +1,9 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): a processed message carries its origin, the LSB
-// binding of its bank select and its group (SynthMethodOptions), queued or not. The notes it starts keep the origin,
-// a bank LSB it stores keeps the binding, and every decision it causes is stamped with the group. The receiver reports
-// each decision once where it is made (`onNoteTransition`), including the parts a channel message reaches and the
-// voices the polyphony limit takes. `setMutedOrigins` silences the voices of the notes of the given origins before
+// binding of its bank select, whether its program is a chosen drum kit's and its group (SynthMethodOptions), queued or
+// not. The notes it starts keep the origin, a bank LSB it stores keeps the binding, a program it changes keeps being a
+// chosen kit's, and every decision it causes is stamped with the group. The receiver reports each decision once where
+// it is made (`onNoteTransition`), including the parts a channel message reaches and the voices the polyphony limit
+// takes. `setMutedOrigins` silences the voices of the notes of the given origins before
 // their dry and effect outputs mix. `cut` keeps the onsets of a group and starts the other held notes again as
 // decided. A change of the preset list selects again with each part's binding and records that selection. The voice
 // cache is keyed by the preset object, so presets with the same numbers from different sound banks stay apart.
@@ -500,6 +501,12 @@ export class SpessaSynthProcessor {
      */
     public currentBinding: string | undefined = undefined;
     /**
+     * If the Program Change being processed asks for a drum kit its use chose ({@link SynthMethodOptions.kit}).
+     * False for every other message and outside {@link processMessage}, like {@link currentBinding}.
+     * @internal
+     */
+    public currentKit = false;
+    /**
      * The group of the message being processed ({@link SynthMethodOptions.group}). A message without one is a group of
      * its own, numbered below -1. Direct calls use it as it stands (-1 unless a sender sets it first).
      * @internal
@@ -654,9 +661,7 @@ export class SpessaSynthProcessor {
         message: SysExAcceptedArray;
         channelOffset: number;
         time: number;
-        origin: unknown;
-        binding: string | undefined;
-        group: number | undefined;
+        options: SynthMethodOptions;
     }[] = [];
     /**
      * The time of a single sample, in seconds.
@@ -1199,25 +1204,17 @@ export class SpessaSynthProcessor {
                 ? [message.statusByte, ...message.data]
                 : message;
 
-        const { time, origin, binding, group } = options;
+        const { time } = options;
         if (time > this.currentTime) {
             this.eventQueue.push({
                 message: raw,
                 channelOffset,
                 time,
-                origin,
-                binding,
-                group
+                options: { ...options }
             });
             this.eventQueue.sort((e1, e2) => e1.time - e2.time);
         } else {
-            this.processMessageInternal(
-                raw,
-                channelOffset,
-                origin,
-                binding,
-                group
-            );
+            this.processMessageInternal(raw, channelOffset, options);
         }
     }
 
@@ -1628,9 +1625,7 @@ export class SpessaSynthProcessor {
                     this.processMessageInternal(
                         q.message,
                         q.channelOffset,
-                        q.origin,
-                        q.binding,
-                        q.group
+                        q.options
                     );
                 }
             }
@@ -2666,30 +2661,33 @@ export class SpessaSynthProcessor {
 
     /**
      * Processes a message with what it carries: the notes it starts keep its origin, a bank LSB it stores keeps its
-     * binding, and the decisions it causes are stamped with its group, or with a group of its own.
+     * binding, a program it changes keeps whether it is a chosen kit's, and the decisions it causes are stamped with
+     * its group, or with a group of its own.
      */
     private processMessageInternal(
         message: SysExAcceptedArray,
         channelOffset: number,
-        origin: unknown,
-        binding: string | undefined,
-        group: number | undefined
+        { origin, binding, kit, group }: SynthMethodOptions
     ) {
         const previousOrigin = this.currentOrigin;
         const previousBinding = this.currentBinding;
+        const previousKit = this.currentKit;
         const previousGroup = this.currentGroup;
+        const status = message[0] & 0xf0;
         this.currentOrigin = origin;
-        // A use's bank select is a Control Change (CC 32). A System Exclusive that stores a bank LSB is a raw store
+        // A use's bank select is a Control Change (CC 32) and its program a Program Change.
+        // A System Exclusive that stores either is a raw store
         this.currentBinding =
-            (message[0] & 0xf0) === MIDIMessageTypes.controllerChange
-                ? binding
-                : undefined;
+            status === MIDIMessageTypes.controllerChange ? binding : undefined;
+        this.currentKit =
+            status === MIDIMessageTypes.programChange && kit === true;
         this.currentGroup = group ?? --this.ungroupedStamp;
         try {
             this.dispatchMessage(message, channelOffset);
         } finally {
             this.currentOrigin = previousOrigin;
             this.currentBinding = previousBinding;
+            this.currentKit = previousKit;
             this.currentGroup = previousGroup;
         }
     }
@@ -2912,7 +2910,8 @@ export class SpessaSynthProcessor {
             patch,
             system,
             channel10,
-            c.bankLSBBinding
+            c.bankLSBBinding,
+            c.kitProgram
         );
         const record = selectionRecord(selection);
         c.selection = { cause: "refresh", record };

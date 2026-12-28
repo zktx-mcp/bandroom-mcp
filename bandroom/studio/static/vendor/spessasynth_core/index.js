@@ -22215,10 +22215,12 @@ var SoundBankManager = class {
 	* @param system The MIDI system to select the preset for.
 	* @param channel10 If the request comes from channel 10, see {@link MIDIPatchTools.selectPatch}.
 	* @param binding The LSB binding of the request: the ID of the sound bank its bank LSB names, or undefined.
+	* @param kit If the request's use asks for a GM/GS drum kit of that bank by its program, see
+	* {@link SynthMethodOptions.kit}.
 	* @returns The selection.
 	* @internal
 	*/
-	selectPreset(patch, system, channel10, binding) {
+	selectPreset(patch, system, channel10, binding, kit = false) {
 		const request = {
 			bankMSB: patch.bankMSB,
 			bankLSB: patch.bankLSB,
@@ -22236,6 +22238,19 @@ var SoundBankManager = class {
 			ground: void 0
 		};
 		const bound = this.soundBankList.find((s) => s.id === binding && s.role !== void 0);
+		if (kit && bound && BankSelectHacks.isSystemXG(system)) {
+			const chosen = this.selectablePresetList.find((p) => p.soundBankID === bound.id && p.isGMGSDrum && p.program === patch.program);
+			if (chosen) return {
+				request,
+				system,
+				binding,
+				preset: chosen,
+				soundBank: chosen.soundBankID,
+				test: "chosenKit",
+				term: "program",
+				ground: "source"
+			};
+		}
 		const selection = MIDIPatchTools.select(this.selectablePresetList, patch, system, channel10, (asked, normalized) => this.eligibility(asked, normalized ? void 0 : bound));
 		const preset = selection.preset;
 		if (!BankSelectHacks.isSystemXG(system) && patch.isGMGSDrum && patch.bankLSB !== 1 && !(preset.isGMGSDrum && preset.program === patch.program)) {
@@ -54006,7 +54021,8 @@ function programChange(program, cause = "program") {
 		this.setBankMSB(BankSelectHacks.getDrumBank(this.channelSystem));
 	}
 	this.patch.program = program;
-	const selection = this.synthCore.soundBankManager.selectPreset(this.patch, this.channelSystem, this.channel % 16 === 9, this.bankLSBBinding);
+	if (cause !== "refresh") this.kitProgram = this.synthCore.currentKit;
+	const selection = this.synthCore.soundBankManager.selectPreset(this.patch, this.channelSystem, this.channel % 16 === 9, this.bankLSBBinding, this.kitProgram);
 	const record = selectionRecord(selection);
 	this.selection = {
 		cause,
@@ -54384,6 +54400,11 @@ var MIDIChannel = class {
 	* the part reads it.
 	*/
 	bankLSBBinding = void 0;
+	/**
+	* If the program of {@link patch} asks for a drum kit its use chose ({@link SynthMethodOptions.kit}).
+	* Every program change writes it, and a refresh of the presets reads it again.
+	*/
+	kitProgram = false;
 	/**
 	* The record of the part's last selection and what caused it, undefined before the first one.
 	*/
@@ -59763,6 +59784,12 @@ var SpessaSynthProcessor = class {
 	*/
 	currentBinding = void 0;
 	/**
+	* If the Program Change being processed asks for a drum kit its use chose ({@link SynthMethodOptions.kit}).
+	* False for every other message and outside {@link processMessage}, like {@link currentBinding}.
+	* @internal
+	*/
+	currentKit = false;
+	/**
 	* The group of the message being processed ({@link SynthMethodOptions.group}). A message without one is a group of
 	* its own, numbered below -1. Direct calls use it as it stands (-1 unless a sender sets it first).
 	* @internal
@@ -60262,18 +60289,16 @@ var SpessaSynthProcessor = class {
 	*/
 	processMessage(message, channelOffset = 0, options = DEFAULT_SYNTH_METHOD_OPTIONS) {
 		const raw = message instanceof MIDIMessage ? [message.statusByte, ...message.data] : message;
-		const { time, origin, binding, group } = options;
+		const { time } = options;
 		if (time > this.currentTime) {
 			this.eventQueue.push({
 				message: raw,
 				channelOffset,
 				time,
-				origin,
-				binding,
-				group
+				options: { ...options }
 			});
 			this.eventQueue.sort((e1, e2) => e1.time - e2.time);
-		} else this.processMessageInternal(raw, channelOffset, origin, binding, group);
+		} else this.processMessageInternal(raw, channelOffset, options);
 	}
 	/**
 	* Processes multiple MIDI messages and allows scheduling them at a specific time.
@@ -60579,7 +60604,7 @@ var SpessaSynthProcessor = class {
 			const time = this.currentTime;
 			while (this.eventQueue[0]?.time <= time) {
 				const q = this.eventQueue.shift();
-				if (q) this.processMessageInternal(q.message, q.channelOffset, q.origin, q.binding, q.group);
+				if (q) this.processMessageInternal(q.message, q.channelOffset, q.options);
 			}
 		}
 		startIndex = Math.max(startIndex, 0);
@@ -61208,20 +61233,25 @@ var SpessaSynthProcessor = class {
 	}
 	/**
 	* Processes a message with what it carries: the notes it starts keep its origin, a bank LSB it stores keeps its
-	* binding, and the decisions it causes are stamped with its group, or with a group of its own.
+	* binding, a program it changes keeps whether it is a chosen kit's, and the decisions it causes are stamped with
+	* its group, or with a group of its own.
 	*/
-	processMessageInternal(message, channelOffset, origin, binding, group) {
+	processMessageInternal(message, channelOffset, { origin, binding, kit, group }) {
 		const previousOrigin = this.currentOrigin;
 		const previousBinding = this.currentBinding;
+		const previousKit = this.currentKit;
 		const previousGroup = this.currentGroup;
+		const status = message[0] & 240;
 		this.currentOrigin = origin;
-		this.currentBinding = (message[0] & 240) === MIDIMessageTypes.controllerChange ? binding : void 0;
+		this.currentBinding = status === MIDIMessageTypes.controllerChange ? binding : void 0;
+		this.currentKit = status === MIDIMessageTypes.programChange && kit === true;
 		this.currentGroup = group ?? --this.ungroupedStamp;
 		try {
 			this.dispatchMessage(message, channelOffset);
 		} finally {
 			this.currentOrigin = previousOrigin;
 			this.currentBinding = previousBinding;
+			this.currentKit = previousKit;
 			this.currentGroup = previousGroup;
 		}
 	}
@@ -61344,7 +61374,7 @@ var SpessaSynthProcessor = class {
 	* @returns The selected preset, undefined for none.
 	*/
 	refreshSelection(c, patch, system, channel10) {
-		const selection = this.soundBankManager.selectPreset(patch, system, channel10, c.bankLSBBinding);
+		const selection = this.soundBankManager.selectPreset(patch, system, channel10, c.bankLSBBinding, c.kitProgram);
 		const record = selectionRecord(selection);
 		c.selection = {
 			cause: "refresh",
