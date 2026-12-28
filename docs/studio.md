@@ -19,7 +19,7 @@ You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or
 
 ## Balance the mix
 
-In **Mix**, pick one name for **Volume** and **Pan**, plus **FX sends** on instruments. Pick several names for **Linked volume**. Drag the slider or drag a picked row's volume sideways. Start with a nonzero part. Dragging an unpicked row's volume picks just that part. **Select all** and **Clear** affect Mix picks only.
+In **Mix**, pick one name for **Volume**, **Pan** and **FX sends** (reverb, chorus and delay). Vocals share the song's effects with the instruments, and their pan and sends respond as an instrument's do when nothing else sets them: **Pan** is fully to one side about halfway from the center. A soundfont, automation or an insertion effect can change that for an instrument. If the reverb or chorus is too subtle with the sends up, ask your assistant about the song's reverb or chorus gain, or the level the effect returns at. Both change other tracks too, and the gain does not change what a GS insertion effect sends on. The line under the sends says which of the song's effects each one reaches at the playhead. Point at it on an instrument to see what an insertion effect changes. Pick several names for **Linked volume**. Drag the slider or drag a picked row's volume sideways. Start with a nonzero part. Dragging an unpicked row's volume picks just that part. **Select all** and **Clear** affect Mix picks only.
 
 Release to save one edit or press **Escape** during the adjustment to cancel. Instrument automation can override a base level, even zero. See the [mix guide](../bandroom/guide/composing/mix.md#mixing-in-the-studio) for range selection, scaling limits and when you'll hear changes.
 

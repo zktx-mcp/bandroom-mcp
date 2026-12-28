@@ -1,7 +1,8 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): SF2 modulator amounts are read and written as the
 // file has them (the times 5 send scaling and its limit to 1000 are gone), and an SF2 bank without a DMOD chunk gets
 // the SoundFont 2.04 default modulators with their section 8.4 amounts (pan 1000, reverb and chorus sends 200, and
-// 8.4.2 and 8.4.3), which is also the list the SF2 writer compares against to decide on DMOD.
+// 8.4.2 and 8.4.3), which is also the list the SF2 writer compares against to decide on DMOD. The pan and send amounts
+// are public (../exports.ts).
 import {
     copyDefaultModulators,
     DecodedModulator,
@@ -42,10 +43,10 @@ import { isWrittenAsSilence } from "../sample_data";
  */
 
 // The amount of the SoundFont 2.04 default CC 10 to pan modulator (section 8.4.6)
-const SF2_PAN_AMOUNT = 1000;
+export const SF2_PAN_AMOUNT = 1000;
 
 // The amount of the SoundFont 2.04 default CC 91 to reverb and CC 93 to chorus send modulators (sections 8.4.8 and 8.4.9)
-const SF2_SEND_AMOUNT = 200;
+export const SF2_SEND_AMOUNT = 200;
 
 // The initial attenuation of an SF2 file is 2.5 times the centibels of the bank (the EMU8000 factor of 0.4)
 const SF2_ATTENUATION_SCALE = 0.4;

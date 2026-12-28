@@ -76,7 +76,7 @@ PART_SYNTHESIZER: dict[str, Setting] = {
     "retrigger": Setting("switch", None, "a key struck again ends its earlier note, for the track"),
 }
 SONG_SYNTHESIZER: dict[str, Setting] = {
-    "gain": _gain("the level of all instrument tracks together; sung lines are mixed in after it"),
+    "gain": _gain("the level of all instrument tracks together; it moves neither the sung lines nor what they send to the effects"),
     "pan": Setting("number", 0, "moves the sound of all instrument tracks: -1 left, 1 right", low=-1, high=1),
     "key_shift": Setting("whole", 0, "moves the keys every track but drums plays by semitones", **_KEYS),
     "fine_tuning": Setting("number", 0, "tunes every track but drums by cents"),
@@ -85,10 +85,10 @@ SONG_SYNTHESIZER: dict[str, Setting] = {
     "pitch_based_key_shift": Setting("switch", False, "coarse_tuning, a track's and the master's, bends each key's own sample instead of playing another key's; key_shift still plays another key's"),
     "custom_vibrato": Setting("switch", False, _CUSTOM_VIBRATO),
     "effects": Setting("switch", True, "the effects play at all"),
-    "reverb_gain": _gain(f"how much of the tracks goes into the reverb, {_NOT_INSERTED}"),
-    "chorus_gain": _gain(f"how much of the tracks goes into the chorus, {_NOT_INSERTED}"),
-    "delay_gain": _gain(f"how much of the tracks goes into the GS delay, {_NOT_INSERTED}"),
-    "variation_gain": _gain("how much of the tracks goes into the XG variation effect connected as a system one"),
+    "reverb_gain": _gain(f"how much of the tracks, vocal ones too, goes into the reverb, {_NOT_INSERTED}"),
+    "chorus_gain": _gain(f"how much of the tracks, vocal ones too, goes into the chorus, {_NOT_INSERTED}"),
+    "delay_gain": _gain(f"how much of the tracks, vocal ones too, goes into the GS delay, {_NOT_INSERTED}"),
+    "variation_gain": _gain("how much of the tracks, vocal ones too, goes into the XG variation effect connected as a system one"),
 }
 
 

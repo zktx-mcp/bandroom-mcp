@@ -6,7 +6,7 @@ effects' numbers their names and meanings, and core/lookup.py the generators.
 """
 
 # The engine file this was read from.
-ENGINE_SHA256 = "8c5ccdff59e7172e44f881c4a5e3e9f947ba6a2c140c7b774bf35573601f6f48"
+ENGINE_SHA256 = "3b0889d0f4ed8eba1aec0fd6912e1c1604385b815e4d0d08b7acd17de902b42b"
 
 # Each block's types, by their two bytes in hexadecimal: each parameter's default, and the lowest and highest value the
 # block keeps. A parameter whose three are the same is fixed: the block keeps nothing it is sent.

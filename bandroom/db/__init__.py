@@ -4,8 +4,9 @@ schema and its work format, for a work being made; every other reader opens the 
 
 The work format is the file's SQLite ``user_version``: one number for everything a work file holds (its tables, the
 events' payloads, lyrics among them, the renders and the JSON kept in their rows), and the one fact that decides
-whether a Bandroom may open the file. ``FORMAT`` is the number this Bandroom makes and reads. A change to what a work
-file holds that a released Bandroom would misread raises the number in that same change. A file with a higher number
+whether a Bandroom may open the file. ``FORMAT`` is the number this Bandroom makes and reads. A change after which a
+work file would be misread, an older file by this Bandroom or a newer one by an older Bandroom, raises the number in
+that same change. A file with a higher number
 was saved by a newer Bandroom, and one with a lower number by an older one: ``open_existing`` reads that number and
 refuses the file (WORK_NEWER, WORK_OLDER) before anything of the song is read from it or anything is written to it.
 Every reader of a work file opens it there (the active work on each read and write, a backup being restored, a copy
@@ -24,7 +25,7 @@ from bandroom import host
 from bandroom.errors import BandroomError
 from bandroom.host import Db
 
-FORMAT = 3  # the work format this Bandroom makes and reads: a work file's SQLite user_version
+FORMAT = 4  # the work format this Bandroom makes and reads: a work file's SQLite user_version
 
 
 def schema() -> str:

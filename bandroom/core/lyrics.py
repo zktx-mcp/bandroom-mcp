@@ -24,9 +24,9 @@ Its settings (``set_track``, ``VOCAL_SETTINGS``) say what sings them:
   ``Resources/``, as written, that the project supplies (the common lexicon format: ``engine/vocal/Words.cs``). A
   language with none named has none: none is looked for or guessed.
 
-Its ``mix`` (``volume`` and ``pan``, each 0-127, only those set: ``VOCAL_MIX`` for the rest) is the track's place in
-the mix, not what is sung: it is no part of the sung input. Writing or clearing the words changes neither the settings
-nor the mix, and none of them changes the audio kept for the track.
+Its ``mix`` (the levels an instrument track has, ``export.mix.MIX_LEVELS``, each 0-127, only those set: ``VOCAL_MIX``
+for the rest) is the track's place in the mix, not what is sung: it is no part of the sung input. Writing or clearing
+the words changes neither the settings nor the mix, and none of them changes the audio kept for the track.
 
 A voice, a vocoder and a lexicon are references whose form is checked (``is_visible_path``), not whether anything is
 there: a write never reads ``Resources/``. What is known of the ones a track names is read apart
@@ -67,9 +67,11 @@ if TYPE_CHECKING:
 
 # What write_lyrics takes (the vocal track, then its words), and what a fit and a mark hold.
 LYRICS_FIELDS = ("track", *WORDS)
-# A vocal track's mix when it sets none: full volume as a track's default is (100 of 127), and centered. Zero volume
-# is silence; the gain is (volume / 127) squared, and the pan an equal-power one centered at 64.
-VOCAL_MIX = {"volume": 100, "pan": 64}
+# The mix level a vocal track has where it sets none, for each level a track has (``export.mix.MIX_LEVELS``): the values
+# a part starts with in the synthesizer (volume 100, centered, reverb 40, no chorus or delay). What a level
+# does to the line, as it does to an instrument, is the song processor's (``studio/static/engine/worklet.js``
+# ``sungLevels``).
+VOCAL_MIX = {"volume": 100, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}
 # What sings lyrics, as a vocal track names it: each by its folder inside Resources/ (``resource_path``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
 # What a vocal track holds besides its fit: the words, their languages, what sings them and how their words are said.

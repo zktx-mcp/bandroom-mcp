@@ -90,6 +90,6 @@ Tips:
 
 ## Whole-track changes, and what to report
 
-Use `set_track` to change a track’s volume or pan, or an instrument track’s sound or reverb send (see `mix`). The song’s instrument effects use `set_effects`. For tempo changes use `set_structure` (see `tempo`).
+Use `set_track` to change a track’s volume, pan or effect sends, instrument or vocal, or an instrument track’s sound (see `mix`). `set_effects` changes the effects all those sends share. For tempo changes use `set_structure` (see `tempo`).
 
 After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths). Say that you have not heard it, unless you listened to it with `listen` and actually heard the audio; then name the bars and the `revision` you heard (see `listening`). Ask the person to listen to that part.

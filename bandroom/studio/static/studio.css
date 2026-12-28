@@ -288,6 +288,7 @@ body.mutes-unknown .mute .unknown { display: inline; }
 .mix-factor { margin-left: auto; color: var(--accent); font-weight: 650; font-variant-numeric: tabular-nums; }
 .mix-factor + button { margin-left: 0; }
 .mix-info { padding: 4px 14px; background: #21354b; color: #d8e8ff; }
+.mix-reach { padding: 4px 14px; }
 .mix-row { display: grid; grid-template-columns: calc(var(--head-w) - 28px) 1fr 64px; align-items: center; gap: 14px; padding: 8px 14px; }
 .mix-row .label { color: var(--dim); }
 .mix-row .value { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }

@@ -33,7 +33,7 @@ from bandroom.core.lyrics import (
 )
 from bandroom.core.resources import chosen
 from bandroom.core.vocals import UNREADABLE, Work, muted, told_given, unready, vocals
-from bandroom.core.held import BEND_RANGE, LIMIT, SYNTHESIZER, Held, HeldSeries, Point, Stretch, owned, series
+from bandroom.core.held import BEND_RANGE, LIMIT, SEND_REACHES, SYNTHESIZER, Held, HeldSeries, Point, Stretch, owned, series
 from bandroom.spans import from_start, starts_in, value_at
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import key_spans, time_map
@@ -771,6 +771,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # the controller each of a track's mix levels is sent as, by the level's name; the studio hears a level it is
         # moving by these and knows no controller number of its own
         "mix_levels": dict(MIX_LEVELS),
+        # which of the song's effects each send reaches (``held.SEND_REACHES``), as [tick, effect] where it changes;
+        # null when the held values are not known (``held_unavailable``)
+        "sends_reach": {send: [list(point) for point in played.song[name]] for send, name in SEND_REACHES.items()} if played is not None else None,
         # whether the song sends a system exclusive message given as its bytes (``_sends_exclusive_data``)
         "exclusive_data": sent_at_all and _sends_exclusive_data(state, decided),
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it

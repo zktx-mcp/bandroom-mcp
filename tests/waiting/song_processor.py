@@ -217,9 +217,17 @@ async def check_the_song_only_output_of_one_interval_follows_the_mute():
 # render quantum (2 s at 44.1 kHz: 88200 frames).
 RATE_44K = 44_100
 VOCAL_A, VOCAL_B = 91, 92
+
+
+def sung_mix(**levels):
+    """A vocal track's mix as the page sends it, whole: full volume, centered, and dry unless a send is given, so that
+    a check of the line itself hears nothing of the song's effects."""
+    return {"volume": 127, "pan": 64, "reverb": 0, "chorus": 0, "delay": 0, **levels}
+
+
 LINES = [
-    {"id": 1, "sha256": "a" * 64, "track": VOCAL_A, "seconds": 0.01, "rate": RATE_44K, "samples": 1000, "volume": 127, "pan": 0},
-    {"id": 2, "sha256": "b" * 64, "track": VOCAL_B, "seconds": 1.99, "rate": RATE_44K // 2, "samples": 441, "volume": 127, "pan": 127},
+    {"id": 1, "sha256": "a" * 64, "track": VOCAL_A, "seconds": 0.01, "rate": RATE_44K, "samples": 1000, "mix": sung_mix(pan=0)},
+    {"id": 2, "sha256": "b" * 64, "track": VOCAL_B, "seconds": 1.99, "rate": RATE_44K // 2, "samples": 441, "mix": sung_mix(pan=127)},
 ]
 # another project's line 1: the same id, other content
 OTHER = [{**LINES[0], "sha256": "c" * 64}]
@@ -327,7 +335,7 @@ async def check_a_vocal_track_is_switched_on_and_off_where_the_song_is_without_a
     # line is adopted with its samples by the instance that plays; switched off, it is let go; switched on again while
     # paused, it is adopted there and heard as the song plays on. Against the same frames of the same song played with no
     # line at all, nothing else that is heard changes.
-    line = {"id": 3, "sha256": "d" * 64, "track": VOCAL_A, "seconds": 0, "rate": 48_000, "samples": 96_000, "volume": 127, "pan": 64}
+    line = {"id": 3, "sha256": "d" * 64, "track": VOCAL_A, "seconds": 0, "rate": 48_000, "samples": 96_000, "mix": sung_mix()}
     async with project() as empty:
         await install(empty)
         await start(empty, 1, bpm=120)
@@ -357,6 +365,9 @@ async def check_a_vocal_track_is_switched_on_and_off_where_the_song_is_without_a
         assert apart(samples, control, on, on + 50) > 0.1
         assert apart(samples, control, on + 50, on + 100) == 0  # the accompaniment played on as it was
         assert apart(samples, control, on + 100, on + 150) > 0.1
+        # its samples are let go with it, once the instance has played it too: held from the first adoption (step 5) until
+        # the one without it (step 8), before another quantum, and again from the one while paused (step 12)
+        assert out["sung_held"] == [0] * 5 + [1] * 3 + [0] * 4 + [1] * 4
         for generation, kind in ((2, "playing"), (3, "playing"), (5, "paused")):  # it answers as it was, playing or paused
             assert reply(out, generation, kind)["performance"] == song["playback"]["performance"]
         assert len(out["banks"]) == 1 and not any(a["type"] == "failed" for a in out["answers"])  # one instance throughout

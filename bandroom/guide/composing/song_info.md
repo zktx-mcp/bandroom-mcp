@@ -74,7 +74,7 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 [{"bar": 1, "master": {"fine_tuning": -32, "coarse_tuning": 0}}, {"bar": 33, "master": {"volume": 12000}}]
 ```
 
-`volume` is 0–16383 (the start), `balance` −8192 to 8191 (0 center), `fine_tuning` −100 to 100 cents and `coarse_tuning` −64 to 63 semitones. Tuning leaves drums alone, and none of them reaches sung lines. A value stays until the next entry or a reset.
+`volume` is 0–16383 (the start), `balance` −8192 to 8191 (0 center), `fine_tuning` −100 to 100 cents and `coarse_tuning` −64 to 63 semitones. Tuning leaves drums alone, and none of them reaches sung lines or what those send into the effects. A value stays until the next entry or a reset.
 
 ### Key tuning
 
@@ -126,7 +126,7 @@ Reverb type 4 with a time of 70, and chorus type 2:
 {"gain": 0.8, "interpolation": "sinc32", "reverb_gain": 1.3}
 ```
 
-- Levels: `gain` and `pan` of all instrument tracks together, and `reverb_gain`, `chorus_gain`, `delay_gain` and `variation_gain` of what the tracks send into each effect. What the GS insertion effect sends on (its own `to_reverb`, `to_chorus`, `to_delay`) is not scaled, so a reverb gain of 0 does not silence that; set the reverb's own `level` for all of it (see `effects`). `effects: false` stops every effect. A vocal track's sung line is mixed in after the synthesizer, so none of these reach it: when `gain` moves the band, set the line's own `mix` `volume` to match (see `mix`).
+- Levels: `gain` and `pan` of all instrument tracks together, and `reverb_gain`, `chorus_gain`, `delay_gain` and `variation_gain` of what the tracks send into each effect. What the GS insertion effect sends on (its own `to_reverb`, `to_chorus`, `to_delay`) is not scaled, so a reverb gain of 0 does not silence that; set the reverb's own `level` for all of it (see `effects`). `effects: false` stops every effect. What vocal tracks send into the effects goes by the four send gains and by `effects` as well. `gain` and `pan` move neither a vocal track's sung line nor what it sends: when `gain` moves the band, set the vocal track's own `mix` `volume` to match, which its sends follow (see `mix`).
 - Pitch: `key_shift` (semitones) and `fine_tuning` (cents), both without drums; `pitch_based_key_shift` makes `coarse_tuning` (a track's and `master`'s) bend each sample instead of choosing another key's, and leaves `key_shift` as it is.
 - Playing: `retrigger` (a key struck again ends its earlier note), `interpolation` (how smoothly samples are read), `custom_vibrato` (the vibrato NRPNs play the synthesizer's own vibrato).
 - `get_guide(block="synthesizer")` lists the values each takes, where it starts and what it does, the numbers of `custom_vibrato` too.

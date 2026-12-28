@@ -1,3 +1,5 @@
+// Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): GS_SENDS_GAIN is a public constant (exports.ts), its
+// value unchanged.
 import type { SynthMethodOptions } from "../types";
 import type { MIDISystem } from "../../soundbank/types";
 
@@ -71,7 +73,8 @@ export const EFX_SENDS_GAIN_CORRECTION = 2;
  * The gain of a part's sends into the GS system effects (reverb, chorus, delay), on top of the send level.
  * Measured on Sound Canvas VA: a part at full send reaches the effects 1.2 times louder than spessasynth's mono
  * voice signal.
- * @internal
+ *
+ * @group Synthesizer.Constants
  */
 export const GS_SENDS_GAIN = 1.2;
 

@@ -17,7 +17,8 @@
 // work's are picked, or when a song read gives a level other than the one this page wrote (a save answered) or read
 // last: another change, the AI's. Only a song read judges levels, and a save answered is of the group its gesture
 // moved: once another group is taken, the read after it takes that group's levels as saved. A part moved alone moves
-// its volume, its pan, and for an instrument track its reverb, chorus and delay sends.
+// its volume, its pan, and its reverb, chorus and delay sends. Under the sends stands which of the song's effects each
+// one reaches where the playhead is (song.sends_reach): the song's, the same for every track.
 //
 // A gesture is of the project, the parts picked, the level and the control (pointer or keys) it starts on, whatever
 // song reads and redraws come while it lasts: no other starts until it ends, and it ends on the window, wherever the
@@ -31,7 +32,7 @@
 // Switching views carries the part: the Mix view picks the part focused when none is picked, and the Track view focuses
 // the one part picked; a part focused in the Track view is the one picked (app.js ``studio.focusKey``).
 
-import { change, studio } from "./app.js";
+import { change, spanAt, studio } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const MAX = 127;
@@ -354,6 +355,22 @@ function button(label, title, action) {
   return b;
 }
 
+// Which of the song's effects each send reaches where the playhead is, as the server read it of the synthesizer
+// (song.sends_reach, [tick, effect] where it changes): "nothing" while it reaches none, null when it cannot be read.
+function sendsHere() {
+  const reach = studio.song.sends_reach;
+  if (!reach) return "Which effects the sends reach cannot be read now.";
+  const effect = (send) => spanAt(reach[send], studio.playhead ?? 0)[1].replace(/^xg_/, "XG ");
+  return `In the song here: ${SENDS.map((send) => `${LABELS[send]} → ${effect(send)}`).join(" · ")}`;
+}
+
+// The playhead moved, or the song is drawn again: only that line follows it.
+studio.onSendsHere = () => {
+  const line = document.querySelector("#mix .mix-reach");
+  const text = line && sendsHere();
+  if (line && line.textContent !== text) line.textContent = text;
+};
+
 function drawPanel() {
   const panel = $("mix");
   const focused = document.activeElement?.closest?.("#mix [data-level]")?.dataset.level;
@@ -380,12 +397,17 @@ function drawPanel() {
       factor.textContent = `×${gesture.factor.toFixed(2)}`;
       title.append(factor);
     }
-    if (one && !one.vocal) { // a vocal track sends to no effect
+    if (one) {
       title.append(sends ? button("Back to levels", "Volume and pan", () => { sends = false; draw(); })
         : button("FX sends ›", `${one.name}'s reverb, chorus and delay sends`, () => { sends = true; draw(); }));
     }
-    if (one && sends && !one.vocal) {
+    if (one && sends) {
       for (const level of SENDS) rows.push(slider(LABELS[level], one.key, level, levelOf(one.key, level), String(levelOf(one.key, level))));
+      const reach = document.createElement("div");
+      reach.className = "mix-reach hint";
+      reach.textContent = sendsHere();
+      if (!one.vocal) reach.title = "These are the song's. An insertion effect changes them for an instrument track. In GS, the effect's own sends replace the track's three. In XG, the track's reverb and chorus sends take the sound after the effect, and its delay send reaches nothing.";
+      rows.push(reach);
     } else if (one) {
       const volume = levelOf(one.key, "volume");
       const pan = levelOf(one.key, "pan");

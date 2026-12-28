@@ -102,9 +102,10 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
     of each render it plays are read after, by the render's id: one another render of its track took the place of
     meanwhile refuses the output (NO_SUCH_RENDER), never mixed as another's. What it says of them is what was applied:
     the work, the tracks switched off, every vocal track's line as the song has it with the render it plays and what it
-    needs, and apart from those, the vocal tracks whose render added something to these frames (``sung``, as the
-    processor's own mix recorded it: not switched off, a gain above zero, samples there that are not silent). That says
-    what the output was given, not what anyone hears of it. A track not switched off whose sound's soundfont cannot be
+    needs, and apart from those, the vocal tracks whose render itself played in these frames (``sung``, as the
+    processor's own mix recorded it: not switched off, a gain above zero, samples there that are not silent; what the
+    song's effects still sound of a line that ended before them names no track). That says what the output was given,
+    not what anyone hears of it. A track not switched off whose sound's soundfont cannot be
     played refuses the output, naming it (``Performance.withheld``); switched off, it needs nothing. The whole song is
     also refused while a vocal track switched on has no render (``core.vocals.not_ready``), as Play waits for it; the
     bars an AI asks for leave such a track out, and say its line."""
@@ -122,8 +123,8 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
             raise not_ready(waiting)
         rows = [(part, part.current) for part in parts if part.current is not None and part.id not in off]
         data = render_samples(ws, store, deadline, [row["id"] for _, row in rows])
-    sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "track": part.id, "volume": part.mix["volume"],
-              "pan": part.mix["pan"]}, data[row["id"]][1]) for part, row in rows for at in [placed(row)]]
+    sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "track": part.id, "mix": part.mix},
+             data[row["id"]][1]) for part, row in rows for at in [placed(row)]]
     frames, samples, mixed = await common_audio(ws, played, heard["start"], heard["end"], sung=sung, mute={"origins": off})
     wav = wav_bytes(samples, RATE)
     names = track_names_by_id(state)

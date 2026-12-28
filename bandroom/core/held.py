@@ -69,9 +69,15 @@ TRACK_ALWAYS = tuple(curve_name(CONTROLLER, number, drums=False) for number in s
 # effect's name starts), or none while its own effects setting is off ("off"). The others keep their settings and
 # process nothing. It says nothing of which of them a track reaches, or of what is heard.
 EFFECTS_RUN = "effects run"
-# What the reads always show of the song, by the start of each name: the system, which effects run in it, the GS reverb,
-# chorus, delay and equalizer settings, and the type of each effect that has types.
-SONG_ALWAYS = ("system", EFFECTS_RUN, "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ", *(f"{block} type" for block in TYPED_BLOCKS))
+# Which of the song's effects each send (a mix level of an instrument or a vocal track) reaches, by the send: the effect
+# by the name the song sets it by, or NOTHING while it reaches none: the effects are off, the song's gain for the send is
+# 0, or the third send has no XG variation effect connected as a system one. It is of the song: whether a track sends
+# anything, or goes through an insertion effect instead, is the track's.
+SEND_REACHES = {send: f"{send} send reaches" for send in ("reverb", "chorus", "delay")}
+NOTHING = "nothing"
+# What the reads always show of the song, by the start of each name: the system, which effects run in it, what each send
+# reaches, the GS reverb, chorus, delay and equalizer settings, and the type of each effect that has types.
+SONG_ALWAYS = ("system", EFFECTS_RUN, *SEND_REACHES.values(), "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ", *(f"{block} type" for block in TYPED_BLOCKS))
 # The name a part's bend range is shown by.
 BEND_RANGE = "bend range"
 # How the name of each of the synthesizer's own settings starts, the song's and a part's, before the song's name for it.
@@ -452,8 +458,19 @@ _TYPED = {"gsInsertion": GS_INSERTION, "xgReverb": XG_REVERB, "xgChorus": XG_CHO
 _NOT_SENT = 255  # the GS insertion effect's record of a parameter no message set since its type was chosen
 
 
+def _sends_reach(song: dict[str, Any]) -> dict[str, str]:
+    """What each send reaches (``SEND_REACHES``), from what the engine holds: which effects it runs, whether its XG
+    variation effect is connected as an insertion one, and the song's gain for the send."""
+    third = NOTHING if song["effects"]["xgVariation"]["insertionMode"] else XG_VARIATION
+    reached = {
+        "gs": {"reverb": ("reverb", "reverb_gain"), "chorus": ("chorus", "chorus_gain"), "delay": ("delay", "delay_gain")},
+        "xg": {"reverb": (XG_REVERB, "reverb_gain"), "chorus": (XG_CHORUS, "chorus_gain"), "delay": (third, "variation_gain")},
+    }.get(song["effects_run"], {})
+    return {name: reached[send][0] if send in reached and song["synthesizer"][reached[send][1]] != 0 else NOTHING for send, name in SEND_REACHES.items()}
+
+
 def _song_values(song: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {"system": song["system"], EFFECTS_RUN: song["effects_run"]}
+    out: dict[str, Any] = {"system": song["system"], EFFECTS_RUN: song["effects_run"], **_sends_reach(song)}
     out.update({f"master {name}": _number(value) for name, value in song["master"].items()})
     for block, fields in song["effects"].items():
         if block in _TYPED:

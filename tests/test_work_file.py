@@ -12,6 +12,7 @@ pytest.importorskip("bandroom_host")
 from bandroom import db, host, works  # noqa: E402
 from bandroom.core import exports  # noqa: E402
 from bandroom.core.events import EventStore  # noqa: E402
+from bandroom.core.lyrics import vocal_mix  # noqa: E402
 from bandroom.core.state import NEW_SONG, SONG_INFO_SET  # noqa: E402
 from bandroom.errors import BandroomError  # noqa: E402
 from bandroom.workspace import Workspace  # noqa: E402
@@ -106,6 +107,23 @@ def test_a_restore_puts_a_stamped_copy_in_place_after_backing_up_the_work(ws):
     assert host.read_bytes(saved) == source  # the backup stays as it is
     assert title(store) == "Kept" and store.work.id == done["work"]["id"]
     assert title(EventStore.private(ws.work_dir / "002.work.bak")) == "Later"
+
+
+def test_a_vocal_tracks_sends_are_kept_through_a_reopening_a_backup_and_a_restore(ws):
+    works.new_work(ws, SONG)
+    store = EventStore.open(ws)
+    store.append("ai.main", "track_created", {"track": "lead", "kind": "vocal", "mix": {"reverb": 0, "delay": 70}})
+
+    def mix(opened: EventStore) -> dict[str, int]:
+        return vocal_mix(opened.state["tracks"]["lead"])
+
+    kept = {"volume": 100, "pan": 64, "reverb": 0, "chorus": 0, "delay": 70}
+    assert mix(store) == mix(EventStore.open(ws)) == kept
+    works.backup(ws)
+    store.append("human", "mix_set", {"tracks": {"lead": {"reverb": 90, "delay": None}}})
+    assert mix(store) == mix(EventStore.open(ws)) == {**kept, "reverb": 90, "delay": 0}
+    works.restore(ws, 1)
+    assert mix(EventStore.open(ws)) == kept
 
 
 def _sing_rows(conn) -> list[int]:

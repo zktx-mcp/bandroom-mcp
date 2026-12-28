@@ -33,7 +33,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | track | A named part such as `Piano` or `Lead vocal`, named in tools as `track`; names are unique across kinds. Its `kind`, fixed when made, is `instrument` (the default) or `vocal`. |
 | clip | One instrument track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
 | lyrics | A vocal track's words to sing, kept apart from the notes: `text`, `language`, `marks` and `fit`. `write_lyrics` writes them; a melody edit never changes them. |
-| vocal track | A track of kind `vocal`: its owner, `mix` (volume and pan), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
+| vocal track | A track of kind `vocal`: its owner, `mix` (volume, pan and effect sends), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
 | guide | The instrument track a vocal track's lyrics are fitted to (`fit.track`). Only read: its owner, lock and mute do not matter. |
 | render | A vocal track rendered whole, rests included, by the studio; the work keeps one per vocal track, played until it is rendered again (`singing`). |
 | muted | A track switched off in the studio, instrument or vocal: left out of Play, `listen` and the WAV export, the song unchanged. A new vocal track starts muted, an instrument track on. |
@@ -53,10 +53,10 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
-| mix | A track's mix settings: volume, pan and, on an instrument track, the reverb, chorus and delay sends. See `mix`. |
+| mix | A track's mix settings, instrument or vocal: volume, pan and the reverb, chorus and delay sends. See `mix`. |
 | system | The rules the synthesizer plays by: General MIDI 1 or 2, Roland GS or Yamaha XG. A reset message chooses it. It decides which bank finds a sound and which effects run. |
 | effects | What `set_effects` chooses: the reverb, chorus and delay the whole song shares and its equalizer, the insertion effects, and XG's own (see `effects`). |
-| insertion effect | An effect a track's whole sound goes through, instead of being sent to beside the dry sound. |
+| insertion effect | An effect an instrument track's whole sound goes through, instead of being sent to beside the dry sound. |
 | effect type | Which effect a block plays, by name (`type`). The GS insertion and XG effects have `parameters` of their own for each type. |
 | GS part settings, XG part settings | Settings a Roland GS or Yamaha XG synthesizer keeps for one part (channel) that no channel message reaches, such as its scale tuning. An instrument track’s `gs` and `xg`. |
 | synthesizer settings | What the studio's own synthesizer can do that no MIDI message carries, such as the song's `gain`. `synthesizer` on the song or an instrument track. No MIDI file has them. |

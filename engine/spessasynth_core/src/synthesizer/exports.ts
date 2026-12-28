@@ -1,6 +1,7 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): exports the types of the receiver's records and
 // held facts (accepted notes, selections, GS user drum set mappings).
 // Non-rendering comparisons use the same material, pitch and rhythm decisions as attacks and releases.
+// GS_SENDS_GAIN is the gain a part's GS sends get, for a host that sends other audio to the same effects.
 export { zonePreset, presetIdentity } from "./audio_engine/channel/accepted_note";
 export { soundingPitch, soundKey, senseVelocity } from "./audio_engine/channel/note_on";
 export { rhythmGroupOf, rhythmKeyRespondsToNoteOff } from "./audio_engine/channel/gm2_rhythm_sets";
@@ -28,6 +29,7 @@ export { DEFAULT_CHANNEL_SYSTEM_PARAMETERS } from "./audio_engine/channel/parame
 export { DEFAULT_CHANNEL_MIDI_PARAMETERS } from "./audio_engine/channel/parameters/midi";
 export {
     SPESSASYNTH_GAIN_FACTOR,
+    GS_SENDS_GAIN,
     SPESSA_BUFSIZE,
     MIDI_DRUM_CHANNEL,
     DEFAULT_SYNTH_MODE,

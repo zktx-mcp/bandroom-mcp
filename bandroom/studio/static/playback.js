@@ -35,7 +35,7 @@
 //   Another set of lines is another request, as another performance is: playing, it prepares a fresh instance where the
 //   song is; paused, Play does not resume the instance prepared with the lines before. But the instance playing or
 //   waiting takes on what needs no preparation where it is (``adopt``), whoever changed it: other sung lines whose
-//   samples it holds or the page has read already (a vocal track switched off, or on, or its volume or pan: vocals.js
+//   samples it holds or the page has read already (a vocal track switched off, or on, or its mix: vocals.js
 //   reads every render the song keeps, for its waveform), and an instrument track's mix (``mixOnly``: its levels where
 //   the song lays them, a send set or no longer set), unless the song sends system exclusive given as bytes
 //   (``studio.mixesLive``; then that is another preparation). The mix the person is moving is heard at once
@@ -80,7 +80,7 @@ const transport = { generation: 0, playing: false, state: "idle", request: null,
 const sungOf = (song) => {
   const lines = (song.vocals ?? []).filter((v) => v.current && !studio.muted.has(v.id)).map(({ id: track, current, mix }) => ({
     id: current.id, track, seconds: current.seconds, rate: current.rate, samples: current.samples,
-    sha256: current.sha256, volume: mix.volume, pan: mix.pan,
+    sha256: current.sha256, mix,
   }));
   return { lines, key: JSON.stringify(lines) };
 };
@@ -278,7 +278,8 @@ function lacking(lines) {
 // Whether the instance that plays, or waits paused before the song's end, with no request outstanding, takes on the song
 // shown where it is (``adopt``): it plays that performance, or one that differs only in its mix (``mixOnly``) where a
 // track's mix can be set where it is (``studio.mixesLive``); and the samples of every sung line it lacks are read. Sung
-// lines need no preparation: they are mixed into the instance's frames by their time, whatever the engine holds.
+// lines need no preparation: they are mixed into the instance's frames, and sent to its effects, by their time from
+// there on, whatever the engine holds; what its effects already sound of the lines before goes on.
 const adoptable = () =>
   !transport.request && (transport.state === "playing" || (transport.state === "paused" && transport.pausedAt !== null))
   && (transport.active === studio.song.playback.performance || (studio.mixesLive() && mixOnly(transport.activePlayback, studio.song.playback)))
@@ -301,7 +302,7 @@ function adopt() {
 }
 
 // The mix the person is moving (mix.js), heard at once on the instance that plays or waits (none moves while one is
-// prepared, and one moving ends before a preparation is asked for: mix.js ``begin`` and its "transport" listener): {tracks: {instrument track id: {controller: level}}, vocals: {vocal track id: {volume?, pan?}}}, each time every level it
+// prepared, and one moving ends before a preparation is asked for: mix.js ``begin`` and its "transport" listener): {tracks: {instrument track id: {controller: level}}, vocals: {vocal track id: {level's name: level}}}, each time every level it
 // moves. Each level replaces its track's mix level where the song holds it (worklet.js ``levelOf``); what it no
 // longer names goes back to what the song holds there. Ended (``studio.endMix``) once the person lets go, after the
 // write and its read, so the saved song (``adopt``), or the song as it is when nothing was saved, takes over. A track's

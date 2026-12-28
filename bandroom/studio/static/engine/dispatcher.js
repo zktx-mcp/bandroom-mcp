@@ -261,13 +261,13 @@ export class ScheduleCursor {
  * The managed engine (the vendored spessasynth_core as Bandroom changed it, see ../vendor/README.md) as a cursor host,
  * with its two ways to move.
  * Messages go to the first 16 parts at once, stamped with their group, origin and binding.
- * - render(left, right, offset, frames, channelOutputs): renders into the buffers. The engine adds to the buffers.
- *   Live play and the worklet's preparation move this way: actual elapsed samples.
+ * - render(left, right, offset, frames, channelOutputs): renders one span, of at most the engine's block
+ *   (synth.maxBufferSize; the engine refuses more), into the buffers. The engine adds to the buffers. Live play and the
+ *   worklet's preparation move this way: actual elapsed samples.
  * - clock(frames): moves the engine's clock only, rendering nothing: the server's run, which reads no fact that
  *   depends on samples sounding.
- * A render moves the engine in spans of at most its block size (synth.maxBufferSize) from the call's start, so a span
- * ends where a call ends: at a group's frame, at an activation, at each render quantum played and at each preparation
- * slice. The engine decides what a time decides at that time's own sample, whatever span holds it (a voice's release,
+ * The song processor splits what it moves into those spans (worklet.js `advance`), so a span ends at a full block, at a
+ * group's frame, at an activation, at each render quantum played and at each preparation slice. The engine decides what a time decides at that time's own sample, whatever span holds it (a voice's release,
  * render_voice.ts), so where the spans end changes no such decision: a history played after an activation anywhere and
  * the same history prepared reach the same releases, levels and holds. What the engine samples once per span (the
  * filter's and the pan's smoothing steps, an LFO's value, a delayed voice start of SFe) stays once per span, as in the
@@ -275,7 +275,6 @@ export class ScheduleCursor {
  * `interpolations`: as `setSynthesizer` takes it, for the settings that change in the song.
  */
 export function managedEngine(synth, interpolations) {
-    const block = synth.maxBufferSize;
     const deliver = (message, group) =>
         synth.processMessage(message.data, 0, {
             time: synth.currentTime,
@@ -298,11 +297,7 @@ export function managedEngine(synth, interpolations) {
             synth.cut(onsetGroup);
         },
         render(left, right, offset, frames, channelOutputs) {
-            for (let done = 0; done < frames; ) {
-                const span = Math.min(block, frames - done);
-                synth.process(left, right, offset + done, span, channelOutputs);
-                done += span;
-            }
+            synth.process(left, right, offset, frames, channelOutputs);
         },
         clock(frames) {
             synth.currentTime += frames * synth.sampleTime;

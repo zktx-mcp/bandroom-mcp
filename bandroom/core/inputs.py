@@ -47,8 +47,7 @@ def track_of(state: dict[str, Any], given: Any, *, where: str = "track") -> tupl
 
 def require_kind(track_name: str, track: dict[str, Any], *, vocal: bool, doing: str, where: str = "track") -> None:
     """What only one kind of track has or does (``doing``): a vocal track's words, voice and render (``vocal``), or an
-    instrument track's instrument, settings, clips and melody. NOT_VOCAL or NOT_INSTRUMENT for the other kind (FX sends
-    are mix levels: a vocal track's mix refuses them as BAD_MIX)."""
+    instrument track's instrument, settings, clips and melody. NOT_VOCAL or NOT_INSTRUMENT for the other kind."""
     if is_vocal(track) == vocal:
         return
     if vocal:

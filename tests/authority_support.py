@@ -10,7 +10,7 @@ import struct
 
 import mido
 
-from .support import finished, resources, soundfont_file
+from .support import chunk, finished, resources, soundfont_file
 from .waiting import harness
 from .waiting.harness import BAR, DEFAULT, Q, SOUNDS  # noqa: F401  (the tests' numbers and fixture sounds)
 
@@ -67,6 +67,22 @@ def chunks(data):
             assert data[at:at + 1] == b"\0"
             at += 1
     assert at == len(data)
+
+
+def lists_without_dmod(data):
+    """The LIST chunks of a fixture bank (``harness.bank``), by name, without its own list of default modulators (the
+    DMOD chunk of INFO), as an ordinary SF2 file is: it then plays by the defaults of SoundFont 2.04, section 8.4."""
+    (_, file), = chunks(data)
+    lists = {block[:4]: block[4:] for kind, block in chunks(file[4:]) if kind == b"LIST"}
+    info = list(chunks(lists[b"INFO"]))
+    assert b"DMOD" in dict(info)
+    lists[b"INFO"] = b"".join(chunk(k, v) for k, v in info if k != b"DMOD")
+    return lists
+
+
+def soundfont_of(lists):
+    """The soundfont file of its LIST chunks (``lists_without_dmod``)."""
+    return chunk(b"RIFF", b"sfbk" + b"".join(chunk(b"LIST", name + block) for name, block in lists.items()))
 
 
 def unpack_rmidi(data):

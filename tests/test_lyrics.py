@@ -189,6 +189,9 @@ def test_a_recorded_log_sings_two_verses_with_a_held_syllable_and_a_note_not_sun
     # what sings verse2, changed after its words were fitted: its voice, a vocoder and a lexicon now
     assert {key: store.state["tracks"]["verse2"].get(key) for key in ("voice", "vocoder", "lexicons")} == {
         "voice": "choir/soprano", "vocoder": "choir/soprano/dsvocoder", "lexicons": {"en": "lexicons/en.dict"}}
+    # the levels each vocal track sets: a send set to 0 is held, one taken back to the default is not
+    assert {name: store.state["tracks"][name].get("mix") for name in ("draft", "verse1", "verse2")} == {
+        "draft": None, "verse1": {"volume": 70, "reverb": 0}, "verse2": {"volume": 90, "pan": 40, "reverb": 70, "delay": 35}}
 
 
 def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
@@ -497,7 +500,7 @@ def test_a_vocal_tracks_words_are_written_and_read_before_there_is_any_instrumen
     assert payload(tool(empty, "get_state", {"detail": "song"}))["lyrics"] == [{"track": "verse1", "state": "none"}]
     read = payload(tool(empty, "get_state", {"detail": "lyrics", "track": " verse1"}))
     assert read == {"track": "verse1", "kind": "vocal", "owner": "ai.main", "text": words, "language": "ko", "marks": [{"from": 5, "to": 13, "language": "en"}],
-                    "state": "none", "mix": {"volume": 100, "pan": 64}, "own_mix": [], "line": "none", "needs": ["fit", "voice"]}
+                    "state": "none", "mix": {"volume": 100, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}, "own_mix": [], "line": "none", "needs": ["fit", "voice"]}
     studio = views.timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
     assert studio["tracks"] == [] and [(v["track"], v["fit"], v["text"]) for v in studio["vocals"]] == [("verse1", "none", words)]
     assert error(tool(empty, "get_state", {"detail": "lyrics"}))["code"] == "BAD_ARGUMENT"

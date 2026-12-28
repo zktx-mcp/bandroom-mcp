@@ -149,7 +149,7 @@ studio.vocalHead = (el, v, project) => {
     asked ? `Sing request ${asked.id} by ${asked.agent}: ${REQUESTS[asked.state] ?? asked.state}${asked.since ? ` since ${asked.since}` : ""}`
       + `${asked.outcome ? ` (${asked.outcome.outcome}${asked.outcome.message ? `: ${asked.outcome.message}` : ""})` : ""}` : null,
     v.owner === "human" ? "locked: the AI may not change it or sing it" : null,
-    `Mix: volume ${v.mix.volume}, pan ${v.mix.pan}${v.own_mix.length ? "" : " (the default)"}`,
+    `Mix: volume ${v.mix.volume}, pan ${v.mix.pan}, reverb ${v.mix.reverb}, chorus ${v.mix.chorus}, delay ${v.mix.delay}${v.own_mix.length ? "" : " (the default)"}`,
   ].filter(Boolean).join("\n");
 };
 

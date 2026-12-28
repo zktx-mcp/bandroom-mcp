@@ -1,23 +1,23 @@
 # The mix: volume, pan and effects
 
-Balance instrument tracks and rendered vocal tracks across the song. An instrument's starting levels and its automation can both affect the result. A vocal track has its own volume and pan, independent of the instrument track that guides it.
+Balance instrument tracks and rendered vocal tracks across the song. An instrument's starting levels and its automation can both affect the result. A vocal track has its own volume, pan and effect sends, independent of the instrument track that guides it.
 
 ## Mixing in the studio
 
 In **Track**, a name focuses a track. In **Mix**, the person clicks names to pick or drop tracks. Shift+click picks a range. Cmd/Ctrl+Shift+click adds a range. If nothing is picked when Mix opens, it starts with the focused track. Returning to Track with one track picked focuses it. These picks never specify bars. `get_selection` reads bars marked on track lanes. Ask which tracks the person means if only the Mix picks would tell you. Mute buttons in either view and lock buttons in Track leave the selection alone. In Mix, a padlock is part of the locked track’s name. Pressing it picks or drops that track.
 
-- One track offers volume and pan, plus reverb, chorus and delay sends for an instrument track only.
+- One track, instrument or vocal, offers volume and pan, and behind **FX sends** its reverb, chorus and delay sends. A line under the sends says which of the song's effects each one reaches where the playhead is, or that it reaches nothing.
 - Several tracks of either kind in any combination offer **Linked volume**. The slider or a picked row's volume scales the levels from when the parts were picked. Changing the Mix picks or receiving a different volume from another edit resets those bases. Levels round to integers, with a minimum of 1 for positive results. A factor of zero takes the group to zero. Parts starting at zero stay there and cannot drive the group. Raising the group stops when its highest reaches 127.
 - Base levels apply across the song. Moving them leaves written curves intact. During playback a track's level previews where its base controls the result. If the song sends raw `system_exclusive` bytes (`data`), instrument levels are heard after release. Vocal levels still preview. A named reset alone does not impose that limit.
 - A change saved on release is one `mix_set` edit for all affected parts, including locked tracks. Escape during the adjustment cancels. Only the person has this operation. Read the relevant levels again before editing. Mutes are saved separately and never change the mix.
 
 ## Editing through MCP
 
-Only the main agent can change an existing track's mix with `set_track`, and only on a track it owns, instrument or vocal. A vocal track takes `volume` and `pan` only; give only the levels to change, `null` returns one to its default (volume 100, pan 64). Its words, fit, voice choices and kept render stay as they are. Check the saved balance with `listen`.
+Only the main agent can change an existing track's mix with `set_track`, and only on a track it owns, instrument or vocal. A vocal track takes the same five levels; give only the ones to change, `null` returns one to its default (volume 100, pan 64, reverb 40, chorus 0, delay 0). Its words, fit, voice choices and kept render stay as they are. Check the saved balance with `listen`.
 
 ## Track settings
 
-Each instrument track has five mix settings: volume, pan, and the reverb, chorus and delay sends. `create_track` and `set_track` take them as `mix` (this is a `set_track` call; `create_track` also needs `instrument`):
+Each track, instrument or vocal, has five mix settings: volume, pan, and the reverb, chorus and delay sends. `create_track` and `set_track` take them as `mix`. This is a `set_track` call; `create_track` also needs an `instrument` for an instrument track, or `kind: "vocal"` and no `instrument` for a vocal one:
 
 ```json set_track
 {"track": "Strings", "mix": {"volume": 78, "pan": 40, "reverb": 85, "chorus": 20}}
@@ -26,22 +26,28 @@ Each instrument track has five mix settings: volume, pan, and the reverb, chorus
 | Setting | Values | Meaning |
 |---|---|---|
 | `volume` | 0–127 | The track's volume in the song. Balance the tracks with this; shape phrases with velocity and expression. |
-| `pan` | 0–127 | 0 far left, 64 center, 127 far right. Keep bass, kick and the lead near the center; spread the rest so instruments in the same register do not sit on top of each other. |
+| `pan` | 0–127 | 0 far left, 64 center, 127 far right. A vocal track is fully left from 32 down and fully right from 96 up, as an instrument is unless its soundfont or its own settings also place it; levels between are the places on the way. Keep bass, kick and the lead near the center; spread the rest so instruments in the same register do not sit on top of each other. |
 | `reverb` | 0–127 | How much of the track goes to the reverb: more for strings, pads and choirs, little for bass and kick. A drier track sounds closer. |
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 | `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a synth line. 0 unless you set it. |
 
-- A mix setting you do not set uses the instrument's default (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). `get_state` with `detail="track"` shows the track's `mix` settings, each its own or the instrument's default, and `detail="performed"` what the synthesizer holds, curves included; a track's own result also lists `own_mix`, the mix settings the track sets itself. An omitted chorus or delay send reads as 0 in `mix`. Setting it explicitly to 0 also writes the controller message.
+- A mix setting you do not set uses its default. An instrument track takes the instrument's (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). A vocal track has the defaults above, never its guide's levels. `get_state` with `detail="track"` shows a track's `mix` settings, each its own or the default, and lists as `own_mix` those the track sets itself. An omitted chorus or delay send reads as 0 in `mix`; one set to 0 is also in `own_mix`. For an instrument track, `detail="performed"` shows what the synthesizer holds, curves included, and a send set to 0 also writes its controller message. A vocal track's mix writes no MIDI message: it is heard in Play, `listen` and `export_wav`, and no MIDI or RMIDI file has it.
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
-- These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; the next occurrence starts from the mix unless a curve takes over at its start.
-- `pan` here is a number, the base of the whole song. To place each note at random, from the first note or from a place on, set the part's `pan` to `random` (see Random pan in `channel`, which says what ends it).
-- `bend_range` (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. A `settings` entry changes it during the song (see `channel`, with the track's tuning).
+- These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip; the next occurrence starts from the mix unless a curve takes over at its start. A vocal track has no clips, so its five levels hold for the whole song. The song's effects can still change during it (see `effects`), for every track that sends to them.
+- `pan` here is a number, the base of the whole song. On an instrument track, to place each note at random, from the first note or from a place on, set the part's `pan` to `random` (see Random pan in `channel`, which says what ends it).
+- An instrument track also takes `bend_range` beside `mix`; a vocal track has none. It (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. A `settings` entry changes it during the song (see `channel`, with the track's tuning).
 
 ## The song's effects
 
-These effects apply to the instruments. Vocal tracks have no sends and their saved audio is mixed separately.
+Every track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer, which shapes the instrument tracks only.
 
-Every instrument track's `reverb`, `chorus` and `delay` sends go into one reverb, one chorus and one delay for the whole song. `set_effects` chooses them and sets the song's equalizer. These four play unless the song chooses the XG system, which has effects of its own; those, the insertion effects and effects that change during the song are in `effects`.
+- A vocal track sends into the same effects as the instruments, whether an instrument plays or not. Its saved audio stays dry: what it sends is mixed in Play, `listen` and `export_wav`, so a change of its mix or of the effects needs no new render. The equalizer, the insertion effects and a part's own settings do not shape it.
+- The same send number sends the same share of a vocal track as of an instrument whose sends nothing else sets: at 127 about a fifth goes to the reverb or the chorus, and all of it to the delay. The soundfont, an NRPN or a drum's own send can change an instrument's share, and an insertion effect replaces it (see `effects`). A sound's own character also decides how wet it seems, so judge the balance by listening.
+- When the sends alone leave the reverb or chorus too subtle, two settings of the song reach further. `reverb_gain` and `chorus_gain` multiply what the instrument and vocal tracks send, and what a soundfont sends by itself at a send of 0, but not what a GS insertion effect sends on. Each is a value to set, not a step: `set_song_info` with `{"synthesizer": {"reverb_gain": 2}}` sends twice as much as the starting 1 does (see `song_info`). The effect's own `level` below (in XG its `return`, see `effects`) sets how loud everything sent to it comes back. Both change the other tracks too: read the value held now in `detail="performed"` first, and compare with `listen` before and after.
+- `detail="performed"` says which effect each send reaches, as `reverb send reaches`, `chorus send reaches` and `delay send reaches` (see `performed`). An insertion effect changes this for the instrument track that goes through it (see `effects`).
+- Muting a track stops what it sends; what the effects already hold of it rings out.
+
+The reverb, chorus, delay and equalizer play unless the song chooses the XG system, which has effects of its own; those, the insertion effects and effects that change during the song are in `effects`.
 
 ```json set_effects
 {"reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2", "level": 50}}
@@ -83,7 +89,7 @@ Delay:
 | `damping` | 0–7 | Highs removed before the delay. |
 | `to_reverb` | 0–127 | How much of the delay goes on into the reverb. |
 
-Equalizer, for the whole song:
+Equalizer, one for all the instrument tracks:
 
 | Setting | Values | Meaning |
 |---|---|---|

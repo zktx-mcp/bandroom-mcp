@@ -452,9 +452,10 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     of the studio's own song processor (``held.mjs audio``), playing the song from its beginning as the page does at
     Play, at ``RATE``, rendered in whole render quanta and cut to those seconds, which its dispatcher turns into frames;
     it ends where the song's last group is delivered, whatever is asked after it. ``sung``: the sung lines it mixes,
-    each {id, sha256, track, seconds, rate, samples, volume, pan} with its samples (little-endian float32); ``mute``:
-    the ids of the tracks switched off ({origins}), instrument and vocal. Its frame count, its samples, interleaved 32-bit
-    floats, and the vocal tracks (by id) whose line the processor's mix added something to in those frames (``audio.mjs``).
+    each {id, sha256, track, seconds, rate, samples, mix: its track's mix levels} with its samples (little-endian
+    float32); ``mute``: the ids of the tracks switched off ({origins}), instrument and vocal. Its frame count, its
+    samples, interleaved 32-bit floats, and the vocal tracks (by id) whose line itself played in those frames
+    (``audio.mjs``).
     Refused when a bank is no longer the one the performance names (SOUNDFONT_CHANGED), or when the engine cannot be
     started, fails or has not ended within its bound (ENGINE_FAILED). The bound is ``TIMEOUT_S`` for starting the run
     and loading its banks, plus the seconds it renders, which start at the song's beginning whatever ``start`` is: it

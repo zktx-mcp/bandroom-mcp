@@ -62,7 +62,7 @@ from bandroom.core.state import (
     track_names_by_id,
     written_entry,
 )
-from bandroom.core.lyrics import LYRICS_FIELDS, VOCAL_MIX, vocal_named, vocal_setting, written as lyrics_written
+from bandroom.core.lyrics import LYRICS_FIELDS, vocal_named, vocal_setting, written as lyrics_written
 from bandroom.core.state import INSTRUMENT, VOCAL, VOCAL_SETTINGS, is_vocal
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.export.smf import bends_beyond, sending
@@ -1336,16 +1336,16 @@ MIX_KEYS = tuple(MIX_LEVELS)
 
 
 def _mix_changed(track: dict[str, Any], given: Any) -> dict[str, int | None]:
-    """The mix levels a track's creation or change gives (``mix``), checked for the levels its kind has (a vocal
-    track's volume and pan, an instrument track's FX sends too): those that differ from the track's own."""
-    keys, whose = (tuple(VOCAL_MIX), "A vocal track's") if is_vocal(track) else (MIX_KEYS, "An instrument track's")
-    return changed_settings(_mix(given, keys, whose), track.get("mix", {}))
+    """The mix levels a track's creation or change gives (``mix``), those that differ from the track's own: the same
+    levels (``MIX_KEYS``), 0-127 each, for an instrument and a vocal track. None for a level means: back to the
+    default."""
+    return changed_settings(_mix(given), track.get("mix", {}))
 
 
-def _mix(value: Any, keys: tuple[str, ...], whose: str) -> dict[str, int | None]:
-    """A track's own mix settings, of ``keys``, 0-127 each. None for a level means: back to the default."""
-    require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(keys)}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.")
-    refuse_unknown(value, keys, "BAD_MIX", "mix settings", where="mix", hint=f"{whose} mix takes: {', '.join(keys)}.")
+def _mix(value: Any) -> dict[str, int | None]:
+    """Mix levels as given, checked."""
+    require(isinstance(value, dict), "BAD_MIX", "'mix' must be an object", where="mix", hint=f"Give any of: {', '.join(MIX_KEYS)}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX}.")
+    refuse_unknown(value, MIX_KEYS, "BAD_MIX", "mix settings", where="mix", hint=f"A track's mix takes: {', '.join(MIX_KEYS)}.")
     for key, level in value.items():
         if level is not None:
             require_whole(level, DATA_BYTE_MIN, DATA_BYTE_MAX, "BAD_MIX", f"mix.{key}", where=f"mix.{key}", hint=f"null returns it to the default. For pan, 0 is left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right.")

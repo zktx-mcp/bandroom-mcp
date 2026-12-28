@@ -103,6 +103,13 @@ async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["
     return {**row, "id": kept}, list(struct.unpack(f"<{count}f", waveform))
 
 
+def lines_of(song):
+    """The sung lines the page asks the song processor to play of a song read with every vocal track on (playback.js
+    ``sungOf``): each vocal track's render, with the track's mix."""
+    return [{"id": v["current"]["id"], "track": v["id"], **{key: v["current"][key] for key in ("seconds", "rate", "samples", "sha256")}, "mix": v["mix"]}
+            for v in song["vocals"] if v.get("current")]
+
+
 # --- the checks -----------------------------------------------------------------------------------------------------
 
 
@@ -142,18 +149,15 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         await ask(empty, "create_track", track="Guide", instrument=73)
         await write(empty, "Guide", notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])  # the note the line is sung on
         store = empty["store"]
-        asked, values = await sung_line(empty, {"volume": 64, "pan": 20})
+        asked, values = await sung_line(empty, {"volume": 64, "pan": 50, "reverb": 0})  # dry: the line itself is measured
         assert (asked["id"], asked["rate"], asked["length"]) == (1, LINE_RATE, len(values))
         guide = store.state["tracks"]["Guide"]["id"]
         assert keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], [{"track": guide, "muted": True}]) is not None
 
         def page_plays(page):
             # what playback.js sends for the song read: its mutes, and each vocal track's render with the track's mix
-            lines = [{"id": v["current"]["id"], "track": v["id"], "seconds": v["current"]["seconds"], "rate": v["current"]["rate"],
-                      "samples": v["current"]["samples"], "sha256": v["current"]["sha256"], "volume": v["mix"]["volume"], "pan": v["mix"]["pan"]}
-                     for v in page.song["vocals"] if v.get("current")]
             assert [v["track"] for v in page.song["vocals"] if v.get("current")] == ["lead"] and page.song["muted"] == [guide]
-            return [{"send": {"type": "mute", "origins": page.song["muted"]}}, page.prepare(1, 0, lines), {"supply": True}, {"until": "ended", "limit": 2000}]
+            return [{"send": {"type": "mute", "origins": page.song["muted"]}}, page.prepare(1, 0, lines_of(page.song)), {"supply": True}, {"until": "ended", "limit": 2000}]
 
         song, _, played = await scene(empty, "common", page_plays, vocals={"1": values})
         outputs = [given(await tool(empty, "listen", {"bars": bars})) for bars in ("1", "2", "1-2")]
@@ -219,13 +223,13 @@ async def check_two_vocal_tracks_with_one_vocoder_or_two_each_keep_and_mix_their
             await ask(empty, "create_track", track=track, instrument=73)
             await write(empty, track, notes=[{"position": "2:1:0", "pitch": pitch, "duration": "4n"}])
         store = empty["store"]
-        lead, lead_values = await sung_line(empty, {"volume": 90, "pan": 20})
+        lead, lead_values = await sung_line(empty, {"volume": 90, "pan": 50, "reverb": 0})  # both dry: the lines themselves are measured
         # the tracks the vocal tracks are fitted to are off, as a person mutes them: in bar 2 only the vocal tracks sound
         off = [{"track": store.state["tracks"][track]["id"], "muted": True} for track in ("Guide", "Low")]
         keep_mutes(empty["ws"], store, monotonic() + 60, store.state["revision"], off)
         frames = 2 * RATE  # a bar of 4/4 at 120 bpm
         for vocoder, hz in ((SUNG_BY["vocoder"], 165), ("test/vocoder2", 220)):
-            low, low_values = await sung_line(empty, {"volume": 40, "pan": 100}, name="low", track="Low", voice="test/voice2", vocoder=vocoder, hz=hz)
+            low, low_values = await sung_line(empty, {"volume": 40, "pan": 78, "reverb": 0}, name="low", track="Low", voice="test/voice2", vocoder=vocoder, hz=hz)
             assert low["id"] != lead["id"] and (low["provenance"]["voice"], low["provenance"]["vocoder"]) == ("test/voice2", vocoder)
             assert len(low_values) == len(lead_values)  # sung on notes at the same time
             said, audio = given(await tool(empty, "listen", {"bars": "2"}))

@@ -2085,7 +2085,8 @@ const SPESSA_BUFSIZE = 128;
 * The gain of a part's sends into the GS system effects (reverb, chorus, delay), on top of the send level.
 * Measured on Sound Canvas VA: a part at full send reaches the effects 1.2 times louder than spessasynth's mono
 * voice signal.
-* @internal
+*
+* @group Synthesizer.Constants
 */
 const GS_SENDS_GAIN = 1.2;
 // src/utils/midi_hacks.ts
@@ -9254,7 +9255,7 @@ function sf2DefaultModulators() {
 		if (m.transformType !== 0 || m.secondarySource.toSourceEnum() !== 0) continue;
 		const source = m.primarySource.toSourceEnum();
 		if (source === 650 && m.destination === GeneratorTypes.pan) m.transformAmount = SF2_PAN_AMOUNT;
-		else if (source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend) m.transformAmount = SF2_SEND_AMOUNT;
+		else if (source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend) m.transformAmount = 200;
 	}
 	defaults.modulators.push(new DecodedModulator(258, 0, GeneratorTypes.initialFilterFc, -2400, 0), new DecodedModulator(13, 0, GeneratorTypes.vibLfoToPitch, 50, 0));
 	return defaults;
@@ -61440,6 +61441,6 @@ var SpessaSynthProcessor = class {
 		return parts;
 	}
 };
-export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, audioToWav, presetIdentity, rhythmGroupOf, rhythmKeyRespondsToNoteOff, senseVelocity, sf2Overrides, soundKey, soundingPitch, wavToAudio, zonePreset };
+export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, GS_SENDS_GAIN, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SF2_PAN_AMOUNT, SF2_SEND_AMOUNT, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, audioToWav, presetIdentity, rhythmGroupOf, rhythmKeyRespondsToNoteOff, senseVelocity, sf2Overrides, soundKey, soundingPitch, wavToAudio, zonePreset };
 
 //# sourceMappingURL=index.js.map

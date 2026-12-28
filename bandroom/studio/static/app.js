@@ -61,7 +61,7 @@ export const studio = {
 // tick, value, ...] in time order from tick 0, each holding until the next one starts: what holds where, "none"
 // included, is decided where the series is made. The page only finds the span a tick falls in; null for an empty
 // series.
-function spanAt(spans, tick) {
+export function spanAt(spans, tick) {
   return spans[lastStartAt(spans, tick)] ?? null;
 }
 
@@ -1813,6 +1813,7 @@ export function redrawPlayhead({ follow = false } = {}) {
   drawArrange();
   drawRoll();
   updateSounding();
+  studio.onSendsHere?.(); // the Mix view's effect sends (mix.js)
   syncTransport();
   if (studio.onPlayhead) studio.onPlayhead(studio.playhead ?? 0);
   if (follow && studio.playhead != null) keepInView(studio.playhead);

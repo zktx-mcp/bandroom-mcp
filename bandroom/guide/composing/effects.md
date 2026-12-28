@@ -9,12 +9,14 @@ The synthesizer plays in one system at a time, which the song's reset message ch
 | System | Effects it runs | How a track reaches them |
 |---|---|---|
 | GS (also without any reset), General MIDI 1 and 2 | `reverb`, `chorus`, `delay`, `eq`, `gs_insertion` | Its `reverb`, `chorus` and `delay` sends; `gs.eq`; `gs.efx` for the insertion effect. |
-| XG (`xg_on`) | `xg_reverb`, `xg_chorus`, `xg_variation`, `xg_insertion1`, `xg_insertion2`, `xg_insertion3`, `xg_insertion4` | Its `reverb` and `chorus` sends; its `delay` send into `xg_variation` while that is connected as `system`; an insertion effect names its one track. |
+| XG (`xg_on`) | `xg_reverb`, `xg_chorus`, `xg_variation`, `xg_insertion1`, `xg_insertion2`, `xg_insertion3`, `xg_insertion4` | Its `reverb` and `chorus` sends; its `delay` send into `xg_variation` while that is connected as `system`, except from a track an insertion effect names; an insertion effect names its one track. |
 
 - Settings for the other system are taken, kept and sent, and are not heard. `get_state` with `detail="song"` shows what you set. `detail="performed"` shows `system`, `effects run` (`gs`, `xg`, or `off` when `synthesizer.effects` is false; see `song_info`) and what each effect holds: the values it plays by, and beside them a value it was sent and did not take (see `performed`).
 - After `gm_on` the synthesizer runs the GS effects as they start and takes none of the settings `set_effects` and `effects` entries give them. It still takes General MIDI 2's own messages for the reverb's type and time and the chorus, sent as `data` (see `song_info`).
-- In XG a track with `gs.efx` on goes into an insertion effect that does not run, so it is silent. The equalizer does not run there either.
-- Vocal tracks go through none of these.
+- While the XG effects run, a track with `gs.efx` on has no dry sound: it goes into the GS insertion effect, which does not run there. It is silent unless an XG insertion effect names it (`xg_insertion1` to `xg_insertion4`, or `xg_variation` connected as `insertion`). Then its `reverb` and `chorus` sends, taken after that effect, can still be heard. The equalizer does not run in XG either.
+- A vocal track reaches these effects by its three sends only, as in the table. It plays through no equalizer and no insertion effect, so an effect cannot name it as its `track`.
+- An insertion effect changes what an instrument track's own sends do. In GS, a track with `gs.efx` on is sent on by the insertion's `to_reverb`, `to_chorus` and `to_delay` instead, which the song's send gains (`reverb_gain` and the others) do not scale. In XG, a track an insertion effect names keeps its `reverb` and `chorus` sends, taken after the effect. There the send number and the song's gain alone decide how much goes out (127 sends all of it at a gain of 1), and what the soundfont, an NRPN or a drum's own send sets does not count, so it can be more or less than the track sends without the effect. But its `delay` send reaches nothing, also while `xg_variation` is connected as `system`. The `delay` sends of the other tracks, vocal ones included, still reach it.
+- `detail="performed"` says for each send which effect it reaches at a place (`delay send reaches: xg_variation`), or `nothing`: the effects are off, the song's gain for that send is 0 (`reverb_gain` and the others; see `song_info`), or, for the delay send in XG, `xg_variation` is not connected as `system`. It speaks of the song. It does not say whether a track sends anything, what an insertion effect changes for its track (above), or how loud the effect comes back.
 
 ## Effects with types of their own
 
@@ -47,12 +49,12 @@ A track plays through it with `gs`:
 | `control1_depth`, `control2_depth` | `gs_insertion` | −64 to 63: how far, and which way. |
 | `return`, `pan` | `xg_reverb`, `xg_chorus`, `xg_variation` | 0–127: how loud the effect comes back, and where (64 center). |
 | `to_reverb`, `to_chorus` | `xg_chorus` (reverb only), `xg_variation` | 0–127: how much of it goes on into those. |
-| `connection` | `xg_variation` | `insertion` (the start): it plays on the one track it names, and its `return`, `pan` and sends do nothing. `system`: it is a third shared effect, fed by the tracks' `delay` sends. |
+| `connection` | `xg_variation` | `insertion` (the start): it plays on the one track it names, and its `return`, `pan` and sends do nothing. `system`: it is a third shared effect, fed by the tracks' `delay` sends, instrument and vocal, except of a track an insertion effect names. |
 | `track` | `xg_variation`, `xg_insertion1` to `xg_insertion4` | The name of the instrument track it plays on; `null` for none, from a bar on too (below). The other tracks do not go through it. |
 
 - There is one GS insertion effect: every track with `gs.efx` on is mixed into it together. Two guitars through one overdrive distort each other. XG's insertion effects take one track each.
 - An XG effect keeps its track when the track is renamed. When that track is deleted, the effect plays on none and reads as `{"gone_track": id}`; it never moves to another track that takes the name. Name a track to use it again.
-- Naming a track here changes nothing on the track, so its owner and lock do not matter. Several effects may name one track: it then goes through `xg_insertion1` to `xg_insertion4` in that order, and `xg_variation` last. The track's own `reverb` and `chorus` sends take the sound after them.
+- Naming a track here changes nothing on the track, so its owner and lock do not matter. Several effects may name one track: it then goes through `xg_insertion1` to `xg_insertion4` in that order, and `xg_variation` last. The track's own `reverb` and `chorus` sends take the sound after them; its `delay` send reaches nothing.
 - Another `type` drops the `parameters` of the type before it, because they are that type's; the answer lists them as `parameters_gone`. The other settings stay.
 - Give only what should change. `null` returns a setting to the type's own value, and `unset` with an effect's name takes the whole effect away.
 - `drive`, `feedback` and `level` can raise the level a lot. `listen` to the bars where the effect enters.
@@ -67,6 +69,7 @@ A track plays through it with `gs`:
 
 - An entry sends what it gives, there, and nothing else: it does not know what came before it, so give values, not `null`. Only `track` takes `null` there: `{"bar": 17, "effects": {"xg_insertion1": {"track": null}}}` takes the effect off its track from that bar. That track's own sends, and those of a drum track's single keys, work again from there, which the type `thru` does not give back.
 - `type` chooses a type at that place, and its parameters start from that type's values. To move a parameter of the type already playing without choosing it again, name that type as `of_type` beside `parameters`. Choosing the type already playing starts it over from those values; an XG effect leaves it as it is while none of its parameters has changed.
+- A change to a shared effect applies to what every track sends to it, vocal ones too. A change to an insertion effect applies to the instrument tracks that go through it. Whether you hear it depends on how much is sent and how loud the effect comes back.
 - The next entry or a reset message changes it again. Nothing returns by itself at the end of a section: place the old values where they should come back.
 - For a parameter that should glide, use `control1_source` with a controller curve in a clip (see `automation`).
 

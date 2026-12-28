@@ -21,7 +21,7 @@ Errors include `code`, `message`, `where` and `hint`; `affected` can name sectio
 | `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | The program number or exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `LIBRARY_MISSING` | The instrument or version is not in the song library. | Read `get_state` with `detail="song"` for the references, or give a program number. |
 | `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry lacks a position or an instrument, is out of order, shares a position, or sits at the start or past the song's end. | The track's `instrument` plays from the start. |
-| `BAD_MIX` | Unknown setting or invalid level. | Whole numbers 0–127 for `volume`, `pan` and, for instruments only, `reverb`, `chorus`, `delay`. |
+| `BAD_MIX` | Unknown setting or invalid level. | Whole numbers 0–127 for `volume`, `pan`, `reverb`, `chorus` and `delay`, on instrument and vocal tracks. |
 | `BAD_BEND_RANGE` | `bend_range` is not semitones from 0 to 127.99 in whole cents (at most two decimals). | |
 | `BAD_TUNING`, `BAD_GS`, `BAD_XG`, `BAD_MODE_MESSAGE` | `fine_tuning`, `coarse_tuning` or `modulation_depth_range` is out of range or `coarse_tuning` not whole; a GS or XG part setting is unknown, out of range, the track's own setting under another name, or a drum track's on a pitched one; a mode message is unknown, out of order, past the song, or has misplaced `channels`. | See `channel` for the ranges. |
 | `BAD_SYNTHESIZER` | A `synthesizer` setting is unknown or its value is not one it takes. | `get_guide(block="synthesizer")` lists them; see `song_info` and `channel`. |

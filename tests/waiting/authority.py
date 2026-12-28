@@ -16,7 +16,7 @@ from bandroom.engine import performance
 from bandroom.export.system_exclusive import gs_data
 
 from ..authority_reads import at, bar, bar_rows, check_sound, check_unavailable, lane, sound
-from ..authority_support import chunks, events, track_row, unpack_rmidi
+from ..authority_support import chunks, events, lists_without_dmod, soundfont_of, track_row, unpack_rmidi
 from ..midi_view import song_bytes
 from ..support import chunk, finished, new_occurrences, opened
 from .harness import (
@@ -214,17 +214,14 @@ async def check_the_download_keeps_the_source_low_bytes_and_does_not_trim_silent
     async with project() as empty:
         folder = await install(empty, generators=None)
         path = folder / DEFAULT
-        source = path.read_bytes()
-        (_, file), = chunks(source)
-        lists = {block[:4]: block[4:] for kind, block in chunks(file[4:]) if kind == b"LIST"}
+        lists = lists_without_dmod(path.read_bytes())
         high = dict(chunks(lists[b"sdta"]))[b"smpl"]
         # Set low bytes in a negative and a positive point of the technical fixture.
         points = len(high) // 2
         low = bytearray(points + points % 2)
         low[3], low[97] = 91, 255
         lists[b"sdta"] = chunk(b"smpl", high) + chunk(b"sm24", bytes(low))
-        lists[b"INFO"] = b"".join(chunk(k, v) for k, v in chunks(lists[b"INFO"]) if k != b"DMOD")
-        path.write_bytes(chunk(b"RIFF", b"sfbk" + b"".join(chunk(b"LIST", name + block) for name, block in lists.items())))
+        path.write_bytes(soundfont_of(lists))
         await ask(empty, "create_track", track="Lead", instrument={"program": 40, "bank_lsb": 7})
         _, file = await rmidi_file(empty)
         midi, headers, blocks = unpack_rmidi(file)

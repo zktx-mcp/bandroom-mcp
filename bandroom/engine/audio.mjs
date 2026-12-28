@@ -6,14 +6,14 @@
 // of the sung lines are the studio's, unchanged; nothing is previewed.
 //
 // Input (held.mjs audio): the job {"rate", "schedule", "banks": [{"id", "role", "sha256", "size"}], "performance",
-// "start", "end", "vocals": [{"id", "sha256", "track", "seconds", "rate", "samples", "volume", "pan", "size"}], "mute":
-// {"origins": the ids of the tracks switched off}}, "start" and "end" in seconds on the song's time map, each bank's bytes, then each sung line's
+// "start", "end", "vocals": [{"id", "sha256", "track", "seconds", "rate", "samples", "mix": its track's levels, "size"}],
+// "mute": {"origins": the ids of the tracks switched off}}, "start" and "end" in seconds on the song's time map, each bank's bytes, then each sung line's
 // samples (held.mjs readVocals). The processor renders
 // from frame 0 in whole quanta until it has rendered through the end or the song has ended; the processor's dispatcher
 // turns the two times into frames (ScheduleCursor.frameOf), and the output stops where the song's last group is
 // delivered, as the studio's does. A sample that is not a finite number fails the run.
 // Output on stdout: one line of JSON {"start": first frame, "frames": frame count, "sung": the vocal track ids whose line
-// added something to those frames, as the processor's mix recorded it}, then the frames' samples, interleaved left and
+// itself played in those frames, as the processor's mix recorded it}, then the frames' samples, interleaved left and
 // right, as 32-bit floats in this machine's byte order.
 
 const QUANTUM = 128; // the frames of one render quantum (Web Audio 1.0)
@@ -45,7 +45,7 @@ export async function commonAudio(job, banks, vocals = []) {
 
   send({ type: "mute", origins: job.mute?.origins ?? [] });
   send({ type: "prepare", generation: 1, performance: job.performance, banks: job.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 })),
-         vocals: vocals.map(({ id, sha256, track, seconds, rate, samples, volume, pan }) => ({ id, sha256, track, seconds, rate, samples, volume, pan })),
+         vocals: vocals.map(({ id, sha256, track, seconds, rate, samples, mix }) => ({ id, sha256, track, seconds, rate, samples, mix })),
          target: { tick: 0, seconds: 0 } });
   const need = heard().find((a) => a.type === "need");
   if (need) {
@@ -56,7 +56,7 @@ export async function commonAudio(job, banks, vocals = []) {
   }
 
   // The frames kept, as the instance prepared to play counts them; and the record the processor's own mix keeps of the
-  // vocal tracks whose line adds something to those frames (SongProcessor.heard).
+  // vocal tracks whose line itself plays in those frames (SongProcessor.heard).
   const cursor = processor.candidate?.cursor;
   if (!cursor) throw new Error("The song processor did not prepare the song");
   const start = cursor.frameOf(job.start);

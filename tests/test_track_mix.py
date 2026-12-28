@@ -116,18 +116,23 @@ def test_the_person_mixes_instrument_and_vocal_tracks_in_one_change(song, studio
     status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 40}, str(drums["id"]): {"volume": 38}, str(verse1["id"]): {"volume": 40}}})
     assert status == 200, answer
     assert answer["tracks"]["Piano"]["mix"]["volume"] == 40 and answer["tracks"]["Drums"]["own_mix"] == ["volume"]
-    assert answer["tracks"]["verse1"] == {"mix": {"volume": 40, "pan": 64}, "own_mix": ["volume"]}
+    mixed = {"volume": 40, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}  # its own defaults, not its guide's
+    assert answer["tracks"]["verse1"] == {"mix": mixed, "own_mix": ["volume"]}
     change, = [c for c in payload(tool(song, "get_history"))["changes"] if c["type"] == "mix_set"]
     assert (change["author"], change["target"]) == ("human", "tracks Piano, Drums, verse1")
     # what the AI reads: the mix heard, and the fit still current (the mix is not part of what is sung)
     read = payload(tool(song, "get_state", {"detail": "lyrics", "track": "verse1"}))
-    assert (read["mix"], read["own_mix"], read["state"]) == ({"volume": 40, "pan": 64}, ["volume"], "current")
+    assert (read["mix"], read["own_mix"], read["state"]) == (mixed, ["volume"], "current")
     again = studio_song(studio)
     assert [t["mix"]["volume"] for t in again["tracks"]] == [40, 38]
-    assert [v["mix"] for v in again["vocals"]] == [{"volume": 40, "pan": 64}]
-    # a vocal track's mix is its volume and pan: an FX send is an instrument track's alone, and refuses the whole change
+    assert [v["mix"] for v in again["vocals"]] == [mixed]
+    # its sends move as an instrument track's do, in one change with them; a 0 the person sets is a level of its own
+    status, answer = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"delay": 20}, str(verse1["id"]): {"reverb": 0, "delay": 90}}})
+    assert status == 200, answer
+    assert answer["tracks"]["verse1"] == {"mix": {**mixed, "reverb": 0, "delay": 90}, "own_mix": ["delay", "reverb", "volume"]}
+    # a level that is none refuses the whole change
     revision = song["store"].latest_revision()
-    status, refused = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 50}, str(verse1["id"]): {"reverb": 40}}})
+    status, refused = post(studio, "/api/mix", {"tracks": {str(piano["id"]): {"volume": 50}, str(verse1["id"]): {"chorus": 128}}})
     assert (status, refused["error"]["code"], song["store"].latest_revision()) == (400, "BAD_MIX", revision)
 
 

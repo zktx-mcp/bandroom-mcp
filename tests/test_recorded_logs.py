@@ -13,12 +13,13 @@ beats; `track_changes` renames, locks, unlocks and deletes tracks; `tags` writes
 a renamed section and a track renamed and named back; `sounds` chooses a variation by bank, drum kits, a second drum
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages, gives an instrument by
 its numbers and writes key pressure, NRPN values and a shape per point; `lyrics` makes a vocal track and writes its
-words before any instrument track, makes two more vocal tracks (one with its own mix) and fits them as two verses to
-the two occurrences of one melody (with a held syllable, a note not sung, and marks with a hint and with a language),
-makes them stale with a melody change, writes the melody back and clears the first vocal track's words; then the
-person moves the volumes of the instrument track and a vocal track together in one change, as the Mix view's linked
-volume does; last, the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one, voice color and
-pronunciation of the other); `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
+words before any instrument track, makes two more vocal tracks (one with its own mix, its reverb, chorus and delay sends
+too) and fits them as two verses to the two occurrences of one melody (with a held syllable, a note not sung, and marks
+with a hint and with a language), makes them stale with a melody change, writes the melody back and clears the first
+vocal track's words; then the person moves the volumes of the instrument track and a vocal track together in one change,
+as the Mix view's linked volume does; the agent changes what sings the vocal tracks (voice, vocoder and lexicons of one,
+voice color and pronunciation of the other); last, the agent changes one vocal track's delay send and takes its chorus
+send back to the default, and the person sets the other's reverb send to zero; `synthesizer` sets what a song and its tracks reach on the synthesizer: every effect, every
 kind of ``system_exclusive`` entry but the synthesizer's own settings, XG part settings, drum parts, the synthesizer's own
 settings and a single key's bend; `placed_settings` changes on the song's bars what a track's part and channel hold (a
 random pan over the mix, the bend range under bends that hold, the octave's tuning, the mono and poly switch), the keys of

@@ -81,14 +81,15 @@ def test_the_mix_is_the_tracks_place_and_no_part_of_what_is_sung(store: EventSto
     write_lead(store)
     sung = input_now(store)
     lead = lambda: store.state["tracks"]["lead"]  # noqa: E731
-    assert vocal_mix(lead()) == VOCAL_MIX == {"volume": 100, "pan": 64}
-    store.append("ai.main", "track_updated", {"track": "lead", "mix": {"volume": 90, "pan": None}})  # null: the default, not kept
-    assert lead()["mix"] == {"volume": 90}
-    assert vocal_mix(lead()) == {"volume": 90, "pan": 64}
+    assert vocal_mix(lead()) == VOCAL_MIX == {"volume": 100, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}
+    # null: the default, not kept; a send of 0 is the track's own
+    store.append("ai.main", "track_updated", {"track": "lead", "mix": {"volume": 90, "pan": None, "reverb": 0, "delay": 30}})
+    assert lead()["mix"] == {"volume": 90, "reverb": 0, "delay": 30}
+    assert vocal_mix(lead()) == {"volume": 90, "pan": 64, "reverb": 0, "chorus": 0, "delay": 30}
     assert input_now(store) == sung  # the same render plays on
     rewrite_lead(store, SPLIT)  # its words written again: the mix is the track's, not the words'
-    assert lead()["mix"] == {"volume": 90}
-    for wrong, where in (({"send": 3}, "mix"), ({"volume": 128}, "mix.volume"), ({"pan": "left"}, "mix.pan"), ([90], "mix")):
+    assert lead()["mix"] == {"volume": 90, "reverb": 0, "delay": 30}
+    for wrong, where in (({"send": 3}, "mix"), ({"volume": 128}, "mix.volume"), ({"reverb": -1}, "mix.reverb"), ({"pan": "left"}, "mix.pan"), ([90], "mix")):
         with pytest.raises(BandroomError) as refused:
             store.append("ai.main", "track_updated", {"track": "lead", "mix": wrong})
         assert (refused.value.code, refused.value.where) == ("BAD_MIX", where)

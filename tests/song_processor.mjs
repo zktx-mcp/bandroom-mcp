@@ -16,6 +16,7 @@
 // - spans: each span the dispatcher moves an instance's engine by (its process calls), with the instance, the frame it
 //   starts at and its frames;
 // - voices: the active voices of the instance that plays, after each quantum (the actual pool, not what is heard);
+// - sung_held: after each step, how many of the sung samples given so far the lines of the instance that plays reach;
 // - the one stereo output of every quantum, in order, written once as a 32-bit float WAV file by the vendored engine's
 //   own writer (AudioFiles.writeWAV), labelled song-only (the song processor's output alone, no preview and no mix with
 //   anything else). The checks and anyone listening read that one file.
@@ -37,7 +38,7 @@
 // - {"quanta": n}: n render quanta;
 // - {"until": answer type, "limit": n}: render quanta until the processor posts an answer of that type, at most n.
 // Output: the result path gets JSON {"label": "song-only", "rate", "frames", "answers": [{"quantum", ...answer}],
-// "banks", "deliveries", "transitions", "spans", "voices": [[voice] after each quantum], "failed_first": the code the
+// "banks", "deliveries", "transitions", "spans", "voices": [[voice] after each quantum], "sung_held", "failed_first": the code the
 // first ask failed with under "fail_once" (null without it, "loaded" if it did not fail)}.
 import { register } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -190,6 +191,29 @@ function watch() {
   synth.onNoteTransition = ({ time, ...transition }) => transitions.push({ generation, frame: frameOf(time), ...transition });
 }
 
+// The sung samples given to the processor, and how many of them the lines of the instance that plays still reach, by any
+// field of theirs, after each step
+const given = new Set();
+const samplesOf = (list) => {
+  const samples = Float32Array.from(list);
+  given.add(samples);
+  return samples;
+};
+const sungHeld = [];
+function heldBy(root) {
+  const seen = new Set();
+  const todo = [root];
+  while (todo.length) {
+    const value = todo.pop();
+    if (value === null || typeof value !== "object" || seen.has(value)) continue;
+    seen.add(value);
+    if (ArrayBuffer.isView(value)) continue;
+    if (value instanceof Map) todo.push(...value.keys(), ...value.values());
+    else todo.push(...(value instanceof Set ? value : Object.values(value)));
+  }
+  return [...given].filter((samples) => seen.has(samples)).length;
+}
+
 const output = []; // one stereo pair of Float32Arrays per quantum
 const voices = [];
 function render() {
@@ -206,14 +230,14 @@ function render() {
 
 for (const step of job.steps) {
   if (step.send?.add)
-    send({ ...step.send, add: Object.fromEntries(Object.entries(step.send.add).map(([content, samples]) => [content, Float32Array.from(samples)])) });
+    send({ ...step.send, add: Object.fromEntries(Object.entries(step.send.add).map(([content, samples]) => [content, samplesOf(samples)])) });
   else if (step.send) send(step.send);
   else if (step.supply) {
     const need = answers.findLast((a) => a.type === "need");
     if (!need) throw new Error("No need to supply");
     const add = Object.fromEntries(need.banks.map((id) => [id, bytes(job.files[id])]));
     // the sung lines it names, by id, as the page copies them (job.vocals: {id: [sample]})
-    const vocals = Object.fromEntries((need.vocals ?? []).map((id) => [id, Float32Array.from(job.vocals[id])]));
+    const vocals = Object.fromEntries((need.vocals ?? []).map((id) => [id, samplesOf(job.vocals[id])]));
     send({ type: "supply", generation: need.generation, add, vocals, ...(need.schedule ? { schedule: job.playback.schedule } : {}) });
   } else if (step.quanta) for (let i = 0; i < step.quanta; i++) render();
   else if (step.until) {
@@ -222,6 +246,7 @@ for (const step of job.steps) {
     if (!answers.slice(seen).some((a) => a.type === step.until)) throw new Error(`No "${step.until}" in ${step.limit} quanta`);
   } else throw new Error(`Unknown step ${JSON.stringify(step)}`);
   watch();
+  sungHeld.push(heldBy(processor.live?.sung));
 }
 
 // One stereo output, by the engine's own writer, as it was rendered (not normalized)
@@ -233,4 +258,4 @@ output.forEach(([l, r], q) => {
   right.set(r, q * QUANTUM);
 });
 writeFileSync(job.wav, Buffer.from(core.AudioFiles.writeWAV([left, right], job.rate, { format: "f32le", normalizeAudio: false })));
-writeFileSync(job.result, JSON.stringify({ label: "song-only", rate: job.rate, frames, answers, banks, deliveries, transitions, spans, voices, failed_first: failedFirst }));
+writeFileSync(job.result, JSON.stringify({ label: "song-only", rate: job.rate, frames, answers, banks, deliveries, transitions, spans, voices, sung_held: sungHeld, failed_first: failedFirst }));

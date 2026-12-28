@@ -78,7 +78,7 @@
    }
   }
  },
- "revision": 17,
+ "revision": 19,
  "song": {
   "bpm": 100,
   "key": "C",
@@ -168,6 +168,7 @@
     }
    ],
    "mix": {
+    "reverb": 0,
     "volume": 70
    },
    "owner": "ai.main",
@@ -220,7 +221,9 @@
     }
    ],
    "mix": {
+    "delay": 35,
     "pan": 40,
+    "reverb": 70,
     "volume": 90
    },
    "owner": "ai.main",
