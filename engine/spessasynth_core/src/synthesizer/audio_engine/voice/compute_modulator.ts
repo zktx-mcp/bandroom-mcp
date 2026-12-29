@@ -1,3 +1,7 @@
+// Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): finalGeneratorValue is exported and gives the whole
+// value a voice holds, where upstream leaves the cut to the Int16Array it is stored in (Voice.modulatedGenerators), so
+// the pan and the sends of a sound of no channel are limited and cut by the same function (../channel/centered_sound.ts).
+// Each voice's values are the same as upstream's: storing a number there cuts it toward zero too.
 import {
     GeneratorLimits,
     GENERATORS_AMOUNT,
@@ -22,12 +26,12 @@ const OFFSET_GENERATORS = new Int16Array(GENERATORS_AMOUNT);
 const GENERATOR_SUMS = new Float64Array(GENERATORS_AMOUNT);
 
 /**
- * The final value of a generator after its modulators.
- * sampleModes is truncated toward zero and any value other than 0 to 4 means 0 (SFe 4.0, section 7.1).
+ * The final value of a generator after its modulators: limited, then truncated toward zero to a whole value.
+ * sampleModes is truncated first and any whole value other than 0 to 4 means 0 (SFe 4.0, section 7.1).
  * @param generator The generator type.
  * @param sum The generator plus its modulators.
  */
-function finalGeneratorValue(generator: GeneratorType, sum: number) {
+export function finalGeneratorValue(generator: GeneratorType, sum: number) {
     if (generator === GeneratorTypes.sampleModes) {
         const mode = Math.trunc(sum);
         return mode >= 0 && mode <= 4 ? mode : 0;
@@ -38,10 +42,12 @@ function finalGeneratorValue(generator: GeneratorType, sum: number) {
         generator === GeneratorTypes.initialFilterFc
             ? undefined
             : GeneratorLimits[generator];
-    return limit
-        ? Math.min(limit.max, Math.max(limit.min, sum))
-        : // Unused generator or initialFilterFc, only prevent the overflow
-          Math.min(32_767, Math.max(-32_768, sum));
+    return Math.trunc(
+        limit
+            ? Math.min(limit.max, Math.max(limit.min, sum))
+            : // Unused generator or initialFilterFc, only prevent the overflow
+              Math.min(32_767, Math.max(-32_768, sum))
+    );
 }
 
 /**

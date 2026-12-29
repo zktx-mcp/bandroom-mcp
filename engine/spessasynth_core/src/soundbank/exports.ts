@@ -1,12 +1,6 @@
 // Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0).
 // SF2 overrides for moving instruments between banks with different defaults.
-// SF2_PAN_AMOUNT and SF2_SEND_AMOUNT are the amounts of the default pan, reverb and chorus modulators of an SF2 bank
-// without a DMOD chunk, for a host that mixes other audio with the parts.
-export {
-    SF2_PAN_AMOUNT,
-    SF2_SEND_AMOUNT,
-    sf2Overrides
-} from "./soundfont/sf2_compatibility";
+export { sf2Overrides } from "./soundfont/sf2_compatibility";
 export * from "./types";
 export * from "./enums";
 export * from "./basic_soundbank/midi_patch";

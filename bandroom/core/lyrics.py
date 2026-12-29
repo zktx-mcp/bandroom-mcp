@@ -69,8 +69,8 @@ if TYPE_CHECKING:
 LYRICS_FIELDS = ("track", *WORDS)
 # The mix level a vocal track has where it sets none, for each level a track has (``export.mix.MIX_LEVELS``): the values
 # a part starts with in the synthesizer (volume 100, centered, reverb 40, no chorus or delay). What a level
-# does to the line, as it does to an instrument, is the song processor's (``studio/static/engine/worklet.js``
-# ``sungLevels``).
+# does to the line is decided where the song plays (``studio/static/engine/worklet.js`` ``SungLines``): the volume there,
+# the pan and the sends by the synthesizer, as it does an instrument's.
 VOCAL_MIX = {"volume": 100, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}
 # What sings lyrics, as a vocal track names it: each by its folder inside Resources/ (``resource_path``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))

@@ -1701,7 +1701,14 @@ export class SpessaSynthProcessor {
         for (const c of this.midiChannels) {
             if (c.voiceSendBufferCount > 0) {
                 for (let i = 0; i < c.voiceSendBufferCount; i++)
-                    mixVoiceSendBuffer(c, c.voiceSendBuffers[i], sampleCount);
+                    mixVoiceSendBuffer(
+                        this,
+                        c.voiceSendBuffers[i],
+                        c.outputLeft,
+                        c.outputRight,
+                        0,
+                        sampleCount
+                    );
                 c.voiceSendBufferCount = 0;
             }
         }

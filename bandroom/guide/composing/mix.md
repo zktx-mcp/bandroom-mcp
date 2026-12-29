@@ -104,6 +104,7 @@ Equalizer, one for all the instrument tracks:
 - Read `get_state` with `detail="song"` for the settings you wrote. Read `detail="performed"` for available values after the synthesizer processes messages, including events at the start of the requested bar. The studio draws the same series for `gsReverb`, `gsChorus`, `gsDelay` and `gsEq`. See `performed`.
 - The track sends and the song’s effect settings are separate. Check the held values after a reset and see `channel` for the track’s `gs.eq` setting.
 - The settings travel in the MIDI file as Roland GS messages. A synthesizer that does not follow GS uses its own effects instead.
+- An instrument track's pan and sends are in a MIDI or RMIDI file as the same numbers, but another player may answer them differently, even with the same soundfont: it may need a pan further from 64 to reach the side, or send more or less to its reverb and chorus at the same number. Listen to the file in the player it is meant for and adjust it there if needed. The WAV file holds the studio's own sound.
 - GS has no message for `spessa1`. The studio, `listen` and the WAV file play it; a MIDI or RMIDI file has the reverb's other settings without that type, so it plays them on the reverb it had before (`hall2` at the start), and `export_midi` lists `reverb.type` in `not_in_file`. Where the file must sound alike, choose one of the eight.
 
 ## How to use it

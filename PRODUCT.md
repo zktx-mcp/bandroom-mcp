@@ -97,7 +97,7 @@ Give instrument and vocal tracks a comparable response to the same mix gesture. 
 
 A completed mix gesture is one recorded song edit, including a linked adjustment. Preserve the settings across reopening, backup and restore. Use the shared writing rules, existing ownership boundaries and common playback and listening path. Changing mix alone must preserve words, fit, vocal expression, voice choices and saved vocal audio.
 
-For 0.0.5, integrating the shared mix leaves effect strength and MIDI compatibility open for review before publication. Follow plan §10 for the order, the decision and any necessary corrections. Distinguish what the MIDI file preserves from how players interpret it and from settings specific to the common audio output.
+Extract shared pan and reverb, chorus and delay send functions from the managed SpessaSynth Core source. Use those functions for instruments and saved vocals. For vocals use the managed engine’s defaults for a centered sound, including SoundFont 2 pan, reverb and chorus and Core’s CC94 for GS delay or XG system variation. Bandroom supplies the vocal samples at the right time and rate with their mute and volume applied. Preserve instrument-specific modulation and routing. Do not allocate an instrument or MIDI channel to play a vocal. Keep the shared effect algorithms and gains. Mark the integration in source comments with the upstream version, commit, purpose and what to check when upgrading. Before publication verify and report how MIDI compatibility and effect strength are affected. Distinguish what the MIDI file preserves from how players interpret it and from settings specific to the common audio output.
 
 ## Development and acceptance here
 

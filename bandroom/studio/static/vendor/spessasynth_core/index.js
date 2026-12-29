@@ -2085,8 +2085,7 @@ const SPESSA_BUFSIZE = 128;
 * The gain of a part's sends into the GS system effects (reverb, chorus, delay), on top of the send level.
 * Measured on Sound Canvas VA: a part at full send reaches the effects 1.2 times louder than spessasynth's mono
 * voice signal.
-*
-* @group Synthesizer.Constants
+* @internal
 */
 const GS_SENDS_GAIN = 1.2;
 // src/utils/midi_hacks.ts
@@ -8730,6 +8729,14 @@ var ModulatorSource = class ModulatorSource {
 				break;
 			case ModulatorControllerSources.modulationDepthRange: x = SOURCE_VALUE_14_BIT[Math.min(16383, Math.round(channel.midiParameters.modulationDepth * 1.28) * 8)];
 		}
+		return this.getCurveValue(x);
+	}
+	/**
+	* Gets the value this source gives at a source value.
+	* @param x The source value, 0 to 16,384.
+	* @internal
+	*/
+	getCurveValue(x) {
 		const curve = this.storedCurve;
 		if (curve instanceof CustomCurve) return curve.getValue(x, this.isBipolar, this.isNegative);
 		return curve.tables[(this.isBipolar ? 2 : 0) | (this.isNegative ? 1 : 0)][x];
@@ -9255,7 +9262,7 @@ function sf2DefaultModulators() {
 		if (m.transformType !== 0 || m.secondarySource.toSourceEnum() !== 0) continue;
 		const source = m.primarySource.toSourceEnum();
 		if (source === 650 && m.destination === GeneratorTypes.pan) m.transformAmount = SF2_PAN_AMOUNT;
-		else if (source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend) m.transformAmount = 200;
+		else if (source === 219 && m.destination === GeneratorTypes.reverbEffectsSend || source === 221 && m.destination === GeneratorTypes.chorusEffectsSend) m.transformAmount = SF2_SEND_AMOUNT;
 	}
 	defaults.modulators.push(new DecodedModulator(258, 0, GeneratorTypes.initialFilterFc, -2400, 0), new DecodedModulator(13, 0, GeneratorTypes.vibLfoToPitch, 50, 0));
 	return defaults;
@@ -53362,10 +53369,10 @@ function renderVoice(voice, timeNow, sampleCount) {
 	}
 	const owner = voice.note?.origin;
 	const outputGain = owner !== void 0 && core.mutedOrigins.has(owner) ? 0 : this.currentGain * voiceGain;
-	const panIndex = Math.min(Math.max(-500, pan + this.currentPan), 500) + 500 | 0;
+	const panIndex = getPanIndex(pan + this.currentPan);
 	/**
 	* Do not send to effects if:
-	* - Either effects are disabled
+	* - Either effects are disabled (computeSendLevels)
 	* - Or insertion is active on this channel (Insertion takes over the voice data)
 	* - Or the channel is assigned to an XG insertion effect.
 	* XG ignores per-drum sends when insertion is enabled, and only the post-insertion (global) audio is sent (so whole drum audio, even if send is 0 for a specific drum)
@@ -53373,19 +53380,11 @@ function renderVoice(voice, timeNow, sampleCount) {
 	let reverbLevel = 0;
 	let chorusLevel = 0;
 	let variationLevel = 0;
-	if (systemParameters.effectsEnabled && !(this._midiParameters.efxAssign && core.gsInsertionActive) && !this.xgInsertionAssigned) {
-		const reverbSend = modulated[GeneratorTypes.reverbEffectsSend] * voice.reverbGain;
-		const chorusSend = modulated[GeneratorTypes.chorusEffectsSend] * voice.chorusGain;
-		if (reverbSend > 0) reverbLevel = systemParameters.reverbGain * (reverbSend / 1e3);
-		if (chorusSend > 0) chorusLevel = systemParameters.chorusGain * (chorusSend / 1e3);
-		const isXG = core.midiParameters.system === "xg";
-		if (!isXG || !core.xgVariationBlock.insertionMode) {
-			const variationSend = modulated[GeneratorTypes.variationEffectsSend] * voice.variationGain;
-			if (variationSend > 0) {
-				variationLevel = variationSend / 1e3 * (isXG ? systemParameters.xgVariationGain : systemParameters.gsDelayGain);
-				if (!isXG) core.gsDelayActive = true;
-			}
-		}
+	if (!(this._midiParameters.efxAssign && core.gsInsertionActive) && !this.xgInsertionAssigned) {
+		const levels = computeSendLevels(core, modulated[GeneratorTypes.reverbEffectsSend] * voice.reverbGain, modulated[GeneratorTypes.chorusEffectsSend] * voice.chorusGain, modulated[GeneratorTypes.variationEffectsSend] * voice.variationGain);
+		reverbLevel = levels.reverb;
+		chorusLevel = levels.chorus;
+		variationLevel = levels.variation;
 	}
 	let voiceSendBuffer = void 0;
 	const sendBuffers = this.voiceSendBuffers;
@@ -53482,12 +53481,53 @@ function renderVoice(voice, timeNow, sampleCount) {
 			f.y2 = y2;
 		}
 	}
-	if (voiceSendBuffer === core.sharedVoiceSendBuffer) mixVoiceSendBuffer(this, voiceSendBuffer, sampleCount);
+	if (voiceSendBuffer === core.sharedVoiceSendBuffer) mixVoiceSendBuffer(core, voiceSendBuffer, this.outputLeft, this.outputRight, 0, sampleCount);
+}
+/**
+* The pan table index of a pan, limited to the table's ends and cut to a whole step.
+* @param pan The pan, -500 (left) to 500 (right).
+*/
+function getPanIndex(pan) {
+	return Math.min(Math.max(-500, pan), 500) + 500 | 0;
+}
+/**
+* The send levels last computed, to avoid allocating on the audio thread.
+*/
+const SEND_LEVELS = {
+	reverb: 0,
+	chorus: 0,
+	variation: 0
+};
+/**
+* Computes the effect send levels of a sound, relative to its gain, from its send generators and the synthesizer's
+* send gains. A sound that sends to the GS delay turns it on.
+* @param core The synthesizer whose effects take the sends.
+* @param reverbSend The reverb send, in 0.1% units.
+* @param chorusSend The chorus send, in 0.1% units.
+* @param variationSend The GS delay or XG variation send, in 0.1% units.
+* @returns The levels, valid until the next call: each send as a factor (1000 is 1) times the synthesizer's gain for it.
+* They have no upper limit: a gain above 1 can take them above 1.
+*/
+function computeSendLevels(core, reverbSend, chorusSend, variationSend) {
+	const levels = SEND_LEVELS;
+	levels.reverb = 0;
+	levels.chorus = 0;
+	levels.variation = 0;
+	const { systemParameters } = core;
+	if (!systemParameters.effectsEnabled) return levels;
+	if (reverbSend > 0) levels.reverb = systemParameters.reverbGain * (reverbSend / 1e3);
+	if (chorusSend > 0) levels.chorus = systemParameters.chorusGain * (chorusSend / 1e3);
+	const isXG = core.midiParameters.system === "xg";
+	if (variationSend > 0 && (!isXG || !core.xgVariationBlock.insertionMode)) {
+		levels.variation = variationSend / 1e3 * (isXG ? systemParameters.xgVariationGain : systemParameters.gsDelayGain);
+		if (!isXG) core.gsDelayActive = true;
+	}
+	return levels;
 }
 /**
 * A mono sum of the voices of a channel that share the pan and the effect send levels.
 * This allows to group voices and have them mixed only once, where the group is then mixed with sends, which is faster.
-* @internal
+* A host holds one too, for the samples of a sound of no channel (mixCenteredSound).
 */
 var VoiceSendBuffer = class {
 	/**
@@ -53499,15 +53539,15 @@ var VoiceSendBuffer = class {
 	*/
 	panIndex = 0;
 	/**
-	* The reverb send level. (0-1)
+	* The reverb send level, the synthesizer's gain for it included (computeSendLevels).
 	*/
 	reverb = 0;
 	/**
-	* The chorus send level. (0-1)
+	* The chorus send level, likewise.
 	*/
 	chorus = 0;
 	/**
-	* The GS delay or XG variation send level. (0-1)
+	* The GS delay or XG variation send level, likewise.
 	*/
 	variation = 0;
 	constructor(bufferSize) {
@@ -53515,21 +53555,23 @@ var VoiceSendBuffer = class {
 	}
 };
 /**
-* Mixes a voice send buffer into the channel output and the effect sends, then clears it.
-* @param channel The channel that owns the buffer.
+* Mixes a voice send buffer into a dry output and the effect sends, then clears it.
+* The dry output is a channel's for its voices, and the synthesizer's own for a sound of no channel (centered_sound.ts).
+* @param core The synthesizer whose effects take the sends.
 * @param buffer The voice send buffer to mix.
+* @param outputLeft The left dry output to add to.
+* @param outputRight The right dry output to add to.
+* @param startIndex The index in the dry output of the buffer's first sample.
 * @param sampleCount The number of samples to mix.
 */
-function mixVoiceSendBuffer(channel, buffer, sampleCount) {
-	const core = channel.synthCore;
+function mixVoiceSendBuffer(core, buffer, outputLeft, outputRight, startIndex, sampleCount) {
 	const input = buffer.buffer;
 	const panLeft = panTableLeft[buffer.panIndex];
 	const panRight = panTableRight[buffer.panIndex];
-	const { outputLeft, outputRight } = channel;
 	for (let i = 0; i < sampleCount; i++) {
 		const s = input[i];
-		outputLeft[i] += panLeft * s;
-		outputRight[i] += panRight * s;
+		outputLeft[startIndex + i] += panLeft * s;
+		outputRight[startIndex + i] += panRight * s;
 	}
 	const { reverb, chorus, variation } = buffer;
 	if (core.midiParameters.system === "xg") {
@@ -54094,8 +54136,8 @@ const OFFSET_GENERATORS = new Int16Array(GENERATORS_AMOUNT);
 */
 const GENERATOR_SUMS = new Float64Array(GENERATORS_AMOUNT);
 /**
-* The final value of a generator after its modulators.
-* sampleModes is truncated toward zero and any value other than 0 to 4 means 0 (SFe 4.0, section 7.1).
+* The final value of a generator after its modulators: limited, then truncated toward zero to a whole value.
+* sampleModes is truncated first and any whole value other than 0 to 4 means 0 (SFe 4.0, section 7.1).
 * @param generator The generator type.
 * @param sum The generator plus its modulators.
 */
@@ -54105,7 +54147,7 @@ function finalGeneratorValue(generator, sum) {
 		return mode >= 0 && mode <= 4 ? mode : 0;
 	}
 	const limit = generator === GeneratorTypes.initialFilterFc ? void 0 : GeneratorLimits[generator];
-	return limit ? Math.min(limit.max, Math.max(limit.min, sum)) : Math.min(32767, Math.max(-32768, sum));
+	return Math.trunc(limit ? Math.min(limit.max, Math.max(limit.min, sum)) : Math.min(32767, Math.max(-32768, sum)));
 }
 /**
 * Computes a given modulator
@@ -60655,7 +60697,7 @@ var SpessaSynthProcessor = class {
 			this._voiceCount++;
 		}
 		for (const c of this.midiChannels) if (c.voiceSendBufferCount > 0) {
-			for (let i = 0; i < c.voiceSendBufferCount; i++) mixVoiceSendBuffer(c, c.voiceSendBuffers[i], sampleCount);
+			for (let i = 0; i < c.voiceSendBufferCount; i++) mixVoiceSendBuffer(this, c.voiceSendBuffers[i], c.outputLeft, c.outputRight, 0, sampleCount);
 			c.voiceSendBufferCount = 0;
 		}
 		if (isXG) {
@@ -61441,6 +61483,46 @@ var SpessaSynthProcessor = class {
 		return parts;
 	}
 };
-export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, GS_SENDS_GAIN, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SF2_PAN_AMOUNT, SF2_SEND_AMOUNT, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, audioToWav, presetIdentity, rhythmGroupOf, rhythmKeyRespondsToNoteOff, senseVelocity, sf2Overrides, soundKey, soundingPitch, wavToAudio, zonePreset };
+// src/synthesizer/audio_engine/channel/centered_sound.ts
+const DEFAULT_MODULATORS = sf2DefaultModulators().modulators;
+function defaultModulator(controller, destination) {
+	const modulator = DEFAULT_MODULATORS.find((m) => m.destination === destination && m.primarySource.isController(controller));
+	if (!modulator) throw new Error(`No default modulator from controller ${controller} to generator ${destination}`);
+	return modulator;
+}
+const PAN = defaultModulator(MIDIControllers.pan, GeneratorTypes.pan);
+const REVERB = defaultModulator(MIDIControllers.reverbDepth, GeneratorTypes.reverbEffectsSend);
+const CHORUS = defaultModulator(MIDIControllers.chorusDepth, GeneratorTypes.chorusEffectsSend);
+const VARIATION = defaultModulator(MIDIControllers.variationDepth, GeneratorTypes.variationEffectsSend);
+/**
+* The generator a controller's default modulator gives a voice whose own is 0.
+*/
+function generatorValue(modulator, controllerValue) {
+	return finalGeneratorValue(modulator.destination, modulator.primarySource.getCurveValue(SOURCE_VALUE_7_BIT[controllerValue]) * modulator.transformAmount);
+}
+/**
+* Mixes a sound of no channel into the output and the effect sends as a centered voice of an SF2 bank without default
+* modulators of its own, then clears its buffer. Call it before {@link SpessaSynthProcessor.process} for the same block.
+* The sound is mixed at the gain it has: no channel's settings, equalizer or insertion effect apply to it.
+* @param core The synthesizer whose effects take the sends.
+* @param sound The sound's samples of the block, from index 0. Its pan and send levels are set here.
+* @param pan The value of CC 10, 0 to 127.
+* @param reverb The value of CC 91, 0 to 127.
+* @param chorus The value of CC 93, 0 to 127.
+* @param variation The value of CC 94, 0 to 127: the GS delay's, or the XG variation's while it is a system effect.
+* @param left The left output buffer, as given to `process`.
+* @param right The right output buffer, as given to `process`.
+* @param startIndex The offset of the block in the outputs.
+* @param sampleCount The number of samples in the block.
+*/
+function mixCenteredSound(core, sound, pan, reverb, chorus, variation, left, right, startIndex, sampleCount) {
+	const levels = computeSendLevels(core, generatorValue(REVERB, reverb), generatorValue(CHORUS, chorus), generatorValue(VARIATION, variation));
+	sound.panIndex = getPanIndex(generatorValue(PAN, pan));
+	sound.reverb = levels.reverb;
+	sound.chorus = levels.chorus;
+	sound.variation = levels.variation;
+	mixVoiceSendBuffer(core, sound, left, right, startIndex, sampleCount);
+}
+export { audio_files_exports as AudioFiles, BasicInstrument, BasicInstrumentZone, BasicLinkedZone, BasicMIDI, BasicPreset, BasicPresetZone, BasicSample, BasicSoundBank, BasicZone, CustomCurve, DEFAULT_CHANNEL_MIDI_PARAMETERS, DEFAULT_CHANNEL_SYSTEM_PARAMETERS, DEFAULT_DRUM_REVERB, DEFAULT_GLOBAL_MIDI_PARAMETERS, DEFAULT_GLOBAL_SYSTEM_PARAMETERS, DEFAULT_MIDI_CONTROLLERS, DEFAULT_SOUND_BANK_CLONE_OPTIONS, DEFAULT_SOUND_BANK_LOAD_OPTIONS, DEFAULT_SYNTH_MODE, DefaultGSChorus, DefaultGSDelay, DefaultGSEqualizer, DefaultGSInsertion, DefaultGSReverb, DefaultXGChorus, DefaultXGEffect, DefaultXGInsertion, DefaultXGReverb, DefaultXGSystemEffect, DefaultXGVariation, DrumParameterUtils, ENUMERATED_GENERATORS, EmptySample, GENERATORS_AMOUNT, GSInsertionControlSources, Generator, GeneratorLimits, GeneratorTypes, INSTRUMENT_ONLY_GENERATORS, IndexedByteArray, InterpolationTypes, MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT, MAX_GENERATOR, MIDIBuilder, MIDIChannel, MIDIControllers, MIDIMessage, MIDIMessageTypes, MIDIPatchTools, MIDITrack, MIDIUtils, MIDI_DRUM_CHANNEL, Modulator, ModulatorControllerSources, ModulatorCurve, ModulatorCurveTypes, ModulatorSource, ModulatorTransformTypes, NonRegisteredParameterTypesLSB, NonRegisteredParameterTypesMSB, PRE_VOICE_GENERATORS, RegisteredParameterTypes, SPESSASYNTH_DEFAULT_MODULATORS, SPESSASYNTH_GAIN_FACTOR, SPESSA_BUFSIZE, SampleTypes, SoundBankCloner, SoundBankLoader, SoundBankManager, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, SpessaSynthSequencer, VOICE_CAP, VoiceSendBuffer, audioToWav, mixCenteredSound, presetIdentity, rhythmGroupOf, rhythmKeyRespondsToNoteOff, senseVelocity, sf2Overrides, soundKey, soundingPitch, wavToAudio, zonePreset };
 
 //# sourceMappingURL=index.js.map

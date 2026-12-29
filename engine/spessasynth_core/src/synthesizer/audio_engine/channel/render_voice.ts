@@ -5,6 +5,15 @@
 // role its note was accepted in (rhythm or melodic), not the part's current role. A release starts at its own sample
 // in the block (the envelopes from the level they have there, looping modes 2 and 3 there), not at the start of the
 // first block at or after it; everything else runs as before, once per block.
+// The pan index (getPanIndex), the send levels (computeSendLevels) and the mix into the dry output and the sends
+// (mixVoiceSendBuffer) are functions that take no channel, so a sound of no channel, a saved vocal line, goes through the
+// same ones as the voices (centered_sound.ts). They hold the upstream code of commit
+// 961d979e9e70f8dbcaa538f746a1ee6481fa35dc unchanged but for that; what belongs to a voice or its channel stays in
+// renderVoice: the pan's smoothing and override, the drum gains and the insertion effects that take the sends' place.
+// When upgrading, compare upstream's renderVoice from "Pan" to the voice send buffers, mixVoiceSendBuffer, sendToMono
+// and sendToStereo with these, and carry each change into them rather than into a second copy; then go through what
+// centered_sound.ts lists.
+import type { SpessaSynthProcessor } from "../../processor";
 import { absCentsToHz, cbAttenuationToGain } from "../voice/unit_converter";
 import type { Voice } from "../voice/voice";
 import type { MIDIChannel } from "./midi_channel";
@@ -425,51 +434,32 @@ export function renderVoice(
         owner !== undefined && core.mutedOrigins.has(owner)
             ? 0
             : this.currentGain * voiceGain;
-    const panIndex =
-        (Math.min(Math.max(-500, pan + this.currentPan), 500) + 500) | 0;
+    const panIndex = getPanIndex(pan + this.currentPan);
 
     /**
      * Do not send to effects if:
-     * - Either effects are disabled
+     * - Either effects are disabled (computeSendLevels)
      * - Or insertion is active on this channel (Insertion takes over the voice data)
      * - Or the channel is assigned to an XG insertion effect.
      * XG ignores per-drum sends when insertion is enabled, and only the post-insertion (global) audio is sent (so whole drum audio, even if send is 0 for a specific drum)
      */
-    // Send levels, relative to the voice's output gain (0-1)
+    // Send levels, relative to the voice's output gain
     let reverbLevel = 0;
     let chorusLevel = 0;
     let variationLevel = 0;
     if (
-        systemParameters.effectsEnabled &&
         !(this._midiParameters.efxAssign && core.gsInsertionActive) &&
         !this.xgInsertionAssigned
     ) {
-        const reverbSend =
-            modulated[GeneratorTypes.reverbEffectsSend] * voice.reverbGain;
-        const chorusSend =
-            modulated[GeneratorTypes.chorusEffectsSend] * voice.chorusGain;
-        if (reverbSend > 0)
-            reverbLevel = systemParameters.reverbGain * (reverbSend / 1000);
-        if (chorusSend > 0)
-            chorusLevel = systemParameters.chorusGain * (chorusSend / 1000);
-
-        // XG variation send is system-only, in insertion mode the send does nothing.
-        const isXG = core.midiParameters.system === "xg";
-        if (!isXG || !core.xgVariationBlock.insertionMode) {
-            const variationSend =
-                modulated[GeneratorTypes.variationEffectsSend] *
-                voice.variationGain;
-            if (variationSend > 0) {
-                variationLevel =
-                    (variationSend / 1000) *
-                    (isXG
-                        ? systemParameters.xgVariationGain
-                        : systemParameters.gsDelayGain);
-                // The GS delay runs from its first use until a reset.
-                // A zone can send without CC 94 (variationEffectsSend), so the voice turns it on
-                if (!isXG) core.gsDelayActive = true;
-            }
-        }
+        const levels = computeSendLevels(
+            core,
+            modulated[GeneratorTypes.reverbEffectsSend] * voice.reverbGain,
+            modulated[GeneratorTypes.chorusEffectsSend] * voice.chorusGain,
+            modulated[GeneratorTypes.variationEffectsSend] * voice.variationGain
+        );
+        reverbLevel = levels.reverb;
+        chorusLevel = levels.chorus;
+        variationLevel = levels.variation;
     }
 
     /*
@@ -659,13 +649,76 @@ export function renderVoice(
 
     // No buffer available.
     if (voiceSendBuffer === core.sharedVoiceSendBuffer)
-        mixVoiceSendBuffer(this, voiceSendBuffer, sampleCount);
+        mixVoiceSendBuffer(
+            core,
+            voiceSendBuffer,
+            this.outputLeft,
+            this.outputRight,
+            0,
+            sampleCount
+        );
+}
+
+/**
+ * The pan table index of a pan, limited to the table's ends and cut to a whole step.
+ * @param pan The pan, -500 (left) to 500 (right).
+ */
+export function getPanIndex(pan: number) {
+    return (Math.min(Math.max(-500, pan), 500) + 500) | 0;
+}
+
+/**
+ * The send levels last computed, to avoid allocating on the audio thread.
+ */
+const SEND_LEVELS = { reverb: 0, chorus: 0, variation: 0 };
+
+/**
+ * Computes the effect send levels of a sound, relative to its gain, from its send generators and the synthesizer's
+ * send gains. A sound that sends to the GS delay turns it on.
+ * @param core The synthesizer whose effects take the sends.
+ * @param reverbSend The reverb send, in 0.1% units.
+ * @param chorusSend The chorus send, in 0.1% units.
+ * @param variationSend The GS delay or XG variation send, in 0.1% units.
+ * @returns The levels, valid until the next call: each send as a factor (1000 is 1) times the synthesizer's gain for it.
+ * They have no upper limit: a gain above 1 can take them above 1.
+ */
+export function computeSendLevels(
+    core: SpessaSynthProcessor,
+    reverbSend: number,
+    chorusSend: number,
+    variationSend: number
+): Readonly<typeof SEND_LEVELS> {
+    const levels = SEND_LEVELS;
+    levels.reverb = 0;
+    levels.chorus = 0;
+    levels.variation = 0;
+    const { systemParameters } = core;
+    if (!systemParameters.effectsEnabled) return levels;
+
+    if (reverbSend > 0)
+        levels.reverb = systemParameters.reverbGain * (reverbSend / 1000);
+    if (chorusSend > 0)
+        levels.chorus = systemParameters.chorusGain * (chorusSend / 1000);
+
+    // XG variation send is system-only, in insertion mode the send does nothing.
+    const isXG = core.midiParameters.system === "xg";
+    if (variationSend > 0 && (!isXG || !core.xgVariationBlock.insertionMode)) {
+        levels.variation =
+            (variationSend / 1000) *
+            (isXG
+                ? systemParameters.xgVariationGain
+                : systemParameters.gsDelayGain);
+        // The GS delay runs from its first use until a reset.
+        // A zone can send without CC 94 (variationEffectsSend), so the sound turns it on
+        if (!isXG) core.gsDelayActive = true;
+    }
+    return levels;
 }
 
 /**
  * A mono sum of the voices of a channel that share the pan and the effect send levels.
  * This allows to group voices and have them mixed only once, where the group is then mixed with sends, which is faster.
- * @internal
+ * A host holds one too, for the samples of a sound of no channel (mixCenteredSound).
  */
 export class VoiceSendBuffer {
     /**
@@ -677,15 +730,15 @@ export class VoiceSendBuffer {
      */
     public panIndex = 0;
     /**
-     * The reverb send level. (0-1)
+     * The reverb send level, the synthesizer's gain for it included (computeSendLevels).
      */
     public reverb = 0;
     /**
-     * The chorus send level. (0-1)
+     * The chorus send level, likewise.
      */
     public chorus = 0;
     /**
-     * The GS delay or XG variation send level. (0-1)
+     * The GS delay or XG variation send level, likewise.
      */
     public variation = 0;
 
@@ -695,25 +748,30 @@ export class VoiceSendBuffer {
 }
 
 /**
- * Mixes a voice send buffer into the channel output and the effect sends, then clears it.
- * @param channel The channel that owns the buffer.
+ * Mixes a voice send buffer into a dry output and the effect sends, then clears it.
+ * The dry output is a channel's for its voices, and the synthesizer's own for a sound of no channel (centered_sound.ts).
+ * @param core The synthesizer whose effects take the sends.
  * @param buffer The voice send buffer to mix.
+ * @param outputLeft The left dry output to add to.
+ * @param outputRight The right dry output to add to.
+ * @param startIndex The index in the dry output of the buffer's first sample.
  * @param sampleCount The number of samples to mix.
  */
 export function mixVoiceSendBuffer(
-    channel: MIDIChannel,
+    core: SpessaSynthProcessor,
     buffer: VoiceSendBuffer,
+    outputLeft: Float32Array | Float64Array,
+    outputRight: Float32Array | Float64Array,
+    startIndex: number,
     sampleCount: number
 ) {
-    const core = channel.synthCore;
     const input = buffer.buffer;
     const panLeft = panTableLeft[buffer.panIndex];
     const panRight = panTableRight[buffer.panIndex];
-    const { outputLeft, outputRight } = channel;
     for (let i = 0; i < sampleCount; i++) {
         const s = input[i];
-        outputLeft[i] += panLeft * s;
-        outputRight[i] += panRight * s;
+        outputLeft[startIndex + i] += panLeft * s;
+        outputRight[startIndex + i] += panRight * s;
     }
 
     const { reverb, chorus, variation } = buffer;

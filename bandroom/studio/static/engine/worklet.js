@@ -10,7 +10,7 @@
 // - the song processor (below): the song as the studio performs it, on instances of the engine of its own, driven by
 //   the one dispatcher (dispatcher.js) the server's engine run uses too;
 // - the worklet side of the library: the synthesizer the sound picker's preview plays on, and the library's offline path.
-import { BasicMIDI, BasicSoundBank, DefaultGSChorus, DefaultXGChorus, DefaultXGVariation, GS_SENDS_GAIN, InterpolationTypes, SF2_PAN_AMOUNT, SF2_SEND_AMOUNT, SPESSA_BUFSIZE, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor } from "spessasynth_core";
+import { BasicMIDI, BasicSoundBank, InterpolationTypes, SPESSA_BUFSIZE, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, VoiceSendBuffer, mixCenteredSound } from "spessasynth_core";
 import { BasicSynthesizerCore, DEFAULT_SEQUENCER_OPTIONS } from "spessasynth_lib";
 import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine, setSynthesizer } from "./dispatcher.js";
 
@@ -158,7 +158,7 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 //   song holds there. Not answered.
 // - adopt {generation, from, performance, vocals, add?: {sha256: Float32Array}, schedule?}: what the instance that plays
 //   or waits (whose performance is `from`, with no preparation under way) plays on with, from where it is: other sung
-//   lines, with the samples of each content this does not hold, their gains from their mix; and, for another
+//   lines, with the samples of each content this does not hold, their levels from their mix; and, for another
 //   performance, its schedule, which differs from the one it has only in the mix (playback.js ``mixOnly``, asked only
 //   where ``mixesLive``): every mix level it holds there is set as it holds it (``ScheduleCursor.continueFrom``).
 //   Without one its engine is left as it is. "playing" or "paused", as it was, with the new performance.
@@ -185,31 +185,13 @@ let scratch = [new Float32Array(0), new Float32Array(0)];
 const scratchOf = (frames) => (scratch[0].length >= frames ? scratch : (scratch = [new Float32Array(frames), new Float32Array(frames)]));
 
 /**
- * What a sung line is mixed by, from its track's mix levels (0-127 each, bandroom/core/lyrics.py VOCAL_MIX), as the
- * default modulators of an SF2 bank without its own move a centered voice (Core's SF2_PAN_AMOUNT and SF2_SEND_AMOUNT),
- * whatever bank the song plays:
- * - `gain`: (volume / 127) squared, so 0 is silence and 127 full;
- * - `pan`: an equal-power one, 64 centered (each side cos 45°), its amount in the 0.1 % unit of the pan generator, which
- *   ends at 500 on each side (SoundFont 2.04, section 8.1.3): 32 and below is left, 96 and above right;
- * - `sends`, of the line at that gain: the reverb's and the chorus's, their amount in the 0.1 % unit of the send
- *   generators at 127; the delay's, all of it at 127, as Core's default for CC 94.
+ * The sung lines a request names, as an instance plays them, each with its samples held here by their content. `mix` is
+ * its track's mix levels (0-127 each, bandroom/core/lyrics.py VOCAL_MIX), `levels` those it sounds at (``setMix``).
  */
-function sungLevels({ volume, pan, reverb, chorus, delay }) {
-    const x = ((pan < 64 ? (pan - 64) / 64 : (pan - 64) / 63) * SF2_PAN_AMOUNT) / 500;
-    const angle = ((Math.max(-1, Math.min(1, x)) + 1) * Math.PI) / 4;
-    const send = SF2_SEND_AMOUNT / 1000;
-    return {
-        gain: (volume / 127) ** 2,
-        pan: [Math.cos(angle), Math.sin(angle)],
-        sends: { reverb: (reverb / 127) * send, chorus: (chorus / 127) * send, delay: delay / 127 },
-    };
-}
-
-/** The sung lines a request names, as an instance plays them, each with its samples held here by their content. */
 const sungLines = (vocals) => vocals.map((v) => {
     const data = songVocals.get(v.sha256);
     if (!data) throw new Error(`The song processor holds no sung line ${v.id}`);
-    return { track: v.track, seconds: v.seconds, rate: v.rate, data, mix: v.mix, levels: sungLevels(v.mix) };
+    return { track: v.track, seconds: v.seconds, rate: v.rate, data, mix: v.mix, levels: v.mix };
 });
 
 /** Holds a sung line's samples, by the content its request names, once they are as many as it says. */
@@ -253,17 +235,13 @@ function mixPlaces(messages) {
 }
 
 /**
- * The sung lines an instance plays, moved with its engine one span at a time (at most the engine's block): `read`
- * reads each line's samples of the span once, at its gain, and from those the engine's effects take what is sent to
- * them as it renders the span (``songSynthesizer``) and `mixInto` adds the line itself after. Shared by the page and the
- * common audio output (engine/audio.mjs), which run this processor.
+ * The sung lines an instance plays, moved with its engine one span at a time (at most the engine's block). When a line
+ * sounds, its samples at the engine's rate, its mute and its volume are decided here; its pan and its sends are the
+ * engine's own calculation, the one its voices go through (Core's mixCenteredSound, which names what to compare when the
+ * engine is updated). Shared by the page and the common audio output (engine/audio.mjs), which run this processor.
  */
 class SungLines {
-    // What the span takes of the lines that play in it, the first `count` of these: { wave: the line's samples there at
-    // its gain, track, levels, first, last }. They are used again span after span and outlast a line played no longer,
-    // so they name nothing of its own samples: those are held by `lines` alone.
-    sounding = [];
-    count = 0;
+    sound = new VoiceSendBuffer(SPESSA_BUFSIZE); // one line's samples of the span at a time; the engine clears what it mixes
 
     constructor(lines) {
         this.lines = lines;
@@ -271,128 +249,44 @@ class SungLines {
 
     /** Each line's levels: its track's mix, with the levels `previewed` gives its track (by id) in their place. */
     setMix(previewed) {
-        for (const line of this.lines) line.levels = sungLevels({ ...line.mix, ...previewed.get(line.track) });
+        for (const line of this.lines) line.levels = { ...line.mix, ...previewed.get(line.track) };
     }
 
     /**
-     * Reads the `frames` frames from the instance's frame `from` (counted from the song's start). Each line starts at
-     * the instance's frame for its seconds (the cursor's one conversion, `frameOf`) and is read at its own rate, each
-     * output frame at the source position its frame gives (linear between two samples), only while that position is
-     * inside the line. A muted line (`muted`: the ids of the tracks switched off, its vocal track's among them) is not
-     * read, so it gives neither sound nor sends.
+     * Mixes the lines into the outputs from `offset` on, and into the sends of `synth`, over the `frames` frames from
+     * the instance's frame `from` (counted from the song's start). To be called before the engine renders the same span,
+     * and after every message before it: the engine takes the sends into its effects as it renders, with its parts' own.
+     * Each line starts at the instance's frame for its seconds (the cursor's one conversion, `frameOf`) and is read at
+     * its own rate, each output frame at the source position its frame gives (linear between two samples), only while
+     * that position is inside the line, times its volume's gain, (volume / 127) squared: 0 is silence and 127 full. A
+     * muted line (`muted`: the ids of the tracks switched off, its vocal track's among them) is not read, so it gives
+     * neither sound nor sends.
+     * `heard` ({since, until, tracks: Set}, or null): the vocal tracks whose line adds something other than zero to a
+     * frame from `since` to before `until` are put in `tracks` (the frames the common audio output keeps). What the
+     * effects sound of a line is not its own: they sound everything sent to them as one.
      */
-    read(muted, cursor, from, frames) {
-        this.count = 0;
-        for (const line of this.lines) {
-            if (muted.has(line.track)) continue;
-            const { data, track, levels } = line;
-            const start = cursor.frameOf(line.seconds);
-            const step = line.rate / sampleRate;
+    mixInto(synth, muted, cursor, from, frames, left, right, offset, heard) {
+        const { sound } = this;
+        const wave = sound.buffer;
+        for (const { track, seconds, rate, data, levels } of this.lines) {
+            if (muted.has(track)) continue;
+            const start = cursor.frameOf(seconds);
+            const step = rate / sampleRate;
             const first = Math.max(from, start);
             const last = Math.min(from + frames, start + Math.ceil(data.length / step));
             if (first >= last) continue;
-            const { wave } = (this.sounding[this.count] ??= { wave: new Float64Array(SPESSA_BUFSIZE) });
+            const gain = (levels.volume / 127) ** 2;
             for (let frame = first; frame < last; frame++) {
                 const at = (frame - start) * step;
                 const i = Math.floor(at);
                 const a = data[i] ?? 0;
-                wave[frame - from] = (a + ((data[i + 1] ?? 0) - a) * (at - i)) * levels.gain;
+                const x = (a + ((data[i + 1] ?? 0) - a) * (at - i)) * gain;
+                wave[frame - from] = x;
+                if (heard && x !== 0 && frame >= heard.since && frame < heard.until) heard.tracks.add(track);
             }
-            Object.assign(this.sounding[this.count++], { track, levels, first: first - from, last: last - from });
+            mixCenteredSound(synth, sound, levels.pan, levels.reverb, levels.chorus, levels.delay, left, right, offset, frames);
         }
     }
-
-    /**
-     * Adds the lines read to the outputs, the span's first frame at `offset`.
-     * `heard` ({since, until, tracks: Set}, or null): the vocal tracks whose line adds something other than zero to a
-     * frame from `since` to before `until` are put in `tracks` (the frames the common audio output keeps); `from` is
-     * the span's first frame. What the effects sound of a line is not its own: they sound everything sent to them as one.
-     */
-    mixInto(left, right, offset, from, heard) {
-        for (let n = 0; n < this.count; n++) {
-            const { wave, track, levels, first, last } = this.sounding[n];
-            const [panLeft, panRight] = levels.pan;
-            for (let i = first; i < last; i++) {
-                const l = wave[i] * panLeft;
-                const r = wave[i] * panRight;
-                left[offset + i] += l;
-                right[offset + i] += r;
-                if (heard && (l !== 0 || r !== 0) && from + i >= heard.since && from + i < heard.until) heard.tracks.add(track);
-            }
-        }
-    }
-
-    /** Adds the lines read, at their send (`send`) and `gain`, to an effect's mono input. Whether any line sends there. */
-    sendMono(send, gain, input) {
-        let sent = false;
-        for (let n = 0; n < this.count; n++) {
-            const { wave, levels, first, last } = this.sounding[n];
-            const level = levels.sends[send];
-            if (level === 0) continue;
-            sent = true;
-            for (let i = first; i < last; i++) input[i] += wave[i] * level * gain;
-        }
-        return sent;
-    }
-
-    /** The same into an effect's stereo input, each line where its pan puts it. */
-    sendStereo(send, gain, inputLeft, inputRight) {
-        for (let n = 0; n < this.count; n++) {
-            const { wave, levels, first, last } = this.sounding[n];
-            const level = levels.sends[send];
-            if (level === 0) continue;
-            const [panLeft, panRight] = levels.pan;
-            for (let i = first; i < last; i++) {
-                const x = wave[i] * level * gain;
-                inputLeft[i] += x * panLeft;
-                inputRight[i] += x * panRight;
-            }
-        }
-    }
-}
-
-/** An effect block of the engine's whose `process` first runs `add` with the arguments the engine gives it. */
-function fedBy(block, add) {
-    const process = block.process;
-    block.process = (...given) => {
-        add(...given);
-        process.apply(block, given);
-    };
-    return block;
-}
-
-/**
- * A fresh engine whose song effects take the sends of `sung` (``SungLines``) with its parts' own. The engine takes
- * effect blocks given to it (its SynthProcessorOptions), so it is given its own default ones, each fed by the lines
- * first: it alone decides which of them run, in what order, with which settings, and what a reset of the system clears.
- * - GS (and GM): the chorus runs first of the three and is handed the reverb's and the delay's inputs, so it feeds all
- *   three. Mono, before the pan, times the gain the engine gives its parts' GS sends (GS_SENDS_GAIN).
- * - XG: the chorus, which is handed the reverb's inputs, feeds those two; the Variation feeds itself, and the engine
- *   runs it as a song effect only while it is connected as one. Stereo, after the pan.
- * Each send is also times the song's own gain for it (synthesizer settings reverb_gain, chorus_gain, delay_gain,
- * variation_gain), as a part's is.
- * The engine runs its GS delay only once something sends to it, and then until a reset; a line that does switches it on
- * as a voice of the engine does.
- */
-function songSynthesizer(sung) {
-    const synth = new SpessaSynthProcessor(sampleRate, {
-        maxBufferSize: SPESSA_BUFSIZE,
-        gsChorusProcessor: fedBy(new DefaultGSChorus(sampleRate, SPESSA_BUFSIZE), (chorus, _left, _right, reverb, delay) => {
-            const { chorusGain, reverbGain, gsDelayGain } = synth.systemParameters;
-            sung.sendMono("chorus", chorusGain * GS_SENDS_GAIN, chorus);
-            sung.sendMono("reverb", reverbGain * GS_SENDS_GAIN, reverb);
-            if (sung.sendMono("delay", gsDelayGain * GS_SENDS_GAIN, delay)) synth.gsDelayActive = true;
-        }),
-        xgChorusBlock: fedBy(new DefaultXGChorus(sampleRate, SPESSA_BUFSIZE), (chorusLeft, chorusRight, _left, _right, reverbLeft, reverbRight) => {
-            const { chorusGain, reverbGain } = synth.systemParameters;
-            sung.sendStereo("chorus", chorusGain, chorusLeft, chorusRight);
-            sung.sendStereo("reverb", reverbGain, reverbLeft, reverbRight);
-        }),
-        xgVariationBlock: fedBy(new DefaultXGVariation(sampleRate, SPESSA_BUFSIZE), (left, right) => {
-            sung.sendStereo("delay", synth.systemParameters.xgVariationGain, left, right);
-        }),
-    });
-    return synth;
 }
 
 /**
@@ -442,7 +336,7 @@ class SongProcessor extends AudioWorkletProcessor {
     // decidedLevel, resetAt } (``decideAll``)
     candidate = null;
     muted = [];
-    mutedTracks = new Set(); // the same ids, as the sung lines are looked up in (``SungLines.read``)
+    mutedTracks = new Set(); // the same ids, as the sung lines are looked up in (``SungLines.mixInto``)
     // the mix previewed (``take`` "mix"): each instrument track's levels by origin, then controller; each vocal track's
     // by its id
     mix = { tracks: new Map(), vocals: new Map() };
@@ -533,7 +427,7 @@ class SongProcessor extends AudioWorkletProcessor {
     build(request) {
         if (this.schedule?.performance !== request.performance) throw new Error(`The song processor holds no schedule of ${request.performance}`);
         const sung = new SungLines(sungLines(request.vocals));
-        const synth = songSynthesizer(sung);
+        const synth = new SpessaSynthProcessor(sampleRate, { maxBufferSize: SPESSA_BUFSIZE });
         try {
             for (const { id, role, sha256 } of request.banks) {
                 const bank = songBanks.get(sha256);
@@ -628,7 +522,7 @@ class SongProcessor extends AudioWorkletProcessor {
      * Sets each of `targets` (part × 128 + controller → origin) on an instance's engine to its level now (``levelOf``)
      * where the engine holds another, as a controller change on the part's channel, which the engine receives and
      * applies as it does a message of the song (its parts that receive the channel, and the effects a controller moves),
-     * and each sung line's gains to its mix, as previewed or its own. A pan change ends a part's random pan in the
+     * and each sung line's levels to its mix, as previewed or its own. A pan change ends a part's random pan in the
      * engine; the song did not end it, so it goes on.
      */
     reconcile(instance, targets) {
@@ -709,9 +603,8 @@ class SongProcessor extends AudioWorkletProcessor {
         for (let done = 0; done < frames; ) {
             const span = Math.min(synth.maxBufferSize, frames - done);
             const from = cursor.frame + done; // the cursor counts these frames once they are done
-            sung.read(this.mutedTracks, cursor, from, span);
+            sung.mixInto(synth, this.mutedTracks, cursor, from, span, left, right, offset + done, this.heard);
             engine.render(left, right, offset + done, span);
-            sung.mixInto(left, right, offset + done, from, this.heard);
             done += span;
         }
     }

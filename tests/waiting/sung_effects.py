@@ -82,10 +82,14 @@ async def check_a_vocal_track_alone_reaches_each_gs_effect_at_its_send_and_at_no
         # the delay's one echo comes 340 ms after the line (delay1, get_guide('mix')), with nothing between them
         echo = round(0.34 * RATE)
         assert peak(back["delay"], len(BURST) + 500, echo - 500) < peak(back["delay"], echo - 500, 300 * QUANTUM) / 100
-        # what is sent is the line at its volume times its send, before its pan
-        for name, mix, factor in (("half-send", sung_mix(reverb=64), 64 / 127), ("softer", sung_mix(volume=90, reverb=127), (90 / 127) ** 2)):
-            control = await plays(empty, f"{name}-dry", {**mix, "reverb": 0})
-            assert scaled(returned(await plays(empty, name, mix), control), back["reverb"], factor), name
+        # what is sent is the line at its volume times its send, before its pan. The send is what the engine makes of the
+        # controller for a voice: 64 is the middle of its range and 40 is 40/128 of it, times the amount of its default
+        # modulator (200 for the reverb, SoundFont 2.04 section 8.4.8, 1000 for the delay), cut to whole steps of 0.1 %
+        for name, send, mix, factor in (("half-send", "reverb", sung_mix(reverb=64), 100 / 200), ("low-send", "reverb", sung_mix(reverb=40), 62 / 200),
+                                        ("low-delay", "delay", sung_mix(delay=40), 312 / 1000),
+                                        ("softer", "reverb", sung_mix(volume=90, reverb=127), (90 / 127) ** 2)):
+            control = await plays(empty, f"{name}-dry", {**mix, send: 0})
+            assert scaled(returned(await plays(empty, name, mix), control), back[send], factor), name
         left = await plays(empty, "left-dry", sung_mix(pan=0))
         assert scaled(returned(await plays(empty, "left", sung_mix(pan=0, reverb=127)), left), back["reverb"], 1)
         # and times the song's own gain for the send
@@ -100,8 +104,10 @@ def share(part, whole):
 
 async def check_a_vocal_track_and_an_instrument_of_the_same_sound_respond_to_the_same_mix_alike():
     """An instrument's note heard dry, and a vocal track that sings that very output: from there on the two differ only in
-    how each answers its mix. The amounts of an instrument's default modulators are whole steps of 0.1 %, taken from a
-    7-bit controller, so the shares agree within 3 %, and the pan's gains within a hundredth."""
+    how each answers its mix. The engine's one calculation gives both their sends and their pan, so the shares agree but
+    for rounding: within 0.2 %, where a send taken as its level over 127 would be 0.8 % off at 64 and 1.6 % at 40, and at
+    full volume the pan's gains within 0.0002, where one between the engine's whole steps would be 0.001 off at 65. The
+    volume is each path's own, so with it the gains agree within a hundredth."""
     async with project() as empty:
         # without the fixture bank's own default modulators, whose other amounts would hide a difference
         await song(empty, soundfont=soundfont_of(lists_without_dmod(await bank())))
@@ -121,16 +127,21 @@ async def check_a_vocal_track_and_an_instrument_of_the_same_sound_respond_to_the
                 back, sung_back = returned(wet, played), returned(sung_wet, sung)
                 assert peak(back, 0, 300 * QUANTUM) > HEARD / 10, (system, send)  # the note is softer than the sines
                 factor = share(sung_back, back)
-                assert close(factor, 1, rel=0.03), (system, send, level, factor)
+                assert close(factor, 1, rel=0.002), (system, send, level, factor)
                 assert max(abs(a - factor * b) for a, b in zip(sung_back, back)) < peak(back, 0, 300 * QUANTUM) / 50, (system, send)
             return line
 
-        line = await sends("gs", (("reverb", 127), ("reverb", 40), ("chorus", 127), ("delay", 127)))
-        # the pan between center and the side, and past where it ends; the volume with it
-        for mix in (sung_mix(pan=40), sung_mix(volume=64, pan=78), sung_mix(volume=100, pan=20)):
+        line = await sends("gs", (("reverb", 127), ("reverb", 64), ("reverb", 40), ("chorus", 40), ("delay", 40)))
+        # the pan between center and the side, and past where it ends; then the volume with it
+        for mix, apart_by in ((sung_mix(pan=40), 2e-4), (sung_mix(pan=65), 2e-4), (sung_mix(volume=64, pan=78), 0.01), (sung_mix(volume=100, pan=20), 0.01)):
             heard = await both(f"balance-{mix['volume']}-{mix['pan']}", mix, line)
             instrument, vocal = ([share(channel(output, side, 0, 300 * QUANTUM), line) for side in (0, 1)] for output in heard[:2])
-            assert close(vocal, instrument, abs_=0.01), (mix, instrument, vocal)
+            assert close(vocal, instrument, abs_=apart_by), (mix, instrument, vocal)
+            if mix["pan"] == 65:
+                # an equal-power pan 15 steps right of center: 65 is 1/63 of the way to the end, times 1000 (section 8.4.6)
+                # cut to whole steps, where the side is at 500
+                angle = (500 + 15) / 1000 * math.pi / 2
+                assert close(vocal, [math.cos(angle), math.sin(angle)], abs_=2e-4), vocal
 
         await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
         await ask(empty, "set_effects", xg_variation={"type": "delay_lcr", "connection": "system"})

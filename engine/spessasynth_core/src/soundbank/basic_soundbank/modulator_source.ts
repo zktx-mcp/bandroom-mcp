@@ -1,3 +1,6 @@
+// Modified by Bandroom from spessasynth_core 4.4.16 (Apache-2.0): the end of getValue, from a source value to what the
+// curve gives, is a function of its own (getCurveValue), so a controller value that no channel holds goes through the
+// same curves (../../synthesizer/audio_engine/channel/centered_sound.ts, which lists what to compare when upgrading).
 import type { ModulatorSourceIndex, SF2Channel } from "../types";
 import {
     ModulatorControllerSources,
@@ -303,6 +306,15 @@ export class ModulatorSource {
             }
         }
 
+        return this.getCurveValue(x);
+    }
+
+    /**
+     * Gets the value this source gives at a source value.
+     * @param x The source value, 0 to 16,384.
+     * @internal
+     */
+    public getCurveValue(x: number) {
         const curve = this.storedCurve;
         if (curve instanceof CustomCurve) {
             return curve.getValue(x, this.isBipolar, this.isNegative);

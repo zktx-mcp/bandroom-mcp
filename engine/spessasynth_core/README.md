@@ -57,7 +57,13 @@ The editable source derives from [spessasynth_core 4.4.16 at 961d979e](https://g
 Compare this directory’s `src/` with `src/` at that revision using
 `diff -ru -x README.md /path/to/upstream/src engine/spessasynth_core/src`.
 The directory guides are omitted. The modified files describe Bandroom’s changes to note
-ownership, selection, tuning, release and restart, SoundFont and RMIDI handling, and Vorbis types.
+ownership, selection, tuning, release and restart, SoundFont and RMIDI handling, the pan and send
+functions saved vocals share with the voices, and Vorbis types.
+
+When you move to another upstream version, carry its changes to the pan and the sends into those functions in
+[render_voice.ts](src/synthesizer/audio_engine/channel/render_voice.ts), and check everything listed at the top of
+[centered_sound.ts](src/synthesizer/audio_engine/channel/centered_sound.ts), a file Bandroom added.
+
 The build uses a private staging package with the external dependencies pinned here.
 Installing upstream’s full package would select different dependencies and run unrelated scripts.
 
