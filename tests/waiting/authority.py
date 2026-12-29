@@ -313,6 +313,128 @@ async def check_a_program_move_must_preserve_the_received_key_under_tuning():
         assert any(list(m.data) == tuning for _, m in events(midi) if m.type == "sysex")
 
 
+async def check_a_program_move_must_preserve_the_pitch_of_a_fixed_key():
+    # Key 42 of program 1 is tuned to its own pitch, before the note or while it is held. A layer with a fixed key (SF2
+    # generator 46) sounds at that key only where its program has no tuning for the received one, so program 1 would
+    # change its pitch. A layer that follows the received key sounds the same there.
+    moved = {}
+    for fixed in (54, None):
+        generators = () if fixed is None else ((46, fixed),)
+        async with project() as empty:
+            folder = await install(empty, (*SOUNDS, ("Room A", 8, 128)), generators)
+            path = folder / "Second.sf2"
+            path.write_bytes(await bank((("Room B", 8, 128),), generators))
+            await start(empty)
+            for name, extra in (("First", {}), ("Other", {"soundfont": path.name})):
+                await ask(empty, "create_track", track=name, instrument={"drums": True, "program": 8}, **extra)
+                await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 2 * BAR}])
+            for place in (1, 2):
+                await ask(empty, "set_song_info", system_exclusive=[
+                    {"bar": place, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
+                said, file = await rmidi_file(empty)
+                midi, headers, _ = unpack_rmidi(file)
+                move, = said["moves"]
+                program = move["to"]["program"]
+                assert headers[program, 128] == move["sound"]
+                assert [m.program for _, m in events(midi, move["track"]) if m.type == "program_change"] == [program]
+                moved[fixed, place] = program
+    assert moved == {(54, 1): 2, (54, 2): 2, (None, 1): 1, (None, 2): 1}, moved
+
+
+async def check_a_tuning_after_all_sound_off_keeps_no_earlier_fixed_key():
+    # Program 1 is tuned as above in the third bar, after key 42 was let go in the first. All Notes Off leaves what still
+    # rings, which the tuning could reach. All Sound Off ends it for good, also with another key played before the tuning.
+    async with project() as empty:
+        folder = await install(empty, (*SOUNDS, ("Room A", 8, 128)), ((46, 54),))
+        path = folder / "Second.sf2"
+        path.write_bytes(await bank((("Room B", 8, 128),), ((46, 54),)))
+        await start(empty, 3)
+        for name, extra in (("First", {}), ("Other", {"soundfont": path.name})):
+            await ask(empty, "create_track", track=name, instrument={"drums": True, "program": 8}, **extra)
+            await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 60}, {"position": "2:2:0", "pitch": 44, "duration": 60}])
+        await ask(empty, "set_song_info", system_exclusive=[{"bar": 3, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
+        moved = {}
+        for message in ("all_notes_off", "all_sound_off"):
+            for name in ("First", "Other"):
+                await ask(empty, "set_track", track=name, mode_messages=[{"bar": 2, "message": message}])
+            said, file = await rmidi_file(empty)
+            _, headers, _ = unpack_rmidi(file)
+            move, = said["moves"]
+            assert headers[move["to"]["program"], 128] == move["sound"]
+            moved[message] = move["to"]["program"]
+        assert moved == {"all_notes_off": 2, "all_sound_off": 1}, moved
+
+
+def _shared_by_two_parts(rhythm: int) -> list[dict]:
+    """Raw GS messages that let parts 0 and 1 both receive the first channel, ``rhythm`` of them as a drum part."""
+    return [{"bar": 1, "data": gs_data((0x40, 0x11 + rhythm, 0x15), [1])}, {"bar": 1, "data": gs_data((0x40, 0x12, 0x02), [0])}]
+
+
+async def _rmidi_result(session):
+    """What Download RMIDI gave: the error's code and the sounds it names, or the reported moves, the embedded bank's
+    headers, and the bank and program that the track Lead sends."""
+    status, data, _ = await request(session, "rmidi")
+    line, _, file = data.partition(b"\n")
+    said = json.loads(line)
+    if status != 200:
+        return said["error"]["code"], {row["sound"] for row in said["error"].get("affected", [])}
+    midi, headers, _ = unpack_rmidi(file)
+    moves = [(m["track"], m["part"], m["sound"], m["to"]["program"], m["to"]["bank"]) for m in said["moves"]]
+    lead = [m for _, m in events(midi, "Lead")]
+    sent = [m.value for m in lead if m.type == "control_change" and m.control == 0] + [m.program for m in lead if m.type == "program_change"]
+    return moves, headers, sent
+
+
+async def check_a_shared_selection_moves_the_competing_melody_and_leaves_its_kit():
+    # One selection reaches a melodic and a drum part. Its melody needs another bank, as a raw message holds program 40
+    # for the first soundfont, which the song has by its other track. Its kit competes with none: the second
+    # soundfont's own, or the first's where that has none.
+    results, expected = {}, {}
+    for own in (True, False):
+        for rhythm in (0, 1):
+            async with project() as empty:
+                folder = await install(empty)
+                path = folder / "Second.sf2"
+                path.write_bytes(await bank((("Second Bow", 40, 0), *((("Second Kit", 40, 128),) if own else ()))))
+                await start(empty)
+                await ask(empty, "create_track", track="Kit", instrument="drums")
+                await ask(empty, "create_track", track="Lead", instrument=40, soundfont=path.name)
+                await write(empty)
+                await ask(empty, "set_song_info", system_exclusive=[
+                    *_shared_by_two_parts(rhythm), {"bar": 1, "data": gs_data((0x40, 0x13, 0), [0, 40])}])
+                results[own, rhythm] = await _rmidi_result(empty)
+            kit = "Second Kit" if own else "House Kit"
+            expected[own, rhythm] = (
+                [("Lead", part, kit if part == rhythm else "Second Bow", 40, 1) for part in (0, 1)],
+                {(0, 0): "House Piano", (0, 128): "House Kit", (40, 0): "Solo Bow", (40, 1): "Second Bow", **({(40, 128): kit} if own else {})},
+                [1, 40])
+    assert results == expected, results
+
+
+async def check_a_competing_kit_does_not_move_the_melody_that_shares_its_selection():
+    # The melody would follow the kit to another program. The other kit moves when it can. Once a raw message holds its
+    # number too, there is no file.
+    results = {}
+    for rhythm in (0, 1):
+        async with project() as empty:
+            folder = await install(empty, (*SOUNDS, ("Room A", 8, 128)))
+            path = folder / "Second.sf2"
+            path.write_bytes(await bank((("Second Bow", 8, 0), ("Room B", 8, 128))))
+            await start(empty)
+            await ask(empty, "create_track", track="Kit", instrument={"drums": True, "program": 8})
+            await ask(empty, "create_track", track="Lead", instrument=8, soundfont=path.name)
+            await write(empty)
+            shared = _shared_by_two_parts(rhythm)
+            for held in (False, True):
+                raw = [{"bar": 2, "data": gs_data((0x40, 0x10, 0), [0, 8])}] if held else []
+                await ask(empty, "set_song_info", system_exclusive=[*shared, *raw])
+                results[rhythm, held] = await _rmidi_result(empty)
+    served = ([("Kit", 9, "Room A", 1, 0)],
+              {(0, 0): "House Piano", (0, 128): "House Kit", (1, 128): "Room A", (8, 0): "Second Bow", (8, 128): "Room B"}, [0, 8])
+    refused = ("RMIDI_CONFLICT", {"Room A", "Room B"})
+    assert results == {(rhythm, held): refused if held else served for rhythm in (0, 1) for held in (False, True)}, results
+
+
 async def check_a_bank_move_must_not_change_the_assignable_controller():
     async with project() as empty:
         folder = await install(empty)

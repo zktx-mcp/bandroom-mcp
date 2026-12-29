@@ -70,14 +70,13 @@ The studio lets the person try a listed sound independently of the song. Trying 
 The studio checks RMIDI only when the person requests a download, even before the first bar. The result belongs to that request. Song detail does not check the file or report whether it was saved.
 
 - The studio shows numbers changed in that file only, with the sound, soundfont, tick and receiving part. The studio counts parts from one and the performed read counts from zero. Setup is at tick zero.
-- When sounds compete, a melody can use another bank at the same program and a kit can use another program. Raw system messages stay unchanged. The check includes silent selections, the embedded sound bank and the receiver’s decisions when reading the file alone. It does not listen to audio or guarantee the same result in other players.
+- When sounds compete, a melody can use another bank at the same program and a kit can use another program. If raw GS messages send one instrument choice to both melody and drum parts, that choice can change bank for its melody but keeps its program. If its kit competes, only the other sound can move. Raw system messages stay unchanged. The check includes silent selections, the embedded sound bank and the receiver’s decisions when reading the file alone. It does not listen to audio or guarantee the same result in other players.
 - A kit chosen without a bank sends no number that asks for a kit in General MIDI 2 or, off MIDI channel 10, in XG. The studio plays it as chosen. From the file alone Bandroom's synthesizer finds such a kit only as the file's first sound, and pitched sounds come before the kits most soundfonts have, also the one at program 0 that the file's unused parts start on. So the check usually plays another sound there, and the download is refused with the kits it lost. In GS a drum part asks for its kit without a bank. Giving a drum bank instead can change the kit you hear (see An instrument by its numbers). Either is a change to the song.
 - If the file cannot be supplied, the studio gives the reason and identifies conflicting sounds when known. A track may be absent for setup or a song-wide message. See `errors` for the causes. Regular MIDI remains a separate operation.
 
 Tell the person about these limits when they apply. Keep the original soundfonts and check the file in the intended player.
 
-- When RMIDI moves a kit to another program, a drum sound with a fixed key and program-specific tuning can change pitch even if Bandroom's check succeeds. Ordinary MIDI keeps the written numbers and needs the sounds supplied separately.
-- If raw GS messages route one channel to both rhythm and melody parts, Bandroom can miss a possible bank move and refuse RMIDI. Use ordinary MIDI with the original resources or WAV for the Studio mix.
+- When RMIDI is refused, ordinary MIDI keeps the written numbers and needs the sounds supplied separately. WAV keeps the Studio mix.
 - Bandroom's synthesizer ignores linked modulators when it loads an SF2 soundfont. Their effect can be missing from both Studio playback and RMIDI. WAV records the mix as heard in Studio. To hear those links, try the original soundfont with ordinary MIDI in a player that supports them.
 
 ## Changing instrument during the song

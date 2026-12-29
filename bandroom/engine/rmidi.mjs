@@ -4,7 +4,7 @@
 import { readSync } from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
 import {
-  BasicMIDI, BasicSoundBank, GeneratorTypes, Modulator, SoundBankCloner, SoundBankLoader, sf2Overrides,
+  BasicMIDI, BasicSoundBank, Modulator, SoundBankCloner, SoundBankLoader, sf2Overrides,
   presetIdentity, zonePreset, soundingPitch, soundKey, senseVelocity, rhythmGroupOf, rhythmKeyRespondsToNoteOff,
   MATRIX_CHANNEL_ROW, MATRIX_DESTINATION_COUNT,
 } from "spessasynth_core";
@@ -63,28 +63,42 @@ async function observe(run, job, banks, identify) {
   const loaded = new Map(), rows = [], effects = [], deliveries = [], material = [];
   const scopes = new Map(), keys = new Map();
   let missing = false;
-  function use(c, note, index, velocity) {
+  function retained({ key, part, rhythm, soundPreset: preset }) {
+    const identity = presetIdentity(preset);
+    if (!keys.has(part)) keys.set(part, new Map());
+    const earlier = keys.get(part);
+    const id = JSON.stringify([identify(identity), identity.program, key, rhythm]);
+    if (!earlier.has(id)) earlier.set(id, { key, preset, rhythm, targets: new Set() });
+    return earlier.get(id);
+  }
+  // Each layer has its own target, which the receiver uses where the program has no tuning for the
+  // received key. Keep every target until the part falls silent, since later tuning can reach layers
+  // that already sound.
+  function layers(c, note, index, zones) {
     const { key, part, rhythm, soundPreset: preset } = note;
-    const pitch = soundingPitch.call(c, key, preset, rhythm);
+    const { targets } = retained(note);
+    effects.push([index, part, "tuning", key, identify(presetIdentity(preset)), zones.map(({ targetKey }) => {
+      targets.add(targetKey);
+      return soundingPitch.call(c, key, preset, rhythm, targetKey);
+    })]);
+  }
+  function use(c, note, index) {
+    const { key, part, rhythm, soundPreset: preset } = note;
     const zoneKey = soundKey.call(c, key, preset, rhythm);
     const target = zoneKey < 0 ? undefined : zonePreset(preset, zoneKey);
-    const identity = presetIdentity(preset);
     const source = target && identify(presetIdentity(target.preset));
     if (zoneKey >= 0 && (!target || typeof source !== "number")) missing = true;
     if (target && target.preset !== preset) material.push({ index, part, source, key: target.key });
     const gm2 = rhythm && c.channelSystem === "gm2";
     const groups = gm2 ? [rhythmGroupOf(preset, key), rhythmKeyRespondsToNoteOff(preset, key)] : null;
-    effects.push([index, part, "key", key, rhythm, identify(identity), pitch, zoneKey, source,
+    effects.push([index, part, "key", key, rhythm, identify(presetIdentity(preset)), zoneKey, source,
       target?.key, groups, rhythm ? { ...c.drumParams[key] } : null]);
-    if (!keys.has(part)) keys.set(part, new Map());
-    const earlier = keys.get(part);
-    earlier.set(JSON.stringify([identify(identity), identity.program, key, rhythm]), { key, preset, rhythm });
-    if (!target) return;
+    retained(note);
+    if (!target) return [];
     // A split into aliases must not split the scope of the same exclusive class on this part.
     // Compare the relationship, not the absolute preset number or sample name.
-    const parameters = preset.getVoiceParameters(zoneKey, senseVelocity.call(c, velocity));
-    for (const { generators } of parameters) {
-      const group = generators[GeneratorTypes.exclusiveClass];
+    const voices = c.synthCore.getVoicesForPreset(preset, zoneKey, senseVelocity.call(c, note.soundVelocity));
+    for (const { exclusiveClass: group } of voices) {
       if (!group) continue;
       const scope = [part, group, source].join("/");
       if (!scopes.has(scope)) scopes.set(scope, new Map());
@@ -92,6 +106,7 @@ async function observe(run, job, banks, identify) {
       if (!aliases.has(target.preset)) aliases.set(target.preset, aliases.size);
       effects.push([index, part, "exclusive", group, aliases.get(target.preset)]);
     }
+    return voices;
   }
 
   await run(job, banks, {
@@ -112,17 +127,20 @@ async function observe(run, job, banks, identify) {
     transition(t, index, synth) {
       if (index < 0) return;
       const c = synth.midiChannels[t.part];
+      const noted = () => c.notes.find((n) => n.id === t.note);
       switch (t.kind) {
         case "deliver":
           deliveries.push([index, t.parts]);
           break;
         case "accept":
-        case "transfer":
         case "recover": {
-          const note = c.notes.find((n) => n.id === t.note);
-          use(c, note, index, note.soundVelocity);
+          const note = noted();
+          layers(c, note, index, use(c, note, index));
           break;
         }
+        case "transfer":
+          use(c, noted(), index);
+          break;
         case "ignore":
         case "partState":
         case "end":
@@ -135,17 +153,22 @@ async function observe(run, job, banks, identify) {
           // Glide inputs and retained material are decisions, not evidence of voice survival.
           effects.push([index, t.part, t.operation, t.zoneKey, t.sourceKey, identify(t.material), identify(t.preset),
             t.zones.map((zone) => zone.glide), t.shift]);
+          // A transfer keeps the layers of the earlier attack, which differ from a new attack at this key.
+          if (t.operation === "transfer") layers(c, noted(), index, t.zones);
           break;
       }
     },
     after(synth, message, index) {
-      if (message.data[0] !== 0xf0) return;
-      // Later tuning can affect retained material even after its part has changed program.
       for (const [part, known] of keys) {
         const c = synth.midiChannels[part];
-        for (const { key, preset, rhythm } of known.values()) {
+        // A part is left without any note only where the receiver stopped every voice of it at once (All Sound
+        // Off). A released note stays, as its voices may still sound.
+        if (!c.notes.length) for (const { targets } of known.values()) targets.clear();
+        if (message.data[0] !== 0xf0) continue;
+        // Later tuning can affect retained material even after its part has changed program.
+        for (const { key, preset, rhythm, targets } of known.values()) {
           effects.push([index, part, "tuning", key, identify(presetIdentity(preset)),
-            soundingPitch.call(c, key, preset, rhythm)]);
+            Array.from(targets, (target) => soundingPitch.call(c, key, preset, rhythm, target))]);
         }
       }
     },

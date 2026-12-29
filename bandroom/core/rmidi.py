@@ -111,7 +111,8 @@ def _headers(rows: list[RequiredSound], sources: list[dict[str, Any]], moved: Pa
     demands = {}
     for s in rows:
         sound = sources[s.source]
-        if moved:
+        # A kit moves by program alone. Where its use moves to another bank, it can stay where it was.
+        if moved and (moved[0] != s.request[0] or not sound["drum_kit"]):
             options = ((moved[0], DRUM_BANK if sound["drums"] else moved[1]),)
         else:
             options = _addresses(sound, s)
@@ -164,9 +165,12 @@ def _placements(selections: list[RequiredSound], sources: list[dict[str, Any]], 
             by_use[s.use].append(s)
     movable: dict[tuple[Patch, bool, tuple[int, ...]], list[InstrumentUse]] = defaultdict(list)
     for use, rows in by_use.items():
-        ids = tuple(dict.fromkeys(s.source for s in rows))
-        if competing.intersection(ids):
-            movable[written[use], sources[ids[0]]["drum_kit"], ids].append(use)
+        # Every part that receives the use gets the same numbers. A melody among them keeps its
+        # program, so the use can move to another bank for a melody that competes, never for a kit.
+        ids = tuple(sorted({s.source for s in rows}))
+        melodies = [i for i in ids if not sources[i]["drum_kit"]]
+        if competing.intersection(melodies or ids):
+            movable[written[use], not melodies, ids].append(use)
     eligible = {u for uses in movable.values() for u in uses}
     fixed = [s for s in selections if s.use not in eligible]
     occupied: dict[Address, Claim] = {}

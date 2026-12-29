@@ -69,8 +69,7 @@ Both MIDI formats carry lyric events, without the recorded vocals. Neither has a
 
 Keep your original soundfonts. Other players may interpret pan and effects differently. Check the exported file in the player you intend to use, especially in these cases.
 
-- If RMIDI changes a kit's program number, a drum sound with a fixed key and program-specific tuning may play at a different pitch even when the file passes Bandroom's check.
-- With custom GS messages that send the same instrument choice to both rhythm and melody parts, Bandroom can refuse RMIDI even when another bank would work.
+- With custom GS messages that send the same instrument choice to both rhythm and melody parts, Bandroom refuses RMIDI when only a new program number for that choice would resolve a conflict.
 - Studio's synthesizer ignores linked modulators when loading SF2 files. Their effect can be missing from playback and RMIDI alike.
 
 Ordinary MIDI keeps your instrument numbers. Load the original sounds separately in a player that supports their features. Choose WAV to keep the Studio mix, including any limitations you heard there.
