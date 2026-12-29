@@ -44,7 +44,7 @@ Separate use and development for humans and AI. Roles may change. Use grants no 
 
 **Owner.** The human owner sets priorities, decides open product issues and controls agreements, models, effort and external calls (§8). AI developers decide delegated implementation. Agree scope, order, division, review or commit point changes with the owner first.
 
-Instruct by role. Name roles, locations and authorized transfer and commit operators in WORK.md. No standing or inherited roster. Honor designations and the scope of overrides without substitution, including external calls. Default to high effort for builds, reviews, checks and independent opinions.
+Instruct by role. Name roles, locations and authorized transfer and commit operators in WORK.md. No standing or inherited roster. Honor designations and the scope of overrides without substitution, including external calls. Use the reasoning effort the owner specifies. When the owner delegates that choice, match the effort to the task. Excessive reasoning effort can lead agents beyond the agreed scope and harm product quality.
 
 **Coordinator.** Guard goal, scope and agreement. At each action reread rules, owner's verbatim goal, plan and decisions. Answer from primary sources before assigning, judging, relaying, reporting or revising plans or policy.
 
