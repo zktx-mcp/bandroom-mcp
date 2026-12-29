@@ -63,7 +63,6 @@ Errors include `code`, `message`, `where` and `hint`; `affected` can name sectio
 | `TOO_MANY_CALLS` | Calls came too fast. Nothing was done, and no `changes_by_others` was given or used up. | Wait as the hint says, then call again. |
 | `BAD_ARGUMENT` | An argument is missing, of the wrong type (text for an object, an unknown `detail`), or not one a `get_state` `detail` takes. | Give what the tool's description asks for. |
 | `NOT_A_PROJECT` | The folder Bandroom runs in holds no project. | For a new song in the folder the person opened, run the hint's init command; else the person opens the song's folder in the app. |
-| `NON_ASCII_PATH` | The folder's path is not all ASCII. | Run nothing; the person moves or renames the folder to an ASCII path and opens it in the app. |
 | `INTERNAL_ERROR` | Bandroom failed unexpectedly. | Tell the person; `bandroom-mcp doctor` checks the project. If it does not help, stop that task. |
 
 `TOO_MANY_TRACKS`: more than 15 instrument tracks besides the first drum track play (vocal tracks use no channels; tracks that play nothing do not count). The change is recorded, but `export_midi` and the studio refuse the song until fewer play: one deleted (`delete_track`), emptied (`"notes": []` and its automation `unset`, kept points past the end included) or combined with another.

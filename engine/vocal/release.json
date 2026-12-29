@@ -1,5 +1,28 @@
 {
   "openutau": "0.1.576",
   "revision": 1,
-  "release": "v0.0.5"
+  "release": "v0.0.5",
+  "inputs": "8b7fd409fff571aaaa1612acd5eb7cd7784bae6549fefe83cfd5b1193dab41ad",
+  "archives": {
+    "linux-x64": {
+      "url": "https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-linux-x64.zip",
+      "size": 53482241,
+      "sha256": "fa0657880b0d4acbf3d4f50247151759f2380ae775102c6ac640a6c6a208b661"
+    },
+    "osx-arm64": {
+      "url": "https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-osx-arm64.zip",
+      "size": 52418807,
+      "sha256": "2108a696233fab5f0ef32191bb6f8abed8020d0cd8d37b0d6a57b3dbe3143ad4"
+    },
+    "win-x64": {
+      "url": "https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-win-x64.zip",
+      "size": 50516302,
+      "sha256": "ee7dedbda8dc55baad2e0ae7b49ee3d6bfd6b549b0a97039cab7a52cd0c30a38"
+    }
+  },
+  "source": {
+    "url": "https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz",
+    "size": 6555124,
+    "sha256": "bd02b9517cdd3163c951d0526eb6567a0af034c02229e1c82767fcdfe51c859a"
+  }
 }

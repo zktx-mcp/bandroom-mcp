@@ -1,8 +1,9 @@
 // What the project's Resources/ folder holds, as read from its files: each voicebank and vocoder configuration found
-// there, with the files it names, for Python to judge (bandroom/core/resources.py), and, by the same walk, each file
-// named as a soundfont (bandroom/soundfont.py). The host runs it in its own process (src/host.ts `resources`;
-// bandroom/engine/__init__.py, observe_resources and resource_walk), the job with the project folder (`root`), the
-// folders a lyrics names (`requested`; or one `voice`, to be told its type alone) and, by a configuration's file, what the singing engine takes it to hold where a
+// there, with the files it names, for Python to judge (bandroom/core/resources.py), or, by the same walk, each file named
+// as a soundfont (bandroom/soundfont.py, soundfont_folder). The host runs it in its own process (src/host.mts
+// `resources`; bandroom/engine/__init__.py, observe_resources), the job with the project folder (`root`) and, for the
+// soundfonts, the suffixes their names end in (`suffixes`); for singing, the folders a lyrics names (`requested`; or one
+// `voice`, to be told its type alone) and, by a configuration's file, what the singing engine takes it to hold where a
 // key is left out (`defaults`; none without an engine). It gives one JSON object. The files a track is sung with are read by the singing
 // engine itself (engine/vocal/Files.cs). Python checks that the folder still holds its project before and after.
 //
@@ -134,17 +135,16 @@ export function voice(job) {
   return { ...told, dsconfig: reach(root, parts, "dsconfig.yaml", "file").state === "file" };
 }
 
-const SOUNDFONT =/\.sf[23]$/i; // a soundfont's suffix, in any case (Python's core/sounds.py judges the path whole)
-
-// One walk of Resources/ (`root`), in name order, links never followed: each configuration found, as `read.config` reads
-// it, each folder that holds a character.txt, as `read.bank` reads it (neither read without `read`), each file or link
-// whose name ends as a soundfont's does ({path, state}: "file" or "link"), and each folder or link not looked into, with
-// why.
-function walked(root, read) {
+// One walk of Resources/ (`root`), in name order, links never followed, for one of two readers. For singing (`read`): each
+// configuration found, as `read.config` reads it, and each folder that holds a character.txt, as `read.bank` reads it.
+// For the soundfonts (`suffixes`, those Python's core/sounds.py gives): each file or link whose name ends in one of them,
+// in any case ({path, state}: "file" or "link"). For both, each folder or link not looked into, with why.
+function walked(root, { read, suffixes }) {
   const configs = [];
   const banks = [];
   const soundfonts = [];
   const unexamined = [];
+  const isSoundfont = (name) => suffixes?.some((suffix) => name.toLowerCase().endsWith(suffix));
 
   function walk(folder) {
     let entries;
@@ -158,7 +158,7 @@ function walked(root, read) {
     const path = folder.join("/");
     for (const entry of entries) {
       const at = [...folder, entry.name].join("/");
-      if (SOUNDFONT.test(entry.name) && (entry.isFile() || entry.isSymbolicLink())) {
+      if (isSoundfont(entry.name) && (entry.isFile() || entry.isSymbolicLink())) {
         soundfonts.push({ path: at, state: entry.isFile() ? "file" : "link" });
       }
       if (read && entry.name === CHARACTER) banks.push(read.bank(folder, entry.isSymbolicLink() ? "link" : entry.isFile() ? "file" : "not_file"));
@@ -177,13 +177,13 @@ function walked(root, read) {
 }
 
 /** The soundfonts in the project folder `job.root`'s Resources/: how Resources/ itself stands, every file or link
- * named as a soundfont ({path, state}) and every folder or link not looked into, for Python to judge
+ * whose name ends in one of `job.suffixes` ({path, state}) and every folder or link not looked into, for Python to judge
  * (bandroom/soundfont.py). Nothing is read of the files. */
 export function soundfonts(job) {
   const root = resourcesOf(job);
   const resources = standing(root);
   if (resources !== "folder") return { resources, soundfonts: [], unexamined: [] };
-  const { soundfonts: found, unexamined } = walked(root, null);
+  const { soundfonts: found, unexamined } = walked(root, { suffixes: job.suffixes });
   return { resources, soundfonts: found, unexamined };
 }
 
@@ -256,7 +256,7 @@ export function observe(job) {
   let banks = [];
   let unexamined = [];
   if (resources === "folder") {
-    ({ configs, banks, unexamined } = walked(root, { config, bank }));
+    ({ configs, banks, unexamined } = walked(root, { read: { config, bank } }));
     for (const path of job.requested) requested[path] = reach(root, [], path, "folder").state;
   }
   return { resources, unexamined, configs, banks, requested };

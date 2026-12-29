@@ -10,7 +10,7 @@ from typing import Any
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import OCCURRENCE_FORM, OCCURRENCE_POSITIONED, OCCURRENCE_WHOLE, beyond_bars, clip_label, Layout, Occurrence, entry_identity, governed, places_entry, repeat_fits, selector_identity, selector_text, setting_rows, settings_occurrence, song_layout
-from bandroom.core.inputs import find_name, in_song, require_kind, track_of
+from bandroom.core.inputs import in_song, require_kind, track_of
 from bandroom.core.matching import OneForOne
 from bandroom.core.state import (
     SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
@@ -447,12 +447,12 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
     elif "fit" in record:
         out["pieces"] = [piece for piece, _ in pieces(record)]
         out["hint"] = (f"The melody it was fitted to changed: until a fit is written again (get_state(detail='melody', track='{found.track}') "
-                       "gives the melody, write_lyrics the fit), its words are not sent or shown in time and the track cannot be rendered; its kept "
-                       "render still plays."
+                       "gives the melody, write_lyrics the fit), its words are not sent or shown in time and the track cannot be rendered. "
+                       "No render is changed by this: line says whether the track has one."
                        if found.track is not None else
                        "The track it was fitted to is gone: until a fit to an instrument track's melody is written (get_state(detail='melody', track), "
-                       "write_lyrics), its words are not sent or shown in time and the track cannot be rendered; its kept render still plays. Which melody it follows is "
-                       "the person's choice unless they left it to the AI.")
+                       "write_lyrics), its words are not sent or shown in time and the track cannot be rendered. No render is changed by this: "
+                       "line says whether the track has one. Which melody it follows is the person's choice unless they left it to the AI.")
     if expression := told(found, decided, track_names_by_id(state), within):
         out["expression"] = expression
     if resources is not None and (named := _sung_by(found)):

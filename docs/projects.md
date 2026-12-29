@@ -68,8 +68,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 |---|---|
 | No tools or no Studio | Check [Getting Started](../README.md#getting-started). While tools are missing, the assistant cannot read or edit your song. |
 | `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `Work/`. See [Move or copy a project](#move-or-copy-a-project). |
-| `NON_ASCII_PATH` | Move or rename the folder so the full path uses ASCII characters, then reopen it. |
-| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to run `bandroom-mcp connect` or put a readable `.sf2` or `.sf3` directly in `Resources/`. Choose the affected tracks' sounds again. |
+| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2` or `.sf3` directly in `Resources/`. Choose the affected tracks' sounds again. |
 | `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. If the download failed, open a new session or restart the app to try again. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
 | `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. If only a backup is newer, only that restore is blocked. |
 | `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Open the song with the version it was made with, or start a new project for this one. |

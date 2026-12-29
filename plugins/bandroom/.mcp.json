@@ -2,7 +2,7 @@
   "mcpServers": {
     "bandroom": {
       "command": "npx",
-      "args": ["-y", "bandroom-mcp@0.0.5"]
+      "args": ["-y", "bandroom-mcp@0.0.6"]
     }
   }
 }

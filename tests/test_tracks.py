@@ -10,7 +10,7 @@ import pytest
 
 from bandroom.core.events import EventStore
 from bandroom.core.gm import gm_item_id
-from bandroom.core.tracks import resolve_program, set_track
+from bandroom.core.tracks import set_track
 from bandroom.errors import BandroomError
 from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
@@ -22,13 +22,12 @@ from .midi_view import programs
 pytestmark = pytest.mark.usefixtures("engine_not_run")
 
 
-def test_program_by_number_or_name() -> None:
-    assert resolve_program(73) == resolve_program("flute") == resolve_program("Flute") == resolve_program("73") == 73
-    assert resolve_program("Acoustic Guitar (nylon)") == resolve_program("acoustic guitar nylon") == 24
-    with pytest.raises(BandroomError) as err:
-        resolve_program("Theremin")
-    assert err.value.code == "BAD_INSTRUMENT"
-    assert gm_item_id(73) == "gm.flute" and gm_item_id(4) == "gm.electric_piano_1"
+def test_program_by_number_or_name(store: EventStore) -> None:
+    build_song(store)
+    flute, guitar = "gm.flute", "gm.acoustic_guitar_nylon"
+    for given, item_id in ((73, flute), ("Acoustic Guitar (nylon)", guitar), ("flute", flute), ("acoustic guitar nylon", guitar), ("Flute", flute), (24, guitar), ("73", flute)):
+        assert set_track(store, "ai.main", "Piano", instrument=given)["instrument"] == f"{item_id}@1"
+    assert gm_item_id(73) == flute and gm_item_id(4) == "gm.electric_piano_1"
 
 
 def test_changing_the_instrument_keeps_the_notes(store: EventStore) -> None:

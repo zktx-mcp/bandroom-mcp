@@ -15,7 +15,7 @@ The plugin starts a local MCP server through `npx`, which downloads Bandroom fro
 
 ## Start a song
 
-Open a new folder with an ASCII-only path in a local session. For playback, mixing and vocal rendering, use the Code tab in Claude Desktop with an embedded browser. Check the folder before approving any commands.
+Open a new folder in a local session. For playback, mixing and vocal rendering, use the Code tab in Claude Desktop with an embedded browser. Check the folder before approving any commands.
 
 Try these prompts in order.
 
@@ -24,7 +24,15 @@ Try these prompts in order.
 3. “Make the last bar softer and let the final chord ring.”
 4. “Save the song as a WAV file in this project.”
 
-A new project tries to download the default soundfont and its license. If the download fails, ask your assistant to run `bandroom-mcp connect` in the same folder. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `Resources/`. You can write lyrics without these files.
+A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `Resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `Resources/`. You can write lyrics without these files.
+
+## Shape the music
+
+The plugin also gives your assistant three composing skills. Describe what you want to hear, and it can use the one that fits.
+
+- [Play the instruments](skills/play-instruments/SKILL.md): “The strings sound stiff. Let them breathe with the melody.”
+- [Shape the vocals](skills/shape-vocals/SKILL.md): “Sing the verse like a quiet ballad and add a harmony to the last chorus.”
+- [Balance and save](skills/balance-and-save/SKILL.md): “The piano covers the voice. Then save a version without the voice as WAV.”
 
 ## What your assistant receives
 

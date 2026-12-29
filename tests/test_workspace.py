@@ -7,9 +7,9 @@ import pytest
 from bandroom import host, soundfont, works
 from bandroom.core.events import EventStore
 from bandroom.core.exports import export_project
-from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project, write_guide
+from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project, guide_written
 from bandroom.errors import BandroomError
-from bandroom.workspace import MAIN_AGENT_ID, Workspace, project_in
+from bandroom.workspace import MAIN_AGENT_ID, Workspace, command, project_in
 
 from .conftest import FAKE_SERVER, REAL_DOWNLOADS, fake_download, finished, resources
 
@@ -43,17 +43,13 @@ def test_init_refuses_an_existing_project(project):
     assert exc.value.code == "PROJECT_EXISTS"
 
 
-def test_init_rejects_non_ascii_paths(tmp_path):
-    with pytest.raises(BandroomError) as exc:
-        made(tmp_path / "うた")
-    assert exc.value.code == "NON_ASCII_PATH"
-    assert not (tmp_path / "うた").exists()
-
-
-def test_non_ascii_anywhere_in_the_path_is_rejected(tmp_path):
-    with pytest.raises(BandroomError) as exc:
-        made(tmp_path / "きょく" / "song")
-    assert exc.value.code == "NON_ASCII_PATH"
+def test_a_project_and_the_folders_that_hold_it_may_be_named_in_any_script(tmp_path):
+    ws = made(tmp_path / "きょく" / "うた").workspace
+    assert project_in(tmp_path / "きょく" / "うた") == ws
+    assert EventStore.open(ws).state["song"]["title"] == "うた"  # the folder's name, as for any folder
+    # the project's own names are the same in every project, and it still ends at its folder
+    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "Library", "Resources", "Work", "exports"]
+    assert ws.contains(ws.exports_dir / "ピアノ.mid") and not ws.contains(tmp_path / "きょく" / "ピアノ.mid")
 
 
 def test_init_leaves_the_person_s_mcp_json_and_keeps_existing_guidance(tmp_path):
@@ -70,8 +66,7 @@ def test_init_leaves_the_person_s_mcp_json_and_keeps_existing_guidance(tmp_path)
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert guide.startswith(notes)
     assert guide.splitlines().count(GUIDE_BEGIN) == 1 and guide.splitlines().count(GUIDE_END) == 1
-    write_guide(Workspace(root))  # as the next init writes it: the section it added is replaced, the notes stay
-    assert (root / "AGENTS.md").read_text(encoding="utf-8") == guide
+    assert guide_written(Workspace(root)) == guide  # what the next init writes: the section it added is replaced, the notes stay
 
 
 def test_init_replaces_an_earlier_bandroom_section_and_keeps_the_rest(tmp_path):
@@ -188,7 +183,7 @@ def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as
 
 def test_init_downloads_the_default_soundfont_into_the_project_folder(project, isolated_home):
     fonts = sorted(p.name for p in resources(project.workspace).iterdir())
-    assert fonts == ["Default.sf3", "Default_License.md"] and project.soundfont_error is None
+    assert fonts == ["Default.sf3", "Default_License.md"] and project.soundfonts.failed is None
     assert list(isolated_home.iterdir()) == []
 
 
@@ -196,7 +191,7 @@ def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
     item, notice = soundfont.DEFAULT
     monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download(item.name, item.url, item.size, "0" * 64), notice))
     result = made(tmp_path / "song")  # the song is made all the same
-    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH" and "bandroom-mcp connect" in result.soundfont_error.hint
+    assert result.soundfonts.failed.code == "SOUNDFONT_MISMATCH" and command("connect") in result.soundfonts.failed.hint
     assert list(resources(result.workspace).iterdir()) == []  # no partial or wrong file left behind
 
 
@@ -204,7 +199,8 @@ def test_no_connection_still_makes_the_song(tmp_path, monkeypatch):
     monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download("Gone.sf3", "https://example.test/missing/Gone.sf3", 10, "0" * 64), soundfont.DEFAULT[1]))
     result = made(tmp_path / "song")
     assert works.active_path(result.workspace) is not None
-    assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD" and "internet" in result.soundfont_error.hint
+    assert result.soundfonts.failed.code == "SOUNDFONT_DOWNLOAD" and "internet" in result.soundfonts.failed.hint
+    assert ".sf2" in result.soundfonts.failed.hint  # a soundfont of the person's own can stand in for the default one
     assert list(resources(result.workspace).iterdir()) == []  # nor the license, which goes only with that soundfont
 
 
@@ -239,7 +235,13 @@ def test_connect_downloads_what_init_could_not_of_the_default_and_nothing_for_th
     result = made(tmp_path / "song")
     ws = result.workspace
     fonts = ws.resources_dir
-    assert result.soundfonts.written == (fonts / bank.name,) and result.soundfont_error.code == "SOUNDFONT_DOWNLOAD"
+    assert result.soundfonts.written == (fonts / bank.name,) and result.soundfonts.failed.code == "SOUNDFONT_DOWNLOAD"
+    (_file(fonts) / notice.name).mkdir()  # something else where the license goes
+    blocked = finished(soundfont.download_if_missing(ws)).failed
+    (_file(fonts) / notice.name).rmdir()
+    assert blocked.code == "SOUNDFONT_NOT_SAVED"
+    for told in (result.soundfonts.failed, blocked):  # it is the license that is missing, which no other soundfont replaces
+        assert notice.name in told.message and command("connect") in told.hint and ".sf2" not in told.hint
 
     async def counted(url, folder, name, limit):
         asked.append(url)
@@ -284,8 +286,8 @@ def test_a_file_named_resources_is_left_as_it_is_and_the_song_is_made(tmp_path):
     (root / "Resources").write_text("the person's notes", encoding="utf-8")
     result = made(root)
     assert works.active_path(result.workspace) is not None
-    assert result.soundfont_error.code == "SOUNDFONT_NOT_SAVED" and result.soundfonts.written == ()
-    assert "bandroom-mcp connect" in result.soundfont_error.hint
+    assert result.soundfonts.failed.code == "SOUNDFONT_NOT_SAVED" and result.soundfonts.written == ()
+    assert command("connect") in result.soundfonts.failed.hint
     assert (root / "Resources").read_text(encoding="utf-8") == "the person's notes"
 
     other = tmp_path / "other"  # Resources/ that can be listed but not searched: what is in it is not taken as nothing
@@ -296,7 +298,7 @@ def test_a_file_named_resources_is_left_as_it_is_and_the_song_is_made(tmp_path):
     finally:
         (other / "Resources").chmod(0o700)
     assert works.active_path(other_made.workspace) is not None and other_made.soundfonts.written == ()
-    assert other_made.soundfont_error.code == "SOUNDFONT_NOT_SAVED" and "look at" in other_made.soundfont_error.message
+    assert other_made.soundfonts.failed.code == "SOUNDFONT_NOT_SAVED" and "look at" in other_made.soundfonts.failed.message
     assert list((other / "Resources").iterdir()) == []
 
     (root / "Resources").unlink()  # a folder of the person's own where the default soundfont goes: told, and left as it is
@@ -335,7 +337,7 @@ def test_a_download_cut_off_midway_still_makes_the_song(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "download", cut_off)
     result = made(tmp_path / "song")
     assert works.active_path(result.workspace) is not None
-    assert result.soundfont_error.code == "SOUNDFONT_DOWNLOAD"
+    assert result.soundfonts.failed.code == "SOUNDFONT_DOWNLOAD"
     assert list(resources(result.workspace).iterdir()) == []
 
 
@@ -347,5 +349,5 @@ def test_a_download_longer_than_the_expected_file_is_not_kept(tmp_path, monkeypa
     monkeypatch.setattr(host, "download", longer)
     result = made(tmp_path / "song")
     assert works.active_path(result.workspace) is not None
-    assert result.soundfont_error.code == "SOUNDFONT_MISMATCH"
+    assert result.soundfonts.failed.code == "SOUNDFONT_MISMATCH"
     assert list(resources(result.workspace).iterdir()) == []  # neither the file nor a partial one

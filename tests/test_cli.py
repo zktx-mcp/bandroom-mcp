@@ -10,7 +10,7 @@ from bandroom.core.project import GUIDE_BEGIN
 from bandroom.core.state import NEW_SONG
 from bandroom.dsl import compile_notes
 from bandroom.server import create_server
-from bandroom.workspace import project_in
+from bandroom.workspace import command, project_in
 
 from .conftest import build_song, call, error, finished, payload, resources
 from .midi_view import written
@@ -33,9 +33,10 @@ def _file(path) -> Path:
     return Path(str(path))
 
 
-def test_init_and_export(tmp_path, cd, capsys):
-    root = tmp_path / "song"
-    root.mkdir()
+@pytest.mark.parametrize("folder", ["song", "きょく/うた"])
+def test_init_and_export(tmp_path, cd, capsys, folder):
+    root = tmp_path / folder
+    root.mkdir(parents=True)
     cd(root)
     assert run(["init", "--title", "Blue", "--key", "Dm", "--bpm", "88", "--time-sig", "6/8"]) == 0
     assert "Created Bandroom project" in capsys.readouterr().out
@@ -87,11 +88,11 @@ def test_export_warns_when_a_clip_compiles_differently_than_when_it_was_written(
 
 def test_errors_print_code_and_hint(tmp_path, cd, capsys):
     folder = tmp_path / "うた"
-    folder.mkdir()
+    (folder / ".bandroom").mkdir(parents=True)  # part of a project, which init leaves as it is
     cd(folder)
     assert run(["init"]) == 1
     err = capsys.readouterr().err
-    assert "NON_ASCII_PATH" in err and "hint:" in err
+    assert err.startswith("error: PROJECT_EXISTS:") and "うた" in err and "\nhint: " in err
 
     cd(tmp_path)
     assert run(["export"]) == 1
@@ -109,7 +110,7 @@ def test_doctor(project, cd, capsys, isolated_home):
         font.unlink()
     run(["doctor"])
     out = capsys.readouterr().out
-    assert "[warn] soundfont" in out and "bandroom-mcp connect" in out
+    assert "[warn] soundfont" in out and command("connect") in out  # of the installation run here, not of one on the PATH
     assert run(["connect"]) == 0
     assert "Downloaded Resources/Default.sf3" in capsys.readouterr().out
     assert run(["connect"]) == 0 and "Nothing to download" in capsys.readouterr().out
@@ -132,7 +133,7 @@ def test_init_without_the_soundfont_says_how_to_get_it(tmp_path, monkeypatch, cd
     assert run(["init"]) == 0
     printed = capsys.readouterr()
     assert "Created Bandroom project" in printed.out
-    assert printed.err.startswith("warning: SOUNDFONT_DOWNLOAD:") and "\nhint: " in printed.err and "bandroom-mcp connect" in printed.err
+    assert printed.err.startswith("warning: SOUNDFONT_DOWNLOAD:") and "\nhint: " in printed.err and command("connect") in printed.err
 
 
 def test_a_log_that_holds_no_song_is_told_and_left_as_it_is(project, cd, capsys):

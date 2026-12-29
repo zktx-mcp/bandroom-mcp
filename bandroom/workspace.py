@@ -166,19 +166,6 @@ def resolved(path: Any) -> str:
         return text if parent == text else posixpath.join(resolved(parent), name)
 
 
-def check_ascii_path(path: Any) -> None:
-    """Reject project paths with non-ASCII characters anywhere in the absolute path."""
-    text = resolved(path)
-    if not text.isascii():
-        raise BandroomError(
-            "NON_ASCII_PATH",
-            f"The project path contains non-ASCII characters: {text}",
-            where=text,
-            hint="Run nothing here. Ask the person to move or rename the folder so that its full path uses only ASCII "
-                 "characters, then to open it in the app.",
-        )
-
-
 def command(*args: str) -> str:
     """The command line that runs Bandroom's command ``args`` with this installation (the Node.js and the Bandroom this
     process runs), as a shell takes it: the AI app may have started Bandroom with no ``bandroom-mcp`` on the PATH
@@ -206,7 +193,6 @@ def project_in(folder: Any, *, init: str = f"{COMMAND} init") -> Workspace:
     ws = Workspace(root)
     if not ws.exists():
         raise not_a_project(str(root), init)
-    check_ascii_path(root)
     return ws.found()
 
 

@@ -1,9 +1,10 @@
 {
   "name": "bandroom",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "With an audio-capable model, Codex can hear the same mix you hear and refine the arrangement by ear.",
   "license": "MIT",
   "homepage": "https://github.com/zktx-mcp/bandroom-mcp",
   "repository": "https://github.com/zktx-mcp/bandroom-mcp",
+  "skills": "./skills/",
   "mcpServers": "./.mcp.json"
 }

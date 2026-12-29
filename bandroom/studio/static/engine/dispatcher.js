@@ -261,7 +261,7 @@ export class ScheduleCursor {
  * The managed engine (the vendored spessasynth_core as Bandroom changed it, see ../vendor/README.md) as a cursor host,
  * with its two ways to move.
  * Messages go to the first 16 parts at once, stamped with their group, origin and binding.
- * - render(left, right, offset, frames, channelOutputs): renders one span, of at most the engine's block
+ * - render(left, right, offset, frames): renders one span, of at most the engine's block
  *   (synth.maxBufferSize; the engine refuses more), into the buffers. The engine adds to the buffers. Live play and the
  *   worklet's preparation move this way: actual elapsed samples.
  * - clock(frames): moves the engine's clock only, rendering nothing: the server's run, which reads no fact that
@@ -296,8 +296,8 @@ export function managedEngine(synth, interpolations) {
         cut(onsetGroup) {
             synth.cut(onsetGroup);
         },
-        render(left, right, offset, frames, channelOutputs) {
-            synth.process(left, right, offset, frames, channelOutputs);
+        render(left, right, offset, frames) {
+            synth.process(left, right, offset, frames);
         },
         clock(frames) {
             synth.currentTime += frames * synth.sampleTime;

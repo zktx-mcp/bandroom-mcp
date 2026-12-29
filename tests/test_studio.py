@@ -21,6 +21,7 @@ from bandroom.core.tracks import create_track
 from bandroom.soundfont import request_sounds
 from bandroom.studio import server as studio_server
 from bandroom.studio.server import Studio
+from bandroom.workspace import command
 
 from .conftest import FAKE_SERVER, OTHER, PRESETS, get, post, request, resources, soundfont_file, studio_song, use_soundfonts
 
@@ -98,7 +99,7 @@ def test_a_missing_soundfont_withholds_the_tracks_that_play_from_it(studio: Stud
     status, body, _ = get(studio, "/api/soundfont")
     assert status == 404
     error = json.loads(body)["error"]
-    assert error["code"] == "NO_SOUNDFONT" and "Resources" in error["hint"] and "bandroom-mcp connect" in error["hint"]
+    assert error["code"] == "NO_SOUNDFONT" and "Resources" in error["hint"] and command("connect") in error["hint"]
     # the status names another performance, so the page reads the song again; its playback says which tracks and why
     assert json.loads(get(studio, "/api/status")[1])["performance"] != before
     unavailable = studio_song(studio)["playback"]["unavailable"]

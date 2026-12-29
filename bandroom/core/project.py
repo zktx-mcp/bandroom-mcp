@@ -13,12 +13,10 @@ from bandroom.listening import NOTICE
 from bandroom.soundfont import Installed, install_default
 from bandroom.workspace import (
     BANDROOM_DIR,
-    MAIN_AGENT_ID,
     WORK_DIR,
     Workspace,
     COMMAND,
     atomic_write_text,
-    check_ascii_path,
     resolved,
 )
 
@@ -30,14 +28,8 @@ MAIN_APP = "mcp-client"  # the app a new song's main agent is registered with (`
 @dataclass(frozen=True)
 class InitResult:
     workspace: Workspace
-    main_agent: str
     soundfonts: Installed = Installed()  # what the download of the default soundfont did, once the song was made
     listening: str = NOTICE  # where the audio an AI asks for goes, for the person
-
-    @property
-    def soundfont_error(self) -> BandroomError | None:
-        """Why the default soundfont and its license were not all downloaded, when they were not: the song is made."""
-        return self.soundfonts.failed
 
 
 def _exists(ws: Workspace, root: str) -> BandroomError:
@@ -81,7 +73,6 @@ async def create_project(
     signature), all before anything is written. A project whose init was cut off after its folders were made is a
     project: with no work there a new draft can be started."""
     text = resolved(root)
-    check_ascii_path(text)
     ws = Workspace(PurePosixPath(text))
     if host.lstat(ws.dot) is not None or works.active_path(ws) is not None:
         raise _exists(ws, text)
@@ -102,7 +93,7 @@ async def create_project(
     host.make_dir(ws.exports_dir, parents=True)
     atomic_write_text(ws.agent_guide, guide)
     works.new_work(ws, song)
-    return InitResult(ws, MAIN_AGENT_ID, await install_default(ws))
+    return InitResult(ws, await install_default(ws))
 
 
 def _check_exports(ws: Workspace) -> None:
@@ -132,7 +123,7 @@ def guide_text() -> str:
 
 
 def guide_written(ws: Workspace) -> str:
-    """``AGENTS.md`` with the Bandroom section in it, as ``write_guide`` writes it: the section alone when there is no
+    """``AGENTS.md`` with the Bandroom section in it, as ``create_project`` writes it: the section alone when there is no
     file, added at the end of one that has no marker line, or put in place of the section in one that marks it: one
     GUIDE_BEGIN line, then one GUIDE_END line, as the section is written (a line that is the marker alone, white space
     after it aside). A marker mentioned within other text marks nothing and stays as it is. Marker lines otherwise (one
@@ -166,8 +157,3 @@ def guide_written(ws: Workspace) -> str:
         hint=f"Leave one {GUIDE_BEGIN} line before one {GUIDE_END} line around the Bandroom section, or remove both to have the "
              f"section added at the end, then run {COMMAND} init again. The file was not changed, and no song was created.",
     )
-
-
-def write_guide(ws: Workspace) -> None:
-    """Write the Bandroom section of ``AGENTS.md`` (``guide_written``)."""
-    atomic_write_text(ws.agent_guide, guide_written(ws))

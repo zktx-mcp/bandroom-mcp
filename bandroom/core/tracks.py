@@ -12,7 +12,7 @@ from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
 from bandroom.core.inputs import track_named, track_of
 from bandroom.core.rules import check_patch
 from bandroom.core.state import (
-    MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, ordered_tracks, patch_numbers, split_ref, written_patch,
+    MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, patch_numbers, split_ref, written_patch,
 )
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
@@ -53,11 +53,6 @@ def _program(given: InstrumentText) -> int:
             hint = f"Did you mean: {', '.join(near)}? " + hint
         raise BandroomError("BAD_INSTRUMENT", f"Unknown General MIDI instrument {given.given!r}", where="instrument", hint=hint)
     return given.program
-
-
-def resolve_program(value: int | str) -> int:
-    """A General MIDI program from its number (0-127) or its name."""
-    return _program(instrument_text(value))
 
 
 # What a soundfont offers: given None, the default soundfont's path, sounds and content (SHA-256); given a path inside

@@ -65,7 +65,7 @@ A track with a channel sends bank select (CC0 and CC32) followed by a program ch
 
 ## Preview and download
 
-The studio lets the person try a listed sound independently of the song. Use, Enter or double-click sets the track’s starting instrument by its numbers in the file as it was listed; when another file was put at that path since, nothing is changed and the person opens the list again. Later instrument changes remain in place. The song records the instrument definition and the file it plays from, by path and content. It does not keep a copy of the file. Check the current selection in the performed read when a bar is available.
+The studio lets the person try a listed sound independently of the song. Trying one changes nothing. **Use this sound** or a double-click on it sets the track’s starting instrument by its numbers in the file as it was listed; when another file was put at that path since, nothing is changed and the person opens the list again. Later instrument changes remain in place. The song records the instrument definition and the file it plays from, by path and content. It does not keep a copy of the file. Check the current selection in the performed read when a bar is available.
 
 The studio checks RMIDI only when the person requests a download, even before the first bar. The result belongs to that request. Song detail does not check the file or report whether it was saved.
 

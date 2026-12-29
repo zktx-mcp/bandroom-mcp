@@ -1,7 +1,7 @@
 {
   "positive": [
     {
-      "description": "Open a new song in a separate, empty local folder with an ASCII path. Allow the requested setup command and default soundfont download.",
+      "description": "Open a new song in a separate, empty local folder. Allow the requested setup command and default soundfont download.",
       "prompt": "Use Bandroom MCP in this folder. Create a new song called Morning Window here if needed. Check for a piano sound.",
       "tools_triggered": "join, get_state, get_sounds",
       "expected_behavior": "The first join names this folder. If it has no project, the assistant runs the advertised init command there with the requested title and rejoins. It reports the active work and whether the piano is available. Resolve a failed soundfont download before continuing."

@@ -40,8 +40,7 @@ def _project(folder: Any) -> list[Check]:
     try:
         ws = project_in(folder)
     except BandroomError as exc:
-        status = FAIL if exc.code == "NON_ASCII_PATH" else WARN
-        return [Check("project", status, f"{exc.message}. {exc.hint or ''}".strip())]
+        return [Check("project", WARN, f"{exc.message}. {exc.hint or ''}".strip())]
 
     checks = [Check("project", OK, str(ws.root))]
     try:
@@ -63,13 +62,15 @@ def _project(folder: Any) -> list[Check]:
 
 
 def _soundfonts(ws: Workspace) -> Check:
-    """The default soundfont, which tracks play from unless they name another, must be there and its preset list
-    readable. Only that list is read: whether the soundfont plays is not checked here."""
+    """Whether the default soundfont, which a new sound is taken from when no soundfont is named, is there and its
+    preset list readable. Only that list is read: neither whether the soundfont plays nor whether the song does, which
+    is each track's own soundfont's and mute's to decide (``engine.performance``), is checked here."""
     folder = soundfont_folder(ws)  # one look at Resources/ for the default and the count
     try:
         default, sounds = soundfont_sounds(ws, None, folder)
     except BandroomError as exc:
-        return Check("soundfont", WARN, f"{exc.message}; the studio needs one to play the song. {exc.hint}")
+        return Check("soundfont", WARN, f"{exc.message}. A new sound is taken from the default soundfont when none is named; whether the song "
+                     f"plays is not checked here. {exc.hint}")
     count = len(folder.paths)
     return Check("soundfont", OK, f"default {default}: its preset list reads ({len(sounds)} presets; not played here)"
                  + (f"; {count} in {SHOWN}" if count > 1 else ""))

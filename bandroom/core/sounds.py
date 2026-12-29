@@ -21,7 +21,6 @@ from bandroom.midi.numbers import DATA_BYTES
 SOUNDFONT_SUFFIXES = (".sf2", ".sf3")
 DRUM_BANK = 128  # where a soundfont keeps its drum kits
 PRESET_RECORD = struct.Struct("<20sHHHIII")  # a phdr record: name, program, bank, first zone, library, genre, morphology
-PRESET_BANK_AT = struct.calcsize("<20sH")  # where the bank (two bytes, little-endian) starts in a record
 
 
 @dataclass(frozen=True)
@@ -48,7 +47,7 @@ def has_soundfont_suffix(name: str) -> bool:
 
 
 def is_visible_path(name: str) -> bool:
-    """Whether ``name``, a path inside a project folder (``soundfonts/``, or ``Resources/`` for a lyrics' voice) with
+    """Whether ``name``, a path inside the project's ``Resources/`` (a soundfont's, or a voicebank's) with
     '/' between folders and nothing else (a backslash is a character of a name, as macOS and Linux allow), has no part
     empty or hidden (a part that starts with '.', which also leaves out '.' and '..', so a path never leaves the
     folder). A folder that is not is not looked into. It judges the path as written only: whether anything is there,
@@ -57,7 +56,7 @@ def is_visible_path(name: str) -> bool:
 
 
 def is_soundfont_name(name: str) -> bool:
-    """Whether ``name`` is a soundfont's path inside ``soundfonts/``: a visible path (``is_visible_path``) with a
+    """Whether ``name`` is a soundfont's path inside ``Resources/``: a visible path (``is_visible_path``) with a
     soundfont's suffix. The one rule: what is stored is judged by it, and so is what is listed
     (``soundfont.soundfont_folder``, which also looks into visible folders only), so a path the tools offer can be
     chosen and a path they take can be found. Whether the file is there and can be read is told apart."""

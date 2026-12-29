@@ -134,11 +134,6 @@ class Stat:
     def identity(self) -> tuple[str, str]:
         return self.dev, self.ino
 
-    @property
-    def state(self) -> tuple[str, ...]:
-        """What changes whenever the file is written, put in place or touched: its identity, size and times."""
-        return self.dev, self.ino, str(self.size), self.mtime_ns, self.ctime_ns
-
 
 def _stat(found: dict[str, Any] | None) -> Stat | None:
     return None if found is None else Stat(**found)
@@ -394,13 +389,11 @@ class Row:
 
 
 class Rows(list):
-    """The rows a statement gave, with the reads a cursor has."""
+    """The rows a statement gave."""
 
     def fetchone(self) -> Row | None:
+        """The first row, None when there is none."""
         return self[0] if self else None
-
-    def fetchall(self) -> list[Row]:
-        return list(self)
 
 
 class Db:

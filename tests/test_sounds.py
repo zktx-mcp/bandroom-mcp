@@ -6,9 +6,9 @@ import hashlib
 
 import pytest
 
-from bandroom.core.sounds import PRESET_RECORD, parse_presets, sound_list
+from bandroom.core.sounds import PRESET_RECORD, sound_list
 from bandroom.errors import BandroomError
-from bandroom.soundfont import read_presets, soundfont_list
+from bandroom.soundfont import soundfont_list, soundfont_sounds
 
 from .conftest import new_occurrences, OTHER, PRESETS, error, finished, payload, resources, soundfont_file, tool, use_soundfonts
 from .midi_view import exported, track
@@ -32,35 +32,36 @@ def on_test_font(empty):
     return empty
 
 
-def test_the_preset_list_is_read_without_the_samples(tmp_path) -> None:
-    path = tmp_path / "t.sf2"
-    path.write_bytes(soundfont_file(PRESETS))
-    sounds = parse_presets(read_presets(path))
+def test_the_preset_list_is_read_without_the_samples(on_test_font) -> None:
+    ws = on_test_font["ws"]
+    path, sounds = soundfont_sounds(ws)
+    assert path == "Test.sf2"
     assert [(s.name, s.program, s.bank) for s in sounds] == [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric Piano", 4, 0), ("Standard", 0, 128), ("Brush", 40, 128)]
     assert sound_list(sounds) == {"general_midi_sounds": 2, "variations": 1, "programs_with_variations": [0], "drum_kits": [{"name": "Standard", "program": 0}, {"name": "Brush", "program": 40}]}
-    (tmp_path / "bad.sf2").write_bytes(b"RIFF\x04\0\0\0WAVE")
+    (resources(ws) / "bad.sf2").write_bytes(b"RIFF\x04\0\0\0WAVE")
     with pytest.raises(BandroomError) as err:
-        read_presets(tmp_path / "bad.sf2")
-    assert err.value.code == "BAD_SOUNDFONT"
+        soundfont_sounds(ws, "bad.sf2")
+    assert err.value.code == "BAD_SOUNDFONT" and "is not a soundfont" in err.value.message
 
 
-def test_a_soundfont_cut_short_or_reading_past_its_list_is_refused(tmp_path, on_test_font) -> None:
+def test_a_soundfont_cut_short_or_reading_past_its_list_is_refused(on_test_font) -> None:
+    ws, folder = on_test_font["ws"], resources(on_test_font["ws"])
     whole = soundfont_file(PRESETS)
     phdr = whole.index(b"phdr")
     past = bytearray(whole + bytes(600))  # the preset list's size reaching past its list into bytes after it
     past[phdr + 4:phdr + 8] = (int.from_bytes(whole[phdr + 4:phdr + 8], "little") + 400).to_bytes(4, "little")
     cuts = (whole[:whole.index(b"pdta") - 5], whole[:whole.index(b"sdta") + 6], whole[:phdr + 8 + 2 * PRESET_RECORD.size], bytes(past))
     for data in cuts:  # in a list's header, in the samples, at the end of a preset record, past the list
-        (tmp_path / "cut.sf2").write_bytes(data)
+        (folder / "cut.sf2").write_bytes(data)  # after Test.sf2 by name: not the default
         with pytest.raises(BandroomError) as err:
-            read_presets(tmp_path / "cut.sf2")
+            soundfont_sounds(ws, "cut.sf2")
         assert err.value.code == "BAD_SOUNDFONT" and "cut short" in err.value.message
-    (tmp_path / "none.sf2").write_bytes(soundfont_file([]))  # only the record that ends the list
+    (folder / "none.sf2").write_bytes(soundfont_file([]))  # only the record that ends the list
     with pytest.raises(BandroomError) as err:
-        parse_presets(read_presets(tmp_path / "none.sf2"))
+        soundfont_sounds(ws, "none.sf2")
     assert err.value.code == "BAD_SOUNDFONT"
     # in the folder, the list says so of that file, and the other soundfonts are read as before
-    (resources(on_test_font["ws"]) / "cut.sf2").write_bytes(cuts[1])  # after Test.sf2 by name: not the default
+    (folder / "cut.sf2").write_bytes(cuts[1])
     listed = payload(tool(on_test_font, "get_sounds"))
     rows = {row["soundfont"]: row for row in listed["soundfonts"]}
     assert "cut short" in rows["cut.sf2"]["error"] and "error" not in rows["Test.sf2"] and listed["soundfont"] == "Test.sf2"
@@ -276,10 +277,17 @@ def test_a_soundfont_is_served_as_it_is(on_test_font) -> None:
     assert soundfont_bytes(on_test_font["ws"], "Test.sf2")[1] == (resources(on_test_font["ws"]) / "Test.sf2").read_bytes()
 
 
-def test_without_a_default_soundfont_the_error_names_the_others(fonts) -> None:
+def test_without_a_default_soundfont_the_error_names_the_others(fonts, monkeypatch) -> None:
+    from bandroom import host
+
+    looks, read = [], host.engine_read
+    monkeypatch.setattr(host, "engine_read", lambda reader, job: looks.append(reader) or read(reader, job))
     (resources(fonts["ws"]) / "Test.sf2").unlink()
     refused = error(tool(fonts, "get_sounds"))
     assert refused["code"] == "NO_SOUNDFONT" and "piano/Concert.sf2" in refused["hint"]
+    refused = error(tool(fonts, "get_sounds", {"soundfont": "Test.sf2"}))
+    assert refused["code"] == "SOUNDFONT_MISSING" and "piano/Concert.sf2" in refused["hint"]
+    assert looks == ["soundfonts", "soundfonts"]  # one look at Resources/ for each request, its hint included
 
 
 def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeypatch) -> None:
@@ -297,7 +305,8 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeyp
     assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
     monkeypatch.setattr(host, "cwd", lambda: str(fonts["ws"].root))  # run in the project folder
     finished(main(["doctor"]))
-    assert "[warn] soundfont" in capsys.readouterr().out
+    told = capsys.readouterr().out
+    assert "[warn] soundfont" in told and "whether the song plays is not checked here" in told  # only the default was looked at
 
 
 def test_a_soundfont_that_is_a_link_is_not_read(fonts, tmp_path) -> None:
@@ -394,6 +403,7 @@ def test_a_default_soundfont_gone_during_a_write_refuses_what_needs_its_sounds(f
     monkeypatch.setattr(soundfont_module, "soundfont_folder", seen_then_moved)
     refused = error(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))
     assert (refused["code"], refused["where"]) == ("SOUNDFONT_MISSING", "soundfont") and "'Test.sf2'" in refused["message"]
+    assert "piano/Concert.sf2" in refused["hint"] and "Test.sf2" not in refused["hint"]  # not offered again: this request found it gone
     moved.rename(found)
     # what needs nothing of the default is decided without it: a General MIDI name, numbers as they are given
     assert payload(tool(fonts, "create_track", {"track": "Flute", "instrument": "Flute"}))["instrument"] == "gm.flute@1"

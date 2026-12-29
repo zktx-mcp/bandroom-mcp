@@ -8,7 +8,7 @@
 
 ## Try a complete song
 
-Use a new folder with an ASCII-only path in a local session. The repository plugin needs Git, Node.js 22.14.0 or later and npm. Use an app with an embedded browser for Studio. You do not need a Bandroom account, subscription or API key. Your AI app may have its own requirements.
+Use a new folder in a local session. The repository plugin needs Git, Node.js 22.14.0 or later and npm. Use an app with an embedded browser for Studio. You do not need a Bandroom account, subscription or API key. Your AI app may have its own requirements.
 
 1. “I want to use Bandroom MCP in this folder. Check whether a piano sound is available.” Review the folder and any setup prompts. Setup tries to download about 40 MB of instrument sounds and a license.
 2. “Write four bars of gentle piano in C major at 90 BPM. End on C and open Studio.” Press **Play**. You should see the playhead move across the four bars.

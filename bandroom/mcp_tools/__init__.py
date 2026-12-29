@@ -693,7 +693,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "with soundfont when it is not the default one; a drum kit only on a drum track."
     )
     def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None) -> dict[str, Any]:
-        folder = soundfont_folder(ws)  # one look at soundfonts/ for the sounds and the list
+        folder = soundfont_folder(ws)  # one look at Resources/ for the sounds and the list
         name, listed = soundfont_sounds(ws, soundfont, folder)
         return {"soundfonts": soundfont_list(ws, folder), "soundfont": name, **sound_list(listed, program=program, search=search)}
 

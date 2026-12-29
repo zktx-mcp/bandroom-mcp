@@ -2,7 +2,7 @@
 
 **Make music with AI. Stay in creative control.**
 
-Write melodies and lyrics, arrange instruments and shape how a vocal is sung. You and your assistant work on the same song in a folder on your Mac. Your assistant edits it through a local Model Context Protocol (MCP) server. Open Bandroom Studio inside your AI app to listen, mark a passage and hear your changes.
+Write melodies and lyrics with your assistant, then listen in Bandroom Studio inside your AI app. Mark a passage, describe the change you want and play it again. You both work on the same song in a folder on your Mac. Your assistant edits it through a local Model Context Protocol (MCP) server.
 
 [Get started with four bars of piano](#getting-started)
 
@@ -10,20 +10,20 @@ Write melodies and lyrics, arrange instruments and shape how a vocal is sung. Yo
 
 ## What can you create?
 
-- “Keep my piano melody exactly as it is. Add a walking bass and soft jazz drums.”
-- “Let the strings build from a whisper in bar 17 to a dramatic swell in bar 24.”
-- “In the final chorus, add a second voice singing a third above the melody.”
-- “Listen to the chorus. Is the piano drowning out the lead vocal?”
-- “Save the mix as WAV and the instrumental arrangement as MIDI.”
+- **Writing your first song?** “Try three gentle piano chords and a tune I can sing along to.”
+- **Have a melody but need a band?** “Keep my melody intact. Add a walking bass and brushed drums.”
+- **Working with a singer?** “Let’s hear the last chorus with a second voice singing a third above the lead.”
+- **Need another pair of ears?** “Listen to the chorus. Is the piano drowning out the lead vocal?”
+- **Taking your music into a DAW?** “Export the instruments as MIDI for editing and the mix as WAV for reference.”
 
 To render vocals, bring your own voicebank and any required vocoder and pronunciation files. Your assistant can hear the mix only if your app passes it the audio and the model supports listening.
 
 ## You stay in control
 
-- **Choose what to delegate.** Lock a track to protect its contents from AI edits. Arrangement changes can still affect how it plays.
-- **Point to the music.** Shift+drag across bars and tracks, then leave a memo there or tell your assistant what to change.
-- **Compare ideas.** Put alternate parts, voices or performances on separate tracks and switch between them with the mute buttons.
-- **Take the song with you.** WAV keeps the mix with recorded vocals. Open the MIDI file in your favorite digital audio workstation (DAW) to keep arranging the instruments.
+- **Protect a part.** Lock a track to prevent AI edits to its contents. Arrangement changes can still affect how it plays.
+- **Leave a memo.** Shift+drag across bars and tracks, then save a note in **Memos**.
+- **Compare ideas.** Put alternate parts on separate tracks and use the mute buttons to switch between them.
+- **Keep a draft.** Ask for a numbered backup before trying a new direction. You can restore it later.
 
 ## Getting Started
 
@@ -37,7 +37,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 2. Install one plugin
 
-Choose **one** app below. These commands require its command-line tool (CLI). If it's missing, ask your local assistant to help set it up using the official instructions linked below.
+Choose **one** app below. Its commands need that app's command-line tool (CLI), even if you only work in the desktop app. If it's missing, ask your local assistant to help set it up using the official instructions linked below. To do without it, [register the server yourself](#other-ways-to-install) instead.
 
 Ask the assistant to run the two commands for your app in order, or run them yourself in **Terminal**. Use the same Mac account as the desktop app. Review permission prompts and approve the required steps yourself.
 
@@ -55,13 +55,13 @@ codex plugin marketplace add zktx-mcp/bandroom-mcp
 codex plugin add bandroom@bandroom-mcp
 ```
 
-The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Install once per account and skip manual server registration.
+The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. It also gives your assistant [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills) for instruments, vocals and the mix. Install once per account and skip manual server registration.
 
 On supported systems, the server downloads a missing singing engine in the background from this project's GitHub release when it starts. On Apple silicon the engine alone is about 52 MB to download and 147 MB unpacked in your user cache. You can compose meanwhile. If the download fails, start a new session to try again. Only new vocal renders require the engine. Studio shows whether it is ready once the song has a vocal track.
 
 ### 3. Open a folder for your song
 
-Create a folder such as `FirstSong` on your Mac. Its **entire path**, including parent folders, must use only ASCII characters, such as English letters, digits and spaces.
+Create a folder such as `FirstSong` on your Mac. You can name it, and the folders that hold it, in any language.
 
 In **Claude Desktop (Code tab)** or **Codex desktop**, open that folder and start a **new local session** there. This setup uses the installation on your Mac, so avoid cloud sessions. Send this message to the assistant.
 
@@ -69,7 +69,11 @@ In **Claude Desktop (Code tab)** or **Codex desktop**, open that folder and star
 
 If prompted, check the folder before trusting it. Allow the `bandroom` server and its tools for this song. The assistant runs Bandroom's commands for you. Approve only the actions you expect in this folder, such as `bandroom-mcp/dist/main.mjs` followed by `init` to create the project or `studio` to start Studio. If the folder is wrong, stop and reopen the intended one.
 
-The assistant opens an existing song or creates a project here. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If the download fails**, the project still exists. Ask the assistant to run `bandroom-mcp connect` in the same folder and confirm that a piano sound is available before composing.
+The assistant opens an existing song or creates a project here. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If either download fails**, the project still exists. Send this message before composing.
+
+> Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives. Then check that a piano sound is available.
+
+If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `Resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
 
@@ -80,6 +84,8 @@ The assistant opens an existing song or creates a project here. A new project tr
 Wait for the piano track and notes to appear in Studio. Click **Play** or press **Space**. You should hear the melody over the chords and see the playhead move across four bars. Click **Stop** or press **Space** again to pause.
 
 To try a change, **Shift+click** the last bar in the piano lane. Tell the assistant, “Make just this bar softer and let the last chord ring.” Once the edit appears, click the first bar and play it again.
+
+Ready to add another instrument? Ask, “Add a simple bass line that follows the chords. Keep the piano as it is.”
 
 **No Bandroom tools?** Check that you're in a local session under the same Mac account, the plugin is enabled, the app can run Node.js and you allowed the server. Restart the app and reopen the folder.
 
@@ -93,7 +99,12 @@ To try a change, **Shift+click** the last bar in the piano lane. Tell the assist
 
 ## Other ways to install
 
-Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.5` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
+Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account in your app's MCP settings. Both choices need Node.js and npm from [Check your setup](#1-check-your-setup).
+
+- **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.6`
+- **An installed command:** run `npm install --global bandroom-mcp`, then register `bandroom-mcp` without arguments.
+
+Neither needs the plugin commands above. Then continue from [Open a folder for your song](#3-open-a-folder-for-your-song). You get the same tools, composing guide and Studio. Only the plugin adds the [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills).
 
 ## Reference
 

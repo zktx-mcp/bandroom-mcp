@@ -25,16 +25,16 @@ import io
 import logging
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import PurePosixPath
 from typing import IO, TypeVar
 
 from bandroom import host
-from bandroom.core.sounds import Sound, is_soundfont_name, is_visible_path, parse_presets, soundfont_text
+from bandroom.core.sounds import SOUNDFONT_SUFFIXES, Sound, is_soundfont_name, is_visible_path, parse_presets, soundfont_text
 from bandroom.errors import BandroomError
 from bandroom.host import HostError, NetworkError
-from bandroom.workspace import RESOURCES_DIR, Workspace, drop, put_new
+from bandroom.workspace import RESOURCES_DIR, Workspace, command, drop, put_new
 
 T = TypeVar("T")
 
@@ -118,7 +118,7 @@ def soundfont_folder(ws: Workspace) -> Folder:
     not listed; not there, or not a folder, it holds none."""
     root = ws.resources_dir
     try:
-        told = host.engine_read("soundfonts", {"root": str(ws.root)})
+        told = host.engine_read("soundfonts", {"root": str(ws.root), "suffixes": list(SOUNDFONT_SUFFIXES)})
     except (OSError, HostError) as exc:
         logging.getLogger(__name__).error("Resources/ could not be walked", exc_info=exc)
         return Folder({}, None, unlisted={root: _unreadable_entry(ws, root)})
@@ -138,18 +138,20 @@ def soundfont_folder(ws: Workspace) -> Folder:
         found.append(path)
         if entry["state"] == "link":
             lists[path] = FileLists((), {}, [], _linked(path, ws))
-    unlisted: dict[PurePosixPath, BandroomError] = {}
+    default = _default_of(ws, found)
+
+    def place(path: PurePosixPath) -> tuple[bool, str]:  # the one order: the default first, then by path
+        return path != default, soundfont_name(ws, path).lower()
+
+    seen = Folder({soundfont_name(ws, p): p for p in sorted(found, key=place)}, default, lists)
     for where, why in told["unexamined"]:
         if why == "link" or (where and not is_visible_path(where)):
             continue  # a link is not looked into, and a hidden folder holds no soundfont
         path = root / where if where else root
-        unlisted[path] = _missing(ws, where) if why == "missing" else _unreadable_entry(ws, path)
-    default = _default_of(ws, found)
-    # the one order: the default first, then by path; a folder not listed in its place among them (Resources/ itself,
-    # when it is the one not listed, holds no place: nothing in it is known)
-    ordered = tuple(sorted([*found, *(p for p in unlisted if p != root)], key=lambda p: (p != default, soundfont_name(ws, p).lower())))
-    paths = {soundfont_name(ws, p): p for p in ordered if p not in unlisted}
-    return Folder(paths, default, lists, unlisted=unlisted, listed=ordered)
+        seen.unlisted[path] = _missing(seen, where) if why == "missing" else _unreadable_entry(ws, path)
+    # a folder not listed in its place among them (Resources/ itself, when it is the one not listed, holds no place:
+    # nothing in it is known)
+    return replace(seen, listed=tuple(sorted([*found, *(p for p in seen.unlisted if p != root)], key=place)))
 
 
 def request_sounds(ws: Workspace) -> Callable[[str | None], tuple[str, list[Sound], str]]:
@@ -170,11 +172,6 @@ def _seen(ws: Workspace, folder: Folder | None) -> Folder:
     return soundfont_folder(ws) if folder is None else folder
 
 
-def all_soundfonts(ws: Workspace) -> list[PurePosixPath]:
-    """Every soundfont under ``Resources/``, folders included: the default first, then by path."""
-    return list(soundfont_folder(ws).paths.values())
-
-
 def soundfont_name(ws: Workspace, path: PurePosixPath) -> str:
     """How a soundfont is named everywhere: its path inside ``Resources/``, with '/' between folders."""
     return path.relative_to(ws.resources_dir).as_posix()
@@ -185,34 +182,36 @@ def soundfont_path(ws: Workspace, name: str, folder: Folder | None = None) -> Pu
     them."""
     seen = _seen(ws, folder)
     if name not in seen.paths:
-        raise seen.unread(ws.resources_dir / name) or _missing(ws, name)
+        raise seen.unread(ws.resources_dir / name) or _missing(seen, name)
     return seen.paths[name]
 
 
-def _missing(ws: Workspace, name: str) -> BandroomError:
-    """SOUNDFONT_MISSING: ``Resources/`` has no soundfont ``name``, whether none was there when it was looked for or
+def _missing(folder: Folder, name: str) -> BandroomError:
+    """SOUNDFONT_MISSING: ``Resources/`` has no soundfont ``name``, whether none was there when ``folder`` was seen or
     the one found there was moved or deleted before it was read (``_present``). The request is refused; nothing is
     put in its place."""
-    return BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in {SHOWN}", where="soundfont", hint=_listing(ws))
+    return BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in {SHOWN}", where="soundfont", hint=_listing(folder, besides=name))
 
 
 @contextmanager
-def _present(ws: Workspace, path: PurePosixPath) -> Iterator[None]:
-    """Reading a soundfont found in ``Resources/``: every read of a found soundfont's file goes through here, and a
-    read that fails is refused for what it found (``_read_failure``)."""
+def _present(ws: Workspace, folder: Folder, path: PurePosixPath) -> Iterator[None]:
+    """Reading a soundfont ``folder`` found in ``Resources/``: every read of a found soundfont's file goes through here,
+    and a read that fails is refused for what it found (``_read_failure``)."""
     try:
         yield
     except OSError as exc:
-        raise _read_failure(ws, path, exc) from exc
+        raise _read_failure(ws, folder, path, exc) from exc
 
 
-def _read_failure(ws: Workspace, path: PurePosixPath, exc: OSError) -> BandroomError:
-    """What a failed look at or read of a soundfont's file says: one no longer there (moved or deleted after the
-    folder was seen) is one not there at all (``_missing``); one there that cannot be read (its permissions, a failing
-    disk, a link put in its place) is BAD_SOUNDFONT, said without this computer's own report, which goes to its log
-    only."""
-    if isinstance(exc, FileNotFoundError):
-        return _missing(ws, soundfont_name(ws, path))
+def _read_failure(ws: Workspace, folder: Folder, path: PurePosixPath, exc: OSError) -> BandroomError:
+    """What a failed look at or read of a found soundfont's file says: one no longer there (moved or deleted after the
+    folder was seen) is one not there at all (``_missing``); any other could not be read (``_not_read``)."""
+    return _missing(folder, soundfont_name(ws, path)) if isinstance(exc, FileNotFoundError) else _not_read(ws, path, exc)
+
+
+def _not_read(ws: Workspace, path: PurePosixPath, exc: OSError) -> BandroomError:
+    """BAD_SOUNDFONT for a soundfont's file that is there and cannot be read (its permissions, a failing disk, a link put
+    in its place), said without this computer's own report, which goes to its log only."""
     logging.getLogger(__name__).error("Soundfont %s could not be read", path, exc_info=exc)
     return _unreadable_entry(ws, path)
 
@@ -250,12 +249,12 @@ def _lists_of(ws: Workspace, folder: Folder, path: PurePosixPath) -> FileLists:
             state: tuple[object, ...] = ()
             try:
                 state = _file_state(path)
-                info, phdr, _ = _read_lists(path)
+                info, phdr = _read_lists(path)
                 found = FileLists(state, info, parse_presets(phdr))
             except BandroomError as exc:
                 found = FileLists(state, {}, [], exc)
             except OSError as exc:
-                failure = _read_failure(ws, path, exc)
+                failure = _read_failure(ws, folder, path, exc)
                 if failure.code in _OBSERVED_LOSS:
                     raise failure from exc
                 found = FileLists(state, {}, [], failure)
@@ -273,7 +272,7 @@ def _observed(ws: Workspace, folder: Folder, path: PurePosixPath) -> Iterator[No
     if path in folder.failed:
         raise folder.failed[path]
     try:
-        with _present(ws, path):
+        with _present(ws, folder, path):
             yield
     except BandroomError as exc:
         if exc.code in _OBSERVED_LOSS:
@@ -300,15 +299,17 @@ def chosen_soundfont(ws: Workspace, name: str | None, folder: Folder | None = No
             "NO_SOUNDFONT",
             f"No soundfont directly in {SHOWN}, so none is the default one",
             where="soundfont",
-            hint=f"{_listing(ws)} Name one as the soundfont, or move one directly into {SHOWN} to make it the default.",
+            hint=f"{_listing(seen)} Name one as the soundfont, or move one directly into {SHOWN} to make it the default.",
         )
     raise BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.resources_dir}", where="soundfont", hint=missing_hint(ws))
 
 
-def _listing(ws: Workspace, *, besides: PurePosixPath | None = None) -> str:
-    """The soundfonts there are, by path, for a hint."""
-    paths = [soundfont_name(ws, p) for p in all_soundfonts(ws) if p != besides]
-    return f"Soundfonts: {', '.join(paths[:20]) or 'none'}. get_sounds lists them."
+def _listing(folder: Folder, *, besides: str | None = None) -> str:
+    """The soundfonts to choose from, by path, for a hint: those ``folder``'s request saw, without the refused one
+    (``besides``) and any it found gone since."""
+    gone = {path for path, why in folder.failed.items() if why.code == "SOUNDFONT_MISSING"}
+    names = [name for name, path in folder.paths.items() if name != besides and path not in gone]
+    return f"Soundfonts: {', '.join(names[:20]) or 'none'}. get_sounds lists them."
 
 
 @dataclass(frozen=True)
@@ -354,11 +355,11 @@ async def _install(ws: Workspace, *, with_bank: bool) -> Installed:
         (written if await _download(item, target) else left).append(target)
 
     try:
-        folder = _bank_folder(ws)
+        folder = _bank_folder(ws, bank if with_bank else notice)
         target, notice_target = folder / bank.name, folder / notice.name
-        if with_bank and not _file_at(target, SHOWN + bank.name):
+        if with_bank and not _file_at(target, bank):
             await get(bank, target)
-        if not _file_at(notice_target, SHOWN + notice.name) and (
+        if not _file_at(notice_target, notice) and (
                 target in written or (target not in left and _designated(ws, bank, target))):
             await get(notice, notice_target)
     except BandroomError as exc:
@@ -369,36 +370,47 @@ async def _install(ws: Workspace, *, with_bank: bool) -> Installed:
 def missing_hint(ws: Workspace) -> str:
     return (
         f"Put a .sf2 or .sf3 soundfont in {ws.resources_dir}, "
-        "or run `bandroom-mcp connect` in the project folder to download the default one again."
+        f"or run `{command('connect')}` in the project folder to download the default one again."
     )
 
 
-def _bank_folder(ws: Workspace) -> PurePosixPath:
-    """``Resources/``, made when it is not there, for a download to be put in: a folder of the project itself.
+def _retry(item: Download) -> str:
+    """How to make good a download of ``item`` that failed, as the end of a hint, by what ``connect`` does then
+    (``download_if_missing``): it downloads the soundfont again only while the folder has no default one, which a
+    soundfont of the person's own is as well, and its license, which nothing of theirs replaces, for that soundfont."""
+    again = f"`{command('connect')}` in the project folder to download {item.name} again"
+    if not is_soundfont_name(item.name):
+        return f"Run {again}."
+    return (f"If no .sf2 or .sf3 file is directly in {SHOWN}, run {again}, or put one there yourself. When one is there, that "
+            "file is the default soundfont, and the command does not download this one.")
+
+
+def _bank_folder(ws: Workspace, item: Download) -> PurePosixPath:
+    """``Resources/``, made when it is not there, for ``item`` to be downloaded into: a folder of the project itself.
     SOUNDFONT_NOT_SAVED when it is something else there (a file, or a link), which is left as it is."""
     folder = ws.resources_dir
     try:
         there = host.lstat(folder)
         if there is not None and there.kind == "link":
-            raise _not_saved(folder, SHOWN, "it is a link to another place")
+            raise _not_saved(item, folder, "it is a link to another place")
         if there is None:
             host.make_dir(folder)
         elif there.kind != "dir":
-            raise _not_saved(folder, SHOWN, "it is there, but it is not a folder")
+            raise _not_saved(item, folder, "it is there, but it is not a folder")
     except FileExistsError as exc:
-        raise _not_saved(folder, SHOWN, "it is there, but it is not a folder") from exc
+        raise _not_saved(item, folder, "it is there, but it is not a folder") from exc
     except OSError as exc:
-        raise _not_saved(folder, SHOWN, exc.strerror or str(exc)) from exc
+        raise _not_saved(item, folder, exc.strerror or str(exc)) from exc
     return folder
 
 
-def _file_at(target: PurePosixPath, shown: str) -> bool:
-    """Whether a file (or a link to one) is at ``target``'s name, for an install to leave it as it is: False only when
-    nothing is there. A name that holds something else (a folder, a link to nothing) cannot take a download, and a name
-    this computer did not let Bandroom look at (in a folder this account may not search) is neither there nor not: both
-    are SOUNDFONT_NOT_SAVED, and what is there is left as it is."""
+def _file_at(target: PurePosixPath, item: Download) -> bool:
+    """Whether a file (or a link to one) is at ``target``, ``item``'s name, for an install to leave it as it is: False
+    only when nothing is there. A name that holds something else (a folder, a link to nothing) cannot take a download,
+    and a name this computer did not let Bandroom look at (in a folder this account may not search) is neither there nor
+    not: both are SOUNDFONT_NOT_SAVED, and what is there is left as it is."""
     def refused(exc: OSError) -> BandroomError:
-        return _not_saved(target, shown, f"this computer did not let Bandroom look at it ({exc.strerror or exc})")
+        return _not_saved(item, target, f"this computer did not let Bandroom look at it ({exc.strerror or exc})")
 
     try:
         if host.lstat(target) is None:
@@ -413,14 +425,14 @@ def _file_at(target: PurePosixPath, shown: str) -> bool:
         found = None
     if found is not None and found.kind == "file":
         return True
-    raise _not_saved(target, shown, "something other than a file is there")
+    raise _not_saved(item, target, "something other than a file is there")
 
 
 def _designated(ws: Workspace, item: Download, target: PurePosixPath) -> bool:
     """Whether the file at ``target`` is ``item`` itself, by its fixed size and SHA-256 (its name alone does not say so):
     False when it is known not to be (nothing or no plain file there, another size or content). A file this computer
     did not let Bandroom look at or read cannot be told either way, so nothing is downloaded for it, and that is the
-    outcome (``_read_failure``: BAD_SOUNDFONT)."""
+    outcome (``_not_read``)."""
     try:
         found = host.lstat(target)
         if found is None or found.kind != "file" or found.size != item.size:
@@ -430,7 +442,7 @@ def _designated(ws: Workspace, item: Download, target: PurePosixPath) -> bool:
     except FileNotFoundError:
         return False  # gone since it was looked at: not there
     except OSError as exc:
-        raise _read_failure(ws, target, exc) from exc
+        raise _not_read(ws, target, exc) from exc
 
 
 async def _download(item: Download, target: PurePosixPath) -> bool:
@@ -447,10 +459,10 @@ async def _download(item: Download, target: PurePosixPath) -> bool:
             "SOUNDFONT_DOWNLOAD",
             f"Could not download {item.name} from {item.url}: {exc}",
             where=str(target),
-            hint=f"Check the internet connection, then run `bandroom-mcp connect` in the project folder. You can also put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
+            hint=f"Check the internet connection. {_retry(item)}",
         ) from exc
     except OSError as exc:
-        raise _not_saved(target, SHOWN + item.name, exc.strerror or str(exc)) from exc
+        raise _not_saved(item, target, exc.strerror or str(exc)) from exc
     staged = got["staged"]
     if got.get("over") or got["size"] != item.size or got.get("sha256") != item.sha256:
         drop(staged)  # never put in place
@@ -458,32 +470,25 @@ async def _download(item: Download, target: PurePosixPath) -> bool:
             "SOUNDFONT_MISMATCH",
             f"{item.name} from {item.url} is not the expected file ({got['size']} bytes)",
             where=str(target),
-            hint="The file on the server changed or the download was cut off. Try `bandroom-mcp connect` again later, or put a soundfont in the folder yourself.",
+            hint=f"The file on the server changed or the download was cut off. Trying later may help. {_retry(item)}",
         )
     try:
         put_new(staged, target)  # which removes the staged name, placed or not
     except FileExistsError:
         return False
     except OSError as exc:
-        raise _not_saved(target, SHOWN + item.name, exc.strerror or str(exc)) from exc
+        raise _not_saved(item, target, exc.strerror or str(exc)) from exc
     return True
 
 
-def _not_saved(where: PurePosixPath, shown: str, why: str) -> BandroomError:
-    """SOUNDFONT_NOT_SAVED: a download that this computer did not let be put in ``Resources/``."""
+def _not_saved(item: Download, where: PurePosixPath, why: str) -> BandroomError:
+    """SOUNDFONT_NOT_SAVED: ``item`` could not be put in ``Resources/``, for what is ``where`` (its name there, or the
+    folder itself) or for what this computer did not let be done."""
+    shown = SHOWN if where.name == RESOURCES_DIR else SHOWN + item.name
     return BandroomError(
-        "SOUNDFONT_NOT_SAVED", f"The default soundfont could not be saved at {shown}: {why}", where=str(where),
-        hint=f"Nothing there was replaced. Check that {SHOWN} in the project folder is a folder that can be written to, then run "
-             f"`bandroom-mcp connect` there; or put a .sf2 or .sf3 soundfont in {SHOWN} yourself.",
+        "SOUNDFONT_NOT_SAVED", f"{item.name} could not be saved at {shown}: {why}", where=str(where),
+        hint=f"Nothing there was replaced. Check that {SHOWN} in the project folder is a folder that can be written to. {_retry(item)}",
     )
-
-
-# --- what a soundfont offers -----------------------------------------------
-
-
-def read_presets(path: PurePosixPath) -> bytes:
-    """The data of the soundfont's ``phdr`` chunk (its preset list), found without reading the samples."""
-    return _read_lists(path)[1]
 
 
 # --- what a soundfont is known by -------------------------------------------------
@@ -546,18 +551,20 @@ def _content(path: PurePosixPath) -> tuple[bytes, str]:
     return data, hashlib.sha256(data).hexdigest()
 
 
+# --- what a soundfont offers -----------------------------------------------
+
 _INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright"}  # what the soundfont list shows of its own description
 
 
-def _read_lists(path: PurePosixPath) -> tuple[dict[str, str], bytes, int]:
+def _read_lists(path: PurePosixPath) -> tuple[dict[str, str], bytes]:
     """Walk the soundfont file's RIFF chunks (``_lists``), skipping the samples."""
     with host.File(path) as f:
         return _lists(f, path.name)
 
 
-def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes, int]:
-    """Walk a soundfont's RIFF chunks: its INFO list, its preset list and where that list starts, skipping the
-    samples."""
+def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes]:
+    """Walk a soundfont's RIFF chunks: its INFO list and the data of its ``phdr`` chunk (its preset list), skipping
+    the samples."""
     info: dict[str, str] = {}
     length = f.seek(0, io.SEEK_END)  # what there is to read
     f.seek(0)
@@ -572,9 +579,9 @@ def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes, 
         kind = _exactly(f, 4, name)
         if kind not in (b"INFO", b"pdta"):
             continue
-        for sub, sub_size, sub_at in _chunks(f, at + size, length, name):
+        for sub, sub_size, _ in _chunks(f, at + size, length, name):
             if kind == b"pdta" and sub == b"phdr":
-                return info, _exactly(f, sub_size, name), sub_at
+                return info, _exactly(f, sub_size, name)
             if kind == b"INFO" and sub in _INFO_KEYS:
                 info[_INFO_KEYS[sub]] = soundfont_text(_exactly(f, sub_size, name))
     raise BandroomError("BAD_SOUNDFONT", f"{name} has no preset list", hint="Use another .sf2 or .sf3 file.")
@@ -615,7 +622,7 @@ def soundfont_sounds(ws: Workspace, soundfont: str | None = None, folder: Folder
     path = chosen_soundfont(ws, soundfont, seen)
     lists = _lists_of(ws, seen, path)
     if lists.error is not None:
-        raise _unreadable(ws, path, lists.error)
+        raise _unreadable(seen, soundfont_name(ws, path), lists.error)
     return soundfont_name(ws, path), lists.sounds
 
 
@@ -636,19 +643,20 @@ def _read(ws: Workspace, soundfont: str | None, read: Callable[[PurePosixPath], 
     (its lists' failure: one that is a link is never read)."""
     seen = _seen(ws, folder)
     path = chosen_soundfont(ws, soundfont, seen)
+    name = soundfont_name(ws, path)
     failed = seen.lists.get(path)
     if failed is not None and failed.error is not None:
-        raise _unreadable(ws, path, failed.error)
-    with _present(ws, path):
+        raise _unreadable(seen, name, failed.error)
+    with _present(ws, seen, path):
         try:
-            return soundfont_name(ws, path), read(path)
+            return name, read(path)
         except BandroomError as exc:
-            raise _unreadable(ws, path, exc) from exc
+            raise _unreadable(seen, name, exc) from exc
 
 
-def _unreadable(ws: Workspace, path: PurePosixPath, exc: BandroomError) -> BandroomError:
-    """A chosen soundfont that cannot be read as one (BAD_SOUNDFONT), refused with the other soundfonts."""
-    return BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(ws, besides=path)}")
+def _unreadable(folder: Folder, name: str, exc: BandroomError) -> BandroomError:
+    """A chosen soundfont that cannot be read as one (BAD_SOUNDFONT), refused with the other soundfonts ``folder`` saw."""
+    return BandroomError(exc.code, exc.message, where="soundfont", hint=f"{exc.hint} {_listing(folder, besides=name)}")
 
 
 def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str, object]]:

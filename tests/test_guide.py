@@ -111,7 +111,10 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
         **{name: (root / name).read_text(encoding="utf-8") for name in ("README.md", "docs/projects.md", "docs/studio.md")},
         **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
         **{f"{t['name']}'s description": t.get("description") or "" for t in tools},
+        **{f"the skill {path.parent.name}": path.read_text(encoding="utf-8") for path in (root / "plugins" / "bandroom" / "skills").glob("*/SKILL.md")},
     }
+    topics = {(where, topic) for where, text in texts.items() for topic in re.findall(r"`get_guide\(['\"](\w+)['\"]\)`", text)}
+    assert {(where, topic) for where, topic in topics if topic not in guide_topics()} == set()
     unknown = sorted(
         (where, name)
         for where, text in texts.items()

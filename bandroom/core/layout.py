@@ -800,17 +800,9 @@ def selector_section(selector: dict[str, str], names_by_id: dict[str, str]) -> s
 
 def selector_identity(selector: dict[str, str], sections: dict[str, Any]) -> tuple[str, str]:
     """A selector as what holds across renames: ("last", the section's id) or ("id", the occurrence id). ``sections``
-    as the structure keeps them; a ``last`` naming none of them stays as named. ``identified_selector`` is the
-    inverse."""
+    as the structure keeps them; a ``last`` naming none of them stays as named."""
     kind, value = selector_key(selector)
     return (kind, sections[value]["id"]) if kind == "last" and value in sections else (kind, value)
-
-
-def identified_selector(identity: tuple[str, str], names_by_id: dict[str, str]) -> dict[str, str | None]:
-    """The selector a ``selector_identity`` stands for in the song now: its section by its name now (``names_by_id``,
-    as ``section_names_by_id`` gives it; None for a section gone)."""
-    kind, value = identity
-    return {kind: names_by_id.get(value) if kind == "last" else value}
 
 
 def settings_by_selector(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:

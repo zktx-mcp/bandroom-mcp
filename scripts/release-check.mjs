@@ -62,6 +62,8 @@ for (const manifest of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json
   expect(plugin.name === "bandroom" && plugin.version === version, `${PLUGIN}/${manifest}: not the plugin bandroom ${version}`);
 }
 expect(json(`${PLUGIN}/.codex-plugin/plugin.json`).mcpServers === "./.mcp.json", `${PLUGIN}/.codex-plugin/plugin.json: mcpServers is not ./.mcp.json`);
+// Claude Code finds the plugin's skills/ by itself; Codex takes the folder its manifest names.
+expect(json(`${PLUGIN}/.codex-plugin/plugin.json`).skills === "./skills/", `${PLUGIN}/.codex-plugin/plugin.json: skills is not ./skills/`);
 const started = json(`${PLUGIN}/.mcp.json`).mcpServers?.bandroom;
 expect(started?.command === "npx" && JSON.stringify(started.args) === JSON.stringify(["-y", `${name}@${version}`]),
   `${PLUGIN}/.mcp.json: the bandroom server does not run npx -y ${name}@${version}`);

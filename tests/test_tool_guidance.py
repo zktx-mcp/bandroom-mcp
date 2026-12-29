@@ -187,11 +187,10 @@ def test_structure_changes_keep_chords_and_tempo_unless_given(empty) -> None:
 
 
 def test_the_guide_lists_every_instrument() -> None:
-    from bandroom.core.gm import PROGRAMS
-    from bandroom.core.tracks import resolve_program
+    from bandroom.core.gm import PROGRAMS, find_program
     from bandroom.mcp_tools import guide
 
     text = guide("instruments")["text"]
     for number, name in enumerate(PROGRAMS):
         assert f"{number} {name}" in text
-        assert resolve_program(name) == number
+        assert find_program(name) == number
