@@ -14,7 +14,7 @@ from bandroom.core.tracks import create_track, delete_track, set_track
 from bandroom.errors import BandroomError
 from bandroom.studio.server import Studio
 
-from .conftest import new_occurrences, build_song, get, payload, post, tool
+from .conftest import build_song, get, payload, post, tool
 
 
 def ids(state: dict, *names: str) -> list[int]:
@@ -34,28 +34,23 @@ def kept(ws) -> Path:
 
 
 def test_selection_is_described_in_song_bars_and_sections(project, store: EventStore) -> None:
-    build_song(store)  # A2 B1 A2
+    build_song(store)  # A of 2 bars, B of 1, A2 of 2
     sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Drums", "Piano"), "from_bar": 2, "to_bar": 3}, work(store))
     assert sel["tracks"] == ["Piano", "Drums"]  # song order
     assert sel["bars"] == "2-3" and (sel["from_bar"], sel["to_bar"]) == (2, 3) and sel["labels"] == ["Piano@2-3", "Drums@2-3"]
-    occurrence_ids = [o["id"] for o in store.state["structure"]["occurrences"]]
     assert sel["sections"] == [
-        {"section": "A", "occurrence": 1, "occurrence_id": occurrence_ids[0], "pass": 1, "bars_in_section": "2", "whole_section": False},
-        {"section": "B", "occurrence": 1, "occurrence_id": occurrence_ids[1], "pass": 1, "bars_in_section": "1", "whole_section": True},
+        {"section": "A", "bars_in_section": "2", "whole_section": False},
+        {"section": "B", "bars_in_section": "1", "whole_section": True},
     ]
-    assert "more than once" in sel["warning"]
     assert sel["song_changed_since"] is False
     assert load_selection(project.workspace, store.state, work(store)) == sel
     assert load_selection(project.workspace, store.state, "another work") is None  # made in another work: none of this one
-    # a vocal track between instrument tracks is selected in track order with them; only the instruments' clips are
-    # shared by the repeats, and a vocal track alone shares none
+    # a vocal track between instrument tracks is selected in track order with them
     create_track(store, "ai.main", "Lead", kind=VOCAL)
     create_track(store, "ai.main", "Organ", "Drawbar Organ")
     sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Organ", "Lead", "Piano"), "from_bar": 4, "to_bar": 5}, work(store))
     assert sel["tracks"] == ["Piano", "Lead", "Organ"] and sel["labels"] == ["Piano@4-5", "Lead@4-5", "Organ@4-5"]
-    assert "the clips of Piano, Organ there are shared" in sel["warning"]
-    sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Lead"), "from_bar": 4, "to_bar": 5}, work(store))
-    assert sel["tracks"] == ["Lead"] and "warning" not in sel
+    assert sel["sections"] == [{"section": "A2", "bars_in_section": "1-2", "whole_section": True}]
 
 
 def test_selection_notices_later_changes(project, store: EventStore) -> None:
@@ -63,37 +58,29 @@ def test_selection_notices_later_changes(project, store: EventStore) -> None:
     save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano", "Drums"), "from_bar": 3, "to_bar": 3}, work(store))
     set_track(store, "ai.main", "Piano", style="louder")
     sel = load_selection(project.workspace, store.state, work(store))
-    assert sel["song_changed_since"] is True and "warning" not in sel  # B appears once
+    assert sel["song_changed_since"] is True
 
 
-def test_selection_splits_at_a_repeat_jump_and_at_appended_bars(project, store: EventStore) -> None:
+def test_a_section_played_short_of_what_is_written_is_whole_by_its_played_bars(project, store: EventStore) -> None:
     build_song(store)
-    id_ = store.state["structure"]["occurrences"][0]["id"]
-    store.append("ai.main", "structure_set", {"occurrence_settings": [{
-        "occurrence": {"id": id_}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2},
-        "appended_bars": {"bars": 1},
-    }]})
-    selection = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 5}, work(store))
-    occurrence = {"section": "A", "occurrence": 1, "occurrence_id": id_}
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}]})
+    selection = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 1, "to_bar": 3}, work(store))
     assert selection["sections"] == [
-        {**occurrence, "bars_in_section": "1", "pass": 1, "whole_section": False},
-        {**occurrence, "bars_in_section": "1", "pass": 2, "whole_section": False},
-        {**occurrence, "bars_in_section": "2", "pass": 1, "whole_section": False},
-        {**occurrence, "whole_section": False},
-        {"section": "B", "occurrence": 1, "occurrence_id": store.state["structure"]["occurrences"][1]["id"],
-         "bars_in_section": "1", "pass": 1, "whole_section": True},
+        {"section": "A", "bars_in_section": "1", "whole_section": True},
+        {"section": "B", "bars_in_section": "1", "whole_section": True},
+        {"section": "A2", "bars_in_section": "1", "whole_section": False},
     ]
 
 
 def test_a_stored_selection_drops_what_the_song_no_longer_has(project, store: EventStore) -> None:
     ws = project.workspace
-    build_song(store)  # A2 B1 A2
-    five_bars = store.state["structure"]["occurrences"]
-    store.append("ai.main", "structure_set", {"sections": [{"name": "C", "bars": 4}], "occurrences": [*five_bars, *new_occurrences("C")]})
+    build_song(store)  # five bars
+    five_bars = store.state["structure"]["order"]
+    store.append("ai.main", "structure_set", {"sections": [{"name": "C", "bars": 4}], "order": [*five_bars, "C"]})
     create_track(store, "ai.main", "Organ", "Drawbar Organ")
     save_selection(ws, store.state, {"tracks": ids(store.state, "Piano", "Organ"), "from_bar": 4, "to_bar": 9}, work(store))
     delete_track(store, "ai.main", "Organ")
-    store.append("ai.main", "structure_set", {"occurrences": five_bars})
+    store.append("ai.main", "structure_set", {"order": five_bars})
     sel = load_selection(ws, store.state, work(store))
     assert sel["tracks"] == ["Piano"] and sel["bars"] == "4-5" and sel["to_bar"] == 5 and sel["song_changed_since"] is True
     create_track(store, "ai.main", "Organ", "Drawbar Organ")
@@ -174,10 +161,9 @@ def test_ai_reads_what_the_studio_selected(song) -> None:
 
 def test_selection_names_notes_written_into_it_from_an_earlier_section(project, store: EventStore) -> None:
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1}], "occurrences": new_occurrences("A", "B", "A", "C")})
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "2:3:0", "pitch": "E4", "duration": "1n"}]}]})
     sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano", "Drums"), "from_bar": 3, "to_bar": 3}, work(store))
-    assert sel["written_into"] == [{"track": "Piano", "section": "A", "occurrence": 1, "occurrence_id": store.state["structure"]["occurrences"][0]["id"], "notes": 1}]
+    assert sel["written_into"] == [{"track": "Piano", "section": "A", "notes": 1}]
     sel = save_selection(project.workspace, store.state, {"tracks": ids(store.state, "Piano"), "from_bar": 2, "to_bar": 3}, work(store))
     assert "written_into" not in sel  # the note starts inside the selection
 

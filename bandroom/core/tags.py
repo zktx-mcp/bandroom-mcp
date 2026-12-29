@@ -12,10 +12,10 @@ deleted and restored on its own, and the MIDI file does not carry them.
 
 A location names tracks and sections by id, so a tag stays on the same music
 when tracks are renamed and sections are added, moved or renamed:
-``{"tracks": [{"id", "name"}], "sections": [{"id", "name", "occurrence",
-"from_bar", "to_bar"}]}``, with bars counted inside the section. The names are
-the ones they had when the tag was placed, for telling what a tag was on once
-that music has left the song.
+``{"tracks": [{"id", "name"}], "sections": [{"id", "name", "from_bar",
+"to_bar"}]}``, with bars counted inside the section. The names are the ones
+they had when the tag was placed, for telling what a tag was on once that
+music has left the song.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import unicodedata
 from collections.abc import Callable, Hashable, Iterator
 from typing import Any
 
-from bandroom.core.layout import Layout, Occurrence, among, bar_labels, bars_text, section_names_by_id, song_layout
+from bandroom.core.layout import Layout, Section, among, bar_labels, bars_text, song_layout
 from bandroom.core.inputs import find_name, name_key, require_new_name, song_bars, track_names
 from bandroom.core.state import (
     MEMO_DELETED, MEMO_RESTORED, MEMO_WRITTEN, TAG_CREATED, TAG_DELETED, TAG_RESTORED, TAG_UPDATED, find_memo, next_memo_number,
@@ -156,48 +156,37 @@ def location_from_bars(state: dict[str, Any], tracks: Any, from_bar: Any, to_bar
     names = track_names(state, [] if tracks is None else tracks, code="BAD_LOCATION")
     layout = song_layout(state)
     song_bars(layout.total_bars, from_bar, to_bar, code="BAD_LOCATION")
-    sections = state["structure"]["sections"]
     return {
         "tracks": [{"id": state["tracks"][name]["id"], "name": name} for name in names],
-        "sections": [
-            {"id": sections[o.section]["id"], "name": o.section, "occurrence": o.number,
-             "from_bar": shifted(first, o.start_bar, 1), "to_bar": shifted(last, o.start_bar, 1)}
-            for o, first, last in layout.crossing(from_bar, to_bar)
-        ],
+        "sections": [{"id": section.id, "name": section.name, "from_bar": first, "to_bar": last} for section, first, last in layout.crossing(from_bar, to_bar)],
     }
 
 
-def located(state: dict[str, Any], layout: Layout, entry: dict[str, Any]) -> tuple[Occurrence, int, int] | None:
-    """The occurrence a location's section entry names (by its section's id and the occurrence's number), when the
-    song plays it and reaches the entry's first bar, with the first and last of the entry's bars it plays (counted in
-    the occurrence; the last as far as it reaches); None when that music is no longer in the song. Where the tag is
-    now and how its range moves under a rebar both start here."""
-    name = section_names_by_id((state.get("structure") or {}).get("sections", {})).get(entry["id"])
-    occurrences = layout.of(name) if name else []
-    if not among(len(occurrences), entry["occurrence"]):
-        return None
-    occurrence = occurrences[shifted(entry["occurrence"], 1, 0)]
-    return (occurrence, entry["from_bar"], min(entry["to_bar"], occurrence.bars)) if among(occurrence.bars, entry["from_bar"]) else None
+def located(layout: Layout, entry: dict[str, Any]) -> tuple[Section, int, int] | None:
+    """The section a location's entry names (by its id), when the song plays it and it reaches the entry's first bar,
+    with the first and last of the entry's bars it plays (counted in the section; the last as far as it reaches); None
+    when that music is no longer in the song. Where the tag is now and how its range moves under a rebar both start
+    here."""
+    section = layout.by_id.get(entry["id"])
+    return None if section is None or not among(section.bars, entry["from_bar"]) else (section, entry["from_bar"], min(entry["to_bar"], section.bars))
 
 
 def describe_location(state: dict[str, Any], layout: Layout, location: dict[str, Any] | None) -> dict[str, Any] | None:
     """Where a location is in the song now (laid out as ``layout``): its stretches of song bars and labels, or ``missing`` when its music is gone."""
     if location is None:
         return None
-    section_names = section_names_by_id((state.get("structure") or {}).get("sections", {}))
     track_names = track_names_by_id(state)
     tracks = [track_names.get(track["id"], track["name"]) for track in location["tracks"]]
     gone = [track["name"] for track in location["tracks"] if track["id"] not in track_names]
     sections, spans, lost = [], [], False
     for entry in location["sections"]:
-        name = section_names.get(entry["id"])
-        sections.append({"section": name or entry["name"], **{k: entry[k] for k in ("occurrence", "from_bar", "to_bar")}})
-        found = located(state, layout, entry)
+        sections.append({"section": layout.names.get(entry["id"], entry["name"]), **{k: entry[k] for k in ("from_bar", "to_bar")}})
+        found = located(layout, entry)
         if found is None:
-            lost = True  # the section, or this occurrence of it, is no longer in the song
+            lost = True  # the section, or the bars of it, are no longer in the song
             continue
-        occurrence, first, last = found
-        spans.append((shifted(first, 1, occurrence.start_bar), shifted(last, 1, occurrence.start_bar)))
+        section, first, last = found
+        spans.append((shifted(first, 1, section.start_bar), shifted(last, 1, section.start_bar)))
     # the tracks by name as the song calls them now, and by id: what the studio joins a tag to a track by
     out: dict[str, Any] = {"tracks": tracks, "track_ids": [track["id"] for track in location["tracks"]], "sections": sections}
     if lost or gone:

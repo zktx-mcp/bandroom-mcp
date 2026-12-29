@@ -64,10 +64,10 @@ A track plays through it with `gs`:
 `set_effects` holds from the start of the song. To change an effect from a bar on, place it in the song's `system_exclusive` list (a whole list; see `song_info`):
 
 ```json set_song_info system_exclusive
-[{"bar": 9, "effects": {"reverb": {"type": "plate", "level": 90}}}, {"bar": 17, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 110}}}}]
+[{"section": "A", "bar": 5, "effects": {"reverb": {"type": "plate", "level": 90}}}, {"section": "B", "bar": 1, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 110}}}}]
 ```
 
-- An entry sends what it gives, there, and nothing else: it does not know what came before it, so give values, not `null`. Only `track` takes `null` there: `{"bar": 17, "effects": {"xg_insertion1": {"track": null}}}` takes the effect off its track from that bar. That track's own sends, and those of a drum track's single keys, work again from there, which the type `thru` does not give back.
+- An entry sends what it gives, there, and nothing else: it does not know what came before it, so give values, not `null`. Only `track` takes `null` there: `{"section": "B", "bar": 1, "effects": {"xg_insertion1": {"track": null}}}` takes the effect off its track from that bar. That track's own sends, and those of a drum track's single keys, work again from there, which the type `thru` does not give back.
 - `type` chooses a type at that place, and its parameters start from that type's values. To move a parameter of the type already playing without choosing it again, name that type as `of_type` beside `parameters`. Choosing the type already playing starts it over from those values; an XG effect leaves it as it is while none of its parameters has changed.
 - A change to a shared effect applies to what every track sends to it, vocal ones too. A change to an insertion effect applies to the instrument tracks that go through it. Whether you hear it depends on how much is sent and how loud the effect comes back.
 - The next entry or a reset message changes it again. Nothing returns by itself at the end of a section: place the old values where they should come back.

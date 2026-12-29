@@ -249,8 +249,10 @@
       },
       {
        "duration": "2n",
+       "end_tick_order": 2,
        "pitch": "C6",
        "position": "2:1:0",
+       "tick_order": -1,
        "velocity": 101
       }
      ],
@@ -576,11 +578,23 @@
   "title": "Format One 形式"
  },
  "structure": {
-  "occurrence_settings": [
-   {
-    "occurrence": {
-     "last": "A2"
-    },
+  "order": [
+   "Intro",
+   "A",
+   "B",
+   "A2"
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "chords": "Bbm Ebm | Dm7:3 G7:1",
+    "id": "7.1",
+    "time_sig": "4/4"
+   },
+   "A2": {
+    "bars": 2,
+    "chords": "Bbm Ebm | Dm7:3 G7:1",
+    "id": "19.1",
     "tempo_map": [
      {
       "bar": 1,
@@ -600,38 +614,7 @@
       "bpm": 70,
       "ramp": true
      }
-    ]
-   }
-  ],
-  "occurrences": [
-   {
-    "id": "7.0/7:1",
-    "section": "Intro"
-   },
-   {
-    "id": "7.1/7:2",
-    "section": "A"
-   },
-   {
-    "id": "7.3/7:4",
-    "section": "B"
-   },
-   {
-    "id": "19.3/19:1",
-    "section": "A2"
-   }
-  ],
-  "sections": {
-   "A": {
-    "bars": 2,
-    "chords": "Bbm Ebm | Dm7:3 G7:1",
-    "id": "7.1",
-    "time_sig": "4/4"
-   },
-   "A2": {
-    "bars": 2,
-    "chords": "Bbm Ebm | Dm7:3 G7:1",
-    "id": "19.3",
+    ],
     "time_sig": "4/4"
    },
    "B": {
@@ -642,7 +625,15 @@
    },
    "Gap": {
     "bars": 1,
+    "bpm": 92.5,
     "id": "7.2",
+    "tempo_map": [
+     {
+      "bar": 2,
+      "bpm": 70,
+      "ramp": true
+     }
+    ],
     "time_sig": "4/4"
    },
    "Intro": {

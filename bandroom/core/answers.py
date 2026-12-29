@@ -4,8 +4,9 @@ A write answers its revision and a summary of what changed, made from what the e
 the event's type, the state before and after it, the payload recorded, and which kept things the call reached as the
 rules decided it from what was given): what it changed, what it leaves kept but not
 played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
-lists and clips it wrote), what it brought back, the lyrics it left stale and the tracks it left bending past their
-bend range. A structure write also counts the notes each vocal keeps expression for but does not sing.
+lists and clips it wrote), what it brought back, the lyrics it left stale, the tracks it left bending past their
+bend range and those it left ending later than their track end says. A structure write also counts the notes each vocal
+keeps expression for but does not sing.
 The answer has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
 are (the song's, each track's; the stale lyrics, those tracks and the notes not sung that expression is kept for by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
@@ -25,7 +26,8 @@ from bandroom.core.state import (
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
-    NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, vocal_changes,
+    NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, returned_items, section_list, song_written, track_ends_unmet,
+    vocal_changes,
 )
 from bandroom.jsonutil import json_text
 
@@ -53,6 +55,15 @@ def write_answer(appended: Appended) -> dict[str, Any]:
         beyond = {name: found for name, found in beyond.items() if beyond_before.get(name) != found}
     if beyond:
         out["tracks_beyond_bend_range"] = beyond
+    # the tracks the write left ending with an event later than their track end, but the one the answer describes, which says so itself
+    unmet = track_ends_unmet(after)
+    if appended.type in (TRACK_CREATED, TRACK_UPDATED, SONG_INFO_SET):
+        unmet.pop(out.get("track") if appended.type != SONG_INFO_SET else None, None)
+    if unmet:
+        unmet_before = track_ends_unmet(before)
+        unmet = {name: found for name, found in unmet.items() if unmet_before.get(name) != found}
+    if unmet:
+        out["track_ends_unmet"] = [{**({"conductor": True} if name is None else {"track": name}), **found} for name, found in unmet.items()]
     now, then = classified(after, layout), classified(before, earlier)
     kept = now.kept
     if appended.type != STRUCTURE_SET:  # the structure decides where everything plays, so all that is kept is its answer
@@ -68,6 +79,8 @@ def write_answer(appended: Appended) -> dict[str, Any]:
             out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
         if beyond:
             out["tracks_beyond_bend_range"] = {"count": len(beyond), "read_more": _READ["tracks_beyond_bend_range"]}
+        if unmet:
+            out["track_ends_unmet"] = {"count": len(unmet), "read_more": _READ["track_ends_unmet"]}
         if by_track:
             del out["expression"]["not_sung"]["by_track"]
         elif appended.type in (LYRICS_WRITTEN, EXPRESSION_WRITTEN) and (unsung := out.get("expression", {}).get("not_sung")):
@@ -90,6 +103,7 @@ _READ = {
     "returned": "What came back plays again where it is written: get_state detail='song', 'track' or 'clip' shows it.",
     "lyrics_stale": "get_state detail='song' lists every vocal track's lyrics with how its fit stands; stale ones need a new fit.",
     "tracks_beyond_bend_range": "get_state detail='track' says of a track where (bends_beyond_range).",
+    "track_ends_unmet": "get_state detail='track' says of a track where it ends (track_end_unmet), detail='song' of the conductor track.",
     "not_sung": "get_state detail='lyrics' lists what is kept for notes that are not sung (expression.not_sung).",
 }
 
@@ -112,13 +126,13 @@ def _by_owner(items: list[NotPlayed], read: str) -> dict[str, Any]:
 
 
 def _structure(appended: Appended, layout: Layout) -> dict[str, Any]:
-    return {"occurrences": occurrence_list(layout.occurrences), "bar_count": layout.total_bars,
+    return {"sections": section_list(layout), "bar_count": layout.total_bars,
             **{field: appended.payload[field] for field in ("deleted", "warnings") if field in appended.payload}}
 
 
 def _song_info(appended: Appended, layout: Layout) -> dict[str, Any]:
     song = song_written(appended.after, layout)  # what it keeps is the answer's own (``write_answer``)
-    return {k: song[k] for k in (*SONG_INFO_FIELDS, "shared_addresses", "starting_values", "bar_count", "seconds") if k in song}
+    return {k: song[k] for k in (*SONG_INFO_FIELDS, "track_end_unmet", "shared_addresses", "starting_values", "bar_count", "seconds") if k in song}
 
 
 def _effects(appended: Appended, layout: Layout) -> dict[str, Any]:

@@ -36,7 +36,7 @@ Each replacement gives the active work a new ID. The project keeps its connectio
 |---|---|---|
 | `project_created` | A song was created by `bandroom-mcp init` or `new_draft`. | none |
 | `song_info_set` | Title, starting values and song metadata (`set_song_info`). | `song_info` |
-| `structure_set` | Sections, order, occurrence settings and signature resolutions (`set_structure`). | `structure` |
+| `structure_set` | Sections, their order and signature resolutions (`set_structure`). | `structure` |
 | `effects_set` | The song's effects: reverb, chorus, delay, equalizer, insertion and XG effects. | `effects` |
 | `track_created`, `track_updated` | A new track, instrument or vocal; a track's instrument, style, mix, bend range, what sings it, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track removed: an instrument track with its clips, a vocal track with its words and the audio it keeps. | the track |

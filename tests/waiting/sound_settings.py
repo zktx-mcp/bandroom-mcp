@@ -52,7 +52,7 @@ async def check_the_synthesizers_own_settings_outlast_a_reset_and_reach_the_soun
     async with project() as empty:
         await install(empty)
         await start(empty, 1, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "gs_reset"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "gs_reset"}])
         await ask(empty, "create_track", track="Lead", instrument=73, mix={"reverb": 0})
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
 
@@ -82,7 +82,7 @@ async def check_xg_effects_run_in_xg_and_an_insertion_effect_plays_on_the_track_
     async with project() as empty:
         await install(empty)
         await start(empty, 1, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         await ask(empty, "create_track", track="Low", instrument=0)
         await ask(empty, "create_track", track="Lead", instrument=73)
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
@@ -115,7 +115,7 @@ async def check_an_effect_holds_what_the_song_sets_until_an_entry_or_a_reset_cha
         await ask(empty, "set_effects", reverb={"type": "spessa1", "time": 90},
                   gs_insertion={"type": "overdrive", "parameters": {"drive": 90, "amp_type": "two_stack"}, "to_reverb": 20})
         await ask(empty, "set_song_info", system_exclusive=[
-            {"bar": 2, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 110}}}}, {"bar": 3, "message": "gs_reset"},
+            {"section": "A", "bar":2, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 110}}}}, {"section": "A", "bar":3, "message": "gs_reset"},
         ])
         first, second, third = [(await bar(empty, number))["synthesizer"] for number in (1, 2, 3)]
         assert first["effects run"] == "gs"
@@ -138,7 +138,7 @@ async def check_the_read_gives_what_an_effect_and_the_own_vibrato_run_with_and_a
         # The type alone brings its own settings. The entry in bar 2 is the amplifier's byte (GS address 40 03 04) with a
         # value past its four: the processor keeps the amplifier it runs.
         await ask(empty, "set_effects", gs_insertion={"type": "overdrive"})
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "data": [65, 16, 66, 18, 64, 3, 4, 4, 53]}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "data": [65, 16, 66, 18, 64, 3, 4, 4, 53]}])
         view = await bar(empty, 1)
         assert [at(lane(view, f"custom_vibrato {name}"), 0) for name in ("rate", "depth", "delay")] == [12, 50, 0.6]
         first, second = view["synthesizer"], (await bar(empty, 2))["synthesizer"]
@@ -158,9 +158,9 @@ async def check_settings_and_effects_placed_on_a_bar_are_held_from_there_and_com
         await ask(empty, "create_track", track="Lead", instrument=73)
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 4 * 4 * Q}], key_bend=[{"pitch": 64, "points": [["1:2:0", 1]]}])
         await ask(empty, "set_track", track="Lead", fine_tuning=-25, gs={"velocity_sense_depth": 80}, system_exclusive=[
-            {"bar": 2, "settings": {"fine_tuning": 50, "gs": {"velocity_sense_depth": 90}}}, {"bar": 4, "settings": {}},
+            {"section": "A", "bar":2, "settings": {"fine_tuning": 50, "gs": {"velocity_sense_depth": 90}}}, {"section": "A", "bar":4, "settings": {}},
         ])
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 3, "message": "gs_reset"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":3, "message": "gs_reset"}])
         read = [await bar(empty, number) for number in (1, 2, 3, 4)]
         assert [[round(at(lane(view, name), n * 4 * Q), 6) for name in ("fineTune", "velocitySenseDepth")] for n, view in enumerate(read)] == [
             [-25, 80], [50, 90], [0, 64], [-25, 80]]
@@ -175,9 +175,9 @@ async def check_random_pan_the_bend_range_octave_tuning_and_own_settings_change_
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"shape": "step", "points": [["1:1:0", 1]]})
         tuning = [-14, 99, -100, *[0] * 9]
         await ask(empty, "set_track", track="Lead", system_exclusive=[
-            {"bar": 2, "settings": {"bend_range": 4, "octave_tuning": tuning, "gs": {"pan": "random"}, "synthesizer": {"gain": 0.5}}}, {"bar": 3, "settings": {}},
+            {"section": "A", "bar":2, "settings": {"bend_range": 4, "octave_tuning": tuning, "gs": {"pan": "random"}, "synthesizer": {"gain": 0.5}}}, {"section": "A", "bar":3, "settings": {}},
         ])
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "synthesizer": {"reverb_gain": 0.5}}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "synthesizer": {"reverb_gain": 0.5}}])
         read = [await bar(empty, number) for number in (1, 2, 3)]
         parts = [held(view) for view in read]
         names = ("bend", "bend range", "pan", "randomPan", "synthesizer gain")
@@ -198,10 +198,10 @@ async def check_a_reset_given_as_bytes_is_one_the_engine_takes_and_leaves_it_in_
         await ask(empty, "create_track", track="Lead", instrument=73, bend_range=12, mix={"pan": 40})
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"points": [["1:1:0", 5]]},
                     key_bend=[{"pitch": 64, "points": [["1:1:0", -3]]}])
-        await ask(empty, "set_track", track="Lead", system_exclusive=[{"bar": 3, "settings": {"bend_range": 8, "gs": {"pan": "random"}}}])
+        await ask(empty, "set_track", track="Lead", system_exclusive=[{"section": "A", "bar":3, "settings": {"bend_range": 8, "gs": {"pan": "random"}}}])
         for data in ([126, 16, 9, 1], [126, 127, 9, 2], [126, 16, 9, 3], gs_data((0x40, 0x00, 0x7F), 0x7F), gs_data((0x00, 0x00, 0x7F), 0x00),
                      xg_data((0x00, 0x00, 0x7F), 0x00)):
-            await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "data": data}])
+            await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "data": data}])
             second, third = await bar(empty, 2), await bar(empty, 3)
             assert second["synthesizer"]["system"] == reset_system(data), data
             assert (held(second)["bend"], held(second)["bend range"]) == (0, 2), data
@@ -237,9 +237,9 @@ async def check_every_setting_kept_by_its_address_is_the_one_the_engine_sets_the
             given = {**part, **more, **controls}
             assert set(given) == set(table) and set(keys) == set(DRUM_KEY[kit]) and {*key, *source} == set(USER_DRUM_KEY)
             await ask(empty, "set_song_info", system_exclusive=[
-                {"bar": 1, "message": reset}, {"bar": 1, "user_drum_set": {"set": 2, "keys": [{"key": 40, **source, **key}]}}])
+                {"section": "A", "bar":1, "message": reset}, {"section": "A", "bar":1, "user_drum_set": {"set": 2, "keys": [{"key": 40, **source, **key}]}}])
             await ask(empty, "set_track", track="Lead", **{system: given})
-            await ask(empty, "set_track", track="Drums", system_exclusive=[{"bar": 1, "drum_keys": {kit: 1, "keys": [{"key": 40, **keys}]}}])
+            await ask(empty, "set_track", track="Drums", system_exclusive=[{"section": "A", "bar":1, "drum_keys": {kit: 1, "keys": [{"key": 40, **keys}]}}])
             view = await bar(empty, 1)
             lead, drums = held(view), held(view, "Drums")
             expected = {**held_part, **held_more, **{f"matrix {name}": value for name, value in controls.items()}}
@@ -278,7 +278,7 @@ async def check_a_kit_two_soundfonts_number_alike_is_each_tracks_own_and_a_user_
             ("Other Kit", 0, 128), ("Other Room", 8, 128), ("Other Dance", 25, 128), ("Other Brush", 40, 128), ("Other XG Dance", 25, 127),
         )))
         await start(empty, 1, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "user_drum_set": {"set": 1, "keys": [
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "user_drum_set": {"set": 1, "keys": [
             {"key": 38, "source_program": 25, "source_key": 40}, {"key": 42, "source_program": 40, "source_key": 42},
         ]}}])
         for track, program, chosen in (("Main", 25, {}), ("Other", 25, {"soundfont": "Other.sf2"}), ("Absent", 40, {}), ("Set", 64, {})):
@@ -317,7 +317,7 @@ async def check_a_kit_two_soundfonts_number_alike_is_each_tracks_own_and_a_user_
         # by program alone, naming no soundfont: the read says which file's kit it took.
         for track in ("Absent", "Set", "Moved"):
             await ask(empty, "delete_track", track=track)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
 
         async def in_xg(program):
             for track, chosen in (("Main", {}), ("Other", {"soundfont": "Other.sf2"})):
@@ -349,7 +349,7 @@ async def check_a_kit_chosen_by_name_is_its_own_files_in_every_system_and_no_fil
 
         async def kits(system, tracks):
             """What each of ``tracks`` holds after the reset ``system``, the same from the performed read and the player."""
-            await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": system}])
+            await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": system}])
             view, song = await bar(empty, 1), await studio(empty)
             read = [(row["name"], row["soundfont"], row["drums"]) for row in (sound(view, track) for track in tracks)]
             alone = [(await play(empty, channel=track_row(song, track)["channel"]))[0]["sound"] for track in tracks]
@@ -372,7 +372,7 @@ async def check_a_kit_chosen_by_name_is_its_own_files_in_every_system_and_no_fil
         both = [("Main Room", DEFAULT, True), ("Other Room", "Other.sf2", True)]
         for track in ("Main", "Other"):
             await ask(empty, "set_track", track=track, system_exclusive=[
-                {"bar": 2, "settings": {"gs": {"velocity_sense_offset": 70}, "xg": {"velocity_sense_depth": 82}}}])
+                {"section": "A", "bar":2, "settings": {"gs": {"velocity_sense_offset": 70}, "xg": {"velocity_sense_depth": 82}}}])
 
         async def later(xg=False):
             """What both hold in bar 2, where an entry changed other settings of theirs and named no drum part. Main, on the
@@ -392,7 +392,7 @@ async def check_a_kit_chosen_by_name_is_its_own_files_in_every_system_and_no_fil
 
         # General MIDI 2 ignores the NRPN of a drum's pitch and takes the drum map's: two semitones down, in halves
         await write(empty, "Other", notes=[{"position": "1:1:0", "pitch": 38, "duration": "4n"}], parameters=[{"nrpn": [24, 38], "points": [["1:1:0", 70]]}])
-        await ask(empty, "set_track", track="Other", system_exclusive=[{"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "pitch": -4}]}}])
+        await ask(empty, "set_track", track="Other", system_exclusive=[{"section": "A", "bar":1, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "pitch": -4}]}}])
         assert at(lane(await bar(empty, 1), "drum 38 pitchCoarse", "Other"), 0) == -2
 
 
@@ -412,13 +412,13 @@ async def check_a_file_plays_a_kit_chosen_by_name_where_it_can_and_names_only_th
     async with project() as mixed:
         await install(mixed, (*SOUNDS, ("Room", 8, 128)))  # its kit at program 0 is the House Kit
         await start(mixed, 1, bpm=120)
-        await ask(mixed, "set_song_info", system_exclusive=[{"bar": 1, "message": "gm2_on"}])
+        await ask(mixed, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "gm2_on"}])
         await adds(mixed, "Drums", "Room")
         assert await lost(mixed) == [("Drums", "Room")]
         await adds(mixed, "Kit", "House Kit")
         assert await lost(mixed) == [("Drums", "Room"), ("Kit", "House Kit")]
         # In XG channel 10 asks for its kit by a drum bank and has it. Another track with the same kit does not.
-        await ask(mixed, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(mixed, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         await ask(mixed, "set_track", track="Kit", instrument="Room")
         await adds(mixed, "Air", 73, key=64)
         assert await lost(mixed) == [("Kit", "Room")]
@@ -427,7 +427,7 @@ async def check_a_file_plays_a_kit_chosen_by_name_where_it_can_and_names_only_th
     async with project() as kits:
         await install(kits, (("Basic", 0, 128), ("Room", 8, 128)))
         await start(kits, 1, bpm=120)
-        await ask(kits, "set_song_info", system_exclusive=[{"bar": 1, "message": "gm2_on"}])
+        await ask(kits, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "gm2_on"}])
         await adds(kits, "Drums", "Basic")
         said, file = await rmidi_file(kits)
         assert (unpack_rmidi(file)[1], said["moves"]) == ({(0, 128): "Basic"}, [])
@@ -442,7 +442,7 @@ async def check_a_drum_key_reaches_only_tracks_its_answer_names_until_a_reset():
     async with project() as empty:
         await install(empty)
         await start(empty, 2, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         chosen = {"First": {}, "Setup": {"xg": {"part_mode": "drum_setup1"}}, "Map": {"gs": {"drum_map": 2}}, "Own": {"gs": {"drum_map": 1}}}
         for track, settings in chosen.items():
             await ask(empty, "create_track", track=track, instrument="drums", **settings)
@@ -450,7 +450,7 @@ async def check_a_drum_key_reaches_only_tracks_its_answer_names_until_a_reset():
         for writer, kit, number, key, reached in (
             ("Map", "gs_map", 2, 38, ["First", "Setup", "Map"]), ("Setup", "xg_setup", 1, 40, ["First", "Setup", "Map"]), ("Own", "gs_map", 1, 42, ["Own"]),
         ):
-            made = await ask(empty, "set_track", track=writer, system_exclusive=[{"bar": 2, "drum_keys": {kit: number, "keys": [{"key": key, "note_on": False}]}}])
+            made = await ask(empty, "set_track", track=writer, system_exclusive=[{"section": "A", "bar":2, "drum_keys": {kit: number, "keys": [{"key": key, "note_on": False}]}}])
             view, name = await bar(empty, 2), f"drum {key} rxNoteOn"
             silent = [track for track in chosen if held(view, track).get(name) is not None and at(lane(view, name, track), 4 * Q) == 0]
             assert silent == reached and set(reached) <= set(made["shared_addresses"][f"{kit} {number}"])
@@ -460,7 +460,7 @@ async def check_a_drum_key_reaches_only_tracks_its_answer_names_until_a_reset():
         await start(empty, 3, bpm=120)
         for track, number in (("First", 2), ("Writer", 1)):
             await ask(empty, "create_track", track=track, instrument="drums", gs={"drum_map": number})
-        await ask(empty, "set_track", track="Writer", system_exclusive=[{"bar": 3, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "note_on": False}]}}])
+        await ask(empty, "set_track", track="Writer", system_exclusive=[{"section": "A", "bar":3, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "note_on": False}]}}])
 
         async def read():
             """The tracks the answer names, and in bar 3 the map the first track's part holds and its key 38's switch."""
@@ -469,5 +469,5 @@ async def check_a_drum_key_reaches_only_tracks_its_answer_names_until_a_reset():
             return named, part.get("drumMap"), part.get("drum 38 rxNoteOn")
 
         assert await read() == ({"gs_map 1": ["Writer"]}, 2, None)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "message": "gs_reset"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "message": "gs_reset"}])
         assert await read() == ({"gs_map 1": ["Writer"]}, 1, 0)

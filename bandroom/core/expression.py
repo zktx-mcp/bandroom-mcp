@@ -5,12 +5,11 @@ A vocal track holds it as ``expression``, apart from its words and settings: wri
 was read from never changes it, and it changes nothing of the guide, its clips and mix.
 
 What it is written for (``note_key``): one note as it is performed, by what stays when the song around it changes: the
-guide it is fitted to (the track's id), the occurrence of the section, the pass, the note's tick in the section, and
-its pitch and length as the clip has them (before the occurrence transposes it or the song's end cuts it). So a note of
-a section sung twice has two keys, and a section put before it or an occurrence transposed moves none. A vocal sings
-one note at a time, so a key is of one note it sings or of none. What is written for a note the vocal does not sing now
-(it was moved, rewritten or left out of the fit, or the fit follows another guide) is kept and told (``directed``),
-never applied to another note, and never keeps the rest from being sung.
+guide it is fitted to (the track's id), the section (its id), the note's tick in the section, and its pitch and length as
+the clip has them (before the section transposes it or the song's end cuts it). So a section put before it, renamed or
+transposed moves none. A vocal sings one note at a time, so a key is of one note it sings or of none. What is written
+for a note the vocal does not sing now (it was moved, rewritten or left out of the fit, or the fit follows another guide)
+is kept and told (``directed``), never applied to another note, and never keeps the rest from being sung.
 
 What it holds for a note, by the control's name, each in the engine's own unit and range (OpenUtau's):
 
@@ -107,7 +106,7 @@ Key = tuple[Any, ...]
 
 def note_key(guide: int, placed: PlacedNote) -> Key:
     """What the expression of a performed note of the track ``guide`` (its id) is kept by (the module's rules)."""
-    return (guide, placed.occurrence.id, placed.pass_, placed.note.start, placed.written.pitch, placed.written.duration)
+    return (guide, placed.section.id, placed.note.start, placed.written.pitch, placed.written.duration)
 
 
 def directed(lyrics: Fitted) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
@@ -159,12 +158,11 @@ def told(lyrics: Fitted, decided: Sending, names: dict[int, str], within: tuple[
 
 def _place(key: list[Any], layout: Layout, names: dict[int, str]) -> dict[str, Any]:
     """A key with what it says, for whoever reads it to know the note: its guide by its name now, and its section and
-    where in it, null when they are gone."""
-    guide, occurrence, pass_, tick, pitch, length = key
-    found = layout.by_id.get(occurrence)
-    return {"key": list(key), "guide": names.get(guide), "section": None if found is None else found.section,
-            "occurrence": None if found is None else found.number, "pass": pass_,
-            "at": None if found is None else format_position(tick, layout.grids[found.section]), "pitch": pitch_name(pitch), "ticks": length}
+    where in it, null when they are out of the song."""
+    guide, section, tick, pitch, length = key
+    found = layout.by_id.get(section)
+    return {"key": list(key), "guide": names.get(guide), "section": None if found is None else found.name,
+            "at": None if found is None else format_position(tick, found.grid), "pitch": pitch_name(pitch), "ticks": length}
 
 
 def standing(lyrics: Fitted, decided: Sending, names: dict[int, str]) -> dict[str, Any]:
@@ -180,8 +178,8 @@ def standing(lyrics: Fitted, decided: Sending, names: dict[int, str]) -> dict[st
 def _words(place: dict[str, Any]) -> str:
     guide = place["guide"] or "a track that is gone"
     if place["section"] is None:
-        return f"{place['pitch']} of {guide}, in an occurrence outside the current order"
-    return f"{place['pitch']} at {place['at']} of {place['section']} (occurrence {place['occurrence']}, pass {place['pass']}), {guide}"
+        return f"{place['pitch']} of {guide}, in a section out of the song"
+    return f"{place['pitch']} at {place['at']} of {place['section']}, {guide}"
 
 
 # --- writing ---------------------------------------------------------------------------------------------------------

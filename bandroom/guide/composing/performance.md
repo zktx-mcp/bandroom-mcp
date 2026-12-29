@@ -52,7 +52,7 @@ Velocity also changes the tone in most soundfonts (soft notes are darker), so it
 - **Repeated notes:** shorten each by about 10–20% of a short note so the repeats are heard as separate.
 - **Staccato and detached notes:** 40–60% of the written value, varied a little.
 - **Bass:** end long notes slightly early (about 94% of the value) so the line breathes.
-- **Piano chords:** vary short chord lengths by about ±10%; the sustain pedal the export adds carries the sound between them.
+- **Piano chords:** vary short chord lengths by about ±10%; a `sustain` curve carries the sound between them when you write one.
 - **Same-pitch overlap:** after moving notes, check where two notes of the same pitch on one track overlap. The file keeps both as written, but a synthesizer may end the sound at the first note's end, or restart it at the later one. Unless the overlap is meant, shorten the earlier note so it ends just before the later one.
 
 ## 5. Habits of each instrument
@@ -99,7 +99,7 @@ Velocity is set once, when the note starts. A bow or a breath keeps shaping an i
 - **Dynamics inside a phrase:** `expression`. A sustained line with a flat expression sounds like an organ.
 - **Vibrato:** `modulation`, delayed. Players start a long note straight and let the vibrato grow.
 - **Pitch:** `bend`. A scoop of a fraction of a semitone into an important note, a small fall at the end of a phrase. Use sparingly; on every note it sounds like a siren.
-- **Pedal:** the piano's pedal is added for you from the chords. Write your own `sustain` curve when you want half-phrases dry or a long blur.
+- **Pedal:** nothing is pedaled unless you write it. For a piano that should ring, write a `sustain` curve: up at each chord change, down again just after the new chord starts. Leave it out where the music should be dry.
 - **Release:** `release_velocity` on notes that should be let go gently or cut off.
 
 Struck and plucked instruments (piano, guitar, harp, drums, mallets) do not swell: shape them with velocity, timing and length.

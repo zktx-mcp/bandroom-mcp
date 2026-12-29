@@ -2,7 +2,7 @@
  "clips": {
   "Lead": {
    "A": {
-    "author": "ai.main",
+    "author": "human",
     "clip": {
      "kind": "notes",
      "notes": [
@@ -60,7 +60,8 @@
   "copyright": "(c) 2026 Bandroom tests",
   "cue_points": [
    {
-    "bar": 3,
+    "bar": 1,
+    "section": "3.1",
     "text": "door"
    }
   ],
@@ -69,13 +70,19 @@
    {
     "bar": 2,
     "beat": 2,
+    "section": "3.0",
     "text": "lift"
    },
    {
-    "bar": 5,
+    "bar": 3,
+    "beat": 4,
+    "section": "3.0",
     "text": "late"
    }
   ],
+  "metronome": {
+   "clocks_per_click": 48
+  },
   "sequencer_specific": [
    {
     "bar": 1,
@@ -84,7 +91,8 @@
      125,
      1,
      2
-    ]
+    ],
+    "section": "3.0"
    }
   ],
   "smpte_offset": {
@@ -98,10 +106,11 @@
   "system_exclusive": [
    {
     "bar": 1,
-    "message": "gs_reset"
+    "message": "gs_reset",
+    "section": "3.0"
    },
    {
-    "bar": 3,
+    "bar": 1,
     "beat": 2,
     "data": [
      65,
@@ -114,7 +123,8 @@
      1,
      17,
      43
-    ]
+    ],
+    "section": "3.1"
    }
   ],
   "template": null,
@@ -122,6 +132,7 @@
    {
     "bar": 1,
     "beat": 2,
+    "section": "3.0",
     "text": "count in",
     "tick": 240
    }
@@ -130,29 +141,15 @@
   "title": "Song Meta"
  },
  "structure": {
-  "occurrence_settings": [],
-  "occurrences": [
-   {
-    "id": "3.0/3:1",
-    "section": "A"
-   },
-   {
-    "id": "3.1/16:1",
-    "section": "B"
-   }
+  "order": [
+   "A",
+   "B"
   ],
   "sections": {
    "A": {
-    "bars": 2,
-    "chords": "G:4 D:1 | D",
+    "bars": 3,
+    "chords": "G:4 D:1 | D | G",
     "id": "3.0",
-    "pedal_lifts": {
-     "end_tick": 3840,
-     "lift_ticks": [
-      0,
-      1920
-     ]
-    },
     "time_sig": "5/4",
     "time_sig_changes": [
      {
@@ -161,6 +158,10 @@
      },
      {
       "bar": 3,
+      "time_sig": "4/4"
+     },
+     {
+      "bar": 4,
       "time_sig": "5/4"
      }
     ]
@@ -169,13 +170,6 @@
     "bars": 3,
     "chords": "Em | C | C",
     "id": "3.1",
-    "pedal_lifts": {
-     "end_tick": 3840,
-     "lift_ticks": [
-      0,
-      1920
-     ]
-    },
     "time_sig": "4/4",
     "time_sig_changes": [
      {
@@ -204,7 +198,6 @@
       "from_bar": 2,
       "id": "3.0",
       "name": "A",
-      "occurrence": 1,
       "to_bar": 2
      }
     ],
@@ -241,7 +234,8 @@
       0,
       0,
       65
-     ]
+     ],
+     "section": "3.0"
     }
    ],
    "style": "airy",
@@ -252,12 +246,14 @@
      "data": [
       125,
       16
-     ]
+     ],
+     "section": "3.0"
     }
    ],
    "texts": [
     {
      "bar": 3,
+     "section": "3.0",
      "text": "brighter"
     }
    ]

@@ -127,7 +127,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
       assert.equal(annotations.openWorldHint, false, name);
     }
     assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
-    told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], occurrences: [{ section: "A", id: null }] } }));
+    told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], order: ["A"] } }));
     told(await client.callTool({ name: "create_track", arguments: { track: "Piano", instrument: "Acoustic Grand Piano" } }));
     told(await client.callTool({ name: "write_clips", arguments: { track: "Piano", clips: [{ section: "A", kind: "notes", notes: [{ position: "1:1:0", pitch: "C4", duration: "4n" }] }] } }));
     assert.match(JSON.stringify(told(await client.callTool({ name: "get_state" }))), /"Piano"/);

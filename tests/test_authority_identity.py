@@ -210,7 +210,7 @@ def test_the_studio_shows_the_tags_and_memos_get_tags_shows(song):
 def test_written_overlap_is_not_reported_as_sounding_notes(song):
     install(song)
     write(song, "Piano", notes=[{"position": "2:3:0", "pitch": 60, "duration": "1n"}])
-    ask(song, "set_track", track="Piano", mode_messages=[{"bar": 2, "beat": 4, "message": "all_sound_off"}])
+    ask(song, "set_track", track="Piano", mode_messages=[{"section": "A", "bar": 2, "beat": 4, "message": "all_sound_off"}])
     select(song, track_row(studio(song), "Piano"), bar=3)
     selection = ask(song, "get_selection")["selection"]
     assert selection["tracks"] == ["Piano"]

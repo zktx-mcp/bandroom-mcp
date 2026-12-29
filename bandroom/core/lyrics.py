@@ -39,7 +39,7 @@ into one syllable block, or between the CR and LF of one line ending; a refusal 
 wider rule of what is one character is checked.
 
 A fit names the track by its id and holds the identity of the melody it was made on (``melody_identity``): the
-notes the track plays, as the song performs them (``TrackSending.placed``: each pass of each occurrence, transposed,
+notes the track plays, as the song performs them (``TrackSending.placed``: section by section, transposed,
 in order), numbered from 1. Its syllables split the text in order: each is the text up to its ``end`` and the notes
 that sing it, the first its onset, the rest holding it on. A note no syllable lists is not sung, and a syllable with
 no notes is not sung. A change to the melody never changes the lyrics: their fit stands until the melody it was made

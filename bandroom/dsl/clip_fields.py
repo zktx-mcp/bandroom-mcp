@@ -50,8 +50,33 @@ def clip_curves(clip: dict[str, Any], field: str) -> list[tuple[int | None, Any]
     return list(enumerate(clip.get(field, [])))
 
 
+# What a curve of ``parameters`` may say beside its points: true sends the data entry LSB with every value, as a fraction
+# among its values does (``Curve.fine``).
+FINE = "fine"
+# What a cut move gives (an object among a curve's points): the part of a move between two points that a copied range of
+# bars holds. Where the kept part starts; where the move started and the value there, and where it was going and the
+# value there, each as [ticks from the position, value]; and how many ticks of it are kept, after which its last value
+# holds. The value at the position is the move's own there, worked out and never written.
+CUT_FIELDS = ("position", "from", "to", "ticks", "shape", "tick_order")
+
+
+def point_position(point: Any) -> str:
+    """The position of a written curve point, or of a cut move."""
+    return point["position"] if isinstance(point, dict) else point[0]
+
+
+def point_at(point: Any, position: str) -> Any:
+    """A written curve point, or a cut move, at another position."""
+    return {**point, "position": position} if isinstance(point, dict) else [position, *point[1:]]
+
+
+def point_values(point: Any) -> tuple[float, ...]:
+    """The values a written curve point gives: its own, or the two a cut move runs between."""
+    return (point["from"][1], point["to"][1]) if isinstance(point, dict) else (point[1],)
+
+
 def written_bends(clip: dict[str, Any]) -> list[tuple[float, str, int | None, int]]:
     """How far each written point of a clip's bends reaches, in semitones either way, of the channel or of one key and
     kept ones included, with the field and the index of its curve (``clip_curves``) and its own index there."""
-    return [(abs(point[1]), field, i, n) for field, form in CURVES.items() if form.kind in BENDS
+    return [(max(map(abs, point_values(point))), field, i, n) for field, form in CURVES.items() if form.kind in BENDS
             for i, curve in clip_curves(clip, field) for n, point in enumerate(curve.get("points", []))]

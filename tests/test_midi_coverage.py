@@ -13,11 +13,12 @@ from bandroom.dsl.automation import CONTROLLER_NAMES
 from bandroom.export.system_exclusive import gs_data
 from bandroom.midi.read import MidiFile, paired_notes
 
-from .conftest import new_occurrences, Session, new_project, opened, payload, tool, use_soundfonts
+from .conftest import Session, new_project, opened, payload, tool, use_soundfonts
 from .midi_view import exported, tempos, track
 
 OTHER_CONTROLLERS = (4, 84, 95)  # controllers without a name, given by number
 B_START = 3840  # section B starts at bar 3
+SONG_END = B_START + 1440  # after its one bar of 3/4
 SUPPORTED = (
     "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
@@ -27,7 +28,8 @@ SUPPORTED = (
     "meta.end_of_track", "meta.text", "meta.instrument_name", "meta.sequence_number", "meta.copyright", "meta.cue_point",
     "meta.program_name", "meta.device_name", "meta.smpte_offset",
     "rpn.fine_tuning", "rpn.coarse_tuning", "rpn.modulation_depth", "nrpn", "note.poly_pressure", "bank.lsb",
-    "mode.all_sound_off", "mode.reset_controllers", "mode.all_notes_off", "mode.omni_mono_poly",
+    "mode.all_sound_off", "mode.reset_controllers", "mode.all_notes_off", "mode.omni_mono_poly", "mode.local_control",
+    "channel.single_messages", "order.same_tick",
     "gs.delay", "gs.eq", "gs.part_settings", "system.gm_on", "system.gs_reset", "system.other_sysex", "meta.sequencer_specific",
 )  # fmt: skip
 EFX_TYPE = [0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B]  # GS insertion effect type 01 11, as the SC-8850 manual writes it
@@ -52,15 +54,19 @@ def patch(address: int, value: int) -> list[int]:
 
 def write_song(empty: Session) -> None:
     use_soundfonts(empty["ws"])  # a variation of program 0 at bank 8, and the Brush kit
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2, "chords": "C | G"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B"), "occurrence_settings": [{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]}]}))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "time_sig": "3/4", "key": "E"}]}))
+    payload(tool(empty, "set_structure", {"order": ["A", "B"], "sections": [
+        {"name": "A", "bars": 2, "chords": "C | G", "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 2, "beat": 2, "tick": 240, "bpm": 84}]},
+        {"name": "B", "bars": 1},
+    ]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "time_sig": "3/4", "key": "E", "metronome": {"clocks_per_click": 72}}]}))
     payload(tool(empty, "set_song_info", {
         "copyright": "(c) 2026 Test", "sequence_number": 3, "smpte_offset": {"frame_rate": 25, "minutes": 2, "frames": 12},
-        "markers": [{"bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"bar": 3, "text": "door"}], "texts": [{"bar": 1, "beat": 2, "text": "count in"}],
+        "markers": [{"section": "A", "bar": 2, "beat": 3, "text": "turn"}], "cue_points": [{"section": "B", "bar": 1, "text": "door"}],
+        "texts": [{"section": "A", "bar": 1, "beat": 2, "text": "count in"}],
     }))
     payload(tool(empty, "set_song_info", {
-        "system_exclusive": [{"bar": 1, "message": "gm_on"}, {"bar": 1, "message": "gs_reset"}, {"bar": 2, "data": EFX_TYPE}],
-        "sequencer_specific": [{"bar": 1, "data": [0x00, 0x00, 0x41, 0x7F]}],
+        "system_exclusive": [{"section": "A", "bar": 1, "message": "gm_on"}, {"section": "A", "bar": 1, "message": "gs_reset"}, {"section": "A", "bar": 2, "data": EFX_TYPE}],
+        "sequencer_specific": [{"section": "A", "bar": 1, "data": [0x00, 0x00, 0x41, 0x7F]}],
     }))  # a GM System On then a GS Reset, as many GS files begin
     payload(tool(empty, "set_effects", {
         "reverb": {"type": "hall1", "time": 90}, "chorus": {"type": "chorus2", "level": 50},
@@ -68,17 +74,31 @@ def write_song(empty: Session) -> None:
     }))  # fmt: skip
     payload(tool(empty, "create_track", {
         "track": "Lead", "instrument": "Violin", "bend_range": 12, "fine_tuning": -12.5, "coarse_tuning": -12, "modulation_depth_range": 0.75,
-        "mix": {"delay": 40}, "gs": {"scale_tuning": SCALE, "channel_pressure_to_lfo1_pitch": 30, "efx": True},
+        "gs": {"scale_tuning": SCALE, "channel_pressure_to_lfo1_pitch": 30, "efx": True},
     }))  # fmt: skip
     payload(tool(empty, "create_track", {"track": "Drums", "instrument": "Brush"}))
     payload(tool(empty, "create_track", {"track": "Perc", "instrument": "drums"}))
-    payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": "Mellow Grand Piano"}]}))
-    payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Bright Lead", "device_name": "Synth A", "texts": [{"bar": 2, "text": "softer"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"section": "A", "bar": 2, "instrument": "Mellow Grand Piano", "midi_instrument_name": "Piano, soft", "program_name": "Mellow"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "program_name": "Bright Lead", "device_name": "Synth A", "texts": [
+        {"section": "A", "bar": 2, "text": "softer"}, {"section": "A", "bar": 2, "beat": 4, "text": "oh ", "kind": "lyric"},
+        {"section": "B", "bar": 1, "text": "solo", "kind": "marker"}, {"section": "B", "bar": 1, "beat": 2, "text": "lights", "kind": "cue"},
+    ]}))
     payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": [
-        {"bar": 1, "message": "mono_on"}, {"bar": 2, "message": "poly_on"}, {"bar": 2, "beat": 2, "message": "omni_off"}, {"bar": 2, "beat": 2, "message": "omni_on"},
-        {"bar": 3, "message": "all_notes_off"}, {"bar": 3, "message": "reset_all_controllers"}, {"bar": 3, "beat": 3, "message": "all_sound_off"},
+        {"section": "A", "bar": 1, "message": "mono_on"}, {"section": "A", "bar": 2, "message": "poly_on"},
+        {"section": "A", "bar": 2, "beat": 2, "message": "omni_off"}, {"section": "A", "bar": 2, "beat": 2, "message": "omni_on"},
+        {"section": "B", "bar": 1, "message": "all_notes_off"}, {"section": "B", "bar": 1, "message": "reset_all_controllers"},
+        {"section": "B", "bar": 1, "beat": 2, "message": "local_control", "on": False}, {"section": "B", "bar": 1, "beat": 3, "message": "all_sound_off"},
     ]}))  # fmt: skip
-    payload(tool(empty, "create_track", {"track": "Organ", "instrument": {"program": 16, "bank_lsb": 3}}))
+    payload(tool(empty, "create_track", {"track": "Organ", "instrument": {"program": 16, "bank_lsb": 3}, "mix": {"delay": 40}}))
+    payload(tool(empty, "set_track", {"track": "Organ", "track_end": {"section": "B", "bar": 1, "beat": 3}, "channel_messages": [
+        # the song plays the organ's own sound first, then one it selects by its numbers, and sets a parameter step by step
+        {"section": "A", "bar": 2, "controller": 0, "value": 1, "program_name": "Pipes"}, {"section": "A", "bar": 2, "controller": 32, "value": 2}, {"section": "A", "bar": 2, "program": 19},
+        {"section": "A", "bar": 2, "beat": 2, "controller": 101, "value": 0}, {"section": "A", "bar": 2, "beat": 2, "controller": 100, "value": 1},
+        {"section": "A", "bar": 2, "beat": 2, "controller": 6, "value": 64}, {"section": "A", "bar": 2, "beat": 2, "controller": 96, "value": 0},
+        {"section": "A", "bar": 2, "beat": 3, "controller": 99, "value": 1}, {"section": "A", "bar": 2, "beat": 3, "controller": 98, "value": 8},
+        {"section": "A", "bar": 2, "beat": 3, "controller": 97, "value": 0}, {"section": "A", "bar": 2, "beat": 4, "pitch_bend": -4096},
+        {"section": "B", "bar": 1, "pitch_bend": 0, "tick_order": 1},  # after the note that starts there
+    ]}))  # fmt: skip
     shapes = {"modulation": "step", "expression": "smooth"}  # the rest join their points in straight lines
     automation = [{"controller": name, "points": [["1:1:0", 100], ["2:1:0", 20]], "shape": shapes.get(name, "linear")} for name in CONTROLLER_NAMES]
     automation += [{"controller": number, "points": [["1:1:0", 100], ["2:1:0", 20]]} for number in OTHER_CONTROLLERS]
@@ -124,9 +144,8 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "note.cross_section":
         b_starts = [t for t, m in conductor if m.type == "marker" and m.text == "B"]
         assert b_starts == [B_START] and (2400 + 2400, 79) in [(t, m.note) for t, m in lead if m.type == "note_off"]  # ends inside B
-        # Lead has no clip in B, so its controllers, bend and pressure go back to rest where the ringing note enters B.
-        at_b = {(m.type, getattr(m, "control", None)): m for t, m in lead if t == B_START and m.type != "note_off"}
-        assert at_b[("control_change", 11)].value == 127 and at_b[("pitchwheel", None)].pitch == 0 and at_b[("aftertouch", None)].value == 0
+        # Lead has no clip in B, and nothing goes back to rest there but what its own reset of all controllers does.
+        assert [m.control for t, m in lead if t == B_START and m.type in ("control_change", "pitchwheel", "aftertouch")] == [123, 121]
     elif feature == "program.at_start":
         assert [(t, m.program) for t, m in lead if m.type == "program_change"][0] == (0, 40)
     elif feature == "program.mid_track":
@@ -176,15 +195,25 @@ def check(feature: str, midi: MidiFile) -> None:
         e5 = [(t, m.value) for t, m in lead if m.type == "polytouch" and m.note == 76 and t < B_START]
         g5 = [(t, m.value) for t, m in lead if m.type == "polytouch" and m.note == 79]
         assert e5[0] == (0, 0) and e5[-1] == (480, 80) and len(e5) > 2  # a line
-        assert (1920, 30) in g5 and (2400, 0) in g5 and (B_START, 0) in g5  # a step, then back to rest where B starts
+        assert g5 == [(1920, 30), (2400, 0)]  # a step
     elif feature == "bank.lsb":
-        assert [(m.control, m.value) for _, m in organ if m.type == "control_change" and m.control in (0, 32)] == [(0, 0), (32, 3)]
-        assert [m.program for _, m in organ if m.type == "program_change"] == [16]
+        assert [(m.control, m.value) for t, m in organ if t == 0 and m.type == "control_change" and m.control in (0, 32)] == [(0, 0), (32, 3)]
+        assert [m.program for t, m in organ if t == 0 and m.type == "program_change"] == [16]
+    elif feature == "channel.single_messages":  # each as it was written, and nothing beside it
+        sent = [(t, m.type, *((m.control, m.value) if m.type == "control_change" else (m.program,) if m.type == "program_change" else (m.pitch,) if m.type == "pitchwheel" else (m.text,)))
+                for t, m in organ if 0 < t < B_START]
+        assert sent == [
+            (1920, "program_name", "Pipes"), (1920, "control_change", 0, 1), (1920, "control_change", 32, 2), (1920, "program_change", 19),
+            (2400, "control_change", 101, 0), (2400, "control_change", 100, 1), (2400, "control_change", 6, 64), (2400, "control_change", 96, 0),
+            (2880, "control_change", 99, 1), (2880, "control_change", 98, 8), (2880, "control_change", 97, 0), (3360, "pitchwheel", -4096),
+        ]  # fmt: skip
+    elif feature == "order.same_tick":
+        assert [m.type for t, m in organ if t == B_START] == ["note_on", "pitchwheel"]  # by itself the bend would go first
     elif feature.startswith("mode."):
         modes = [(t, m.control, m.value) for t, m in lead if m.type == "control_change" and m.control >= 120]
         wanted = {
             "mode.all_sound_off": [(3840 + 960, 120, 0)], "mode.reset_controllers": [(3840, 121, 0)], "mode.all_notes_off": [(3840, 123, 0)],
-            "mode.omni_mono_poly": [(0, 126, 1), (1920, 127, 0), (2400, 124, 0), (2400, 125, 0)],
+            "mode.omni_mono_poly": [(0, 126, 1), (1920, 127, 0), (2400, 124, 0), (2400, 125, 0)], "mode.local_control": [(3840 + 480, 122, 0)],
         }[feature]  # fmt: skip
         assert all(item in modes for item in wanted)
         if feature == "mode.reset_controllers":  # it leaves registered parameters as they are (RP-015): nothing goes out again
@@ -198,7 +227,7 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "gs.delay":
         sent = [m.data for _, m in conductor if m.type == "sysex"]
         assert tuple(patch(0x50, 5)) in sent and tuple(patch(0x52, 100)) in sent and tuple(patch(0x59, 56)) in sent
-        assert (B_START, 40) in [(t, m.value) for t, m in lead if m.type == "control_change" and m.control == 94]  # back to the track's send after A's curve
+        assert [(t, m.value) for t, m in organ if m.type == "control_change" and m.control == 94] == [(0, 40)]
     elif feature == "gs.eq":
         sent = [m.data for _, m in conductor if m.type == "sysex"]
         assert tuple(gs_data((0x40, 0x02, 0x02), 1)) in sent and tuple(gs_data((0x40, 0x02, 0x03), 68)) in sent
@@ -215,35 +244,38 @@ def check(feature: str, midi: MidiFile) -> None:
     elif feature == "meta.sequencer_specific":
         assert [(t, m.data) for t, m in conductor if m.type == "sequencer_specific"] == [(0, (0x00, 0x00, 0x41, 0x7F))]
     elif feature == "meta.sequence_number":
-        assert conductor[0][1].type == "sequence_number" and conductor[0][1].number == 3
+        assert conductor[1][1].type == "sequence_number" and conductor[1][1].number == 3
     elif feature == "meta.copyright":
-        assert [m.text for _, m in conductor if m.type == "copyright"] == ["(c) 2026 Test"]
+        assert conductor[0][1].type == "copyright" and [m.text for _, m in conductor if m.type == "copyright"] == ["(c) 2026 Test"]
     elif feature == "meta.smpte_offset":
         offset = next(m for _, m in conductor if m.type == "smpte_offset")
         assert (offset.frame_rate, offset.minutes, offset.frames) == (25, 2, 12)
     elif feature == "meta.cue_point":
         assert [(t, m.text) for t, m in conductor if m.type == "cue_marker"] == [(3840, "door")]
+        assert [(t, m.text) for t, m in lead if m.type == "cue_marker"] == [(3840 + 480, "lights")]
     elif feature == "meta.program_name":
-        assert [m.name for m in msgs if m.type == "program_name"] == ["Bright Lead"]  # FF 08, named by Bandroom's reader
+        assert [(t, m.name) for t, m in lead if m.type == "program_name"] == [(0, "Bright Lead"), (1920, "Mellow")]  # FF 08, named by Bandroom's reader
     elif feature == "meta.device_name":
         assert [m.name for m in msgs if m.type == "device_name"] == ["Synth A"]
     elif feature == "meta.track_name":
         assert [m.name for m in msgs if m.type == "track_name"] == ["Lead"]
     elif feature == "meta.lyric":
-        assert [(t, m.text) for t, m in lead if m.type == "lyrics"] == [(7, "la ")]
+        assert [(t, m.text) for t, m in lead if m.type == "lyrics"] == [(7, "la "), (1920 + 1440, "oh ")]  # a note's, and one of its own place
     elif feature == "meta.marker":
         assert [(t, m.text) for t, m in conductor if m.type == "marker"] == [(0, "A"), (1920 + 960, "turn"), (3840, "B")]  # sections and the song's own
+        assert [(t, m.text) for t, m in lead if m.type == "marker"] == [(3840, "solo")]
     elif feature == "meta.tempo":
-        assert tempos(midi) == [(0, 96.0), (1920, 80.0), (2640, 84.0), (3840, 96.0)]  # created at 96; the last change is between beats
+        assert tempos(midi) == [(0, 96.0), (1920, 80.0), (2640, 84.0)]  # created at 96; the last change is between beats and holds through B
     elif feature == "meta.time_signature":
-        assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4)]
+        assert [(t, m.numerator, m.denominator, m.clocks_per_click, m.notated_32nd_notes_per_beat) for t, m in conductor if m.type == "time_signature"] == [
+            (0, 4, 4, 24, 8), (3840, 3, 4, 72, 8)]
     elif feature == "meta.key_signature":
         assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840, "E")]  # the song's own key, then the change
     elif feature == "meta.end_of_track":
         ends = [track(midi, i)[-1] for i in range(midi.track_count)]
-        assert all(m.type == "end_of_track" and t == 2 * 1920 + 1440 for t, m in ends)  # the last bar is 3/4
+        assert all(m.type == "end_of_track" for _, m in ends) and [t for t, _ in ends] == [SONG_END] * 4 + [B_START + 960]  # the organ's is its own, after its last note's end
     elif feature == "meta.instrument_name":
-        assert [m.name for m in msgs if m.type == "instrument_name"][:1] == ["Violin"]
+        assert [(t, m.name) for t, m in lead if m.type == "instrument_name"] == [(0, "Violin"), (1920, "Piano, soft")]
     elif feature == "meta.text":
         assert "bandroom:author=ai.main" in [m.text for m in msgs if m.type == "text"] and (1920, "softer") in [(t, m.text) for t, m in lead if m.type == "text"]
         assert (480, "count in") in [(t, m.text) for t, m in conductor if m.type == "text"]

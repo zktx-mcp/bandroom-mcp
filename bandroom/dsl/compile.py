@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.dsl.automation import Curve, curve_number, parse_curves
-from bandroom.dsl.clip_fields import CURVES, clip_curves
+from bandroom.dsl.clip_fields import CURVES, clip_curves, point_at, point_position
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
 from bandroom.dsl.parse import Grid
@@ -71,10 +71,10 @@ def rewrite_clip(clip: dict[str, Any], transform: Callable[[Place, str], str | N
 
     def curve(field, index, source):
         points = []
-        for i, (position, *value) in enumerate(source["points"]):
-            at = transform(Place(field, index, i), position)
+        for i, point in enumerate(source["points"]):
+            at = transform(Place(field, index, i), point_position(point))
             if at is not None:
-                points.append([at, *value])
+                points.append(point_at(point, at))
         return {**source, "points": points} if points else None
 
     out = {**clip, "notes": list(notes())}

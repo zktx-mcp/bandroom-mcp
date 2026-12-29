@@ -19,10 +19,10 @@ from bandroom.export.smf import sending
 from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES
 
 from .conftest import Session, error, nothing_held, payload, tool
-from .test_lyrics import MELODY, fit_of, with_melody, write
+from .test_lyrics import MELODY, fit_of, in_both, with_melody, write
 
-# The melody of test_lyrics (section A: C4 D4 E4 F4 a quarter each, then G4 a half), which the song plays twice, in bars
-# 1-2 and 4-5: notes 1-5 and 6-10, each sung by a syllable of its own.
+# The melody of test_lyrics (C4 D4 E4 F4 a quarter each, then G4 a half), written in A (bars 1-2) and in A2 (bars 4-5):
+# notes 1-5 and 6-10, each sung by a syllable of its own.
 EVERY = [("la ", [n]) for n in range(1, 11)]
 # In the first bars alone: a syllable held over notes 2 and 3, and note 4 not sung.
 HELD = [("la ", [1]), ("li ", [2, 3]), ("lu\n", [5])]
@@ -61,42 +61,43 @@ def refusal(store: EventStore, *items: dict[str, Any], **more: Any) -> BandroomE
 
 
 def test_what_is_written_stays_with_the_note_it_was_written_for(song: Session) -> None:
-    """Each time a section plays has notes of its own; a note keeps its expression while it is sung, whatever its number,
-    place or pitch in the song, and what was written for one that is not sung is kept, and is nobody else's."""
+    """A note keeps its expression while it is sung, whatever its number, place or pitch in the song, and what was
+    written for one that is not sung is kept, and is nobody else's."""
     store = song["store"]
     sung(store)
     express(store, {"notes": 7, "dyn": -60}, {"notes": [2, 3], "brec": 30})
-    assert held(store) == {2: {"brec": 30}, 3: {"brec": 30}, 7: {"dyn": -60}}  # the second time apart from the first
-    # one time of the section transposed: the fit is written again, the expression is not
-    stale = payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 2}]}))
+    assert held(store) == {2: {"brec": 30}, 3: {"brec": 30}, 7: {"dyn": -60}}  # each section's apart
+    # one section transposed: the fit is written again, the expression is not
+    stale = payload(tool(song, "set_structure", {"sections": [{"name": "A2", "transpose": 2}]}))
     assert stale["lyrics_stale"] == ["lead"] and stale["expression"]["not_sung"]["by_track"] == {"lead": 3}
     assert "notes" not in read(store) and len(read(store)["not_sung"]) == 3  # no note is sung while the fit is stale
     write(store, "lead", EVERY, language="en")
     assert held(store) == {2: {"brec": 30}, 3: {"brec": 30}, 7: {"dyn": -60}}
-    # the two times change places, and the notes sung are the same ones, so the fit stands: each has its own still
-    first, between, last = (occurrence.id for occurrence in sending(store.state).layout.occurrences)
-    moved = payload(tool(song, "set_structure", {"occurrences": [{"section": "A", "id": last}, {"section": "B", "id": between}, {"section": "A", "id": first}]}))
+    # the two sections, alike again, change places: the melody is the same, so the fit stands, and each has its own still
+    payload(tool(song, "set_structure", {"sections": [{"name": "A2", "unset": ["transpose"]}]}))
+    write(store, "lead", EVERY, language="en")
+    moved = payload(tool(song, "set_structure", {"order": ["A2", "B", "A"]}))
     assert "expression" not in moved
     assert views.lyrics_view(store.state, "lead")["state"] == "current"
     assert held(store) == {2: {"dyn": -60}, 7: {"brec": 30}, 8: {"brec": 30}}
 
-    # the section's second note rewritten: what was written for it in either place is kept and named, and neither the new
+    # each section's second note rewritten: what was written for it in either is kept and named, and neither the new
     # note nor the render has any of it
     changed = [MELODY[0], {**MELODY[1], "pitch": "A4"}, *MELODY[2:]]
-    payload(tool(song, "write_clips", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": changed}]}))
+    payload(tool(song, "write_clips", {"track": "Vocal", "clips": in_both(changed)}))
     text, syllables = fit_of(EVERY)
     fit = {"track": "Vocal", "melody": views.melody_view(store.state, "Vocal")["melody"], "syllables": syllables}
     answer = payload(tool(song, "write_lyrics", {"track": "lead", "text": text, "language": "en", "fit": fit}))
     assert answer["expression"]["notes"] == 1 and len(answer["expression"]["not_sung"]) == 2 and held(store) == {8: {"brec": 30}}
-    apart = {entry["occurrence"]: entry for entry in read(store)["not_sung"]}
-    assert {number: (entry["guide"], entry["section"], entry["at"], entry["pitch"], entry["set"]) for number, entry in apart.items()} == {
-        1: ("Vocal", "A", "1:2:0", "D4", {"dyn": -60}), 2: ("Vocal", "A", "1:2:0", "D4", {"brec": 30})}
+    apart = {entry["section"]: entry for entry in read(store)["not_sung"]}
+    assert {section: (entry["guide"], entry["at"], entry["pitch"], entry["set"]) for section, entry in apart.items()} == {
+        "A2": ("Vocal", "1:2:0", "D4", {"dyn": -60}), "A": ("Vocal", "1:2:0", "D4", {"brec": 30})}
     given = [one for phrase in singing.job(singing.line(store.state, "lead"))["phrases"] for segment in phrase for one in segment.get("expression", []) if one]
     assert given == [{"brec": 30}]
     # it can only be taken away, by its key or whole; the note as it was, sung again, has its own back
-    assert refusal(store, {"not_sung": [apart[1]["key"]], "dyn": -10}).where == "notes[0]"
-    express(store, {"not_sung": [apart[1]["key"]], "clear": True})
-    payload(tool(song, "write_clips", {"track": "Vocal", "clips": [{"section": "A", "kind": "notes", "notes": MELODY}]}))
+    assert refusal(store, {"not_sung": [apart["A2"]["key"]], "dyn": -10}).where == "notes[0]"
+    express(store, {"not_sung": [apart["A2"]["key"]], "clear": True})
+    payload(tool(song, "write_clips", {"track": "Vocal", "clips": in_both(MELODY)}))
     write(store, "lead", EVERY, language="en")
     assert held(store) == {7: {"brec": 30}, 8: {"brec": 30}} and "not_sung" not in read(store)
     # the guide gone, it is still there to read and to take away
@@ -106,24 +107,122 @@ def test_what_is_written_stays_with_the_note_it_was_written_for(song: Session) -
     assert read(store) == {} and "expression" not in store.state["tracks"]["lead"]
 
 
-def test_a_copy_replacing_one_occurrence_keeps_its_expression_apart_even_with_a_current_fit(song: Session) -> None:
+def test_a_copy_in_place_of_a_section_leaves_a_locked_vocal_track_as_it_is(song: Session) -> None:
+    """A copy that leaves the vocal track out writes nothing in it: on the same melody its words are still sung, and what
+    was written for the section now out of the song is kept, not given to the copy."""
     store = song["store"]
     sung(store)
     express(store, {"notes": 2, "dyn": -20}, {"notes": 7, "dyn": -60})
     store.append("human", "track_updated", {"track": "lead", "owner": "human"})
     lead = store.state["tracks"]["lead"]
-    order = payload(tool(song, "get_state"))["occurrences"]
-    answer = payload(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A"}],
-                                                 "occurrences": order[:2] + [{"section": "C", "id": None}]}))
+    refused = error(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A"}], "order": ["A", "B", "C"]}))
+    assert (refused["code"], refused["where"]) == ("NOT_OWNER", "sections[0].copy_tracks")
+    answer = payload(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A", "copy_tracks": ["Vocal"]}], "order": ["A", "B", "C"]}))
     summary = answer["expression"]["not_sung"]
     assert summary["count"] == 1 and summary["by_track"] == {"lead": 1} and "lyrics" in summary["read_more"]
     assert "lyrics_stale" not in answer and store.state["tracks"]["lead"] == lead
     lyrics = payload(tool(song, "get_state", {"detail": "lyrics", "track": "lead"}))
     assert lyrics["state"] == "current" and held(store) == {2: {"dyn": -20}}
     kept, = lyrics["expression"]["not_sung"]
-    assert kept["key"][1] == order[2]["id"] and kept["set"] == {"dyn": -60} and kept["occurrence"] is None
+    assert kept["key"][1] == store.state["structure"]["sections"]["A2"]["id"] and kept["set"] == {"dyn": -60} and kept["section"] is None
     job = singing.job(singing.line(store.state, "lead"))
     assert [s["expression"] for p in job["phrases"] for s in p if "expression" in s] == [[{"dyn": -20}]]
+
+
+def copied(song: Session, *rows: dict[str, Any]) -> dict[str, Any]:
+    """Copy sections to the end of the song (A, B, A2), in one call."""
+    return payload(tool(song, "set_structure", {"sections": list(rows), "order": ["A", "B", "A2", *(row["name"] for row in rows)]}))
+
+
+def words(store: EventStore) -> tuple[str, list[list[Any]]]:
+    """The text of "lead" and its syllables, each [end, notes]."""
+    lead = store.state["tracks"]["lead"]
+    return lead["text"], lead["fit"]["syllables"]
+
+
+@pytest.mark.parametrize("owner", ["human", "ai.main"])
+def test_a_copy_of_bars_a_named_vocal_track_does_not_sing_leaves_it_as_it_is(song: Session, owner: str) -> None:
+    """Naming it is no reason to write it: its fit goes stale by its guide's new notes, as after any other change."""
+    store = song["store"]
+    sung(store, [("la ", [6])])  # in A2 alone
+    express(store, {"notes": 6, "dyn": -60})
+    if owner == "human":
+        store.append("human", "track_updated", {"track": "lead", "owner": "human"})
+    lead = store.state["tracks"]["lead"]
+    row = {"name": "C", "copy_of": "A", "copy_tracks": ["Vocal", "lead"]}
+    answer = payload(tool(song, "set_structure", {"sections": [row], "order": ["A", "C", "B", "A2"]}))
+    assert store.state["tracks"]["lead"] == lead and answer["lyrics_stale"] == ["lead"]
+
+
+def test_a_syllable_held_into_the_next_section_is_held_on_in_their_copies(song: Session) -> None:
+    store = song["store"]
+    sung(store, [("la ", [1]), ("li ", [5, 6])])
+    express(store, {"notes": 6, "dyn": -60})
+    answer = copied(song, {"name": "C", "copy_of": "A"}, {"name": "D", "copy_of": "A2"})
+    assert words(store) == ("la li la li ", [[3, [1]], [6, [5, 6]], [9, [11]], [12, [15, 16]]])
+    assert held(store) == {6: {"dyn": -60}, 16: {"dyn": -60}} and "warnings" not in answer
+
+
+def not_copied(song: Session, *rows: dict[str, Any]) -> str:
+    """Why a copy that names the vocal track is refused, with nothing written."""
+    revision = song["store"].state["revision"]
+    refused = error(tool(song, "set_structure", {"sections": list(rows), "order": ["A", "B", "A2", *(row["name"] for row in rows)]}))
+    assert (refused["code"], refused["where"]) == ("BAD_LYRICS", "sections[0].copy_tracks") and "lead" in refused["message"]
+    assert song["store"].state["revision"] == revision
+    return refused["message"]
+
+
+@pytest.mark.parametrize("pieces", [[("one ", [1]), ("two\n", [5])], [("one ", [1]), ("two\n", [4, 5])]])
+def test_a_copy_whose_bars_leave_a_word_without_one_of_its_notes_is_refused(song: Session, pieces: list[tuple[str, list[int]]]) -> None:
+    """Note 5, in the second bar, is all a word is sung on, or holds one on: a copy that plays one bar would lose it."""
+    store = song["store"]
+    sung(store, pieces)
+    short = {"name": "C", "copy_of": "A", "bars": 1}
+    assert "'two'" in not_copied(song, short)
+    # as it is, then the bars: the fit is for the whole copy, there again when all of it plays
+    copied(song, {"name": "C", "copy_of": "A"})
+    whole = words(store)
+    assert whole[1] == [[4, [1]], [8, pieces[1][1]], [12, [11]], [16, [n + 10 for n in pieces[1][1]]]]
+    assert payload(tool(song, "set_structure", {"sections": [{"name": "C", "bars": 1}]}))["lyrics_stale"] == ["lead"]
+    payload(tool(song, "set_structure", {"sections": [{"name": "C", "bars": 2}]}))
+    assert views.lyrics_view(store.state, "lead")["state"] == "current" and words(store) == whole
+
+
+def test_expression_goes_with_its_own_note_where_the_copy_has_another_meter(song: Session) -> None:
+    """Two notes alike, a beat apart: in bars of three beats the second is where counting ticks would look for the first."""
+    store = song["store"]
+    sung(store, [("one ", [1]), ("two\n", [2])], [{"position": f"2:{beat}:0", "pitch": "D4", "duration": "4n"} for beat in (1, 2)])
+    express(store, {"notes": 1, "dyn": -30})
+    copied(song, {"name": "C", "copy_of": "A", "time_sig": "3/4"})
+    assert words(store)[1] == [[4, [1]], [8, [2]], [12, [5]], [16, [6]]]
+    assert held(store) == {1: {"dyn": -30}, 5: {"dyn": -30}} and "not_sung" not in read(store)
+
+
+def test_a_stale_fit_is_not_taken_for_nothing_sung_in_a_section_out_of_the_order(song: Session) -> None:
+    store = song["store"]
+    sung(store, [("la ", [1])])
+    payload(tool(song, "set_structure", {"order": ["B", "A2"]}))
+    order = ["B", "A2", "C"]
+    for tracks in ({}, {"copy_tracks": ["Vocal", "lead"]}):
+        refused = error(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A", **tracks}], "order": order}))
+        assert (refused["code"], refused["where"]) == ("BAD_LYRICS", "sections[0].copy_tracks")
+    lead = store.state["tracks"]["lead"]
+    payload(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A", "copy_tracks": ["Vocal"]}], "order": order}))
+    # a section its guide has nothing written in holds none of its words, whatever its fit
+    payload(tool(song, "set_structure", {"sections": [{"name": "D", "copy_of": "B", "copy_tracks": ["Vocal", "lead"]}], "order": [*order, "D"]}))
+    assert store.state["tracks"]["lead"] == lead
+
+
+def test_a_copy_of_notes_that_only_hold_a_syllable_on_tells_them(song: Session) -> None:
+    store = song["store"]
+    sung(store, [("la ", [4, 5])])
+    express(store, {"notes": 5, "dyn": -60})
+    answer = copied(song, {"name": "C", "copy_of": "A", "copy_bars": [2, 2]})
+    assert words(store) == ("la ", [[3, [4, 5]]])
+    told, = answer["warnings"]
+    assert "the note at 1:1:0 of C" in told
+    kept, = read(store)["not_sung"]
+    assert (kept["section"], kept["set"]) == ("C", {"dyn": -60})  # its expression is there for a fit that sings it
 
 
 def test_structure_counts_kept_expression_without_a_fit_even_in_a_short_answer(song: Session) -> None:
@@ -132,7 +231,7 @@ def test_structure_counts_kept_expression_without_a_fit_even_in_a_short_answer(s
     express(store, {"notes": [2, 7], "dyn": -40})
     write(store, "lead", text=None)
     payload(tool(song, "set_structure", {"sections": [{"name": "B", "bars": 85}]}))
-    payload(tool(song, "set_song_info", {"markers": [{"bar": i, "text": f"mark {i}"} for i in range(6, 86)]}))
+    payload(tool(song, "set_song_info", {"markers": [{"section": "B", "bar": i, "text": f"mark {i}"} for i in range(4, 84)]}))
     reply = tool(song, "set_structure", {"sections": [{"name": "B", "bars": 1}]})
     summary = payload(reply)["expression"]["not_sung"]
     assert summary["count"] == 2 and "by_track" not in summary and "lyrics" in summary["read_more"]
@@ -145,9 +244,8 @@ def test_a_note_the_songs_end_cuts_short_keeps_all_that_is_written_for_it(song: 
     sung(store, [("la ", [1]), ("la ", [2])], [{"position": "2:3:0", "pitch": "C4", "duration": "1n"}])  # held on into the section after it
     written = {"dyn": [[0, 0], [1920, 100]], "accent": 30}
     express(store, {"notes": 1, **written})
-    first, between, last = (occurrence.id for occurrence in sending(store.state).layout.occurrences)
-    for order, performed in (((last, between, first), 960), ((first, between, last), 1920)):
-        payload(tool(song, "set_structure", {"occurrences": [{"section": section, "id": occurrence} for section, occurrence in zip("ABA", order)]}))
+    for order, performed in ((["A2", "B", "A"], 960), (["A", "B", "A2"], 1920)):
+        payload(tool(song, "set_structure", {"order": order}))
         given = [(note[1] - note[0], one) for phrase in singing.job(singing.line(store.state, "lead"))["phrases"] for segment in phrase
                  for note, one in zip(segment["notes"], segment.get("expression", [])) if one]
         assert given == [(performed, written)]

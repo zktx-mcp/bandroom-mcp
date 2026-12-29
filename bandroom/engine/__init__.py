@@ -62,12 +62,12 @@ from bandroom.core.events import utc_now
 from bandroom.core.exports import CALL_SECONDS
 from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, KeySource, Selection
 from bandroom.core.resources import voice_type
-from bandroom.core.state import chosen_kit, library_body, state_hash, track_names_by_id
+from bandroom.core.state import chosen_kit, library_body, track_names_by_id
 from bandroom.core.vocals import Work
 from bandroom.engine import vocal
 from bandroom.errors import BandroomError
-from bandroom.export.automation import holds_mix_level
-from bandroom.export.smf import Beside, ExportResult, InstrumentUse, OwnMessage, Scheduled, SynthesizerChange, export_bytes
+from bandroom.export.automation import MIX_SOURCE
+from bandroom.export.smf import Beside, ExportResult, InstrumentUse, OwnMessage, Scheduled, SynthesizerChange, last_build
 from bandroom.export.synthesizer import synthesizer_settings
 from bandroom.host import DbError, HostError, WorkExit
 from bandroom.jsonutil import base64_text, canonical_json, json_text
@@ -80,14 +80,13 @@ if TYPE_CHECKING:
 RATE = 48_000  # the run advances the clock only; the rate sets the frames the schedule maps to, not what is read
 TIMEOUT_S = 300
 KEPT = 8  # runs kept, by performance
-CONTROL_CHANGE = 0xB0  # a controller change's status, its channel in the low four bits
-PROGRAM_CHANGE = 0xC0  # a program change's
+PROGRAM_CHANGE = 0xC0  # a program change's status, its channel in the low four bits
 
 
 def holds_mix(message: Scheduled) -> bool:
-    """Whether a schedule message is a controller change whose value is its track's mix level for that controller
-    (``export.automation.holds_mix_level``, from where the build laid it)."""
-    return message.data[0] & 0xF0 == CONTROL_CHANGE and holds_mix_level(message.data[1], message.source)
+    """Whether a schedule message is a controller change whose value is its track's mix level for that controller: the
+    value that moves with the track's mix and with nothing else (``export.automation.MIX_SOURCE``)."""
+    return message.source == MIX_SOURCE
 
 
 def _engine_file(name: str) -> str:
@@ -113,6 +112,7 @@ class Performance:
     beside: tuple[Beside, ...] = ()
     synthesizer: dict[str, dict[str, Any]] = field(default_factory=lambda: synthesizer_settings(None, {}))
     not_in_file: tuple[str, ...] = field(default=(), compare=False)  # those two as a file's reply names them (``ExportResult``)
+    end: tuple[int, float] = (0, 0.0)  # where the song ends, in ticks and seconds, whatever its tracks' ends are (``ExportResult``)
 
     def binding(self, message: Scheduled) -> str | None:
         """The bank an instrument use's bank select and program change bind (the soundfont the use plays from), by its
@@ -176,8 +176,8 @@ class Performance:
         """All the synthesizer is given to play, as the dispatcher takes it: the messages (``rows``), what the file does
         not have (``beside``: a message only the synthesizer takes as ``data``, a change of its own settings as
         ``settings`` with the ``channel`` they are of, None for the song's, or a key's bend), each at its place among
-        them, and the synthesizer's own settings as the song starts. A track whose sound cannot be played
-        (``lacking_tracks``) has none of them either."""
+        them, the synthesizer's own settings as the song starts, and where the song ends. A track whose sound cannot be
+        played (``lacking_tracks``) has none of them either."""
         off = self.lacking_tracks
         return {
             "messages": self.rows(),
@@ -186,6 +186,7 @@ class Performance:
                            else {"channel": b.channel, "key": b.key, "bend": b.bend})}
                        for b in self.beside if b.origin not in off],
             "synthesizer": self.synthesizer,
+            "end": dict(zip(("tick", "seconds"), self.end)),
         }
 
     @property
@@ -197,7 +198,7 @@ class Performance:
         # what the bytes do not carry
         beside = [[b.tick, b.before, b.origin, *([list(b.data)] if isinstance(b, OwnMessage) else [b.channel, b.settings] if isinstance(b, SynthesizerChange)
                                                  else [b.channel, b.key, b.bend])] for b in self.beside]
-        digest.update(b"\n" + canonical_json([beside, self.synthesizer]).encode("utf-8"))
+        digest.update(b"\n" + canonical_json([beside, self.synthesizer, self.end]).encode("utf-8"))
         for bank in self.banks:
             digest.update(b"\n" + canonical_json([bank.id, bank.role]).encode("utf-8"))
         # which tracks cannot be played and why: what the page plays and shows changes with it
@@ -230,7 +231,7 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     the first use chosen without naming a soundfont plays from is the default one (the first use's, when none was); the
     others follow by path."""
     folder = soundfont_folder(ws)  # one look at the soundfonts: every bank is of the same files
-    built = _file_bytes(state)
+    built = last_build(state)
     names = track_names_by_id(state)
     decided: dict[tuple[str, str], Bank | BandroomError] = {}
     bound: dict[InstrumentUse, str] = {}
@@ -263,7 +264,7 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     return Performance(built.revision, built.data, tuple(built.schedule),
                        tuple(replace(bank, role=DEFAULT if bank.id == default else ALTERNATE) for bank in ordered), bound,
                        frozenset(use for use in bound if chosen_kit(library_body(state, use.instrument))), tuple(lacking),
-                       tuple(built.beside), built.synthesizer, tuple(built.not_in_file))
+                       tuple(built.beside), built.synthesizer, tuple(built.not_in_file), built.end)
 
 
 # Why a use that keeps no soundfont plays nothing: its sound was chosen while no soundfont could be read, and no file
@@ -292,21 +293,6 @@ def _bank(ws: Workspace, folder: Folder, soundfont: str, sha256: str) -> Bank:
             hint="The track keeps its sound as chosen; nothing is played in its place. Put the file it was chosen from back, or choose the sound again.",
         )
     return Bank(name, digest, ALTERNATE, str(row.get("name", "")))
-
-
-_BUILT: dict[str, ExportResult] = {}  # the last build, by the state it is of (``state_hash``)
-
-
-def _file_bytes(state: dict[str, Any]) -> ExportResult:
-    """The file's bytes and schedule. The same state gives the same bytes, so the last build is kept by the state it
-    is of, and a performance decided again on every poll costs no build: a state of another work at the same revision
-    (a backup restored, a new draft) is another state."""
-    key = state_hash(state)
-    if key not in _BUILT:
-        built = export_bytes(state)
-        _BUILT.clear()
-        _BUILT[key] = built
-    return _BUILT[key]
 
 
 _RUNS: dict[str, Held] = {}

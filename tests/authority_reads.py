@@ -87,8 +87,8 @@ def sound(view, name="Lead"):
     return row.get("sound", row.get("preset", row))
 
 
-def check_sound(view, expected):
-    actual = sound(view)
+def check_sound(view, expected, name="Lead"):
+    actual = sound(view, name)
     assert actual.get("name", actual.get("instrument_name")) == expected["name"]
     for key in ("bank", "program", "soundfont"):
         assert actual[key] == expected[key], (key, actual, expected)
@@ -109,5 +109,5 @@ def check_unavailable(view):
         rows = bar_rows(view)
         assert rows, ("No performed bar", view.keys())
         for number, row in rows.items():
-            assert row.get("occurrence") and row.get("section") and row.get("time_sig") and "seconds" in row, (number, row)
+            assert row.get("section_bar") and row.get("section") and row.get("time_sig") and "seconds" in row, (number, row)
             assert "synthesizer" not in row and "tracks" not in row, (number, row)

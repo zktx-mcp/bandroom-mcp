@@ -10,12 +10,12 @@ Read `words` first if a term here is new to you.
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | Tracks and bars marked with Shift. See `directions`. |
 | `get_guide` | This guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
-| `set_structure` | Edit shared sections, the whole occurrence order or individual occurrence settings. See `structure`. |
+| `set_structure` | Edit the sections and their order, and copy sections or some of their bars. See `structure`. |
 | `set_song_info` | Change the title, the starting tempo, key and time signature, what the song sends to the whole synthesizer, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's effects: reverb, chorus, delay and equalizer (see `mix`), and the insertion and XG effects (see `effects`). |
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds beyond General MIDI (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
 | `create_track` | Give an `instrument` or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
-| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs`, `xg`, `synthesizer` and mode messages (`channel`), `program_name`, `device_name`, `texts`, `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
+| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, style, bend range, tuning, `gs`, `xg`, `synthesizer`, `mode_messages`, `channel_messages` and `track_end` (`channel`), its names and texts (below), `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
 | `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words, expression and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
 | `write_lyrics` | Write a vocal track's words apart from the notes and fit them to one instrument track's melody. See `lyrics`. |
@@ -38,18 +38,18 @@ See `errors` for refusals and next steps.
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `occurrences` (`id`, `section`, `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `work` (the active work's ID). Names are never shortened; `read_more` says where the rest is. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `sections` in playing order (`section`, its `id`, the song's `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `work` (the active work's ID). Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`), `shared_addresses` (the tracks that can play from what the song's entries set, as written and with no reset followed, see `song_info`; a track's detail has its own entries') and any `not_played`. |
 | `detail="track"`, `track` | An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
-| `detail="section"`, `section` | That section's grid, chords, defaults and occurrence settings, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
-| `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes occurrence repeats, transposition and clipping at the song end. |
-| `detail="performed"`, `bars` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. See `performed`. |
+| `detail="section"`, `section` | That section as written: bars, time signatures, tempo, key, transposition, marker and chords, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
+| `detail="notes"`, `section`, `track` | Compiled notes on the section grid as `[position, pitch, duration, velocity]`. Duration is in ticks. Drum pitches are numbers. This view precedes transposition and clipping at the song end. |
+| `detail="performed"`, `bars`, optional `track` or `conductor` | What plays over those song bars (`"9"` or `"9-12"`): where each is written, transitions, time, tempo, key, and what the synthesizer holds. With a track, or `conductor=true` for the song's own track, also every message its MIDI track sends there (`sent`). See `performed`. |
 | `detail="clip"`, `section`, `track` | The clip exactly as it was written, with note lyrics, release velocities and automation; its `not_played` part stays, sent back or not. |
 | `detail="lyrics"`, `track`, optional `bars` | A vocal track’s words, fit, expression, render and latest request; with `bars`, only what is sung there of them. See `lyrics`. |
 | `detail="melody"`, `track` | The notes an instrument track plays, numbered, with their velocities, and the `melody` a fit and an expression are written with. See `lyrics`. |
 
 - **Before changing a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
-- To send the order again, take `occurrences` from the summary as read. See `structure` for section and occurrence edits.
+- Lists, clips and section fields can be sent back as read. An entry names its place by `section` and the `bar` in it; song bars (`bars`, `start_bar`) are for reading and listening.
 - Each `detail` takes only the arguments in its row; others are refused (`BAD_ARGUMENT`). `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
 
@@ -66,6 +66,8 @@ See `errors` for refusals and next steps.
 Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes the latest state to `common.mid`, or with `at_revision` the song after that revision to `exports/at-NNNNNN.mid`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
 A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain`, `Lead.system_exclusive.synthesizer.gain` (one an entry places) or `Lead.key_bend`: tell the person that the file plays without them.
+
+What else the file says of an instrument track is yours to write with `set_track` (and `create_track`, but `texts`): `program_name`, `device_name` and `midi_instrument_name` (its instrument's name when left out), `file_author` (the text naming who wrote it, the agents of its clips when left out; `""` sends none), and `texts` placed on it, each a `text`, or a `lyric`, `marker` or `cue` by its `kind`. An `instrument_changes` entry can give its own `program_name` and `midi_instrument_name`.
 
 ## Writing notes
 
@@ -84,7 +86,8 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 | `duration` | `1n 2n 4n 8n 16n 32n`, dotted `4n.`, triplet `8t`, or a whole number of ticks (a number, not text). |
 | `velocity` | 1–127, whole. Default 90. |
 | `release_velocity` | Optional, 0–127 (default 64, the neutral release): how the note is let go. |
-| `lyric` | Optional: a note lyric, text the MIDI file carries on this note (a lyric event), copied with the clip wherever it plays. End it with a space when a word ends there, and with a newline when a line ends there. Words a voice sings are lyrics: see `lyrics`. |
+| `lyric` | Optional: a note lyric, text the MIDI file carries on this note (a lyric event). End it with a space when a word ends there, and with a newline when a line ends there. Words a voice sings are lyrics: see `lyrics`. |
+| `tick_order`, `end_tick_order` | Optional whole numbers, 0 when left out: when the note's start and its end go out among what the track sends at their ticks (see Order at one tick in `channel`). |
 
 **Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick can move the start back by up to one tick less than a beat (−479 in 4/4 or −239 in 6/8). For example, `2:1:-6` is six ticks before bar 2. See `performance`.
 
@@ -93,16 +96,17 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 ## Limits that matter
 
 - **No note before a section starts.** The earliest position is `1:1:0`.
-- **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Section starting values apply even under a ringing note. Portamento control (84) gets no starting value (see `automation`).
+- **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays.
 - **Same-pitch notes may overlap**, nest or start together on one track; the file keeps each note as written, from its start to its end.
-- **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. Before replacing an occurrence, check the vocals as described in `directions`. The copy does not inherit vocal expression. See `structure` and `tempo`.
+- **A section plays once.** Music that comes again is another section, made with `copy_of`, which you then edit by itself. See `structure`, and `directions` for the vocals to check first.
+- **Values last.** A pedal, bend, controller, tempo or key goes on until something else is written, across sections too. See `automation` and `tempo`.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`) or an entry gives another where the bend plays (see `channel`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
-- **15 instrument tracks besides the first drum track** can play in MIDI. Vocals use no channels. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).
+- **15 instrument tracks besides the first drum track** can play in MIDI. Vocals use no channels. With more, tracks that play nothing (no notes, no automation, no channel messages) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).
 
 ## What the export adds by itself
 
-A starting mix per instrument, an automatic sustain pedal on pianos, program changes and channels. See `mix`.
+A starting mix per instrument, program changes, channels and names. No pedal and no return to an earlier value. See `mix`.
 
 ## Checking your work
 

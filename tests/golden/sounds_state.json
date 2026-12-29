@@ -180,16 +180,9 @@
   "title": "Sounds"
  },
  "structure": {
-  "occurrence_settings": [],
-  "occurrences": [
-   {
-    "id": "3.0/3:1",
-    "section": "A"
-   },
-   {
-    "id": "3.1/3:2",
-    "section": "B"
-   }
+  "order": [
+   "A",
+   "B"
   ],
   "sections": {
    "A": {
@@ -217,13 +210,15 @@
    "instrument": "sound.mellow_grand_piano@1",
    "instrument_changes": [
     {
-     "bar": 3,
-     "instrument": "gm.electric_piano_1@1"
+     "bar": 1,
+     "instrument": "gm.electric_piano_1@1",
+     "section": "3.1"
     },
     {
-     "bar": 4,
+     "bar": 2,
      "beat": 3,
      "instrument": "sound.mellow_grand_piano@1",
+     "section": "3.1",
      "tick": 120
     }
    ],
@@ -235,8 +230,9 @@
    "instrument": "gm.drum_kit@1",
    "instrument_changes": [
     {
-     "bar": 3,
-     "instrument": "sound.jazz@1"
+     "bar": 1,
+     "instrument": "sound.jazz@1",
+     "section": "3.1"
     }
    ],
    "owner": "ai.main",

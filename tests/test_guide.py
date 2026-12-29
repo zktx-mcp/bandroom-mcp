@@ -11,6 +11,7 @@ from pathlib import Path
 import bandroom
 from bandroom import mcp_tools
 from bandroom.core.project import guide_text
+from bandroom.dsl.automation import MIX_CONTROLLERS
 from bandroom.midi import numbers
 from bandroom.core.lookup import BLOCKS, block_guide
 from bandroom.export.effect_types import TYPES
@@ -127,8 +128,9 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
 
 def test_the_guide_names_what_the_export_adds():
     text = guide("mix")["text"]
-    for number in (numbers.VOLUME, numbers.PAN, numbers.REVERB, numbers.SUSTAIN):
-        assert f"CC{number}" in text
+    for number in (*MIX_CONTROLLERS.values(), numbers.BANK_SELECT, numbers.BANK_SELECT_LSB):
+        assert f"CC{number})" in text or f"CC{number}," in text
+    assert f"CC{numbers.SUSTAIN}" not in text and "no sustain pedal" in text
 
 
 def test_the_readme_links_to_the_tools_page():

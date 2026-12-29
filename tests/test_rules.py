@@ -2,7 +2,7 @@ import pytest
 
 from bandroom.errors import BandroomError
 
-from .conftest import build_song, fresh_log, new_occurrences, payload
+from .conftest import build_song, fresh_log
 
 
 NOTE = {"position": "1:1:0", "pitch": "C4", "duration": "4n"}
@@ -17,7 +17,7 @@ def rejected(store, author, type_, payload) -> BandroomError:
 
 
 def test_unknown_author(store):
-    assert rejected(store, "ai.ghost", "structure_set", {"sections": [{"name": "A", "bars": 4}], "occurrences": new_occurrences("A")}).code == "UNKNOWN_AGENT"
+    assert rejected(store, "ai.ghost", "structure_set", {"sections": [{"name": "A", "bars": 4}], "order": ["A"]}).code == "UNKNOWN_AGENT"
 
 
 def test_missing_library_item(store):
@@ -52,17 +52,20 @@ def test_unknown_section(store):
 
 
 def test_duplicate_section_edits_are_refused(store):
-    err = rejected(store, "ai.main", "structure_set", {"sections": [{"name": "A", "bars": 4}, {"name": "A", "bars": 2}]})
-    assert err.code == "BAD_PAYLOAD"
+    twice = {"sections": [{"name": "A", "bars": 4}, {"name": "A", "bars": 2}], "order": ["A"]}
+    assert rejected(store, "ai.main", "structure_set", twice).code == "BAD_SECTION"  # one name for two new sections
+    build_song(store)
+    assert rejected(store, "ai.main", "structure_set", twice).code == "BAD_PAYLOAD"
 
 
 def test_clips_replace_by_track_and_section(store):
     build_song(store)
+    other = store.state["clips"]["Piano"]["A2"]
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "B", "kind": "notes", "notes": [NOTE]}]})
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, NOTE]}]})
     clips = store.state["clips"]["Piano"]
-    assert set(clips) == {"A", "B"}
-    assert len(clips["A"]["clip"]["notes"]) == 2
+    assert set(clips) == {"A", "A2", "B"}
+    assert len(clips["A"]["clip"]["notes"]) == 2 and clips["A2"] == other  # each section holds its own
 
 
 def test_project_is_created_once(store):
@@ -136,10 +139,10 @@ def test_a_copy_takes_its_sources_chords_and_keeps_those_past_its_bars(store):
     from bandroom.core.views import not_played
 
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2, "chords": "C | F"}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "C", "bars": 1, "copy_of": "A"}], "occurrences": new_occurrences("A", "B", "C")})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "chords": "C | F"}], "order": ["A", "B"]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "C", "bars": 1, "copy_of": "A"}], "order": ["A", "B", "C"]})
     assert {name: row["chords"] for name, row in store.state["structure"]["sections"].items() if "chords" in row} == {"A": "C | F", "C": "C | F"}
-    assert not_played(store.state, song_layout(store.state)) == ["chords.C: bar 2"]
+    assert not_played(store.state, song_layout(store.state)) == ["chords.C: bar 2", "Piano@A2: all (section A2 is out of the song)"]
 
 
 def test_a_structure_without_chords_or_tempo_changes_keeps_them_and_plays_them_where_the_song_reaches(store):
@@ -147,15 +150,14 @@ def test_a_structure_without_chords_or_tempo_changes_keeps_them_and_plays_them_w
     from bandroom.core.views import not_played
     from bandroom.export.tempo import tempo_points
 
-    build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2, "chords": "C | F"}, {"name": "B", "bars": 1, "chords": "G"}], "occurrences": new_occurrences("A", "B"), "occurrence_settings": [{"occurrence": {"last": "B"}, "tempo_map": [{"bar": 1, "bpm": 90}]}]})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2, "chords": "C | F"}, {"name": "B", "bars": 1, "chords": "G", "tempo_map": [{"bar": 1, "bpm": 90}]}], "order": ["A", "B"]})
     bpm = store.state["song"]["bpm"]
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "order": ["A", "B"]})
     assert {name: row["chords"] for name, row in store.state["structure"]["sections"].items() if "chords" in row} == {"A": "C | F", "B": "G"}
-    assert store.state["structure"]["occurrence_settings"][0]["tempo_map"] == [{"bar": 1, "bpm": 90}]
+    assert store.state["structure"]["sections"]["B"]["tempo_map"] == [{"bar": 1, "bpm": 90}]
     assert not_played(store.state, song_layout(store.state)) == ["chords.A: bar 2"]
     assert tempo_points(store.state, song_layout(store.state)) == [(0, bpm), (1920, 90)]
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}]})
     assert not_played(store.state, song_layout(store.state)) == []
     assert tempo_points(store.state, song_layout(store.state)) == [(0, bpm), (2 * 1920, 90)]
 
@@ -164,11 +166,11 @@ def test_clips_are_compiled_again_when_their_bars_change_time_signature(store):
     from bandroom.export.smf import export_bytes
 
     build_song(store)
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "B", "bars": 2}]})
     store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "2:1:0", "pitch": "C4", "duration": "4n"}]}]})
     store.append("ai.main", "structure_set", {"sections": [{"name": "B", "time_sig": "3/4"}]})
     assert export_bytes(store.state).warnings == []
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}, {"name": "B2", "bars": 2, "copy_of": "B"}], "occurrences": new_occurrences("A", "B", "B2")})
+    store.append("ai.main", "structure_set", {"sections": [{"name": "B2", "copy_of": "B"}], "order": ["A", "B", "B2"]})
     store.append("ai.main", "structure_set", {"sections": [{"name": "B2", "time_sig": "4/4"}]})
     assert export_bytes(store.state).warnings == []
 

@@ -266,6 +266,11 @@ def create_track(
     gs: dict[str, Any] | None = None,
     xg: dict[str, Any] | None = None,
     synthesizer: dict[str, Any] | None = None,
+    program_name: str | None = None,
+    device_name: str | None = None,
+    midi_instrument_name: str | None = None,
+    file_author: str | None = None,
+    track_end: dict[str, Any] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
     voice_color: str | None = None,
@@ -280,8 +285,9 @@ def create_track(
     _require_instrument_of(soundfont, instrument)
     given = supplied({
         "kind": kind, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
-        "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "voice": voice,
-        "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
+        "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer,
+        "program_name": program_name, "device_name": device_name, "midi_instrument_name": midi_instrument_name, "file_author": file_author, "track_end": track_end,
+        "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
     })
     if kind == VOCAL:
         return write_answer(store.append(author, TRACK_CREATED, {"track": track, **supplied({"instrument": instrument}), **given}))
@@ -316,8 +322,12 @@ def set_track(
     owner: str | None = None,
     instrument_changes: list[dict[str, Any]] | None = None,
     mode_messages: list[dict[str, Any]] | None = None,
+    channel_messages: list[dict[str, Any]] | None = None,
     program_name: str | None = None,
     device_name: str | None = None,
+    midi_instrument_name: str | None = None,
+    file_author: str | None = None,
+    track_end: dict[str, Any] | None = None,
     texts: list[dict[str, Any]] | None = None,
     system_exclusive: list[dict[str, Any]] | None = None,
     sequencer_specific: list[dict[str, Any]] | None = None,
@@ -333,7 +343,8 @@ def set_track(
 ) -> dict[str, Any]:
     """Change an instrument track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes
     instrument during the song, its style, mix settings, bend range, tuning, GS and XG part settings, settings of the
-    synthesizer itself, mode messages, system exclusive and meta events; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
+    synthesizer itself, mode messages, single channel messages, system exclusive and meta events, and where its MIDI
+    track ends; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
     (the person only). ``offered``: the content (SHA-256) of the soundfont the instrument was offered from, when the
     person picked it from a list (``set_track_in_studio``).
 
@@ -366,8 +377,9 @@ def set_track(
                 resolved.append(change)
             payload["instrument_changes"] = resolved
         payload.update(supplied({
-            "style": style, "program_name": program_name, "device_name": device_name, "texts": texts, "unset": unset,
-            "mode_messages": mode_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
+            "style": style, "program_name": program_name, "device_name": device_name, "midi_instrument_name": midi_instrument_name,
+            "file_author": file_author, "track_end": track_end, "texts": texts, "unset": unset,
+            "mode_messages": mode_messages, "channel_messages": channel_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
             "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,

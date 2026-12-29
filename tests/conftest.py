@@ -33,8 +33,8 @@ from bandroom.workspace import Workspace
 
 from .support import (  # noqa: F401  (shared with the tests through here)
     FAKE_SERVER, GESTURES, OFFLINE_DEFAULT, OTHER, PRESETS, REAL_DOWNLOADS, SHOWN_READS, Session, as_the_page, build_song, call, chunk, error,
-    fake_download, finished, fresh_log, from_the_page, handled, new_occurrences, opened, payload, resources, server_of, shown_project,
-    soundfont_file, tool, use_soundfonts,
+    fake_download, finished, fresh_log, from_the_page, handled, opened, payload, resources, server_of, shown_project, soundfont_file, tool,
+    use_soundfonts,
 )
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -195,12 +195,12 @@ def studio_midi(server: Studio) -> bytes:
     return base64.b64decode(json.loads(get(server, "/api/song")[1])["playback"]["midi"])
 
 
-# The song the size limits are set for, shaped as a real song: 32 bars in 10 sections as they play, 8 tracks with
-# eighth notes in every bar, the names, styles, chords and tags a real song has, and two agents, with every track
-# owned by someone other than the main agent (so the summary names each track's owner).
+# The song the size limits are set for, shaped as a real song: 32 bars in 10 sections, 8 tracks with eighth notes in
+# every bar, the names, styles, chords and tags a real song has, and two agents, with every track owned by someone other
+# than the main agent (so the summary names each track's owner).
 REFERENCE_FORM = [
-    ("Intro", 2), ("Verse", 4), ("Pre-Chorus", 2), ("Chorus", 4), ("Verse", 4),
-    ("Pre-Chorus", 2), ("Chorus", 4), ("Bridge", 4), ("Chorus", 4), ("Outro", 2),
+    ("Intro", 2), ("Verse", 4), ("Pre-Chorus", 2), ("Chorus", 4), ("Verse 2", 4),
+    ("Pre-Chorus 2", 2), ("Chorus 2", 4), ("Bridge", 4), ("Chorus 3", 4), ("Outro", 2),
 ]  # fmt: skip
 REFERENCE_TRACKS = [
     ("Drums", "drums", "steady backbeat, ghost notes on the snare, open hi-hat into each chorus"),
@@ -217,6 +217,10 @@ REFERENCE_CHORDS = {
     "Verse": "Am7 | Fmaj7 | C | G",
     "Pre-Chorus": "Dm7 | E7",
     "Chorus": "F | G | Em7 | Am",
+    "Verse 2": "Am7 | Fmaj7 | C | G",
+    "Pre-Chorus 2": "Dm7 | E7",
+    "Chorus 2": "F | G | Em7 | Am",
+    "Chorus 3": "F | G | Em7 | Am",
     "Bridge": "Dm7 | G | Cmaj7 | E7sus4 E7",
     "Outro": "Am7 | C",
 }
@@ -227,7 +231,7 @@ REFERENCE_OWNERS = {"Lead": "human"}
 
 def reference_clips(drums: bool, in_multibyte: bool = False) -> list[dict]:
     clips = []
-    for section, bars in dict(REFERENCE_FORM).items():
+    for section, bars in REFERENCE_FORM:
         section = reference_name(section, in_multibyte)
         notes = [
             {"position": f"{bar}:{beat}:{half * 240}", "pitch": 36 + beat % 2 * 2 if drums else 48 + (bar * 3 + beat) % 24, "duration": "8n", "velocity": 70 + (beat * 7 + half * 5) % 40}
@@ -246,6 +250,7 @@ REFERENCE_NAMES_IN_MULTIBYTE = {
     for name, shape in {
         "Drums": "**", "Bass": "***", "Piano": "***", "Guitar": "**", "Strings": "**", "Lead": "**", "Pad": "**", "Organ": "***",
         "Intro": "**", "Verse": "**", "Pre-Chorus": "*****", "Chorus": "**", "Bridge": "***", "Outro": "**",
+        "Verse 2": "** 2", "Pre-Chorus 2": "***** 2", "Chorus 2": "** 2", "Chorus 3": "** 3",
     }.items()
 }
 
@@ -278,11 +283,8 @@ def reference_song(session: Session, in_multibyte: bool = False) -> None:
     tag = (lambda name: {"tag": REFERENCE_IN_MULTIBYTE[name]}) if in_multibyte else (lambda name: {})
     name = lambda english: reference_name(english, in_multibyte)  # noqa: E731
     payload(tool(session, "set_song_info", {"title": word("Late Train Home"), "copyright": word("(c) 2026 The Band")}))
-    sections = [
-        {"name": name(section), "bars": bars, **({"chords": REFERENCE_CHORDS[section]} if section in REFERENCE_CHORDS else {})}
-        for section, bars in dict(REFERENCE_FORM).items()
-    ]
-    payload(tool(session, "set_structure", {"sections": sections, "occurrences": new_occurrences(*(name(section) for section, _ in REFERENCE_FORM))}))
+    sections = [{"name": name(section), "bars": bars, "chords": REFERENCE_CHORDS[section]} for section, bars in REFERENCE_FORM]
+    payload(tool(session, "set_structure", {"sections": sections, "order": [row["name"] for row in sections]}))
     for track, instrument, style in REFERENCE_TRACKS:
         payload(tool(session, "create_track", {"track": name(track), "instrument": instrument, "style": style}))
         payload(tool(session, "write_clips", {"track": name(track), "clips": reference_clips(instrument == "drums", in_multibyte)}))

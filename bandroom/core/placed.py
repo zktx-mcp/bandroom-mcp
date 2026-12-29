@@ -1,10 +1,10 @@
-"""Place compiled notes and their durations on the performed timeline."""
+"""Place compiled notes and their durations on the song's timeline."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from bandroom.core.layout import Layout, Occurrence
+from bandroom.core.layout import Layout, Section
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.compile_notes import Note
 
@@ -13,14 +13,12 @@ from bandroom.dsl.compile_notes import Note
 class PlacedNote:
     """A written note where it plays: the note (its pitch transposed, its length cut at the song's end; its ``index``
     the authored note's, as the compiler gives it, so two identical notes stay two and a note stays the one written
-    whatever is left out or reordered before it), the occurrence and the pass of its section it plays in, its song
-    tick, and the note as its clip has it (``written``: its pitch before the occurrence transposes it, its whole
-    length)."""
+    whatever is left out or reordered before it), the section it is written in, its song tick, and the note as its clip
+    has it (``written``: its pitch before the section transposes it, its whole length)."""
 
     note: Note
-    occurrence: Occurrence
+    section: Section
     start: int
-    pass_: int
     written: Note
 
     @property
@@ -33,18 +31,9 @@ class PlacedNote:
 
 
 def placed_notes(layout: Layout, compiled: dict[str, Compiled], *, drums: bool = False) -> list[PlacedNote]:
-    """Place each traversal of the written notes, clipping durations at song end."""
-    out = []
-    for occurrence in layout.occurrences:
-        if occurrence.section not in compiled:
-            continue
-        here = layout.standing(compiled[occurrence.section], occurrence, drums=drums)
-        for span in layout.spans(occurrence):
-            if span.pass_ is None:
-                continue
-            first, end = span.source
-            for note, pitch in here.notes:
-                if first <= note.start < end and pitch is not None:
-                    start = span.song_tick(note.start)
-                    out.append(PlacedNote(note._replace(pitch=pitch, duration=min(note.duration, layout.end - start)), occurrence, start, span.pass_, note))
-    return out
+    """The notes a track plays, section by section, their durations cut at the song's end."""
+    return [
+        PlacedNote(note._replace(pitch=pitch, duration=min(note.duration, layout.end - start)), here.section, start, note)
+        for here in layout.standing(compiled, drums=drums) for note, pitch in here.notes if pitch is not None
+        for start in [here.section.song_tick(note.start)]
+    ]

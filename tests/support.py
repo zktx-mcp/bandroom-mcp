@@ -130,18 +130,17 @@ def opened(ws: Workspace) -> Iterator[Session]:
         store.close()
 
 
-def new_occurrences(*sections: str) -> list[dict]:
-    return [{"section": name, "id": None} for name in sections]
-
-
 def build_song(store: EventStore) -> None:
-    """A small song on top of a fresh project, made as the tools make it: A2 B1 A2, a piano and drums, two clips; each
-    sound taken from the project's default soundfont as the tools take it, which the track keeps."""
-    store.append("ai.main", "structure_set", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")})
+    """A small song on top of a fresh project, made as the tools make it: sections A (2 bars), B (1) and A2 (2), a piano
+    that plays the same note in A and A2, and drums in B; each sound taken from the project's default soundfont as the
+    tools take it, which the track keeps."""
+    sections = [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}, {"name": "A2", "bars": 2}]
+    store.append("ai.main", "structure_set", {"sections": sections, "order": ["A", "B", "A2"]})
     sounds = soundfont.request_sounds(store.ws)
     create_track(store, "ai.main", "Piano", "Acoustic Grand Piano", "sparse", sounds=sounds)
     create_track(store, "ai.main", "Drums", "drums", sounds=sounds)
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]}]})
+    notes = [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}]
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": name, "kind": "notes", "notes": notes} for name in ("A", "A2")]})
     store.append("ai.main", "clips_written", {"track": "Drums", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n"}]}]})
 
 

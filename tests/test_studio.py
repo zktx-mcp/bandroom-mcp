@@ -33,12 +33,12 @@ def test_song_is_laid_out_in_absolute_ticks(studio: Studio) -> None:
     status, body, _ = get(studio, "/api/song")
     assert status == 200
     song = json.loads(body)
-    assert [s["section"] for s in song["occurrences"]] == ["A", "B", "A"]
-    assert [s["start_tick"] for s in song["occurrences"]] == [0, 3840, 5760]
+    assert [s["section"] for s in song["sections"]] == ["A", "B", "A2"]
+    assert [s["start_tick"] for s in song["sections"]] == [0, 3840, 5760]
     assert song["chords"] == {"A": "C | G"}
     piano, drums = song["tracks"]
     assert piano["track"] == "Piano" and piano["instrument_name"] == "Acoustic Grand Piano"
-    # The A clip plays in both A sections.
+    # The piano has a clip in A and one in A2.
     assert piano["notes"] == [[0, 960, 60, 90], [5760, 960, 60, 90]]
     assert drums["drums"] is True and drums["notes"] == [[3840, 240, 36, 90]]
 

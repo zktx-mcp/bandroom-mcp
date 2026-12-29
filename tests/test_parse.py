@@ -8,13 +8,13 @@ from bandroom.errors import BandroomError
 
 @pytest.mark.parametrize(
     ("text", "ticks"),
-    [("1n", 1920), ("2n", 960), ("4n", 480), ("8n", 240), ("16n", 120), ("32n", 60), ("4n.", 720), ("8n.", 360), ("8t", 160), ("4t", 320), (90, 90)],
+    [("1n", 1920), ("2n", 960), ("4n", 480), ("8n", 240), ("16n", 120), ("32n", 60), ("4n.", 720), ("8n.", 360), ("8t", 160), ("4t", 320), (90, 90), (0, 0)],
 )
 def test_lengths(text, ticks):
     assert parse_duration(text) == ticks
 
 
-@pytest.mark.parametrize("bad", ["3n", "4", "4n..", "1t", "", 0, -5, True])
+@pytest.mark.parametrize("bad", ["3n", "4", "4n..", "1t", "", -5, True, False])
 def test_bad_lengths(bad):
     with pytest.raises(BandroomError) as exc:
         parse_duration(bad, where="x")
@@ -74,20 +74,22 @@ def test_time_sigs_reach_what_a_midi_file_holds():
     assert parse_time_sig("255/128").ticks_per_bar == 255 * 15 and parse_time_sig("33/64").ticks_per_beat == 30
 
 
-def test_the_layout_places_every_bar_occurrence_and_the_song_end():
+def test_the_layout_places_every_bar_section_and_the_song_end():
     from bandroom.core.layout import layout_of
 
     layout = layout_of({
-        "sections": {"A": {"bars": 2, "time_sig": "6/8"}, "B": {"bars": 1, "time_sig": "2/4"}},
-        "occurrences": [{"section": name, "id": str(i)} for i, name in enumerate(("A", "B", "A"))],
-        "occurrence_settings": [],
+        "sections": {"A": {"id": "2.0", "bars": 2, "time_sig": "6/8"}, "B": {"id": "2.1", "bars": 1, "time_sig": "2/4"}, "C": {"id": "2.2", "bars": 2, "time_sig": "6/8"},
+                     "Aside": {"id": "2.3", "bars": 4, "time_sig": "4/4"}},
+        "order": ["A", "B", "C"],
     })
     assert [(b.number, b.start, b.ticks, b.beat_ticks) for b in layout.bars[:4]] == [(1, 0, 1440, 240), (2, 1440, 1440, 240), (3, 2880, 960, 480), (4, 3840, 1440, 240)]
     assert layout.tick(2, 4, 10) == 1440 + 3 * 240 + 10
     assert layout.tick(6) == layout.end == 3840 + 2 * 1440  # the bar after the last one is the end of the song
-    assert [(o.section, o.number, o.start_bar) for o in layout.occurrences] == [("A", 1, 1), ("B", 1, 3), ("A", 2, 4)]
-    assert [(s.occurrence.section, s.occurrence.number, s.from_bar, s.to_bar) for s in layout.split(2, 4)] == [("A", 1, 2, 2), ("B", 1, 1, 1), ("A", 2, 1, 1)]
-    assert layout.played_tick({"bar": 3, "beat": 3}) is None  # 2/4 has no third beat: kept, not played
+    assert [(s.name, s.start_bar, s.end_bar) for s in layout.sections] == [("A", 1, 2), ("B", 3, 3), ("C", 4, 5)]
+    assert [(s.name, first, last) for s, first, last in layout.crossing(2, 4)] == [("A", 2, 2), ("B", 1, 1), ("C", 1, 1)]
+    assert layout.played_tick({"section": "2.2", "bar": 1, "beat": 2}) == 3840 + 240
+    # 2/4 has no third beat, and a section out of the order plays nothing: kept, not played
+    assert layout.played_tick({"section": "2.1", "bar": 1, "beat": 3}) is None and layout.played_tick({"section": "2.3", "bar": 1}) is None
 
 
 def test_positions_follow_each_bars_time_signature():

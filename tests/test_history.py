@@ -8,14 +8,14 @@ from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.studio.server import Studio
 
-from .conftest import new_occurrences, payload, post, tool
+from .conftest import payload, post, tool
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": "Flute"}))
     payload(tool(song, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
 

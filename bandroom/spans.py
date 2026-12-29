@@ -67,3 +67,21 @@ def steps_between(t0: int, v0: float, t1: int, v1: float, step: int, shape: Call
     if shape is None:
         return ((tick, v0 + (v1 - v0) * (tick - t0) / (t1 - t0)) for tick in ticks)
     return ((tick, v0 + (v1 - v0) * shape((tick - t0) / (t1 - t0))) for tick in ticks)
+
+
+def kept_part(t0: int, v0: float, t1: int, v1: float, kept: int, step: int, shape: Callable[[float], float] | None = None) -> tuple[float, list[tuple[int, float]]]:
+    """What the kept part of a cut move gives, a curve's or a tempo ramp's: the value where the part starts, and those
+    after it. Ticks count from the part's start: the whole move goes from ``v0`` at ``t0`` (0 or before) to ``v1`` at
+    ``t1``, and the part lasts ``kept`` ticks. The values are the ones the whole move is filled in with
+    (``steps_between``, which says what ``step`` and ``shape`` do), so where the part starts it has the last of them up to
+    there; and its target, where the part lasts until it."""
+    opening = v0
+    steps: list[tuple[int, float]] = []
+    for tick, value in steps_between(t0, v0, t1, v1, step, shape):
+        if tick >= kept:
+            break
+        if tick > 0:
+            steps.append((tick, value))
+        else:
+            opening = value
+    return opening, [*steps, *([(t1, v1)] if kept == t1 else [])]

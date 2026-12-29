@@ -4,8 +4,8 @@ Use `get_state` with `detail="performed"` and `bars` (`"9"` or `"9-12"`, counted
 
 ## What a bar gives
 
-- `occurrence` identifies the visit by its ID. The bar gives `section` and either `section_bar` with `pass` or `appended` for an added bar. The latter is a flag, not a bar number.
-- `transition` marks where consecutive performed bars skip part of the written form, for example when a shortened section leads into its appended bars.
+- `bar` over the song, and where it is written: `section` and `section_bar`, the bar to give in an address or a clip position.
+- `transition` marks a bar that follows a section playing fewer bars than it has written.
 - `time_sig`, `seconds` (where it starts), `tempo` and `key`.
 - `synthesizer` gives song-wide observations: `system` (gm, gm2, gs or xg), `effects run` (which system's effects it runs there, `gs` or `xg`, or `off` when the song's `synthesizer` setting `effects` stops them), `reverb send reaches`, `chorus send reaches` and `delay send reaches` (which of the song's effects the tracks' sends go into there, or `nothing`; see `effects`), the GS reverb, chorus, delay and equalizer settings, and the type of the insertion effect and of each XG effect, by the names `set_effects` takes, such as `gs_insertion type`. An effect's other settings are there once the song moves one from where it starts, and so are `master volume` and the other master values, `key_tuning 0 64` (program and key: the pitch it plays) and, for key 38 of user drum set 1, `user_drum_set 1 38 edited` (its settings as written so far) and `user_drum_set 1 38 selected` (its settings as the last selection of the set took them). An XG effect gives the `channel` it plays on, 1–16, or `off`. A value of an effect that does not run is held, not heard.
 - An effect with types gives its parameters as the synthesizer plays them, a type's own values until something else is taken. `gs_insertion type run` names the type that plays where the synthesizer has none for the one chosen, and its parameters are that one's. `gs_insertion drive received` is a value sent that the effect did not take, so `drive` beside it is what plays. `gs_insertion control1_value` is where the controller of `control1_source` stands.
@@ -23,6 +23,10 @@ Two things stand beside the bars, because they are not the bars':
 - `synthesizer_settings` gives the settings no message moves, as the synthesizer holds them for the whole song: all of the `song`'s, and under `tracks` each track's that differ from where a track starts. One that an entry changes on the way is left out here and stands among the bars instead, as `synthesizer gain` in the song's or a part's values. See `song_info` and `channel` for what sets them.
 - `user_drum_keys` gives, for each track that plays a GS user drum set, where the synthesizer took its struck keys from: `position`, the `part`, the set's `program` (64 or 65), `struck` (the key the part received), `key` (the set's key that is, another when a `key_shift` moves it), the `sound` it came from (null for none) with its soundfont, and `source_key`, the key of that sound. `zones` is false when that sound has nothing for the note struck at that position, at its key and velocity: that note is silent. Another velocity can still sound. Each key is listed where the track first struck it and wherever its source changes. A key the song has not struck by the end of the bars is not listed: its source is not decided yet, so say so instead of reading it from the written numbers.
 
+## Every message a track sends
+
+With `track`, or `conductor=true` for the song's own track, the read also gives `sent`: the messages and meta events that track of the exported MIDI file has in those bars, in the file's order. Each of `messages` is `[position over the song, message, its values]`, such as `["9:1:0", "control_change", {"control": 64, "value": 127}]`. The song's last bar includes what is sent at the song's end. `channel` counts from 0, and `end` is where the track ends, whichever bars you ask for (see Track ends in `channel`). Read it to check order, a parameter's steps, a `channel_messages` entry or what a setting sends. A device receives the channel messages and system exclusive among them. The rest (names, texts, lyrics, tempo, signatures, `end_of_track`) is for a program that reads the file. It says nothing of what the synthesizer made of them: that is among the bars. What no MIDI file carries (`not_in_file`) is not there. `unavailable` says why there is none.
+
 Keep three things apart: what the song asks for (`detail="song"` and `detail="track"`), what the synthesizer holds or selected (this read), and what is heard (only `listen` gives the sound).
 
 A track listed in `lacking` has a soundfont problem. Check its `code` and `message`. A muted track can still have written notes and synthesizer values. This read is separate from the audio, vocal renders and live Mix preview.
@@ -35,10 +39,9 @@ The first requested bar gives the selected values. Later bars report changes. A 
 
 After a change, read the bars it reaches beyond where you wrote it:
 
-1. **A clip every occurrence shares.** A section's clip plays wherever the section does, in every occurrence and every pass of a repeat. Read each place it plays, not only the one you were looking at.
-2. **Occurrences added or removed.** A setting for `last` belongs to whichever occurrence is last now. Adding or removing one moves it. Read the occurrence that now carries it and the one that no longer does.
-3. **A starting value that reaches later bars.** A song or section starting value (tempo, key, mix) holds until something changes it, so changing it changes every bar up to the next change. Read the bars after it, up to that change.
-4. **A transition from a shortened play.** Playing fewer bars of a section, or fewer passes of a repeat, makes the next bar follow a bar it was not written after. Read the bars on both sides of the `transition`: a tempo, a curve or a held value may jump there.
-5. **A kept point shaping a curve.** Points kept past the end of a shortened section (listed in `not_played`) still shape the curve up to where the playing stops. Read the last bars of that section where it plays.
+1. **A value that reaches later bars.** A tempo, a key, the mix and every value of a curve hold until something changes them, across sections too, so changing one changes every bar up to the next change. Read the bars after it, up to that change.
+2. **A section added, moved or taken out.** What comes after it starts from the values it leaves, not from those it had before. Read the first bar after each new join.
+3. **A transition from a shortened play.** Playing fewer bars of a section makes the next bar follow a bar it was not written after. Read the bars on both sides of the `transition`: a tempo, a curve or a held value may jump there.
+4. **A kept point shaping a curve.** Points kept past the end of a shortened section (listed in `not_played`) still shape the curve up to where the playing stops. Read the last bars of that section where it plays.
 
 Read a few bars at a time. The size depends on the tracks, the values the engine reports and how often they change.

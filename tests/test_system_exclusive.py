@@ -1,4 +1,4 @@
-"""System exclusive and sequencer-specific events on the song's bars, a track's GS and XG part settings and
+"""System exclusive and sequencer-specific events placed in the sections, a track's GS and XG part settings and
 its delay send, from the tool to the bytes in the file."""
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from bandroom.export.exclusive_entries import octave_tuning_message
 from bandroom.export.smf import KeyBend, SynthesizerChange, export_bytes
 from bandroom.export.system_exclusive import RESET_MESSAGES, drum_part_data, gs_data, part_messages, xg_data
 
-from .conftest import nothing_held
-from .conftest import new_occurrences, error, payload, tool
+from .conftest import error, nothing_held, payload, tool
 from .midi_view import exported, named, track
 
 GS_RESET = (0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41)
@@ -19,7 +18,7 @@ EFX_TYPE = (0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B)  # GS in
 
 
 def build(song, *tracks: tuple[str, object]) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 4}], "occurrences": new_occurrences("A")}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 4}], "order": ["A"]}))
     for name, instrument in tracks:
         payload(tool(song, "create_track", {"track": name, "instrument": instrument}))
 
@@ -51,20 +50,20 @@ def test_the_song_sends_its_system_exclusive_first_on_the_conductor(empty) -> No
     payload(tool(empty, "set_effects", {"reverb": {"type": "hall1"}}))
     made = payload(tool(empty, "set_song_info", {
         "sequence_number": 3,
-        "system_exclusive": [{"bar": 1, "message": "gs_reset"}, {"bar": 3, "beat": 2, "data": list(EFX_TYPE)}],
-        "sequencer_specific": [{"bar": 1, "data": [0x00, 0x00, 0x41, 0x01, 0xFF]}],
+        "system_exclusive": [{"section": "A", "bar": 1, "message": "gs_reset"}, {"section": "A", "bar": 3, "beat": 2, "data": list(EFX_TYPE)}],
+        "sequencer_specific": [{"section": "A", "bar": 1, "data": [0x00, 0x00, 0x41, 0x01, 0xFF]}],
     }))  # fmt: skip
-    assert made["system_exclusive"] == [{"bar": 1, "message": "gs_reset"}, {"bar": 3, "beat": 2, "data": list(EFX_TYPE)}]
+    assert made["system_exclusive"] == [{"section": "A", "bar": 1, "message": "gs_reset"}, {"section": "A", "bar": 3, "beat": 2, "data": list(EFX_TYPE)}]
     conductor = track(exported(empty), 0)
     # The sequence number stays first; the reset comes before the effects; the later message at its own position.
     assert conductor[0][1].type == "sequence_number"
     assert sysex(conductor)[:2] == [(0, GS_RESET), (0, tuple(gs_data((0x40, 0x01, 0x30), 3)))]
     assert sysex(conductor)[-1] == (2 * 1920 + 480, EFX_TYPE)
     # One Bandroom does not name goes as bytes, at the start too; bytes that are a named one are kept by its name.
-    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": GM_OFF}]}))["system_exclusive"] == [{"bar": 1, "data": GM_OFF}]
+    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "data": GM_OFF}]}))["system_exclusive"] == [{"section": "A", "bar": 1, "data": GM_OFF}]
     assert sysex(track(exported(empty), 0))[0] == (0, tuple(GM_OFF))
     for name, data in {"gs_reset": list(GS_RESET), "gm2_on": GM2_ON, "xg_on": XG_ON}.items():
-        assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "data": data}]}))["system_exclusive"] == [{"bar": 1, "message": name}]
+        assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "data": data}]}))["system_exclusive"] == [{"section": "A", "bar": 1, "message": name}]
         assert sysex(track(exported(empty), 0))[0] == (0, tuple(data))
     assert [(t, m.data) for t, m in conductor if m.type == "sequencer_specific"] == [(0, (0x00, 0x00, 0x41, 0x01, 0xFF))]
     # An empty list takes them away.
@@ -74,7 +73,7 @@ def test_the_song_sends_its_system_exclusive_first_on_the_conductor(empty) -> No
 
 def test_a_track_sends_its_system_exclusive_before_its_channel_messages(empty) -> None:
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 1, "data": [0x7D, 0x01]}], "sequencer_specific": [{"bar": 2, "data": [0x7D, 1]}]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 1, "data": [0x7D, 0x01]}], "sequencer_specific": [{"section": "A", "bar": 2, "data": [0x7D, 1]}]}))
     keys = named(exported(empty), "Keys")
     first_channel_message = next(i for i, (_, m) in enumerate(keys) if m.channel is not None)
     assert [i for i, (_, m) in enumerate(keys) if m.type == "sysex"] == [first_channel_message - 1]
@@ -84,10 +83,10 @@ def test_a_track_sends_its_system_exclusive_before_its_channel_messages(empty) -
 
 def test_messages_past_the_end_are_kept_but_not_sent(empty) -> None:
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 4, "data": [0x7D, 0]}]}))
-    payload(tool(empty, "set_song_info", {"sequencer_specific": [{"bar": 4, "data": [0x7D]}]}))
-    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
-    assert shorter["not_played"] == ["sequencer_specific[0] at bar 4", "Keys.system_exclusive[0] at bar 4"]
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 4, "data": [0x7D, 0]}]}))
+    payload(tool(empty, "set_song_info", {"sequencer_specific": [{"section": "A", "bar": 4, "data": [0x7D]}]}))
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
+    assert shorter["not_played"] == ["sequencer_specific[0] at bar 4 of A", "Keys.system_exclusive[0] at bar 4 of A"]
     midi = exported(empty)
     assert not sysex(named(midi, "Keys")) and not any(m.type == "sequencer_specific" for _, m in track(midi, 0))
 
@@ -118,9 +117,8 @@ def test_gs_part_settings_reach_the_part_the_track_plays_on(empty) -> None:
     first = next(i for i, m in enumerate(at_start) if m.type == "sysex")
     assert {m.type for m in at_start[:first]} >= {"program_change", "control_change"} and any(m.type == "control_change" and m.control == 101 for m in at_start[:first])
     assert not any(m.type == "program_change" or (m.type == "control_change" and m.control in (100, 101, 6)) for m in at_start[first:])
-    # The mix comes after them, as this track gives its part no pan.
-    last = max(i for i, m in enumerate(at_start) if m.type == "sysex")
-    assert any(m.type == "control_change" and m.control == 10 for m in at_start[last:])
+    # The mix comes before them, so a pan they give the part holds over it.
+    assert [m.control for m in at_start[first:] if m.type == "control_change"] == [] and any(m.type == "control_change" and m.control == PAN for m in at_start[:first])
 
 
 def test_null_returns_a_gs_setting_to_the_synthesizers_own(empty) -> None:
@@ -147,20 +145,20 @@ def test_wrong_system_messages_are_refused(empty) -> None:
     build(empty, ("Keys", 0))
     revision = empty["store"].latest_revision()
     for tool_name, args, code, where in (
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "message": "gs_on"}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "message": ["gm_on"]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "message": {"a": 1}}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "data": []}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
-        ("set_song_info", {"sequencer_specific": [{"bar": 1, "data": []}]}, "BAD_META", "sequencer_specific[0].data"),
-        ("set_track", {"track": "Keys", "mode_messages": [{"bar": 1, "message": ["mono_on"]}]}, "BAD_MODE_MESSAGE", "mode_messages[0].message"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "data": [0xF0, 0x7D]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "message": "gm_on", "data": [0x7D]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0]"),
-        ("set_song_info", {"system_exclusive": [{"bar": 1}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0]"),
-        ("set_song_info", {"sequencer_specific": [{"bar": 1, "data": [256]}]}, "BAD_META", "sequencer_specific[0].data"),
-        ("set_track", {"track": "Keys", "system_exclusive": [{"bar": 1, "data": "F0 7D F7"}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": "gs_on"}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": ["gm_on"]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": {"a": 1}}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].message"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "data": []}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
+        ("set_song_info", {"sequencer_specific": [{"section": "A", "bar": 1, "data": []}]}, "BAD_META", "sequencer_specific[0].data"),
+        ("set_track", {"track": "Keys", "mode_messages": [{"section": "A", "bar": 1, "message": ["mono_on"]}]}, "BAD_MODE_MESSAGE", "mode_messages[0].message"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "data": [0xF0, 0x7D]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": "gm_on", "data": [0x7D]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0]"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0]"),
+        ("set_song_info", {"sequencer_specific": [{"section": "A", "bar": 1, "data": [256]}]}, "BAD_META", "sequencer_specific[0].data"),
+        ("set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 1, "data": "F0 7D F7"}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
         # A manufacturer ID that starts with 0 takes three bytes.
-        ("set_song_info", {"system_exclusive": [{"bar": 1, "data": [0x00, 0x20]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
-        ("set_song_info", {"sequencer_specific": [{"bar": 1, "data": [0x00]}]}, "BAD_META", "sequencer_specific[0].data"),
+        ("set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "data": [0x00, 0x20]}]}, "BAD_SYSTEM_EXCLUSIVE", "system_exclusive[0].data"),
+        ("set_song_info", {"sequencer_specific": [{"section": "A", "bar": 1, "data": [0x00]}]}, "BAD_META", "sequencer_specific[0].data"),
         ("set_track", {"track": "Keys", "gs": {"reverb": 10}}, "BAD_GS", "gs"),
         ("set_track", {"track": "Keys", "gs": {"bend_to_pitch": 12}}, "BAD_GS", "gs.bend_to_pitch"),  # the track's bend_range
         ("set_track", {"track": "Keys", "gs": {"scale_tuning": [0] * 11}}, "BAD_GS", "gs.scale_tuning"),
@@ -247,11 +245,11 @@ def test_a_drum_kit_keeps_the_bank_it_is_written_with(empty) -> None:
 def test_a_song_s_named_entries_send_the_standard_messages(empty) -> None:
     build(empty, ("Drums", {"program": 64, "drums": True}), ("Keys", 0))
     entries = [
-        {"bar": 1, "master": {"volume": 8192, "balance": -100, "fine_tuning": 50, "coarse_tuning": -2}},
-        {"bar": 1, "key_tuning": {"program": 0, "keys": [{"key": 64, "cents": -14}]}},
-        {"bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "source_program": 25, "source_key": 40, "level": 100}]}},
-        {"bar": 1, "user_drum_set": {"set": 2, "keys": [{"key": 38, "note_off": True}]}},
-        {"bar": 3, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 100}}, "reverb": {"level": 20}}},
+        {"section": "A", "bar": 1, "master": {"volume": 8192, "balance": -100, "fine_tuning": 50, "coarse_tuning": -2}},
+        {"section": "A", "bar": 1, "key_tuning": {"program": 0, "keys": [{"key": 64, "cents": -14}]}},
+        {"section": "A", "bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "source_program": 25, "source_key": 40, "level": 100}]}},
+        {"section": "A", "bar": 1, "user_drum_set": {"set": 2, "keys": [{"key": 38, "note_off": True}]}},
+        {"section": "A", "bar": 3, "effects": {"gs_insertion": {"of_type": "overdrive", "parameters": {"drive": 100}}, "reverb": {"level": 20}}},
     ]
     made = payload(tool(empty, "set_song_info", {"system_exclusive": entries}))
     assert made["system_exclusive"] == entries
@@ -268,16 +266,26 @@ def test_a_song_s_named_entries_send_the_standard_messages(empty) -> None:
         (2 * 1920, tuple(gs_data((0x40, 0x01, 0x33), 20))), (2 * 1920, tuple(gs_data((0x40, 0x03, 0x03), 100))),
     ]
     # A pitch name is kept as its number, and reads the same way.
-    again = [{"bar": 1, "key_tuning": {"program": 0, "keys": [{"key": "E4", "cents": -14}]}}]
+    again = [{"section": "A", "bar": 1, "key_tuning": {"program": 0, "keys": [{"key": "E4", "cents": -14}]}}]
     assert payload(tool(empty, "set_song_info", {"system_exclusive": again}))["system_exclusive"] == [entries[1]]
+
+
+def test_a_program_change_of_its_own_counts_among_the_programs_a_track_plays(empty) -> None:
+    build(empty, ("Drums", "drums"), ("Keys", 0), ("Bass", 32))
+    for track_name, program in (("Keys", 73), ("Drums", 64), ("Bass", 64)):  # 64 is a user drum set to a drum track alone
+        payload(tool(empty, "set_track", {"track": track_name, "channel_messages": [{"section": "A", "bar": 2, "program": program}]}))
+    made = payload(tool(empty, "set_song_info", {"system_exclusive": [
+        {"section": "A", "bar": 1, "key_tuning": {"program": 73, "keys": [{"key": 60, "cents": -14}]}},
+        {"section": "A", "bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "level": 100}]}}]}))
+    assert made["shared_addresses"] == {"key_tuning 73": ["Keys"], "user_drum_set 1": ["Drums"]}
 
 
 def test_a_drum_track_sets_keys_of_its_kit_after_choosing_it(empty) -> None:
     build(empty, ("Drums", "drums"), ("Kit", "drums"))
     payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 1}, "system_exclusive": [
-        {"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1, "note_off": True}, {"key": 42, "assign_group": 1}]}}]}))
+        {"section": "A", "bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1, "note_off": True}, {"key": 42, "assign_group": 1}]}}]}))
     made = payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum_setup2"}, "system_exclusive": [
-        {"bar": 1, "drum_keys": {"xg_setup": 2, "keys": [{"key": 46, "note_off": True}]}}]}))
+        {"section": "A", "bar": 1, "drum_keys": {"xg_setup": 2, "keys": [{"key": 46, "note_off": True}]}}]}))
     assert made["shared_addresses"] == {"xg_setup 2": ["Kit"]}
     midi = exported(empty)
     assert after_the_program(named(midi, "Drums")) == [tuple(gs_data(address, 1)) for address in ((0x41, 0x03, 46), (0x41, 0x07, 46), (0x41, 0x03, 42))]
@@ -290,7 +298,7 @@ def test_a_drum_key_is_tuned_and_mixed_where_no_nrpn_is_taken_and_a_kit_that_cho
     build(empty, ("Drums", "drums"), ("Kit", "drums"))
     payload(tool(empty, "set_track", {"track": "Kit", "gs": {"drum_map": 2}}))
     made = payload(tool(empty, "set_track", {"track": "Drums", "system_exclusive": [
-        {"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "pitch": 2, "level": 100, "pan": 40, "to_reverb": 10, "to_chorus": 20, "to_delay": 30}]}}]}))
+        {"section": "A", "bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 38, "pitch": 2, "level": 100, "pan": 40, "to_reverb": 10, "to_chorus": 20, "to_delay": 30}]}}]}))
     assert made["shared_addresses"] == {"gs_map 1": ["Drums"]}
     assert sorted(after_the_program(named(exported(empty), "Drums"))) == sorted(
         tuple(gs_data((0x41, address, 38), value)) for address, value in ((0x01, 62), (0x02, 100), (0x04, 40), (0x05, 10), (0x06, 20), (0x09, 30)))
@@ -298,7 +306,7 @@ def test_a_drum_key_is_tuned_and_mixed_where_no_nrpn_is_taken_and_a_kit_that_cho
 
 def test_an_xg_drum_setup_takes_a_key_s_pitch_and_mix_too(empty) -> None:
     build(empty, ("Drums", "drums"))
-    payload(tool(empty, "set_track", {"track": "Drums", "xg": {"part_mode": "drum_setup2"}, "system_exclusive": [{"bar": 1, "drum_keys": {"xg_setup": 2, "keys": [
+    payload(tool(empty, "set_track", {"track": "Drums", "xg": {"part_mode": "drum_setup2"}, "system_exclusive": [{"section": "A", "bar": 1, "drum_keys": {"xg_setup": 2, "keys": [
         {"key": 46, "pitch_coarse": -3, "pitch_fine": 10, "level": 90, "pan": 0, "to_reverb": 5, "to_chorus": 6, "to_variation": 7}]}}]}))
     assert after_the_program(named(exported(empty), "Drums")) == [
         tuple(xg_data((0x31, 46, parameter), value)) for parameter, value in ((0x00, 61), (0x01, 74), (0x02, 90), (0x04, 0), (0x05, 5), (0x06, 6), (0x07, 7))]
@@ -315,7 +323,7 @@ def test_a_part_s_pan_and_mode_and_the_octave_s_tuning_are_the_standard_bytes() 
 
 
 def test_a_pan_given_to_the_part_goes_after_the_mix_s_there_and_holds_until_the_next_pan(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": 4} for name in "ABC"], "occurrences": new_occurrences("A", "B", "C")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": 4} for name in "ABC"], "order": ["A", "B", "C"]}))
     payload(tool(empty, "create_track", {"track": "Keys", "instrument": 0, "mix": {"pan": 40}, "gs": {"pan": "random"}}))
     curve = {"section": "B", "kind": "notes", "notes": [], "controllers": [{"controller": "pan", "points": [["2:1:0", 20]]}]}
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [curve]}))
@@ -325,30 +333,29 @@ def test_a_pan_given_to_the_part_goes_after_the_mix_s_there_and_holds_until_the_
         return [(t, m.value if m.type == "control_change" else "random" if m.data[7] == 0 else f"part {m.data[7]}") for t, m in named(exported(empty), "Keys")
                 if m.type == "control_change" and m.control == PAN or m.type == "sysex" and m.data[4:7] == (0x40, 0x11, 0x1C)]
 
-    # The mix's goes out before it at the start, not over it. Every section starts from the mix, as the clips write the pan.
-    form = [(4 * 1920, 40), (5 * 1920, 20), (8 * 1920, 40)]  # the start of B, its curve, the start of C
-    assert pans() == [(0, 40), (0, "random"), *form]
+    # The mix's goes out before it at the start, not over it, and no section's start or end sends it again.
+    curved = (5 * 1920, 20)  # the point of B's curve
+    assert pans() == [(0, 40), (0, "random"), curved]
 
     def placed(*entries, **track):
-        rows = [{"bar": bar, "settings": {} if pan is None else {"gs": {"pan": pan}}} for bar, pan in entries]
+        rows = [{"section": section, "bar": bar, "settings": {} if pan is None else {"gs": {"pan": pan}}} for section, bar, pan in entries]
         payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": rows, **track}))
         return pans()
 
-    # It is random again where that is written again, at the start of a section too; an entry without a setting gives the
-    # track's own.
-    assert placed((2, 100), (5, "random"), (11, None)) == [
-        (0, 40), (0, "random"), (1920, "part 100"), form[0], (4 * 1920, "random"), *form[1:], (10 * 1920, "random")]
+    # It is random again where that is written again; an entry without a setting gives the track's own.
+    assert placed(("A", 2, 100), ("B", 1, "random"), ("C", 3, None)) == [
+        (0, 40), (0, "random"), (1920, "part 100"), (4 * 1920, "random"), curved, (10 * 1920, "random")]
     # A track that gives its part none has the mix's back there, before what a later entry of the place gives; a pan a
     # curve has set since is the clip's, and stays.
-    assert placed((1, "random"), (3, None), gs={"pan": None}) == [(0, 40), (0, "random"), (2 * 1920, 40), *form]
-    assert placed((1, 20), (2, None), (2, "random")) == [(0, 40), (0, "part 20"), (1920, 40), (1920, "random"), *form]
-    assert placed((5, "random"), (7, None)) == [(0, 40), form[0], (4 * 1920, "random"), *form[1:]]
-    # A part takes none in General MIDI 1, so an entry has none to take back, and the sections start as they do without.
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "gm_on"}]}))
-    assert placed((2, "random"), (3, None)) == [(0, 40), (1920, "random"), *form]
+    assert placed(("A", 1, "random"), ("A", 3, None), gs={"pan": None}) == [(0, 40), (0, "random"), (2 * 1920, 40), curved]
+    assert placed(("A", 1, 20), ("A", 2, None), ("A", 2, "random")) == [(0, 40), (0, "part 20"), (1920, 40), (1920, "random"), curved]
+    assert placed(("B", 1, "random"), ("B", 3, None)) == [(0, 40), (4 * 1920, "random"), curved]
+    # A part takes none in General MIDI 1, so an entry has none to take back.
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": "gm_on"}]}))
+    assert placed(("A", 2, "random"), ("A", 3, None)) == [(0, 40), (1920, "random"), curved]
     # A reset message ends what an entry gave.
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 3, "data": GM_OFF}]}))
-    assert placed((2, "random"), (4, None)) == [(0, 40), (1920, "random"), *form]
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 3, "data": GM_OFF}]}))
+    assert placed(("A", 2, "random"), ("A", 4, None)) == [(0, 40), (1920, "random"), curved]
 
 
 def bend_clip(points, **more) -> dict[str, object]:
@@ -357,7 +364,7 @@ def bend_clip(points, **more) -> dict[str, object]:
 
 def test_an_entry_changes_the_bend_range_and_bends_stay_the_semitones_written(empty) -> None:
     build(empty, ("Keys", 0))
-    entries = [{"bar": 3, "settings": {"bend_range": 4}}, {"bar": 4, "settings": {}}]
+    entries = [{"section": "A", "bar": 3, "settings": {"bend_range": 4}}, {"section": "A", "bar": 4, "settings": {}}]
     assert payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": entries}))["system_exclusive"] == entries
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 0], ["2:1:0", 2], ["4:1:0", 0]])]}))
     keys = named(exported(empty), "Keys")
@@ -371,18 +378,20 @@ def test_an_entry_changes_the_bend_range_and_bends_stay_the_semitones_written(em
     # A bend is refused where it plays wider than the range there, and so is a range under a bend that holds.
     err = error(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 0], ["2:1:0", 3], ["4:1:0", 0]])]}))
     assert err["code"] == "BEND_TOO_WIDE" and err["where"].startswith("Keys@A.bend") and "2:1:0" in err["message"]
-    err = error(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 3, "settings": {"bend_range": 1}}]}))
+    err = error(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 3, "settings": {"bend_range": 1}}]}))
     assert (err["code"], err["where"]) == ("BEND_TOO_WIDE", "system_exclusive")
 
     # One that a change of the form moves out of its range is kept and told: in the answer, the track's read and the export.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}], "order": ["Intro", "A"]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "Intro", "bar": 1, "settings": {"bend_range": 4}}]}))
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 0], ["3:1:0", 3], ["4:1:0", 0]])]}))
-    moved = payload(tool(empty, "set_structure", {"sections": [{"name": "Intro", "bars": 4}], "occurrences": new_occurrences("Intro", "A")}))
-    told = {"from": "7:1:0", "to": "7:1:0", "widest": 3, "bend_range": 2}
+    moved = payload(tool(empty, "set_structure", {"order": ["A", "Intro"]}))
+    told = {"from": "3:1:0", "to": "3:1:0", "widest": 3, "bend_range": 2}
     assert moved["tracks_beyond_bend_range"] == {"Keys": told}
     assert payload(tool(empty, "get_state", {"detail": "track", "track": "Keys"}))["bends_beyond_range"] == told
     warning, = export_bytes(empty["store"].state).warnings
-    assert warning.startswith("Keys: from 7:1:0")
-    assert (6 * 1920, 8191) in [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"]
+    assert warning.startswith("Keys: from 3:1:0")
+    assert (2 * 1920, 8191) in [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"]
     # It is no reason to refuse the clip's next change, in whatever order the points are written; a wider one is.
     note = {"notes": [{"position": "3:1:0", "pitch": 60, "duration": "4n"}]}
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["3:1:0", 3], ["4:1:0", 0], ["1:1:0", 0]], **note)]}))
@@ -393,7 +402,7 @@ def test_an_entry_changes_the_bend_range_and_bends_stay_the_semitones_written(em
 def test_a_range_narrower_than_the_track_s_holds_from_the_start_as_anywhere(empty) -> None:
     # One range for the whole song, but not the track's own: a bend wider than it is refused as one past any other.
     build(empty, ("Keys", 0))
-    narrow = [{"bar": 1, "settings": {"bend_range": 1}}]
+    narrow = [{"section": "A", "bar": 1, "settings": {"bend_range": 1}}]
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": narrow}))
     wide, key = bend_clip([["1:1:0", 1.75]]), {"section": "A", "kind": "notes", "notes": [], "key_bend": [{"pitch": "C4", "points": [["1:1:0", -1.5]]}]}
     for clip in (wide, key):
@@ -407,12 +416,12 @@ def test_a_range_narrower_than_the_track_s_holds_from_the_start_as_anywhere(empt
 def test_a_bend_is_held_to_the_range_where_it_plays_whatever_the_track_gives_elsewhere(empty) -> None:
     build(empty, ("Keys", 0))
     payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 1}))
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, "message": "gs_reset"}]}))
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "message": "gs_reset"}]}))
     # The reset leaves 2 semitones, wider than the track's own: a bend after it has those, one before it has not.
     after_reset = [["1:1:0", 0], ["2:2:0", 1.5]]
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip(after_reset)]}))
     assert (1920 + 480, 6144) in [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"]
-    for later in ([], [{"bar": 4, "settings": {"bend_range": 12}}]):  # a range given later changes neither
+    for later in ([], [{"section": "A", "bar": 4, "settings": {"bend_range": 12}}]):  # a range given later changes neither
         if later:
             payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": later}))
         err = error(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 1.5]])]}))
@@ -420,17 +429,17 @@ def test_a_bend_is_held_to_the_range_where_it_plays_whatever_the_track_gives_els
 
     # A point the song does not play has no such place: the widest range the track gives holds for it.
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([*after_reset, ["4:2:0", 12]])]}))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}], "order": ["A"]}))
     err = error(tool(empty, "set_track", {"track": "Keys", "unset": ["system_exclusive"]}))
     assert (err["code"], err["where"]) == ("BEND_TOO_WIDE", "system_exclusive") and "does not play" in err["message"]
     # One that played and no longer does is no reason to refuse a write that leaves it so.
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [], "unset": ["bend"]}]}))
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip(after_reset)]}))
     payload(tool(empty, "set_track", {"track": "Keys", "unset": ["system_exclusive"]}))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "order": ["A"]}))
     note = {"position": "1:1:0", "pitch": 60, "duration": "4n"}
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 0]], notes=[note])]}))
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 1, "settings": {"fine_tuning": 5}}]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 1, "settings": {"fine_tuning": 5}}]}))
 
 
 def test_bends_beyond_their_range_are_told_of_the_tracks_that_have_a_channel(empty) -> None:
@@ -444,7 +453,7 @@ def test_bends_beyond_their_range_are_told_of_the_tracks_that_have_a_channel(emp
     def read():
         return payload(tool(empty, "get_state", {"detail": "track", "track": "P15"})).get("bends_beyond_range")
 
-    assert "tracks_beyond_bend_range" not in payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, "message": "gs_reset"}]}))
+    assert "tracks_beyond_bend_range" not in payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "message": "gs_reset"}]}))
     assert read() is None
     # The write that gives the track a channel makes the loss heard, and tells it as the reads do.
     told = {"from": "2:1:0", "to": "2:1:0", "widest": 6, "bend_range": 2}
@@ -454,12 +463,12 @@ def test_bends_beyond_their_range_are_told_of_the_tracks_that_have_a_channel(emp
 
 def test_a_reset_ends_the_bends_and_their_range_whether_named_or_given_as_bytes(empty) -> None:
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 12, "system_exclusive": [{"bar": 3, "settings": {"bend_range": 8}}]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 12, "system_exclusive": [{"section": "A", "bar": 3, "settings": {"bend_range": 8}}]}))
     held = bend_clip([["1:1:0", 5]], key_bend=[{"pitch": "C4", "points": [["1:1:0", -3]]}])
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [held]}))
     later = bend_clip([["1:1:0", 5], ["2:3:0", 5]])
     for reset in ({"message": "gs_reset"}, {"data": GM_OFF}):
-        payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, **reset}]}))
+        payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, **reset}]}))
         # The range at bar 3 changes under no bend: the reset ended both, and neither is sent again.
         made = export_bytes(empty["store"].state)
         assert [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"] == [(0, 3413)]
@@ -468,7 +477,7 @@ def test_a_reset_ends_the_bends_and_their_range_whether_named_or_given_as_bytes(
         err = error(tool(empty, "write_clips", {"track": "Keys", "clips": [later]}))
         assert err["code"] == "BEND_TOO_WIDE" and "2:3:0" in err["message"]
     # ... until the track's own range is given back.
-    own = [{"bar": 2, "settings": {}}]
+    own = [{"section": "A", "bar": 2, "settings": {}}]
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": own}))
     payload(tool(empty, "write_clips", {"track": "Keys", "clips": [later]}))
     assert [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"] == [(0, 3413), (1920 + 960, 3413)]
@@ -476,12 +485,12 @@ def test_a_reset_ends_the_bends_and_their_range_whether_named_or_given_as_bytes(
     told = {"from": "2:3:0", "to": "2:3:0", "widest": 5, "bend_range": 2}
     assert payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": []}))["bends_beyond_range"] == told
     payload(tool(empty, "set_song_info", {"system_exclusive": []}))
-    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, "data": GM_OFF}]}))["tracks_beyond_bend_range"] == {"Keys": told}
+    assert payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "data": GM_OFF}]}))["tracks_beyond_bend_range"] == {"Keys": told}
 
 
 def test_a_change_of_the_bend_range_sends_a_key_s_bend_again_only_while_it_holds(empty) -> None:
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 3, "settings": {"bend_range": 4}}]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 3, "settings": {"bend_range": 4}}]}))
 
     def key_bends(**bend):
         key = {"section": "A", "kind": "notes", "notes": [], "key_bend": [{"pitch": "E4", "points": [["1:1:0", 0], ["2:1:0", 1]], "shape": "step"}], **bend}
@@ -496,9 +505,9 @@ def test_a_change_of_the_bend_range_sends_a_key_s_bend_again_only_while_it_holds
 
 def test_the_synthesizers_own_settings_change_at_a_place_beside_the_file(empty) -> None:
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, "synthesizer": {"reverb_gain": 0.5}}]}))
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "synthesizer": {"reverb_gain": 0.5}}]}))
     payload(tool(empty, "set_track", {"track": "Keys", "synthesizer": {"gain": 0.8}, "system_exclusive": [
-        {"bar": 2, "settings": {"synthesizer": {"gain": 0.5, "interpolation": None}}}, {"bar": 3, "settings": {}}]}))
+        {"section": "A", "bar": 2, "settings": {"synthesizer": {"gain": 0.5, "interpolation": None}}}, {"section": "A", "bar": 3, "settings": {}}]}))
     made = export_bytes(empty["store"].state)
     changes = [(row.tick, row.channel, row.settings) for row in made.beside if isinstance(row, SynthesizerChange)]
     assert changes == [(1920, None, {"reverb_gain": 0.5}), (1920, 0, {"gain": 0.5, "interpolation": None}), (2 * 1920, 0, {"gain": 0.8, "interpolation": None})]
@@ -510,8 +519,8 @@ def test_the_synthesizers_own_settings_change_at_a_place_beside_the_file(empty) 
 
 def test_the_tracks_own_settings_take_back_only_what_was_set_before_them(empty) -> None:
     build(empty, ("Keys", 0))
-    own = {"bar": 2, "settings": {}}
-    later = {"bar": 4, "settings": {"octave_tuning": [10] * 12, "bend_range": 4, "synthesizer": {"gain": 0.6}}}
+    own = {"section": "A", "bar": 2, "settings": {}}
+    later = {"section": "A", "bar": 4, "settings": {"octave_tuning": [10] * 12, "bend_range": 4, "synthesizer": {"gain": 0.6}}}
 
     def at_bar_2(*entries):
         """What goes out where the own settings come back, and the names of what the file cannot carry."""
@@ -521,31 +530,31 @@ def test_the_tracks_own_settings_take_back_only_what_was_set_before_them(empty) 
                 [row.settings for row in made.beside if isinstance(row, SynthesizerChange) and row.tick == 1920], made.not_in_file)
 
     # A setting the track has no value of its own for stays as an earlier entry gave it; one given later changes nothing.
-    scale = {"bar": 1, "settings": {"gs": {"scale_tuning": [25] * 12}}}
+    scale = {"section": "A", "bar": 1, "settings": {"gs": {"scale_tuning": [25] * 12}}}
     assert at_bar_2(scale, own) == ([], [], [])
     assert at_bar_2(scale, own, later) == ([], [], ["Keys.system_exclusive.synthesizer.gain"])
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}], "order": ["A"]}))
     assert export_bytes(empty["store"].state).not_in_file == []
     # Given before, each is taken back, once.
     before, in_tune, gain = {**later, "bar": 1}, tuple(octave_tuning_message(0, [0] * 12)), ["Keys.system_exclusive.synthesizer.gain"]
-    assert at_bar_2(before, own, {"bar": 3, "settings": {}}) == (
+    assert at_bar_2(before, own, {"section": "A", "bar": 3, "settings": {}}) == (
         [(101, 0), (100, 0), (6, 2), (38, 0), (101, 127), (100, 127), in_tune], [{"gain": 1}], gain)
     assert not [t for t, m in named(exported(empty), "Keys") if t == 2 * 1920 and m.type in ("sysex", "control_change")]
     # What something sent since took over is not taken back: a reset ends all but the synthesizer's own settings, and the
     # scale tuning is written over the octave's, but in General MIDI 1, which takes none, so the octave's still holds.
-    octave, scale = {"bar": 1, "settings": {"octave_tuning": [10] * 12}}, {**scale, "beat": 3}
-    assert at_bar_2(before, {"bar": 1, "beat": 2, "message": "gs_reset"}, scale, own) == ([], [{"gain": 1}], gain)
+    octave, scale = {"section": "A", "bar": 1, "settings": {"octave_tuning": [10] * 12}}, {**scale, "beat": 3}
+    assert at_bar_2(before, {"section": "A", "bar": 1, "beat": 2, "message": "gs_reset"}, scale, own) == ([], [{"gain": 1}], gain)
     assert at_bar_2(octave, scale, own) == ([], [], [])
     assert at_bar_2(scale, {**octave, "beat": 4}, own) == ([in_tune], [], [])
-    assert at_bar_2({"bar": 1, "message": "gm_on"}, octave, scale, own) == ([in_tune], [], [])
+    assert at_bar_2({"section": "A", "bar": 1, "message": "gm_on"}, octave, scale, own) == ([in_tune], [], [])
 
 
 def test_a_tracks_settings_go_out_again_where_an_entry_places_them(empty) -> None:
     build(empty, ("Keys", 0), ("Drums", "drums"))
     payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 12, "fine_tuning": -25, "gs": {"eq": False, "velocity_sense_depth": 80}}))
-    entries = [{"bar": 2, "settings": {"fine_tuning": 50, "gs": {"velocity_sense_depth": 90}}}, {"bar": 3, "settings": {}}]
+    entries = [{"section": "A", "bar": 2, "settings": {"fine_tuning": 50, "gs": {"velocity_sense_depth": 90}}}, {"section": "A", "bar": 3, "settings": {}}]
     assert payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": entries}))["system_exclusive"] == entries
-    payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 2}, "system_exclusive": [{"bar": 2, "settings": {"gs": {"drum_map": 1}}}]}))
+    payload(tool(empty, "set_track", {"track": "Drums", "gs": {"drum_map": 2}, "system_exclusive": [{"section": "A", "bar": 2, "settings": {"gs": {"drum_map": 1}}}]}))
     midi = exported(empty)
     keys = named(midi, "Keys")
 
@@ -563,22 +572,22 @@ def test_a_tracks_settings_go_out_again_where_an_entry_places_them(empty) -> Non
     assert sysex(named(midi, "Drums")) == [(0, tuple(gs_data((0x40, 0x10, 0x15), 2))), (1920, tuple(gs_data((0x40, 0x10, 0x15), 1)))]
     payload(tool(empty, "create_track", {"track": "Kit", "instrument": "drums"}))
     made = payload(tool(empty, "set_track", {"track": "Kit", "gs": {"drum_map": 2}, "system_exclusive": [
-        {"bar": 1, "drum_keys": {"gs_map": number, "keys": [{"key": 46, "assign_group": 1}]}} for number in (1, 2)]}))
+        {"section": "A", "bar": 1, "drum_keys": {"gs_map": number, "keys": [{"key": 46, "assign_group": 1}]}} for number in (1, 2)]}))
     assert made["shared_addresses"] == {"gs_map 1": ["Drums"], "gs_map 2": ["Drums", "Kit"]}
 
 
 def test_an_entry_sends_a_drum_part_only_where_it_gives_one_or_the_kit_is_selected_after_it(empty) -> None:
     # A drum part message can select another kit by its numbers alone, so changing another setting sends none.
     build(empty, ("Drums", "drums"), ("Kit", "drums"))
-    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"dry_level": 100}, "instrument_changes": [{"bar": 4, "instrument": "drums"}], "system_exclusive": [
-        {"bar": 2, "settings": {"xg": {"velocity_sense_depth": 82}}}, {"bar": 3, "settings": {}}, {"bar": 4, "message": "gs_reset"}, {"bar": 4, "settings": {}}]}))
+    payload(tool(empty, "set_track", {"track": "Kit", "xg": {"dry_level": 100}, "instrument_changes": [{"section": "A", "bar": 4, "instrument": "drums"}], "system_exclusive": [
+        {"section": "A", "bar": 2, "settings": {"xg": {"velocity_sense_depth": 82}}}, {"section": "A", "bar": 3, "settings": {}}, {"section": "A", "bar": 4, "message": "gs_reset"}, {"section": "A", "bar": 4, "settings": {}}]}))
     kit = named(exported(empty), "Kit")
     dry, velocity = tuple(xg_data((0x08, 0, 0x11), 100)), tuple(xg_data((0x08, 0, 0x0C), 82))
     assert [(t, data) for t, data in sysex(kit) if t] == [
         (1920, velocity), (2 * 1920, dry), (3 * 1920, GS_RESET), (3 * 1920, tuple(drum_part_data(0))), (3 * 1920, dry)]
     # After a reset the channel is a drum part again before its kit is selected, as at the start.
     restored = [m.data if m.type == "sysex" else m.type for t, m in kit if t == 3 * 1920 and m.type in ("sysex", "program_change")]
-    assert restored == [GS_RESET, tuple(drum_part_data(0)), "program_change", dry]
+    assert restored == [GS_RESET, tuple(drum_part_data(0)), dry, "program_change"]
 
 
 def test_a_drum_map_and_a_drum_setup_the_synthesizer_keeps_as_one_are_told_as_shared(empty) -> None:
@@ -586,7 +595,7 @@ def test_a_drum_map_and_a_drum_setup_the_synthesizer_keeps_as_one_are_told_as_sh
     payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum_setup1"}}))
 
     def shared(track, kit, number, key=38):
-        entries = [{"bar": 1, "drum_keys": {kit: number, "keys": [{"key": key, "note_on": False}]}}]
+        entries = [{"section": "A", "bar": 1, "drum_keys": {kit: number, "keys": [{"key": key, "note_on": False}]}}]
         return payload(tool(empty, "set_track", {"track": track, "system_exclusive": entries}))["shared_addresses"][f"{kit} {number}"]
 
     payload(tool(empty, "set_track", {"track": "Third", "gs": {"drum_map": 2}}))
@@ -595,7 +604,7 @@ def test_a_drum_map_and_a_drum_setup_the_synthesizer_keeps_as_one_are_told_as_sh
     payload(tool(empty, "set_track", {"track": "Kit", "xg": {"part_mode": "drum"}}))
     assert shared("Third", "gs_map", 1) == ["Drums", "Kit", "Third"] and shared("Kit", "xg_setup", 1, key=40) == []
     # In XG the track on channel 10 starts on the setup GS calls map 2.
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "xg_on"}]}))
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": "xg_on"}]}))
     assert shared("Third", "gs_map", 2) == ["Drums"]
 
 
@@ -623,7 +632,7 @@ def test_wrong_named_entries_and_settings_are_refused(empty) -> None:
         (keys, {"settings": {"gs": {"pan": 0}}}, "BAD_SYSTEM_EXCLUSIVE", "settings.gs.pan"),  # a part's 0 is random
         (keys, {"drum_keys": {"gs_map": 1, "keys": [{"key": 46, "note_off": True}]}}, "BAD_SYSTEM_EXCLUSIVE", "drum_keys"),  # a drum track's
     ):
-        err = error(tool(empty, tool_name, {**({"track": "Keys"} if tool_name == keys else {}), "system_exclusive": [{"bar": 1, **args}]}))
+        err = error(tool(empty, tool_name, {**({"track": "Keys"} if tool_name == keys else {}), "system_exclusive": [{"section": "A", "bar": 1, **args}]}))
         assert (err["code"], err["where"]) == (code, f"system_exclusive[0].{where}"), args
     for args, code, where in (
         ({"xg": {"dry_level": 128}}, "BAD_XG", "xg.dry_level"),
@@ -640,18 +649,19 @@ def test_wrong_named_entries_and_settings_are_refused(empty) -> None:
 def test_reset_messages_go_wherever_a_file_may_carry_them(empty) -> None:
     # MIDI and SMF limit neither how many there are nor where: a later one, or one on a track, is kept and sent there.
     build(empty, ("Keys", 0))
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 1, "message": "gm_on"}, {"bar": 1, "message": "gs_reset"}, {"bar": 3, "data": XG_ON}]}))
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 2, "beat": 2, "data": list(GS_RESET)}]}))
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 1, "message": "gm_on"}, {"section": "A", "bar": 1, "message": "gs_reset"}, {"section": "A", "bar": 3, "data": XG_ON}]}))
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 2, "beat": 2, "data": list(GS_RESET)}]}))
     midi = exported(empty)
     assert sysex(track(midi, 0))[:2] == [(0, (0x7E, 0x7F, 0x09, 0x01)), (0, GS_RESET)] and (2 * 1920, tuple(XG_ON)) in sysex(track(midi, 0))
     assert sysex(named(midi, "Keys")) == [(1920 + 480, GS_RESET)]
-    assert empty["store"].state["tracks"]["Keys"]["system_exclusive"] == [{"bar": 2, "beat": 2, "message": "gs_reset"}]
-    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"bar": 2, "data": gs_data((0x50, 0x00, 0x7F), 0x00)}]}))
+    state = empty["store"].state  # the entry keeps its section by its id
+    assert state["tracks"]["Keys"]["system_exclusive"] == [{"section": state["structure"]["sections"]["A"]["id"], "bar": 2, "beat": 2, "message": "gs_reset"}]
+    payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 2, "data": gs_data((0x50, 0x00, 0x7F), 0x00)}]}))
     # A track's events are counted where the file sends them: one kept past the end is not. The studio is told the song
     # sends bytes only the synthesizer applies, so it sets no track's mix as the song plays (playback.js mixesLive),
     # until only the resets by name are played.
     view = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
     assert view["tracks"][0]["exclusive_played"] == [[1920, "system_exclusive"]] and view["exclusive_data"]
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "order": ["A"]}))
     view = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))
     assert view["tracks"][0]["exclusive_played"] == [] and not view["exclusive_data"]

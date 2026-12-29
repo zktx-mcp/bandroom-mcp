@@ -56,11 +56,12 @@ from bandroom.core.state import (
     CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, INSTRUMENT, LYRICS_WRITTEN, NEW_SONG, SONG_INFO_SET, SONG_UNSETTABLE, STRUCTURE_SET, TRACK_UNSETTABLE, TUNING_SETTINGS,
     VOCAL, VOCAL_SETTINGS, agents,
 )
-from bandroom.core.rules import MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
+from bandroom.core.rules import CHANNEL_CONTROLLERS, MODE_MESSAGES, SEQUENCE_NUMBERS, SMPTE_RATES
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE
 from bandroom.dsl.compile_notes import MIN_VELOCITY
 from bandroom.dsl.parse import PPQ
 from bandroom.errors import BandroomError, require
+from bandroom.export.automation import TEXT_KINDS
 from bandroom.export.effect_types import TYPED_BLOCKS
 from bandroom.export.effects import FIELDS, SETTINGS
 from bandroom.export.mix import MIX_LEVELS
@@ -68,7 +69,7 @@ from bandroom.export.system_exclusive import RESET_MESSAGES
 from bandroom.jsonutil import base64_text, either, json_number
 from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
-from bandroom.midi.numbers import BYTE_MAX, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
+from bandroom.midi.numbers import BYTE_MAX, CENTER_14_BIT, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
 from bandroom.workspace import (
     COMMAND, MAIN_AGENT_ID, Workspace, keep_seen, last_seen, project_made_in, seen_revisions, seen_work,
 )
@@ -284,21 +285,22 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Read the song",
-        "Read the song. detail='summary' (default): the opening tempo, key and time signature, occurrence order, tracks in order (each instrument track's "
+        "Read the song. detail='summary' (default): the opening tempo, key and time signature, the sections in order with the song bar each starts at, tracks in order (each instrument track's "
         "instrument, each vocal track's kind) and owners, agents and counts, with the id of the work it is of (work). After a restore or a new draft put "
         "another work in place, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
         "owner, mix and what sings it (needs track). "
-        "detail='section': grid, chords, defaults, clips and occurrence_settings in one section (needs section). "
+        "detail='section': one section as written: its id (its own through any new name), bars, time signatures, tempo, key, transpose, marker, chords and clips (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
         "detail='clip': that clip exactly as written, with note lyrics, release velocities and automation, and the part of it kept but not played (not_played); "
         "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here. "
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
         "tempo and key, and what the synthesizer holds: the system, which effects it runs and how they are set, and each track's sound and values. The first bar gives every value, "
         "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start. Beside the bars: synthesizer_settings (the ones that hold over the whole song; one an entry changes is among the bars) and "
-        "user_drum_keys (where each struck key of a GS user drum set came from, by track) (get_guide('performed')). "
+        "user_drum_keys (where each struck key of a GS user drum set came from, by track). With track, or conductor=true for the song's own MIDI track: sent, every MIDI and meta event "
+        "that track of the exported file has in those bars, in the file's order, and where it ends (get_guide('performed')). "
         "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
         "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
@@ -315,13 +317,14 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         section: str | None = None,
         track: str | None = None,
         bars: str | None = None,
+        conductor: bool | None = None,
     ) -> dict[str, Any] | SongRead:
-        given = {"section": section, "track": track, "bars": bars}
+        given = {"section": section, "track": track, "bars": bars, "conductor": conductor}
         view, takes, reads = _GET_STATE[detail]
         for name, value in given.items():
             if value is None and name in takes:
                 raise BandroomError(
-                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=_NEEDED_HINTS.get(name, "Use a name from the song's occurrences or tracks.")
+                    "BAD_ARGUMENT", f"detail='{detail}' needs {name}", where=name, hint=_NEEDED_HINTS.get(name, "Use a name from the song's sections or tracks.")
                 )
             if value is not None and name not in (*takes, *_MAY_TAKE.get(detail, ())):
                 others = ", ".join(f"detail='{d}'" for d, (_, its, _) in _GET_STATE.items() if name in (*its, *_MAY_TAKE.get(d, ())))
@@ -334,7 +337,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         state = store.state  # one read: a performed read's held values are of this state's performance
         named = [given[name] for name in takes]
         if reads == _HELD:
-            return view(state, await engine_held(ws, state, deadline=calls.deadline()), *named)
+            return view(state, await engine_held(ws, state, deadline=calls.deadline()), *named, track=track, conductor=bool(conductor))
         if reads == _RESOURCES:  # Resources/ read only if the view needs it: a vocal track that names a voice or vocoder
             work: Work | BandroomError
             try:  # the work's rows are told with the state of the revision they were read at
@@ -351,24 +354,22 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Edit song structure",
-        "Edit shared sections, the order of occurrences, or settings for an occurrence. "
-        "sections: rows with name and optional bars, written_bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
-        "occurrences: the whole playing order, with section and id (null inserts a visit). "
-        "Before replacing a visit or writing out a repeat, check all affected vocals in get_state detail='lyrics' (see directions). "
-        "A new visit can leave expression behind even with a current fit. expression.not_sung counts all entries now kept but unsung. "
-        "occurrence_settings: rows with occurrence ({id} or {last: section}), transpose, repeat_bars, appended_bars, tempo_map, key_changes or unset. "
-        "A length is written and played apart: bars (or a repeat's count) is how much plays, written_bars (written_count) how much is written; "
-        "lowering only what plays keeps the tempo, key and curves of what still plays. "
-        "If a change would lose written positions, the error lists what and the time_sig_resolution choices that can run, if any. "
+        "Edit the song's sections and their order. A section is a named run of bars the song plays once, with everything written in it: a passage that comes again is a section of its own, made as a copy. "
+        "sections: rows with name and any of new_name, bars, written_bars, copy_of, copy_bars, copy_tracks, time_sig, time_sig_changes, metronome, bpm, key, tempo_map, key_changes, transpose, marker, chords or unset; only what a row gives changes. "
+        "order: the whole playing order, section names, each once, new ones included. "
+        "copy_of makes the new section from another as it was before the call: its form, chords, marks, clips and what the tracks and the song place there, and the words and expression vocal tracks sing there; "
+        "copy_bars ([5, 8]) takes a range of its bars, copy_tracks only those tracks. From then on the two are edited apart. A copy that would write in a track you may not write is refused whole; copy_tracks can leave it out. What is copied of a vocal track and not sung there is kept and told in warnings. "
+        "bars is how much of the section plays, written_bars how much is written; lowering only bars keeps the rest, silent, and the tempo and curves of what still plays. "
+        "Vocal tracks are fitted to a whole melody: changing the notes a guide plays, or their order, can leave a fit stale (lyrics_stale) and expression unsung (expression.not_sung counts it). "
+        "If new time signatures would lose written positions, the error lists what and the time_sig_resolution choices that can run, if any. "
         "Read the structure guide and use get_state detail='section' to read back edits. Main agent only."
     )
     def set_structure(
         sections: list[dict[str, Any]] | None = None,
-        occurrences: list[dict[str, Any]] | None = None,
-        occurrence_settings: list[dict[str, Any]] | None = None,
+        order: list[str] | None = None,
         time_sig_resolution: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        given = {"sections": sections, "occurrences": occurrences, "occurrence_settings": occurrence_settings, "time_sig_resolution": time_sig_resolution}
+        given = {"sections": sections, "order": order, "time_sig_resolution": time_sig_resolution}
         return write_answer(store.append(caller(), STRUCTURE_SET, supplied(given)))
 
     @tool(
@@ -377,15 +378,16 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "bpm and key are fallbacks where sections supply no value. time_sig is the default for new sections. "
         "The reply shows how the song opens and starting_values shows the stored bpm, key and time_sig. "
         f"Also written into the MIDI file: copyright (text), sequence_number ({SEQUENCE_NUMBERS[0]}-{SEQUENCE_NUMBERS[1]}), smpte_offset (where the song starts on an SMPTE clock: "
-        f"{{'frame_rate': {'|'.join(map(str, SMPTE_RATES))}, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}}), and the whole lists of "
-        "markers, cue_points and texts, each [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (bar over the whole song; beat and tick optional; "
-        "an empty list removes them; section names are already markers). "
-        "system_exclusive: the whole list of what the song sends to the whole synthesizer, each at a position (bar; beat and tick optional), before the channel messages there: "
-        f"{{'bar': 1, 'message': 'gs_reset'}} (a reset message, {either(tuple(RESET_MESSAGES))}: it chooses the system the synthesizer plays in and undoes what was sent before it, so put it first at bar 1); "
-        "{'bar': 17, 'effects': {...}} (effects from there on, as set_effects takes them); {'bar': 17, 'synthesizer': {...}} (Bandroom's own settings, as synthesizer below, from there on); 'master' (volume, balance and tuning of everything), "
+        f"{{'frame_rate': {'|'.join(map(str, SMPTE_RATES))}, 'hours', 'minutes', 'seconds', 'frames', 'fractional_frames'}}), metronome (what the time signature events say of the click, {{'clocks_per_click': 24, 'notated_32nds_per_quarter': 8}}; a section may say its own), and the whole lists of "
+        "markers, cue_points and texts, each [{'section': 'A', 'bar': 1, 'beat': 1, 'tick': 0, 'text': '...'}]. Everything in a list is placed in a section: its name and the bar counted in it; beat and tick are optional, and so is tick_order "
+        "(a whole number, 0 when left out: of what is sent at one tick, lower goes first). The entries may come in any order; an empty list removes them; each section's name is already a marker. "
+        "system_exclusive: the whole list of what the song sends to the whole synthesizer, before the channel messages at its place: "
+        f"{{'section': 'A', 'bar': 1, 'message': 'gs_reset'}} (a reset message, {either(tuple(RESET_MESSAGES))}: it chooses the system the synthesizer plays in and undoes what was sent before it, so put it first at the song's start); "
+        "{'section': 'B', 'bar': 1, 'effects': {...}} (effects from there on, as set_effects takes them); 'synthesizer': {...} (Bandroom's own settings, as synthesizer below, from there on); 'master' (volume, balance and tuning of everything), "
         "'key_tuning' (the pitch of single keys of a program) or 'user_drum_set' (a drum kit put together key by key), each described by get_guide(block=its name); or "
-        "{'bar': 9, 'data': [65, 16, 66, ...]} (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "). An empty list removes them. "
-        "sequencer_specific: the whole list of sequencer-specific meta events, [{'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-" f"{BYTE_MAX}" "). "
+        "'data': [65, 16, 66, ...] (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "). An empty list removes them. "
+        "sequencer_specific: the whole list of sequencer-specific meta events, [{'section': 'A', 'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-" f"{BYTE_MAX}" "). "
+        "track_end: where the file's first track, the song's own, ends, {'section': 'B', 'bar': 9}: any place, or a section's end (the bar after its last); left out, where the song ends. It is not how long the song plays. "
         "synthesizer: settings of Bandroom's own synthesizer that no MIDI message carries, for the whole song, such as {'gain': 0.8} (get_guide(block='synthesizer')); "
         "null for one returns it to the synthesizer's own. "
         "A whole list replaces its playing entries; entries listed in not_played stay. "
@@ -399,6 +401,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         copyright: str | None = None,
         sequence_number: int | None = None,
         smpte_offset: dict[str, Any] | None = None,
+        metronome: dict[str, int] | None = None,
+        track_end: dict[str, Any] | None = None,
         markers: list[dict[str, Any]] | None = None,
         cue_points: list[dict[str, Any]] | None = None,
         texts: list[dict[str, Any]] | None = None,
@@ -410,7 +414,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         given = {
             "title": title, "key": key, "time_sig": time_sig, "bpm": bpm,
             "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
-            "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
+            "metronome": metronome, "track_end": track_end, "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
             "sequencer_specific": sequencer_specific, "synthesizer": synthesizer, "unset": unset,
         }
         return write_answer(store.append(caller(), SONG_INFO_SET, supplied(given)))
@@ -438,7 +442,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "get_guide(block='gs_insertion') lists a block's types and the values its settings take, get_guide(block, type) a type's parameters. "
         "A new type drops the parameters of the type before it (parameters_gone in the answer) and keeps the rest. "
         "null for a setting returns it to the type's own value. unset: names of effects to return whole to the synthesizer's own (a GS synthesizer starts with hall2, chorus3, delay1 and a flat eq; get_state detail='performed' shows the studio's); "
-        "settings given for it in the same call are applied after it is unset. To change an effect during the song, place it: set_song_info(system_exclusive=[{'bar': 17, 'effects': {...}}]). Main agent only."
+        "settings given for it in the same call are applied after it is unset. To change an effect during the song, place it: set_song_info(system_exclusive=[{'section': 'B', 'bar': 1, 'effects': {...}}]). Main agent only."
     )
     def set_effects(
         reverb: dict[str, Any] | None = None,
@@ -480,6 +484,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "gs, xg: settings a Roland GS or Yamaha XG synthesizer keeps for the track's part (get_guide('channel'); every one: get_guide(block='gs'), 'xg'), e.g. gs "
         "{'scale_tuning': [0, -10, ...], 'efx': true}; on a drum track also which drum map (gs 'drum_map') or drum setup (xg 'part_mode') it plays as, which tracks naming the same one share. "
         "synthesizer: the track's settings of Bandroom's own synthesizer that no MIDI message carries, such as {'key_shift': 12} (get_guide(block='synthesizer')). "
+        "program_name, device_name, midi_instrument_name, file_author, track_end: as set_track takes them. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
         "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only.",
         additive=True,
@@ -497,6 +502,11 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         gs: dict[str, Any] | None = None,
         xg: dict[str, Any] | None = None,
         synthesizer: dict[str, Any] | None = None,
+        program_name: str | None = None,
+        device_name: str | None = None,
+        midi_instrument_name: str | None = None,
+        file_author: str | None = None,
+        track_end: dict[str, Any] | None = None,
         soundfont: str | None = None,
         voice: str | None = None,
         voice_color: str | None = None,
@@ -506,7 +516,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     ) -> dict[str, Any]:
         made = add_track(
             store, caller(), track, instrument, style, kind=kind, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
-            modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, soundfont=soundfont, voice=voice, voice_color=voice_color,
+            modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, program_name=program_name, device_name=device_name,
+            midi_instrument_name=midi_instrument_name, file_author=file_author, track_end=track_end, soundfont=soundfont, voice=voice, voice_color=voice_color,
             vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
         )
         return made
@@ -519,7 +530,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"position is bar:beat:tick from the section start ({PPQ} ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
         f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (a note lyric: text the MIDI file carries on that note; words a voice sings are write_lyrics'). A clip may also hold automation: controllers, bend, pressure, "
         "key_pressure (per pitch), key_bend (per pitch: one key's own pitch curve, within the bend_range in force there, as bend; only Bandroom's synthesizer plays it, no MIDI file carries it) "
-        "and parameters (NRPN values) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
+        "and parameters (NRPN values; 'fine': true on a curve sends the LSB with every value) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
         "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
@@ -605,15 +616,22 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"bend_range: how far pitch bends reach, in semitones (0 to {MAX_BEND_RANGE}). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
         "the channel's tuning. gs, xg, synthesizer: as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
-        "e.g. [{'bar': 17, 'instrument': 'String Ensemble 1'}, {'bar': 25, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (bar over the whole song; beat and tick optional); "
-        "the track's instrument plays from the start, an empty list removes them. soundfont: where instrument comes from (see create_track); "
-        "a change may also name its own 'soundfont'. "
-        "mode_messages: the whole list of channel mode messages, e.g. [{'bar': 1, 'message': 'mono_on'}, {'bar': 33, 'message': 'all_notes_off'}] "
+        "e.g. [{'section': 'B', 'bar': 1, 'instrument': 'String Ensemble 1'}, {'section': 'B', 'bar': 5, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (each placed as in set_song_info's lists: section, bar counted in it, optional beat, tick and tick_order); "
+        "the track's instrument plays from the song's start on, an empty list removes them. soundfont: where instrument comes from (see create_track); "
+        "a change may also name its own 'soundfont', program_name and midi_instrument_name. "
+        "mode_messages: the whole list of channel mode messages, e.g. [{'section': 'A', 'bar': 1, 'message': 'mono_on'}, {'section': 'B', 'bar': 1, 'message': 'all_notes_off'}] "
         f"({_mode_names()}). "
-        "program_name, device_name: names written into the MIDI file for the track's program and the device it is meant for. "
-        "texts: the whole list of text events on the track, [{'bar': 9, 'beat': 1, 'tick': 0, 'text': '...'}] (an empty list removes them). "
+        "channel_messages: the whole list of single channel messages sent exactly as written, for what no other field writes, each entry one of 'controller' "
+        f"({', '.join(map(str, CHANNEL_CONTROLLERS))}: bank select, data entry and parameter numbers) with 'value' {DATA_BYTE_MIN}-{DATA_BYTE_MAX}, 'program' {DATA_BYTE_MIN}-{DATA_BYTE_MAX}, or 'pitch_bend' "
+        f"(-{CENTER_14_BIT} to {CENTER_14_BIT - 1}, the wheel's own number), e.g. {{'section': 'A', 'bar': 2, 'controller': 101, 'value': 0}} (get_guide('channel')). "
+        "program_name, device_name, midi_instrument_name, file_author: names written into the MIDI file at the track's start: of its program, of the device it is meant for, "
+        "of its instrument (in place of the instrument's own name), and the text saying who wrote it ('' leaves that text out). "
+        "texts: the whole list of text events on the track, [{'section': 'B', 'bar': 1, 'text': '...'}], each with an optional kind: "
+        f"{either(tuple(TEXT_KINDS))} (an empty list removes them). "
+        "track_end: where the track ends in the MIDI file (its End of Track), {'section': 'B', 'bar': 9, 'beat': 1}: any place, so silence after its last note can be longer or shorter than the song's, or a section's end (the bar after its last); "
+        "it cannot come before the track's last event, cuts no sound and changes no other track; left out, the track ends where the song does. "
         "system_exclusive and sequencer_specific: the whole lists, as in set_song_info, on the track's own MIDI track; there system_exclusive takes 'message', 'data', "
-        "{'bar': 9, 'settings': {...}} (from there on, what it gives and no other of bend_range, fine_tuning, coarse_tuning, modulation_depth_range, gs, xg, "
+        "{'section': 'B', 'bar': 1, 'settings': {...}} (from there on, what it gives and no other of bend_range, fine_tuning, coarse_tuning, modulation_depth_range, gs, xg, "
         "octave_tuning (12 values in cents, C first) and synthesizer; gs or xg 'pan': 'random' gives each note its own place; {} sends the track's own "
         "again: get_guide('channel')) and, on a drum track, 'drum_keys' (settings of single keys of the drum map or drum setup it plays as: "
         "get_guide(block='drum_keys')). "
@@ -648,9 +666,13 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         new_name: str | None = None,
         instrument_changes: list[dict[str, Any]] | None = None,
         mode_messages: list[dict[str, Any]] | None = None,
+        channel_messages: list[dict[str, Any]] | None = None,
         soundfont: str | None = None,
         program_name: str | None = None,
         device_name: str | None = None,
+        midi_instrument_name: str | None = None,
+        file_author: str | None = None,
+        track_end: dict[str, Any] | None = None,
         texts: list[dict[str, Any]] | None = None,
         system_exclusive: list[dict[str, Any]] | None = None,
         sequencer_specific: list[dict[str, Any]] | None = None,
@@ -664,8 +686,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return change_track(
             store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
             coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, new_name=new_name,
-            instrument_changes=instrument_changes, mode_messages=mode_messages, soundfont=soundfont, program_name=program_name,
-            device_name=device_name, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset,
+            instrument_changes=instrument_changes, mode_messages=mode_messages, channel_messages=channel_messages, soundfont=soundfont, program_name=program_name,
+            device_name=device_name, midi_instrument_name=midi_instrument_name, file_author=file_author, track_end=track_end, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset,
             voice=voice, voice_color=voice_color, vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
         )
 
@@ -1067,7 +1089,8 @@ def _mix_names() -> str:
 
 def _mode_names() -> str:
     """The channel mode messages a track may send, as a tool's description writes them."""
-    return ", ".join(f"{name} with optional channels" if name == "mono_on" else name for name in MODE_MESSAGES)
+    takes = {"mono_on": " with optional channels", "local_control": " with on (true or false)"}
+    return ", ".join(name + takes.get(name, "") for name in MODE_MESSAGES)
 
 
 def _tuning_span(setting: str) -> str:
@@ -1126,8 +1149,9 @@ _GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], str 
     "lyrics": (views.lyrics_view, ("track",), _RESOURCES),
     "melody": (views.melody_view, ("track",), None),
 }
-# What a level takes too, and is read whole without: the notes of a vocal track in some bars alone.
-_MAY_TAKE = {"lyrics": ("bars",)}
+# What a level takes too, and answers without: the notes of a vocal track in some bars alone; the MIDI track of the file
+# whose events a performed read gives beside what is held.
+_MAY_TAKE = {"lyrics": ("bars",), "performed": ("track", "conductor")}
 # What to give when a detail needs an argument left out, beside a section's or a track's name.
 _NEEDED_HINTS = {
     "bars": "Give song bars, such as bars='9' or bars='9-12'.",

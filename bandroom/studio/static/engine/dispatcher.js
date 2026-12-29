@@ -2,15 +2,16 @@
 //
 // The schedule is the build's: every message of the .mid bytes in its one total order, each with its tick and its
 // seconds from the song's time map. The cursor converts those seconds to the instance's own frames once, delivers
-// each complete tick group at its frame and moves the engine between groups. The song ends with its last group, where
-// every track's End of Track is (layout.end): it ends when that group is delivered, at whatever frame.
+// each complete tick group at its frame and moves the engine between groups. The song ends with its last group: it ends
+// when that group is delivered, at whatever frame. Where the song goes on past its last message (every track of the file
+// ends before it), the last group is an empty one at the song's end (`end`).
 // It parses no file, computes no tempo and keeps no clock: the frames it has serviced are its position.
 // The cursor names no engine; `managedEngine` below is the only translation to one.
 //
 // Schedule: { messages: [{ tick, seconds, data, origin, binding }], beside?: [{ tick, seconds, before, origin, and
-// channel, key, bend, or data, or channel, settings }], synthesizer?: { song, parts } }
-// - messages: in the total order (tick; at one tick the conductor, then the file's track order; within a track
-//   event_order). Ticks never decrease. The messages of one tick and what goes beside them are one group; groups are
+// channel, key, bend, or data, or channel, settings }], synthesizer?: { song, parts }, end?: { tick, seconds } }
+// - messages: in the total order (tick; at one tick the conductor, then the file's track order; within a track the
+//   order it sends them in, export/automation.py `track_events`). Ticks never decrease. The messages of one tick and what goes beside them are one group; groups are
 //   numbered 0, 1, 2… in order.
 // - beside: what the song asks of the engine at a place in the song and the file does not have, so the messages keep
 //   the places they have in the file: each at its own tick and seconds, `before` the message of that index in the
@@ -21,6 +22,7 @@
 // - synthesizer: the engine's own settings as the song starts, which no message carries either: they hold from before
 //   the first message until an item of `beside` changes them, and whoever makes the instance sets them on it
 //   (`setSynthesizer` below). The cursor reads none.
+// - end: where the song ends, its sections' end, never before the last message. Left out, the song ends with it.
 // - data: the message as sent: status and data bytes of a channel message, F0 … F7 of a System Exclusive,
 //   FF type bytes… of a meta event. A meta event stays in the schedule and is never delivered: a raw FF resets the
 //   receiver.
@@ -57,7 +59,7 @@ export class ScheduleCursor {
      * @param host The host, see above.
      */
     constructor(schedule, sampleRate, host) {
-        const { messages, beside = [] } = schedule;
+        const { messages, beside = [], end } = schedule;
         this.messages = messages;
         this.beside = beside;
         this.sampleRate = sampleRate;
@@ -86,6 +88,12 @@ export class ScheduleCursor {
             }
             if (aside) b++;
             else i++;
+        }
+        if (end && end.tick > tick) {
+            this.groupStart.push(messages.length);
+            this.groupBeside.push(beside.length);
+            this.groupTick.push(end.tick);
+            this.groupFrame.push(this.frameOf(end.seconds));
         }
         this.groupStart.push(messages.length);
         this.groupBeside.push(beside.length);

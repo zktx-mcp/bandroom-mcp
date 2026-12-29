@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from .conftest import new_occurrences, error, multibyte, payload, tool
+from .conftest import error, multibyte, payload, tool
 
 COMPOSED = "Caf\u00e9"  # the accented letter as one character
 DECOMPOSED = "Cafe\u0301"  # a letter and a combining accent, as some systems and programs give it
@@ -13,7 +13,7 @@ NOTE = {"position": "1:1:0", "pitch": "C5", "duration": "4n"}
 
 
 def test_a_track_is_called_by_its_name_typed_another_way(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     payload(tool(empty, "create_track", {"track": DECOMPOSED, "instrument": "Flute"}))
     assert list(empty["store"].state["tracks"]) == [DECOMPOSED]  # kept as given
     written = payload(tool(empty, "write_clips", {"track": f" {COMPOSED} ", "clips": [{"section": " A", "kind": "notes", "notes": [NOTE]}]}))
@@ -41,17 +41,19 @@ def test_a_track_is_called_by_its_name_typed_another_way(empty) -> None:
 
 def test_a_section_is_called_by_its_name_typed_another_way(empty) -> None:
     payload(tool(empty, "set_structure", {"sections": [{"name": DECOMPOSED, "bars": 2}, {"name": "B", "bars": 1}],
-        "occurrences": new_occurrences(DECOMPOSED, "B")}))
+        "order": [f"{COMPOSED} ", "B"]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": f"{COMPOSED} ", "chords": "C | G"}]}))
     payload(tool(empty, "create_track", {"track": "Flute", "instrument": "Flute"}))
     payload(tool(empty, "write_clips", {"track": "Flute", "clips": [{"section": COMPOSED, "kind": "notes", "notes": [NOTE]}]}))
 
     sections = [{"name": "Bridge ", "bars": 1}, {"name": "Coda", "copy_of": f" {COMPOSED}"}]
     made = payload(tool(empty, "set_structure", {"sections": sections,
-        "occurrences": new_occurrences(f"{COMPOSED} ", "Bridge ", "Bridge", COMPOSED, "Coda")}))
-    assert [s["section"] for s in made["occurrences"]] == [DECOMPOSED, "Bridge ", "Bridge ", DECOMPOSED, "Coda"]
+        "order": ["Bridge", f"{COMPOSED} ", "Coda"]}))
+    assert [s["section"] for s in made["sections"]] == ["Bridge ", DECOMPOSED, "Coda"]
     kept = payload(tool(empty, "get_state", {"detail": "section", "section": COMPOSED}))
-    assert (kept["section"], [row["start_bar"] for row in kept["occurrences"]], kept["chords"], kept["clips"]["Flute"]["notes"]) == (DECOMPOSED, [1, 5], "C | G", 1)
+    assert (kept["section"], kept["start_bar"], kept["chords"], kept["clips"]["Flute"]["notes"]) == (DECOMPOSED, 2, "C | G", 1)
+    again = error(tool(empty, "set_structure", {"order": [COMPOSED, f"{DECOMPOSED} "]}))  # one section, twice
+    assert (again["code"], again["where"]) == ("BAD_SECTION", "order[1]")
     copied = payload(tool(empty, "get_state", {"detail": "section", "section": "Coda"}))
     assert (copied["chords"], copied["clips"]["Flute"]["notes"]) == ("C | G", 1)
 
@@ -59,11 +61,12 @@ def test_a_section_is_called_by_its_name_typed_another_way(empty) -> None:
     assert twice["code"] == "BAD_PAYLOAD" and "twice" in twice["message"]
     for taken in ("Bridge ", "Bridge"):
         exists = error(tool(empty, "set_structure", {"sections": [{"name": taken, "bars": 1, "copy_of": "Coda"}]}))
-        assert exists["code"] == "BAD_SECTION" and repr(taken) in exists["message"]
+        assert exists["code"] == "BAD_SECTION" and "'Bridge '" in exists["message"]  # by the name the song keeps
+    assert error(tool(empty, "set_structure", {"sections": [{"name": "Coda", "new_name": COMPOSED}]}))["code"] == "BAD_SECTION"
 
-    made = payload(tool(empty, "set_structure", {"sections": [{"name": COMPOSED, "copy_of": DECOMPOSED}]}))
-    assert [s["section"] for s in made["occurrences"]] == [COMPOSED, "Bridge ", "Bridge ", COMPOSED, "Coda"]
-    assert [s["id"] for s in made["occurrences"] if s["section"] == COMPOSED] == [s["id"] for s in kept["occurrences"]]
+    # the section itself may take its name in another form, kept as given
+    made = payload(tool(empty, "set_structure", {"sections": [{"name": DECOMPOSED, "new_name": COMPOSED}]}))
+    assert [s["section"] for s in made["sections"]] == ["Bridge ", COMPOSED, "Coda"]
     moved = payload(tool(empty, "get_state", {"detail": "section", "section": DECOMPOSED}))
     assert (moved["section"], moved["chords"], moved["clips"]["Flute"]["notes"]) == (COMPOSED, "C | G", 1)
 
@@ -72,7 +75,7 @@ def test_a_tag_is_called_by_its_name_typed_another_way(empty) -> None:
     whole = multibyte("**")
     apart = unicodedata.normalize("NFD", whole)  # the syllables as their letters, as names may come from macOS
     assert apart != whole
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     made = payload(tool(empty, "create_tag", {"tag": apart, "text": "a lasting direction"}))
     assert made["tag"] == apart  # kept as given
     assert [t["tag"] for t in payload(tool(empty, "get_tags", {"tag": f" {whole} "}))["tags"]] == [apart]
@@ -101,7 +104,7 @@ def test_a_tag_is_called_by_its_name_typed_another_way(empty) -> None:
 
 
 def test_a_tag_name_keeps_letters_written_with_combining_marks(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     payload(tool(empty, "create_track", {"track": f"{DECOMPOSED} Bar", "instrument": "Flute"}))
     named = payload(tool(empty, "create_tag", {"tag": DECOMPOSED, "text": "a tag name may hold the accent as it came"}))
     assert named["tag"] == DECOMPOSED

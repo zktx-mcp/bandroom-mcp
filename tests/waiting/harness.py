@@ -23,8 +23,7 @@ from bandroom.studio import DEFAULT_PORT
 from bandroom.studio.server import Studio
 
 from ..support import (
-    OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, new_occurrences, opened, payload, resources,
-    server_of,
+    OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, opened, payload, resources, server_of,
 )
 
 Q = 480
@@ -93,11 +92,9 @@ async def refusal(session: Session, name: str, **args: Any) -> dict[str, Any]:
     return error(await tool(session, name, args))
 
 
-async def start(session: Session, bars: int = 2, **fields: Any) -> str:
-    """One section A of ``bars``, played once: its occurrence's id."""
-    result = await ask(session, "set_structure", sections=[{"name": "A", "bars": bars, **fields}], occurrences=new_occurrences("A"))
-    return result["occurrences"][0]["id"]
-
+async def start(session: Session, bars: int = 2, **fields: Any) -> dict[str, Any]:
+    """A song of one section, A, of ``bars``."""
+    return await ask(session, "set_structure", sections=[{"name": "A", "bars": bars, **fields}], order=["A"])
 
 async def write(session: Session, track: str = "Lead", *, section: str = "A", notes: list | None = None, **fields: Any) -> dict[str, Any]:
     """One notes clip on ``track`` in ``section``: a quarter C4 on its first beat unless ``notes`` are given."""

@@ -108,8 +108,8 @@ BLOCKS: dict[str, dict[str, Any]] = {
     GS: {"set_by": "set_track(track, gs={...})", "runs_in": _NOT_GM, "settings": _rows({**PART_SETTINGS, **DRUM_PART_SETTINGS[GS]})},
     XG: {"set_by": "set_track(track, xg={...})", "runs_in": _NOT_GM, "settings": _rows({**XG_PART_SETTINGS, **DRUM_PART_SETTINGS[XG]})},
     "synthesizer": {
-        "set_by": "set_song_info(synthesizer={...}) for the song, set_track(track, synthesizer={...}) for a track; from a place on the song's bars, "
-                  "a system_exclusive entry of the song ({'bar': 9, 'synthesizer': {...}}) or of a track ({'bar': 9, 'settings': {'synthesizer': {...}}})",
+        "set_by": "set_song_info(synthesizer={...}) for the song, set_track(track, synthesizer={...}) for a track; from a place in a section on, "
+                  "a system_exclusive entry of the song ({'section': 'B', 'bar': 1, 'synthesizer': {...}}) or of a track ({'section': 'B', 'bar': 1, 'settings': {'synthesizer': {...}}})",
         "runs_in": "every system of Bandroom's synthesizer; no MIDI or RMIDI file carries it",
         "song": _rows(SONG_SYNTHESIZER),
         "track": _rows(PART_SYNTHESIZER),
@@ -123,9 +123,9 @@ BLOCKS: dict[str, dict[str, Any]] = {
                   "Not listed: 46 and 47 (a fixed key and velocity), which the synthesizer takes and no note follows.",
         "settings": _generators(),
     },
-    "master": {"set_by": "set_song_info(system_exclusive=[{'bar': 1, 'master': {...}}])", "runs_in": "every system", "settings": _rows(MASTER)},
+    "master": {"set_by": "set_song_info(system_exclusive=[{'section': 'A', 'bar': 1, 'master': {...}}])", "runs_in": "every system", "settings": _rows(MASTER)},
     "key_tuning": {
-        "set_by": "set_song_info(system_exclusive=[{'bar': 1, 'key_tuning': {'program': 0, 'keys': [{'key': 'E4', 'cents': -14}]}}])",
+        "set_by": "set_song_info(system_exclusive=[{'section': 'A', 'bar': 1, 'key_tuning': {'program': 0, 'keys': [{'key': 'E4', 'cents': -14}]}}])",
         "runs_in": "every system",
         "settings": {"program": {"takes": "0-127, as get_state gives a sound's program: every track that plays it, drum kits too"},
                      "cents": {"takes": "a number, from the key's own pitch; it keeps the key's pitch from C-1 to just under a semitone above G9",
@@ -134,7 +134,7 @@ BLOCKS: dict[str, dict[str, Any]] = {
                                           "0 is the key's own pitch, not the key untuned: only a reset takes the tuning away"}},
     },
     "user_drum_set": {
-        "set_by": "set_song_info(system_exclusive=[{'bar': 1, 'user_drum_set': {'set': 1, 'keys': [{'key': 38, ...}]}}])",
+        "set_by": "set_song_info(system_exclusive=[{'section': 'A', 'bar': 1, 'user_drum_set': {'set': 1, 'keys': [{'key': 38, ...}]}}])",
         "runs_in": "gs; gm2 and xg take the settings, but no drum track there plays a user set",
         "sets": {str(number): f"the drum kit at program {program}, unless a soundfont the song plays has a kit there or the track's bank_lsb is 1 (the SC-55's map)"
                  for number, program in USER_DRUM_SETS.items()},
@@ -143,7 +143,7 @@ BLOCKS: dict[str, dict[str, Any]] = {
                                     "meaning": "the bank_lsb its kit is looked for with; 1 to 4 are the maps GS has, the others this synthesizer's own reach"}},
     },
     "drum_keys": {
-        "set_by": "set_track(track, system_exclusive=[{'bar': 1, 'drum_keys': {'gs_map': 1, 'keys': [{'key': 46, ...}]}}]) on a drum track",
+        "set_by": "set_track(track, system_exclusive=[{'section': 'A', 'bar': 1, 'drum_keys': {'gs_map': 1, 'keys': [{'key': 46, ...}]}}]) on a drum track",
         "runs_in": _NOT_GM,
         **{kit: {"numbers": f"1-{DRUM_KIT_NUMBERS[kit]}", "settings": _rows(table)} for kit, table in DRUM_KEY.items()},
     },

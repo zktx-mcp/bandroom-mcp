@@ -13,8 +13,13 @@ Positions are ``bar:beat:tick`` from the start of the section, like notes.
 Controller and pressure values are 0-127; bend values are semitones, of the
 whole channel (``bend``) or of one key (``key_bend``, which only the engine
 plays: MIDI has no message for it); a parameter's value runs up to 127 and 127/128 (``MAX_IN_128THS``): its whole
-part is the data entry MSB, a fraction adds the LSB in 128ths. A point may name the shape of the move to the next point;
-otherwise the curve's ``shape`` applies.
+part is the data entry MSB, a fraction adds the LSB in 128ths. One fraction in a parameter's curve sends the LSB with
+every value of it, filled-in ones too, and so does ``"fine": true``. A point may name the shape of the move to the next point;
+otherwise (left out, or null) the curve's ``shape`` applies. A fourth item, a whole number, is the point's order among
+what the track sends at its tick (``TICK_ORDER``).
+
+An object among the points is a cut move (``clip_fields.CUT_FIELDS``): the part of a move between two points that a copied
+range of bars holds, evaluated on the move's own line from where it started (``Move``).
 """
 
 from __future__ import annotations
@@ -22,17 +27,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from collections.abc import Callable
 from math import copysign
-from typing import Any
+from typing import Any, NamedTuple
 
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.clip_fields import BEND, BENDS, CONTROLLER, CURVES, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE, clip_curves
-from bandroom.dsl.parse import Grid, parse_pitch, pitch_name, section_tick
+from bandroom.dsl.clip_fields import BEND, BENDS, CONTROLLER, CURVES, CUT_FIELDS, FINE, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE, clip_curves, point_position
+from bandroom.dsl.parse import TICK_ORDER, Grid, parse_pitch, parse_tick_order, pitch_name, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import is_number, is_whole, whole_range
-from bandroom.spans import steps_between
+from bandroom.spans import kept_part, steps_between
 from bandroom.midi.numbers import (
-    BALANCE, BREATH, CENTS_PER_SEMITONE, CENTER_7_BIT, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DATA_BYTE_MIN, DELAY, EXPRESSION, LEGATO, MAX_IN_128THS, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
+    BREATH, CENTS_PER_SEMITONE, CENTER_14_BIT, CHORUS, DATA_BYTE_MAX, DATA_BYTE_MIN, DELAY, EXPRESSION, LEGATO, MAX_IN_128THS, MODE_RANGE, MODULATION, NULL_PARAMETER, PAN, PORTAMENTO,
     PORTAMENTO_TIME, REVERB, SELECTING, SOFT, SOSTENUTO, SOUND_CONTROLLERS, SUSTAIN, VOLUME, data_entry_in_128ths, join_14_bit, rounded_within,
     split_14_bit,
 )
@@ -62,7 +67,8 @@ CONTROLLER_NAMES = {name: number for name, number, _ in CONTROLLERS}
 MIX_CONTROLLERS = {name: number for name, number, mix in CONTROLLERS if mix}
 _NAME_OF_CONTROLLER = {number: name for name, number in CONTROLLER_NAMES.items()}
 # Controllers a clip may not write: bank select, data entry and parameter numbers, channel mode messages. The export writes
-# them from the instrument, the track's tuning and bend range, the clip's parameters and the track's mode messages.
+# them from the instrument, the track's tuning and bend range, the clip's parameters and the track's mode messages; a
+# track's ``channel_messages`` send a single one of the first two.
 RESERVED = {*SELECTING, *MODE_RANGE}
 # The shapes a move from a point to the next may take, by name, with how far the move has gone at each fraction of
 # the way, filled in between the points (``sample``): a straight line, a hold until the next point (not filled in), or
@@ -91,16 +97,6 @@ def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
     return kind
 
 
-# Where a controller rests when nothing sets it: balance in the centre, expression full, and the sound controllers
-# (resonance to vibrato delay) in the middle, where they change nothing. One not listed rests at 0. Each section starts
-# with its controllers back here (see the export); volume, pan and the reverb, chorus and delay sends go back to the track's mix instead.
-CONTROLLER_RESTS = {BALANCE: CENTER_7_BIT, EXPRESSION: DATA_BYTE_MAX, **{number: CENTER_7_BIT for number in SOUND_CONTROLLERS}}
-
-
-def controller_rest(number: int) -> int:
-    return CONTROLLER_RESTS.get(number, 0)
-
-
 # How far apart the filled-in values are, in ticks (480 per quarter note).
 CONTROLLER_STEP = 20
 BEND_STEP = 10
@@ -111,19 +107,42 @@ BEND_STEP = 10
 CURVE_KINDS = (CONTROLLER, BEND, KEY_BEND, PRESSURE, KEY_PRESSURE, PARAMETER)
 
 
+class Move(NamedTuple):
+    """A cut move (``clip_fields.CUT_FIELDS``): where the move started and the value there, and where it was going and
+    the value there, in ticks from the point that holds it; and how many ticks from there on are kept."""
+
+    start: int  # 0 or before the point
+    start_value: float
+    target: int  # after the point
+    target_value: float
+    ticks: int  # up to ``target``
+
+
+class Point(NamedTuple):
+    """A point of a compiled curve: its tick from the section's start, its value (of a cut move: the move's own there),
+    the shape of the move from it on, its index in the curve's written 'points' list, so a point stays the one written,
+    its order among what the track sends at its tick, and the cut move it holds (None for a point as written)."""
+
+    tick: int
+    value: float
+    shape: str
+    index: int
+    tick_order: int = TICK_ORDER
+    cut: Move | None = None
+
+
 @dataclass(frozen=True)
 class Curve:
     kind: str  # one of ``CURVE_KINDS``
     number: int | None  # the controller number, the pitch for key pressure and key bend, the NRPN number (MSB * 128 + LSB) for a parameter
-    points: tuple[tuple[int, float], ...]  # (tick from the section start, value), in time order
-    shapes: tuple[str, ...]  # the shape of the move from each point to the next
-    indices: tuple[int, ...]  # each point's index in the curve's written 'points' list, so a point stays the one written
+    points: tuple[Point, ...]  # in the order they take effect: by tick, then ``tick_order``, then as written
     place: Place | None = None
+    fine: bool = False  # a parameter curve that says it is (``clip_fields.FINE``) or has a fraction somewhere: it sends the data entry LSB as well
 
     @property
-    def fine(self) -> bool:
-        """A parameter curve with a fraction somewhere: it sends the data entry LSB as well."""
-        return self.kind == PARAMETER and any(value != int(value) for _, value in self.points)
+    def step(self) -> int:
+        """How far apart its filled-in values are, in ticks."""
+        return BEND_STEP if self.kind in BENDS else CONTROLLER_STEP
 
 
 def controller_number(value: Any, *, where: str) -> int:
@@ -166,18 +185,22 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
             at = f"{where}.{place.path}"
             if not isinstance(item, dict):  # a curve in a list (a field of one curve is checked above)
                 raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {form.example}.")
-            _no_unknown(item, {"points", "shape", *([form.key] if form.key is not None else [])}, where=at)
+            _no_unknown(item, {"points", "shape", *([form.key] if form.key is not None else []), *([FINE] if form.kind == PARAMETER else [])}, where=at)
+            if not isinstance(item.get(FINE, False), bool):
+                raise BandroomError("COMPILE_ERROR", f"'{FINE}' must be true or false, got {item[FINE]!r}", where=f"{at}.{FINE}",
+                                    hint="true sends the data entry LSB (CC38) with every value of the curve; a fraction in any of its values does too.")
             number = curve_number(field, item, where=f"{at}.{form.key}")
             if number is not None:
                 if number in seen:
                     raise BandroomError("COMPILE_ERROR", f"{form.key} {item.get(form.key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
                 seen.add(number)
-            points, shapes, indices = _points(item, grid, section_ticks, low, high, values, where=at, kept=kept, place=place)
+            step = BEND_STEP if form.kind in BENDS else CONTROLLER_STEP
+            points = _points(item, grid, section_ticks, low, high, values, step, where=at, kept=kept, place=place)
             if points:
-                out.append(Curve(form.kind, number, points, shapes, indices, place if i is not None else None))
+                fine = form.kind == PARAMETER and (item.get(FINE, False) or any(
+                    value != int(value) for point in points for value in ((point.value,) if point.cut is None else (point.cut.start_value, point.cut.target_value))))
+                out.append(Curve(form.kind, number, points, place if i is not None else None, fine))
     return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind)), kept
-
-
 
 
 def curve_number(field: str, curve: dict[str, Any], *, where: str) -> int | None:
@@ -239,40 +262,101 @@ _NUMBER_OF: dict[str, Callable[..., int]] = {"controller": controller_number, "p
 
 
 def _points(
-    item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], *, where: str, kept: list[tuple[Place, NotPlayedError]], place: Place
-) -> tuple[tuple[tuple[int, float], ...], tuple[str, ...], tuple[int, ...]]:
-    """The curve's points that the section's grid has a place for, in time order (points at one tick in their written
-    order), the shape of the move from each one to the next, and each one's index in the written list. The points past
+    item: dict[str, Any], grid: Grid, section_ticks: int, low: float, high: float, values: tuple[bool, str], step: int, *, where: str, kept: list[tuple[Place, NotPlayedError]], place: Place
+) -> tuple[Point, ...]:
+    """The curve's points that the section's grid has a place for, in the order they take effect. The points past
     the section's end (``section_ticks``) and those the grid has no place for are added to ``kept``, by their place in
     the clip (the curve's ``place`` and the point's index); only the first are in the curve."""
     default = _shape(curve_shape(item), where=f"{where}.shape")
     points = item.get("points")
     if not isinstance(points, list) or not points:
         raise BandroomError("COMPILE_ERROR", "A curve needs a non-empty 'points' list", where=f"{where}.points", hint='Give [position, value] pairs, like [["1:1:0", 60], ["2:1:0", 110]].')
-    out: list[tuple[int, float, str, int]] = []
-    for i, point in enumerate(points):
-        at = f"{where}.points[{i}]"
-        if not isinstance(point, (list, tuple)) or len(point) not in (2, 3):
-            raise BandroomError("COMPILE_ERROR", "Each point must be [position, value] or [position, value, shape]", where=at, hint='For example ["2:1:0", 90] or ["2:1:0", 90, "smooth"].')
-        shape = _shape(point[2], where=f"{at}[2]") if len(point) == 3 else default
-        value = point[1]
+
+    def checked(value: Any, at: str) -> float:
         whole, hint = values
         if not (is_whole if whole else is_number)(value, low, high):
             takes = whole_range(low, high) if whole else f"a number from {low} to {high}"
             raise BandroomError("COMPILE_ERROR", f"The value must be {takes}, got {value!r}", where=at, hint=hint)
+        return value
+
+    out: list[Point] = []
+    for i, point in enumerate(points):
+        at = f"{where}.points[{i}]"
+        if isinstance(point, dict):
+            cut, given, given_order = _cut(point, checked, where=at), point.get("shape"), point.get("tick_order")
+        elif isinstance(point, (list, tuple)) and 2 <= len(point) <= 4:
+            cut, (given, given_order) = None, (*point[2:], None, None)[:2]
+        else:
+            raise BandroomError("COMPILE_ERROR", "Each point must be [position, value], [position, value, shape] or [position, value, shape, tick_order]", where=at,
+                                hint='For example ["2:1:0", 90], ["2:1:0", 90, "smooth"] or ["2:1:0", 90, null, 1].')
+        shape = default if given is None else _shape(given, where=f"{at}.shape" if cut else f"{at}[2]")
+        if cut is not None and _MOVES[shape] is None:
+            raise BandroomError("COMPILE_ERROR", f"A cut move moves, so its shape is not {shape!r}", where=f"{at}.shape", hint="Give a point [position, value] to hold a value.")
+        order = parse_tick_order(given_order, code="COMPILE_ERROR", where=f"{at}.tick_order" if cut else f"{at}[3]")
+        value = checked(point[1], at) if cut is None else kept_part(*cut, step, _MOVES[shape])[0]
         try:
-            tick, inside = section_tick(point[0], grid, section_ticks, where=at)
+            tick, inside = section_tick(point_position(point), grid, section_ticks, where=at)
         except NotPlayedError as exc:
             kept.append((place._replace(point=i), exc))
             continue
         if not inside:
             kept.append((place._replace(point=i), NotPlayedError(
-                "COMPILE_ERROR", f"The point at {point[0]} is past the end of the section", where=at,
-                hint="Keep points inside the section; the last value holds until the section ends.",
+                "COMPILE_ERROR", f"The point at {point_position(point)} is past the end of the section", where=at,
+                hint="Keep points inside the section; the last value holds until something else is written.",
             )))
-        out.append((tick, value, shape, i))
-    out.sort(key=lambda point: point[0])
-    return tuple((tick, value) for tick, value, _, _ in out), tuple(shape for _, _, shape, _ in out), tuple(i for *_, i in out)
+        out.append(Point(tick, value, shape, i, order, cut))
+    return tuple(sorted(out, key=lambda point: (point.tick, point.tick_order)))
+
+
+def _cut(given: dict[str, Any], checked: Callable[[Any, str], float], *, where: str) -> Move:
+    """A cut move as written, checked."""
+    _no_unknown(given, set(CUT_FIELDS), where=where)
+    hint = ('For example {"position": "1:1:0", "from": [-480, 40], "to": [1440, 100], "ticks": 960}: of a move that started at 40 a quarter note before '
+            "and reaches 100 three quarter notes after, the two quarter notes from 1:1:0 on.")
+    ends = []
+    for field, least, most in (("from", None, 0), ("to", 1, None)):
+        end = given.get(field)
+        if not (isinstance(end, list) and len(end) == 2 and is_whole(end[0], least, most)):
+            raise BandroomError("COMPILE_ERROR", f"'{field}' must be [ticks from the position, value], the ticks a whole number {'of 0 or less' if field == 'from' else 'above 0'}",
+                                where=f"{where}.{field}", hint=hint)
+        ends += [end[0], checked(end[1], f"{where}.{field}")]
+    if "position" not in given or not is_whole(given.get("ticks"), 1, ends[2]):
+        raise BandroomError("COMPILE_ERROR", "A cut move needs 'position', and 'ticks': a whole number from 1 up to where it was going", where=where, hint=hint)
+    return Move(*ends, given["ticks"])
+
+
+def cut_moves(curve: Curve, start: int, end: int) -> tuple[Point | None, dict[int, Point]]:
+    """The moves of a curve that the edges of a stretch of its ticks (``start`` up to ``end``) cut, each as the point that
+    holds its part inside (``Point.cut``): the one under way at ``start``, at tick 0 of the stretch, and the ones that
+    start inside and go on to ``end`` or past it, by the index of the written point they start from. A curve holding a value there has
+    none: the value was reached before the stretch, or stays as the point inside it."""
+    entering: Point | None = None
+    leaving: dict[int, Point] = {}
+    for point, after in zip(curve.points, (*curve.points[1:], None)):
+        if point.cut is not None:
+            whole = (point.tick + point.cut.start, point.cut.start_value, point.tick + point.cut.target, point.cut.target_value)
+            until = point.tick + point.cut.ticks if after is None else min(point.tick + point.cut.ticks, after.tick)
+        elif after is not None and _MOVES[point.shape] is not None and point.value != after.value:
+            whole, until = (point.tick, point.value, after.tick, after.value), after.tick
+        else:
+            continue
+        at = max(point.tick, start)
+        if not (at < until and at < end) or point.tick >= start and until < end:
+            continue
+        part = point._replace(tick=at - start, cut=Move(whole[0] - at, whole[1], whole[2] - at, whole[3], min(until, end) - at))
+        if point.tick < start:
+            entering = part._replace(tick_order=TICK_ORDER)
+        else:
+            leaving[point.index] = part
+    return entering, leaving
+
+
+def written_cut(point: Point, position: str, shape: str) -> dict[str, Any]:
+    """A cut move as a clip writes it, at ``position``, on a curve that moves by ``shape`` where a point gives none."""
+    cut = point.cut
+    assert cut is not None
+    return {"position": position, "from": [cut.start, cut.start_value], "to": [cut.target, cut.target_value], "ticks": cut.ticks,
+            **({"shape": point.shape} if point.shape != shape else {}), **({"tick_order": point.tick_order} if point.tick_order != TICK_ORDER else {})}
 
 
 # Where a sampled value comes from: a point of the curve, or a step filled in between two of them.
@@ -280,19 +364,41 @@ POINT = "point"
 FILL = "fill"
 
 
-def sample(curve: Curve, step: int) -> list[tuple[int, float, tuple[str, int]]]:
-    """The curve as (tick, value, origin): each point (``POINT``), and values every ``step`` ticks between points
-    (``FILL``), strictly between them. The origin is what made the value and the written point it comes from (its index
-    in the curve's written list, ``Curve.indices``): (``POINT``, the point) or (``FILL``, the point the move starts from).
+class Sample(NamedTuple):
+    """A value of a curve: its tick, the value, not rounded (``midi_value`` gives what MIDI carries), what made it
+    (``POINT``, or ``FILL`` between two points), the written point it is or moves from (``Point.index``), its order at
+    its tick, and whether the curve moves to it from an earlier tick: a filled step, and a point a move arrives at. A
+    point that begins there, as after a hold, is none."""
 
-    Values are not rounded here: ``midi_value`` gives what MIDI carries.
-    """
-    out: list[tuple[int, float, tuple[str, int]]] = [(*curve.points[0], (POINT, curve.indices[0]))]
-    for n, (((t0, v0), (t1, v1)), shape) in enumerate(zip(zip(curve.points, curve.points[1:]), curve.shapes)):
-        move = _MOVES[shape]
-        if move is not None and v0 != v1:
-            out.extend((tick, value, (FILL, curve.indices[n])) for tick, value in steps_between(t0, v0, t1, v1, step, move))
-        out.append((t1, v1, (POINT, curve.indices[n + 1])))
+    tick: int
+    value: float
+    by: str
+    point: int
+    tick_order: int = TICK_ORDER
+    arrives: bool = True
+
+
+def _arrives(before: Point, point: Point) -> bool:
+    """Whether the curve is at a point's value by moving to it from the point before: over some ticks, and not holding
+    (a cut move, where all of it is kept and it was going there)."""
+    if before.cut is not None:
+        return before.cut.ticks == before.cut.target and (before.tick + before.cut.target, before.cut.target_value) == (point.tick, point.value)
+    return before.tick < point.tick and _MOVES[before.shape] is not None
+
+
+def sample(curve: Curve) -> list[Sample]:
+    """The curve's values in order: each point, and between two points every ``Curve.step`` ticks after the first,
+    strictly between them. A cut move gives what it kept, up to the next point, and holds its last value from there on."""
+    out: list[Sample] = []
+    for before, point, after in zip((None, *curve.points), curve.points, (*curve.points[1:], None)):
+        out.append(Sample(point.tick, point.value, POINT, point.index, point.tick_order, before is not None and _arrives(before, point)))
+        if point.cut is not None:
+            last = point.cut.ticks == point.cut.target
+            for tick, value in kept_part(*point.cut, curve.step, _MOVES[point.shape])[1]:
+                if after is None or point.tick + tick < after.tick:
+                    out.append(Sample(point.tick + tick, value, POINT if last and tick == point.cut.target else FILL, point.index))
+        elif after is not None and (move := _MOVES[point.shape]) is not None and point.value != after.value:
+            out.extend(Sample(tick, value, FILL, point.index) for tick, value in steps_between(point.tick, point.value, after.tick, after.value, curve.step, move))
     return out
 
 

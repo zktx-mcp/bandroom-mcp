@@ -10,7 +10,7 @@ from bandroom.core.sounds import PRESET_RECORD, sound_list
 from bandroom.errors import BandroomError
 from bandroom.soundfont import soundfont_list, soundfont_sounds
 
-from .conftest import new_occurrences, OTHER, PRESETS, error, finished, payload, resources, soundfont_file, tool, use_soundfonts
+from .conftest import OTHER, PRESETS, error, finished, payload, resources, soundfont_file, tool, use_soundfonts
 from .midi_view import exported, track
 
 
@@ -28,7 +28,7 @@ def picks(midi, index: int) -> list[tuple[int, str, int]]:
 def on_test_font(empty):
     """A one-bar song on Test.sf2 (PRESETS)."""
     use_soundfonts(empty["ws"])
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "order": ["A"]}))
     return empty
 
 
@@ -131,11 +131,11 @@ def test_a_sound_spelled_exactly_comes_before_one_differing_in_case(on_test_font
 
 
 def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
-    payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "B")}))
+    payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
     payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
-    changes = [{"bar": 3, "instrument": "Mellow Grand Piano"}, {"bar": 4, "beat": 3, "instrument": "String Ensemble 1"}]
+    changes = [{"section": "B", "bar": 1, "instrument": "Mellow Grand Piano"}, {"section": "B", "bar": 2, "beat": 3, "instrument": "String Ensemble 1"}]
     changed = payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": changes}))
-    assert changed["instrument_changes"] == [{"bar": 3, "instrument": "sound.mellow_grand_piano@1"}, {"bar": 4, "beat": 3, "instrument": "gm.string_ensemble_1@1"}]
+    assert changed["instrument_changes"] == [{"section": "B", "bar": 1, "instrument": "sound.mellow_grand_piano@1"}, {"section": "B", "bar": 2, "beat": 3, "instrument": "gm.string_ensemble_1@1"}]
     payload(tool(on_test_font, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
     assert picks(exported(on_test_font), 1) == [
         (0, "bank", 0), (0, "bank_lsb", 0), (0, "program", 4),  # every instrument selects its bank
@@ -143,7 +143,7 @@ def test_a_track_changes_instrument_during_the_song(on_test_font) -> None:
         (5760 + 960, "bank", 0), (5760 + 960, "bank_lsb", 0), (5760 + 960, "program", 48),
     ]
     keys = payload(tool(on_test_font, "get_state", {"detail": "track", "track": "Keys"}))
-    assert keys["instrument_changes"][0]["bar"] == 3
+    assert (keys["instrument_changes"][0]["section"], keys["instrument_changes"][0]["bar"]) == ("B", 1)
     # each instrument the track names, by the reference that pins its version, as the file writes it (the numbers above)
     written = {ref: (i["instrument_name"], i["program"], i["bank"], i["bank_lsb"], i["drums"], i["soundfont"]) for ref, i in keys["instruments"].items()}
     assert written == {
@@ -158,19 +158,18 @@ def test_instrument_changes_are_checked(on_test_font) -> None:
     payload(tool(on_test_font, "create_track", {"track": "Drums", "instrument": "drums"}))
     def bad(name, changes):
         return error(tool(on_test_font, "set_track", {"track": name, "instrument_changes": changes}))
-    assert bad("Keys", [{"bar": 2, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT_CHANGE"  # the song has one bar
-    assert bad("Keys", [{"bar": 1, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT_CHANGE"  # the track's own instrument starts it
-    assert bad("Keys", [{"bar": 1, "beat": 5, "instrument": "Flute"}])["where"] == "instrument_changes[0].beat"
-    assert bad("Drums", [{"bar": 1, "beat": 3, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT"
-    assert bad("Keys", [{"bar": 1, "beat": 3, "instrument": "Nothing"}])["where"] == "instrument_changes[0].instrument"
-    assert payload(tool(on_test_font, "set_track", {"track": "Drums", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"
+    assert bad("Keys", [{"section": "A", "bar": 2, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT_CHANGE"  # the song has one bar
+    assert bad("Keys", [{"section": "A", "bar": 1, "beat": 5, "instrument": "Flute"}])["where"] == "instrument_changes[0].beat"
+    assert bad("Drums", [{"section": "A", "bar": 1, "beat": 3, "instrument": "Flute"}])["code"] == "BAD_INSTRUMENT"
+    assert bad("Keys", [{"section": "A", "bar": 1, "beat": 3, "instrument": "Nothing"}])["where"] == "instrument_changes[0].instrument"
+    assert payload(tool(on_test_font, "set_track", {"track": "Drums", "instrument_changes": [{"section": "A", "bar": 1, "beat": 3, "instrument": "Brush"}]}))["instrument_changes"][0]["instrument"] == "sound.brush@1"
 
 
 def test_an_instrument_or_soundfont_of_the_wrong_shape_is_refused_where_it_is_given(on_test_font) -> None:
     payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": "Electric Piano 1"}))
     revision = on_test_font["store"].latest_revision()
     for font in (5, ["Test.sf2"], {"path": "Test.sf2"}):  # a soundfont is a path
-        bad = error(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Flute", "soundfont": font}]}))
+        bad = error(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": [{"section": "A", "bar": 1, "beat": 3, "instrument": "Flute", "soundfont": font}]}))
         assert (bad["code"], bad["where"]) == ("BAD_ARGUMENT", "instrument_changes[0].soundfont"), font
     # digits int cannot read (a superscript, more than it reads at once) are a name no instrument has, in a reference too
     for name in ("²", "7" * 5000, "gm.electric_piano_1@²", "gm.electric_piano_1@" + "1" * 5000):
@@ -187,8 +186,8 @@ def test_each_use_of_a_sound_is_pinned_to_the_version_with_its_body(on_test_font
     # two presets of one name in different banks make one library id with two bodies
     use_soundfonts(on_test_font["ws"], {"Test.sf2": [("Twin", 1, 1), ("Twin", 1, 2)]})
     payload(tool(on_test_font, "create_track", {"track": "Keys", "instrument": 4}))
-    changes = [{"bar": 1, "beat": 2, "instrument": {"program": 1, "bank": 1}}, {"bar": 1, "beat": 3, "instrument": {"program": 1, "bank": 2}},
-               {"bar": 1, "beat": 4, "instrument": {"program": 1, "bank": 1}}]
+    changes = [{"section": "A", "bar": 1, "beat": 2, "instrument": {"program": 1, "bank": 1}}, {"section": "A", "bar": 1, "beat": 3, "instrument": {"program": 1, "bank": 2}},
+               {"section": "A", "bar": 1, "beat": 4, "instrument": {"program": 1, "bank": 1}}]
     changed = payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": changes}))
     assert [c["instrument"] for c in changed["instrument_changes"]] == ["sound.twin@1", "sound.twin@2", "sound.twin@1"]
     versions = on_test_font["store"].state["library"]["sound.twin"]["versions"]
@@ -196,7 +195,7 @@ def test_each_use_of_a_sound_is_pinned_to_the_version_with_its_body(on_test_font
     # the track's detail names each by its version, kept ones the song no longer plays too: the two versions placed by
     # their references at bars 2 and 3
     payload(tool(on_test_font, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
-    later = [{"bar": 2, "instrument": "sound.twin@1"}, {"bar": 3, "instrument": "sound.twin@2"}]
+    later = [{"section": "A", "bar": 2, "instrument": "sound.twin@1"}, {"section": "A", "bar": 3, "instrument": "sound.twin@2"}]
     assert [c["instrument"] for c in payload(tool(on_test_font, "set_track", {"track": "Keys", "instrument_changes": later}))["instrument_changes"]] == ["sound.twin@1", "sound.twin@2"]
     for bars in (3, 1):
         if bars == 1:
@@ -256,9 +255,9 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
     # a soundfont that is not there is what the call is told first, whatever the instrument
     assert error(tool(fonts, "create_track", {"track": "X", "instrument": "\u00b2", "soundfont": "gone.sf2"}))["code"] == "SOUNDFONT_MISSING"
     assert error(tool(fonts, "set_track", {"track": "Keys", "soundfont": "piano/Concert.sf2"}))["code"] == "BAD_ARGUMENT"
-    changed = payload(tool(fonts, "set_track", {"track": "EP", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
-    assert changed["instrument_changes"] == [{"bar": 1, "beat": 3, "instrument": "sound.piano_concert.concert_grand@1"}]
-    bad = error(tool(fonts, "set_track", {"track": "EP", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Flute", "soundfont": "gone.sf2"}]}))
+    changed = payload(tool(fonts, "set_track", {"track": "EP", "instrument_changes": [{"section": "A", "bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
+    assert changed["instrument_changes"] == [{"section": "A", "bar": 1, "beat": 3, "instrument": "sound.piano_concert.concert_grand@1"}]
+    bad = error(tool(fonts, "set_track", {"track": "EP", "instrument_changes": [{"section": "A", "bar": 1, "beat": 3, "instrument": "Flute", "soundfont": "gone.sf2"}]}))
     assert bad["where"] == "instrument_changes[0].soundfont"
     # the MIDI file names each instrument, with its soundfont when that is not the default one, and sends bank LSB 0
     for name in ("Keys", "EP"):
@@ -352,7 +351,7 @@ def test_a_soundfont_bandroom_may_not_read_stops_only_what_needs_it(fonts) -> No
     payload(tool(fonts, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "1n"}]}]}))
     for named, locked, mode, kept in ((False, concert.parent, 0o400, 0o755), (True, concert, 0, 0o644)):
         if named:
-            payload(tool(fonts, "set_track", {"track": "Keys", "instrument_changes": [{"bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
+            payload(tool(fonts, "set_track", {"track": "Keys", "instrument_changes": [{"section": "A", "bar": 1, "beat": 3, "instrument": "Concert Grand", "soundfont": "piano/Concert.sf2"}]}))
         locked.chmod(mode)  # the folder: its names are read, its entries cannot be looked at; the file: not opened
         try:
             rows = {row["soundfont"]: row for row in payload(tool(fonts, "get_sounds"))["soundfonts"]}

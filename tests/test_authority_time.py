@@ -36,10 +36,7 @@ def midi_clock(data):
 @pytest.fixture
 def arrival(empty):
     install(empty)
-    start(empty, 3, bpm=120)
-    ask(empty, "set_structure", occurrence_settings=[{"occurrence": {"last": "A"}, "tempo_map": [
-        {"bar": 3, "bpm": 60, "ramp": True}, {"bar": 3, "bpm": 90},
-    ]}])
+    start(empty, 3, bpm=120, tempo_map=[{"bar": 3, "bpm": 60, "ramp": True}, {"bar": 3, "bpm": 90}])
     return empty
 
 
@@ -71,6 +68,6 @@ def test_the_performed_read_and_when_to_check_it_are_discoverable(empty):
     pages = [ask(empty, "get_guide", topic=topic)["text"] for topic in guide["topics"]]
     directions = "\n".join(section.lower() for page in pages for section in re.split(r"\n## ", page)
                            if "performed" in section.lower())
-    for topic in (r"get_state", r"bars", r"shared|every occurrence|all occurrences|same clip", r"\blast\b",
+    for topic in (r"get_state", r"bars", r"new joins?", r"\blast\b",
                   r"starting|initial|defaults?|fallback", r"transition|seam", r"kept|retained|past the end|not_played"):
         assert re.search(topic, directions), f"Missing guidance for {topic} in the performed read topics"

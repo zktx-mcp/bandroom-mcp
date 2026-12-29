@@ -92,69 +92,33 @@
   "title": "Written Form"
  },
  "structure": {
-  "occurrence_settings": [
-   {
-    "appended_bars": {
-     "bars": 1,
-     "time_sig": "4/4",
-     "written_bars": 2
-    },
+  "order": [
+   "A",
+   "B"
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "id": "3.0",
     "key_changes": [
      {
       "bar": 3,
       "key": "D"
      }
     ],
-    "occurrence": {
-     "last": "A"
-    },
-    "repeat_bars": {
-     "count": 1,
-     "from_bar": 2,
-     "to_bar": 2,
-     "written_count": 2
-    },
     "tempo_map": [
      {
       "bar": 2,
       "bpm": 90,
-      "pass": 2,
       "ramp": true
      },
      {
-      "appended_bar": 1,
+      "bar": 4,
       "bpm": 104
      }
     ],
-    "transpose": 1
-   },
-   {
-    "occurrence": {
-     "last": "B"
-    },
-    "repeat_bars": {
-     "count": 2,
-     "from_bar": 1,
-     "to_bar": 1,
-     "written_count": 3
-    }
-   }
-  ],
-  "occurrences": [
-   {
-    "id": "3.0/3:1",
-    "section": "A"
-   },
-   {
-    "id": "3.1/3:2",
-    "section": "B"
-   }
-  ],
-  "sections": {
-   "A": {
-    "bars": 2,
-    "id": "3.0",
     "time_sig": "4/4",
+    "transpose": 1,
     "written_bars": 4
    },
    "B": {

@@ -117,37 +117,11 @@
   "title": "Meters and Keys"
  },
  "structure": {
-  "occurrence_settings": [
-   {
-    "occurrence": {
-     "last": "B"
-    },
-    "tempo_map": [
-     {
-      "bar": 1,
-      "beat": 3,
-      "bpm": 90
-     }
-    ]
-   }
-  ],
-  "occurrences": [
-   {
-    "id": "4.0/4:1",
-    "section": "A"
-   },
-   {
-    "id": "10.0/10:1",
-    "section": "Turn"
-   },
-   {
-    "id": "4.1/4:2",
-    "section": "W"
-   },
-   {
-    "id": "4.2/4:3",
-    "section": "B"
-   }
+  "order": [
+   "A",
+   "Turn",
+   "W",
+   "B"
   ],
   "sections": {
    "A": {
@@ -160,6 +134,13 @@
     "bars": 2,
     "id": "4.2",
     "key": "D",
+    "tempo_map": [
+     {
+      "bar": 1,
+      "beat": 3,
+      "bpm": 90
+     }
+    ],
     "time_sig": "4/4"
    },
    "Turn": {

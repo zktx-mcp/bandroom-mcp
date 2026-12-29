@@ -10,28 +10,30 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | the person | The human you work with. They listen and select in the studio. |
 | song info | Song-wide metadata and starting values. |
 | starting values | The stored `starting_values` of `time_sig`, `bpm` and `key`. |
-| section | Shared writing with a name, bar count, grid and optional chords, tempo and key. |
+| section | A named run of bars with everything written in it. The song plays each section of its order once. |
 | time signature | A section's `time_sig` at its first bar, and `time_sig_changes` at subsequent section bars. |
-| structure | Sections, occurrence order and occurrence settings. |
-| layout | The section grids and the performed bars that the order and settings produce. |
-| occurrence | One visit to a section, with a stable `id` and its ordinal within the section. The performed read uses `occurrence` for the ID. A selection uses `occurrence` for the ordinal and `occurrence_id` for the ID. |
-| occurrences | Visits in playing order, with `id`, `section`, `start_bar` and performed `bars`. |
-| id | Identity that survives moving an occurrence or renaming a track or section. Selection calls it `occurrence_id` when it identifies a visit. |
-| occurrence settings | `occurrence_settings` stored by selector. An `id` follows one visit, and `last` follows the final visit to its section. |
-| repeat bars | `repeat_bars` gives the inclusive range of section bars and total traversal count. A `pass` numbers a traversal from 1. |
-| written form | How much of a section, repeat or appended bars is written: `written_bars` of a section or appended bars, `written_count` of a repeat, the same as what plays when absent. Tempo and key marks and curves are laid out on it. |
-| play range | How much of the written form plays: a section's `bars`, a repeat's `count`, the appended `bars`. |
-| transition | Where two played bars are neighbours that are not neighbours in the written form, so a value can jump at the seam. |
-| appended bars | `appended_bars` extends an occurrence with bars in a stored signature. `appended_bar` addresses a bar in that extension. |
-| tempo map | `tempo_map` is the occurrence's tempo points, including ramp targets. |
-| key changes | `key_changes` sets key signatures within an occurrence. |
+| metronome | What a time signature event says of the click, for a device that clicks along: `metronome` on the song, a section or a signature change. |
+| structure | The sections and their order. |
+| order | `order` in `set_structure`: the names of the sections the song plays, one after another, each once. |
+| set aside | A section kept out of the order, with all that is written in it. Reads list it in `set_aside`. |
+| layout | The section grids and the performed bars that the order produces. |
+| copy | A new section made from another, or from some of its bars (`copy_of`, `copy_bars`, `copy_tracks`). It takes what is written there and shares nothing afterwards. |
+| address | Where something on the song or a track is placed: `section`, `bar` counted in it, `beat` and `tick`. |
+| tick order | `tick_order` puts what a track sends at one tick in order: lower goes first. A note's end has `end_tick_order`. |
+| written bars | How much of a section is written: `written_bars`, the same as `bars` when absent. Tempo and key marks and curves are laid out on it, and `bars` is how much of it plays. |
+| transition | Where a section that plays fewer bars than it has written meets the next one, so a value can jump at the seam. |
+| tempo map | `tempo_map` is a section's tempo marks, including ramp targets. |
+| cut move, cut ramp | The part of a curve's move or a tempo ramp that a copy of some bars holds, given by `from`, `to` and `ticks`. |
+| key changes | `key_changes` sets key signatures within a section. |
 | transpose | `transpose` shifts pitched notes, the curves of single keys (key pressure, key bend) and key signatures by semitones. |
 | chords | A chart written bar by bar on the section grid. |
 | rebar | Redraw barlines with performance ticks fixed. |
 | time signature resolution | `time_sig_resolution` supplies choices after `TIME_SIG_RESOLUTION_REQUIRED`, which lists `affected` sections, items and `choices`. A deletion reports `deleted`. |
-| pedal lifts | `pedal_lifts` stores lift ticks and the covered end tick to preserve the automatic pedal on rebar. |
+| kept silent | An entry a rebar left without a place, marked `kept_silent`. It stays silent at the address it was written at until a later edit opens that address. |
 | track | A named part such as `Piano` or `Lead vocal`, named in tools as `track`; names are unique across kinds. Its `kind`, fixed when made, is `instrument` (the default) or `vocal`. |
-| clip | One instrument track’s writing for one section. Occurrences share the clip and can play it differently through their settings. |
+| conductor track | The MIDI file's first track, with what is the song's own: title, tempo, signatures, keys, markers, texts, system exclusive and effects. |
+| track end | Where a track of the MIDI file ends (its End of Track): `track_end`, or the song's end when it has none. It is not where its notes end and not how long the song plays. |
+| clip | One instrument track’s notes and automation in one section. |
 | lyrics | A vocal track's words to sing, kept apart from the notes: `text`, `language`, `marks` and `fit`. `write_lyrics` writes them; a melody edit never changes them. |
 | vocal track | A track of kind `vocal`: its owner, `mix` (volume, pan and effect sends), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics, its expression and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |
 | guide | The instrument track a vocal track's lyrics are fitted to (`fit.track`). Only read: its owner, lock and mute do not matter. |
@@ -41,16 +43,17 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | singing engine | The program that renders vocal tracks, downloaded once by the MCP server as it starts. Whether it is ready (`engine_ready` in `get_voices`) is a fact of the computer, apart from the song and its mutes; only a new render needs it (`singing`). |
 | fit | Which notes of one instrument track's melody sing which syllable of a vocal track's lyrics. It is `current` while that melody stays as read, `stale` once it changed or the guide is gone, `none` without a fit. It determines caption timing, MIDI lyric events and readiness to render. Saved audio plays independently. |
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
-| performed note number | A note of a track's melody, counted from 1 in the order the song plays it, each pass included (`detail="melody"`). Not a pitch. |
+| performed note number | A note of a track's melody, counted from 1 in the order the song plays it (`detail="melody"`). Not a pitch. |
 | melody identity | The `melody` of a track as read: its notes' song ticks, lengths and pitches in order, and the track itself. A fit is written with it, and holds while it is the track's. |
 | voice | The voicebank that sings a vocal track, a Classic UTAU or a DiffSinger one, by its folder's path inside `Resources/`. `get_voices` lists them. |
 | vocoder | What turns a DiffSinger voicebank's output into sound, chosen per vocal track by its folder's path inside `Resources/`; none unless chosen. |
 | marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
 | input | What a vocal track is rendered from while its fit is current: the sung notes with their seconds, the expression they are written with, what each sung span says and how, and what sings them, as `detail="lyrics"` gives it (`input`); it changes when any of these does. |
-| note lyric | A note's own `lyric`: text the MIDI file carries on that note, played again wherever its clip plays. Not lyrics: no voice sings it. |
+| note lyric | A note's own `lyric`: text the MIDI file carries on that note. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend and pressure (each on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
-| mode message | A channel mode message (controllers 120–127 except 122): mono or poly, all notes off, reset all controllers. An instrument track’s `mode_messages`. |
+| mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers, local control. An instrument track’s `mode_messages`. |
+| channel message | One bank select, program change, parameter message or wheel position a track sends exactly as written: its `channel_messages`. |
 | sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
@@ -84,13 +87,13 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | Track lanes and bars marked with Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |
-| position | Song metadata uses song `bar`, `beat` and `tick`. Notes and curves use section `position` (`bar:beat:tick`). Occurrence marks use section bars with optional pass or appended bars. |
-| location | A tag’s tracks and section identities, numeric occurrence and performed bar range. |
+| position | Notes and curve points use `position` (`bar:beat:tick`), counted in the section. Reads of what plays give positions over the song. |
+| location | A tag’s tracks, and the sections and their bars it covers. |
 | warning | A message such as the `warnings` naming tags whose tick coverage changed on rebar. |
 | not played | What the song keeps without playing it, including silent entries preserved by rebar and pitched material outside MIDI range after transpose. Results list it as `not_played`. |
 | returned | What plays again after a write, and the tags found again, listed as `returned` in its answer. |
-| marker | A named position in the song, in the MIDI file. Every section's name is one; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
+| marker | A named position in the song, in the MIDI file. Every section's start is one, by its name or its own `marker` text; `set_song_info` adds more. Different from a tag: a marker goes into the MIDI file. |
 | cue point | A position where something happens alongside the music (a sound effect, a scene), in the MIDI file. |
-| unset | In song info, track, effects, section and occurrence settings, names of settings to take away or return to their default, or of whole lists to take away; in a clip, whole automation fields, kept points included. |
+| unset | In song info, track, effects and section settings, names of settings to take away or return to their default, or of whole lists to take away; in a clip, whole automation fields, kept points included. |
 
-Track and section names, like the title and texts, have no length limit, and the tools never shorten them. Keep names short labels (`Piano`, `Chorus`): you and the person point at the music with them, and the studio shortens long ones on screen. A name is kept exactly as given; a call finds a track, section or tag by it without counting white space at either end or how its letters are composed (Unicode NFC), so `Piano ` calls `Piano`. For the same reason a song cannot have two tracks, two sections or two tags whose names differ only so: in `set_structure` such a name is the section that already has it. To respell a section's name, give it with `copy_of` naming that same section (`{"name": "Verse", "copy_of": "Verse "}`) and leave the old spelling out.
+Track and section names, like the title and texts, have no length limit, and the tools never shorten them. Keep names short labels (`Piano`, `Chorus`): you and the person point at the music with them, and the studio shortens long ones on screen. A name is kept exactly as given; a call finds a track, section or tag by it without counting white space at either end or how its letters are composed (Unicode NFC), so `Piano ` calls `Piano`. For the same reason a song cannot have two tracks, two sections or two tags whose names differ only so. `new_name` renames a track (`set_track`), a section (its row in `set_structure`) or a tag (`set_tag`), a mere respelling included.

@@ -39,7 +39,7 @@ After changing the melody, ask the assistant to refit the words. Press **Sing** 
 
 Ask the assistant for what you want to hear, such as "follow how the guide swells", "slide into the last word" or "less vibrato in bar 12". It writes the vocal's level, pitch and voice note by note, and can take what the guide plays as a start. Press **Sing** to hear it. Later guide edits leave those directions stored on the vocal. Ask again to start over from the guide.
 
-**ⓘ** shows the expression written now and what the engine received for the saved recording. It follows changes while open. Each occurrence and repeat pass has its own directions. Replacing a chorus with a copy or writing out a repeat can leave directions on the original notes, even on a locked vocal whose words still fit. Check the entries kept for notes the vocal no longer sings. Your recording stays the same, but the next render omits those directions.
+**ⓘ** shows the expression written now and what the engine received for the saved recording. It follows changes while open. Each section has its own directions, and a copied chorus can be sung another way. Putting another section in a section's place can leave directions on the original notes, even on a locked vocal whose words still fit. Check the entries kept for notes the vocal no longer sings. Your recording stays the same, but the next render omits those directions.
 
 Only listening tells what is heard. A voice takes only some controls. When it can't take one you asked for, the render is refused with the reason and the last recording stays. See [Expression](../bandroom/guide/composing/expression.md).
 

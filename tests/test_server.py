@@ -17,7 +17,7 @@ from bandroom.mcp_tools import _answer
 from bandroom.server import create_server
 from bandroom.workspace import MAIN_AGENT_ID, command
 
-from .conftest import new_occurrences, REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, finished, multibyte, payload, reference_name, reference_song, registered_tools, tool
+from .conftest import REFERENCE_OWNERS, REFERENCE_TRACKS, SECOND_AGENT, call, error, finished, multibyte, payload, reference_name, reference_song, registered_tools, tool
 
 
 # --- tools ---------------------------------------------------------------
@@ -27,7 +27,7 @@ def test_join(song):
     data = payload(tool(song, "join"))
     assert (set(data), data["agent_id"], data["role"]) == ({"agent_id", "role", "song", "work"}, MAIN_AGENT_ID, "main")
     assert data["work"]["id"] == song["store"].work.id and data["work"]["origin"] == {"kind": "new"}  # the work the song is of
-    assert [(s["section"], s["bars"]) for s in data["song"]["occurrences"]] == [("A", 2), ("B", 1), ("A", 2)]
+    assert [(s["section"], s["bars"]) for s in data["song"]["sections"]] == [("A", 2), ("B", 1), ("A2", 2)]
 
 
 def test_get_state_views(song):
@@ -36,8 +36,8 @@ def test_get_state_views(song):
     whole = payload(tool(song, "get_state", {"detail": "song"}))
     assert whole["library"]["instrument"] == sorted(t["instrument"] for t in song["store"].state["tracks"].values())
 
-    section = payload(tool(song, "get_state", {"detail": "section", "section": "A"}))
-    assert [o["start_bar"] for o in section["occurrences"]] == [1, 4] and "Piano" in section["clips"]
+    section = payload(tool(song, "get_state", {"detail": "section", "section": "A2"}))
+    assert (section["start_bar"], section["bars"]) == (4, 2) and "Piano" in section["clips"]
 
     notes = payload(tool(song, "get_state", {"detail": "notes", "section": "A", "track": "Piano"}))
     assert notes["notes"] == [["1:1:0", "C4", 960, 90]]
@@ -303,8 +303,8 @@ def the_largest_summary(empty):
     (a title has no length limit at all), so this is measured on names as long as a person gives them."""
     reference_song(empty, in_multibyte=True)
     store = empty["store"]
-    last = payload(tool(empty, "get_state"))["occurrences"][-1]["section"]
-    payload(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": last},
+    last = payload(tool(empty, "get_state"))["sections"][-1]["section"]
+    payload(tool(empty, "set_structure", {"sections": [{"name": last,
         "tempo_map": [{"bar": 1, "bpm": 96}, {"bar": 3, "bpm": 70, "ramp": True}], "key_changes": [{"bar": 1, "key": "Bb"}]}]}))
     for i in range(1000):  # a long session, so revisions take four digits
         store.append("human", "track_updated", {"track": reference_name("Bass", True), "mix": {"volume": i % 100}})
@@ -498,11 +498,11 @@ def test_the_summary_says_a_track_owner_only_when_not_the_main_agent(empty):
 
 def test_what_the_summary_leaves_out_is_read_one_level_down(empty):
     reference_song(empty)
-    payload(tool(empty, "set_song_info", {"markers": [{"bar": 5, "text": "first verse"}]}))
+    payload(tool(empty, "set_song_info", {"markers": [{"section": "Verse", "bar": 3, "text": "first verse"}]}))
     payload(tool(empty, "set_effects", {"reverb": {"type": "plate"}}))
     summary = payload(tool(empty, "get_state"))
     song = payload(tool(empty, "get_state", {"detail": "song"}))
-    assert (song["copyright"], song["markers"], song["effects"]["reverb"]["type"]) == ("(c) 2026 The Band", [{"bar": 5, "text": "first verse"}], "plate")
+    assert (song["copyright"], song["markers"], song["effects"]["reverb"]["type"]) == ("(c) 2026 The Band", [{"section": "Verse", "bar": 3, "text": "first verse"}], "plate")
     assert song["library"]["instrument"] == sorted(t["instrument"] for t in summary["tracks"])
     for row in summary["tracks"]:
         whole = payload(tool(empty, "get_state", {"detail": "track", "track": row["track"]}))
@@ -521,11 +521,11 @@ def test_names_and_texts_of_any_length_are_kept_and_shown_whole(empty):
     long_title = "A Title Brought In From Another Program " * 40
     long_name = "Solo_" + "Cello" * 60
     payload(tool(empty, "set_song_info", {"title": long_title, "copyright": "(c) " + "x" * 5000}))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "Introduction_" + "A" * 300, "bars": 2}], "occurrences": new_occurrences("Introduction_" + "A" * 300)}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "Introduction_" + "A" * 300, "bars": 2}], "order": ["Introduction_" + "A" * 300]}))
     payload(tool(empty, "create_track", {"track": long_name, "instrument": "Cello", "style": "slow " * 2000}))
     summary = payload(tool(empty, "get_state"))
     assert summary["title"] == long_title and summary["tracks"][0]["track"] == long_name
-    assert summary["occurrences"][0]["section"] == "Introduction_" + "A" * 300
+    assert summary["sections"][0]["section"] == "Introduction_" + "A" * 300
     assert len(payload(tool(empty, "get_state", {"detail": "song"}))["copyright"]) == 5004
     assert payload(tool(empty, "get_state", {"detail": "track", "track": long_name}))["style"] == "slow " * 2000
 

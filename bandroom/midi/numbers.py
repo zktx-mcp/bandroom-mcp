@@ -45,7 +45,7 @@ NULL_PARAMETER = (DATA_BYTE_MAX, DATA_BYTE_MAX)  # the parameter number that sel
 RPN_BEND_RANGE, RPN_FINE_TUNING, RPN_COARSE_TUNING, RPN_MODULATION_DEPTH_RANGE = 0, 1, 2, 5
 # Channel mode messages by name: their controller number (the controllers 120-127).
 MODE_CONTROLLERS = {
-    "all_sound_off": 120, "reset_all_controllers": 121, "all_notes_off": 123,
+    "all_sound_off": 120, "reset_all_controllers": 121, "local_control": 122, "all_notes_off": 123,
     "omni_off": 124, "omni_on": 125, "mono_on": 126, "poly_on": 127,
 }  # fmt: skip
 MODE_RANGE = range(120, DATA_BYTE_VALUES)

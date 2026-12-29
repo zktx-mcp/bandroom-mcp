@@ -282,6 +282,36 @@ async def check_sung_lines_are_mixed_by_frame_with_their_gains_and_their_mutes()
         assert not any(a["type"] == "failed" for a in out["answers"])
 
 
+async def check_a_sung_line_sounds_on_after_every_track_of_the_file_has_ended():
+    # Two seconds of song whose instrument tracks and conductor end by its middle, at ends of their own. A line sung from
+    # before the last of these ends sounds on to its own end, and the song plays on to the end of its sections: in the
+    # studio's play and in the common audio output, asked for more than there is.
+    line = {"id": 4, "sha256": "e" * 64, "track": VOCAL_A, "seconds": 0.9, "rate": 48_000, "samples": 48_000, "mix": sung_mix(pan=0)}
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 1, bpm=120)
+        for track, beat in (("Lead", 3), ("Bass", 2)):
+            await ask(empty, "create_track", track=track, instrument=73)
+            await write(empty, track)
+            await ask(empty, "set_track", track=track, track_end={"section": "A", "bar": 1, "beat": beat})
+        await ask(empty, "set_song_info", track_end={"section": "A", "bar": 1, "beat": 2})
+        read = await studio(empty)
+        assert max(m["tick"] for m in read["playback"]["schedule"]["messages"]) == BAR // 2 < read["total_ticks"] == BAR
+        tracks = [track_row(read, track)["id"] for track in ("Lead", "Bass")]  # switched off: what sounds is the line alone
+        _, out, played = await scene(empty, "sung-past-the-tracks", lambda page: [
+            {"send": {"type": "mute", "origins": tracks}}, page.prepare(1, 0, [line]), {"supply": True}, {"until": "ended", "limit": 1000},
+        ], vocals={"4": [0.5] * line["samples"]})
+        ended = reply(out, 1, "ended")
+        assert (ended["frame"], ended["tick"], ended["finished"]) == (96_000, BAR, True)
+        frames, data, sung = await engine_module.common_audio(
+            empty["ws"], engine_module.performance(empty["ws"], empty["store"].state), 0.0, 3.0,
+            sung=[(line, array.array("f", [0.5] * line["samples"]).tobytes())], mute={"origins": tracks})
+        assert (frames, sung) == (96_000, [VOCAL_A])
+        for samples in (played, array.array("f", data)):
+            assert set(channel(samples, 0, 43_201, 91_199)) == {0.5}  # through frame 48000, where the last track ends
+            assert set(channel(samples, 0, 0, 43_200)) == set(channel(samples, 0, 91_200, 96_000)) == {0.0}
+
+
 def window(samples, first_quantum, last_quantum):
     """The loudest sample of the quanta from ``first_quantum`` to before ``last_quantum``."""
     return peak(samples, first_quantum * QUANTUM, last_quantum * QUANTUM)
@@ -390,8 +420,10 @@ async def check_a_mix_previewed_leaves_a_level_a_curve_holds_and_sets_a_send_nev
             song = await studio(empty)
             origin = track_row(song)["id"]
             sent = [m for m in song["playback"]["schedule"]["messages"] if m["origin"] == origin and m["data"][0] & 0xF0 == 0xB0]
-            assert [(m["tick"], m["data"][1:], m.get("mix", False)) for m in sent if m["data"][1] in (7, 10, 91, 93)] == [
-                (0, [7, 60], False), (0, [10, 64], "pan" not in curved), (0, [91, 0], "reverb" not in curved)]
+            # each level once, by its controller: the mix's own are the marked ones and go out before a curve's
+            levels = [(m["tick"], m["data"][1:], m.get("mix", False)) for m in sent if m["data"][1] in (7, 10, 91, 93)]
+            assert sorted(levels) == [(0, [7, 60], False), (0, [10, 64], "pan" not in curved), (0, [91, 0], "reverb" not in curved)]
+            assert [marked for *_, marked in levels] == sorted((marked for *_, marked in levels), reverse=True)
 
             def steps(page, mix):
                 played = [page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200}]
@@ -496,7 +528,7 @@ async def check_a_release_starts_at_its_own_frame_however_the_engine_is_moved_to
     async with project() as empty:
         await install(empty, generators=DECAY_TO_SUSTAIN)
         await start(empty, 1, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": GM2_ON}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "data": GM2_ON}])
         await ask(empty, "create_track", track="Lead", instrument=0)
         await write(empty, notes=[{"position": "1:2:24", "pitch": 60, "duration": 24, "velocity": 96}],
                     controllers=[{"controller": "sustain", "shape": "step", "points": [["1:1:0", 0], ["1:2:63", 127]]}])
@@ -543,7 +575,7 @@ async def check_a_tuned_key_taken_over_sounds_where_the_new_key_sounds():
             tuning = [60, 61, 64, 0]
             if fraction:
                 tuning.extend([target, target, fraction, 0])
-            await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": [127, 127, 8, 2, 40, len(tuning) // 4, *tuning]}])
+            await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "data": [127, 127, 8, 2, 40, len(tuning) // 4, *tuning]}])
             await ask(empty, "create_track", track="Lead", instrument=40)
             controls = [{"controller": 84, "shape": "step", "points": [["1:2:0", 60]]}]
             if time:
@@ -609,9 +641,9 @@ async def check_a_held_transfer_restarts_with_its_material_outside_the_zone_rang
         await install(empty)
         await start(empty, 1, bpm=120)
         # Program 73 admits key 11. Its transferred program 40 material instead sounds at -1.
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": [127, 127, 8, 2, 73, 1, 11, 12, 0, 0]}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "data": [127, 127, 8, 2, 73, 1, 11, 12, 0, 0]}])
         await ask(empty, "create_track", track="Lead", instrument=40, coarse_tuning=-12, gs={"scale_tuning": [0] * 11 + [5]})
-        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 1, "beat": 2, "instrument": 73}])
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"section": "A", "bar":1, "beat": 2, "instrument": 73}])
         await write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": "2n"},
                                   {"position": "1:2:0", "pitch": 11, "duration": "2n"}],
                     controllers=[{"controller": 84, "points": [["1:2:0", 60]]}])
@@ -657,7 +689,7 @@ async def check_a_run_that_cannot_be_made_leaves_the_playback():
         await install(empty)
         await start(empty)
         await ask(empty, "create_track", track="Lead", instrument=73)
-        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 40}])
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"section": "A", "bar":2, "instrument": 40}])
         await write(empty)
         with patch.object(engine_module, "_RUNS", {}):  # no run of this performance kept from another check
             with patch.object(host, "run", side_effect=OSError(errno.ENOENT, "No such file or directory", "node")):

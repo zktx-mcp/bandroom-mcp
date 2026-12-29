@@ -23,15 +23,22 @@ SPECIAL_AUTHORS = ("human", "system")
 NEW_SONG = {"key": "C", "bpm": 120, "time_sig": "4/4"}
 # Song info every song has, from its creation on, and `unset` never takes away: its title and starting values.
 SONG_ALWAYS_SET = ("title", "key", "bpm", "time_sig")
-# Lists of things placed on the song's bars. A rebar records not_played on a kept entry so that its written address
-# can stay the same even when the new grid would play it.
+# Lists of things placed at an address in a section, by the section's id. An entry with KEPT_SILENT is one a rebar found
+# out of play: it keeps the address it was written at and stays silent even where the new bars have such a place, until
+# another edit opens that place again (``core.signature``). Reads show it, so it is told from one written to play.
 SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
+KEPT_SILENT = "kept_silent"
+# Where a MIDI track of the file ends (its End of Track), an address held only when written: of the song for the
+# conductor track, and of each instrument track.
+TRACK_END = "track_end"
 # Groups of settings held by name, each group only while something in it is set: a change lays its settings over the ones
 # held, null takes one back to its default, and `unset` takes the group away. ``synthesizer``: what the song or a track
 # sets on the synthesizer that no MIDI message carries (``export/synthesizer.py``).
 SONG_GROUPS = ("synthesizer",)
-SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset", *SONG_GROUPS)  # song info with no default value: `unset` takes it away
-TRACK_PLACED = ("instrument_changes", "mode_messages", "texts", "system_exclusive", "sequencer_specific")
+# Song info with no value of its own until written: `unset` takes it away. ``metronome``: what the file's time signature
+# events say of the metronome click where a section says nothing else.
+SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset", "metronome", TRACK_END, *SONG_GROUPS)
+TRACK_PLACED = ("instrument_changes", "mode_messages", "channel_messages", "texts", "system_exclusive", "sequencer_specific")
 # Track fields held only when the track has them, shown only then, and taken away by `unset` (they have no default
 # value): its tunings and groups of settings (``TRACK_GROUPS``: its GS and XG part settings and the synthesizer's), and
 # the names it sends. One membership; a track shows the settings first, and `unset` lists the names first.
@@ -45,9 +52,11 @@ TUNING_SETTINGS = {
 TRACK_TUNINGS = tuple(TUNING_SETTINGS)
 TRACK_GROUPS = ("gs", "xg", "synthesizer")
 _TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, *TRACK_GROUPS)
-TRACK_NAMES_HELD = ("program_name", "device_name")
+# The names a track sends at its start. ``midi_instrument_name`` stands in place of the instrument's own name in the file's
+# instrument name event, and ``file_author`` in place of the author text; an empty one sends none.
+TRACK_NAMES_HELD = ("program_name", "device_name", "midi_instrument_name", "file_author")
 TRACK_EXTRAS = (*_TRACK_SETTINGS_HELD, *TRACK_NAMES_HELD)
-TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, *_TRACK_SETTINGS_HELD)
+TRACK_UNSETTABLE = (*TRACK_NAMES_HELD, TRACK_END, *_TRACK_SETTINGS_HELD)
 # A vocal track (``kind`` VOCAL): it shares a track's name, id, order, owner, mix and mute, and holds instead of an
 # instrument and clips what sings and what is sung. Its settings say what sings its words (``core.lyrics``): the
 # voicebank and its color, the vocoder, and by language how it is pronounced and the lexicons, each held only when
@@ -71,8 +80,8 @@ def require_project(state: dict[str, Any]) -> None:
 
 
 def written_entry(item: dict[str, Any]) -> dict[str, Any]:
-    """The entry as written, without its stored playback state."""
-    return {key: value for key, value in item.items() if key != "not_played"}
+    """A placed entry without whether a rebar left it silent (``KEPT_SILENT``): what is known of it across that."""
+    return {key: value for key, value in item.items() if key != KEPT_SILENT}
 
 
 def empty_state() -> dict[str, Any]:
@@ -165,26 +174,33 @@ def add_to_library(state: dict[str, Any], revision: int, author: str, p: dict[st
     item["versions"][str(p["version"])] = {"body": p["body"], "description": p.get("description", ""), "author": author, "revision": revision}
 
 
-def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    state["structure"] = {key: p[key] for key in ("sections", "occurrences", "occurrence_settings")}
-    copies = p.get("copy_of", {})
-    renamed = p.get("renamed", {})
-    for by_section in state["clips"].values():
-        copied = {
-            name: {**by_section[source], "clip": {**by_section[source]["clip"], "section": name}, "revision": revision}
-            for name, source in copies.items() if source in by_section
+def rename_sections(state: dict[str, Any], renamed: dict[str, str]) -> None:
+    """Give sections other names: ``renamed``, by the name each has. Its clips go by its name; everything else that
+    belongs to it is held by its id."""
+    structure = state["structure"]
+    structure["sections"] = {renamed.get(name, name): section for name, section in structure["sections"].items()}
+    structure["order"] = [renamed.get(name, name) for name in structure["order"]]
+    for track, by_section in state["clips"].items():
+        state["clips"][track] = {
+            renamed.get(name, name): {**entry, "clip": {**entry["clip"], "section": renamed[name]}} if name in renamed else entry
+            for name, entry in by_section.items()
         }
-        for source in renamed:
-            by_section.pop(source, None)
-        by_section.update(copied)
+
+
+def _structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """The sections and their order as the change leaves them, with what it changed of what belongs to them: clips, by
+    the fields that changed (a copied one: all of them), the lists placed on the song and its tracks, and the words and
+    expression of the vocal tracks a copy took in."""
+    if "renamed" in p:
+        rename_sections(state, p["renamed"])
+    state["structure"] = {key: p[key] for key in ("sections", "order")}
     for track, by_section in p.get("clips", {}).items():
         for section, update in by_section.items():
-            state["clips"][track][section].update(update)
-    for field, entries in p.get("song_positions", {}).items():
-        hold(state["song"], field, entries)
-    for track, fields in p.get("track_positions", {}).items():
-        for field, entries in fields.items():
-            hold(state["tracks"][track], field, entries)
+            state["clips"].setdefault(track, {}).setdefault(section, {}).update(update)
+    for holder, fields in ((state["song"], p.get("song_positions", {})),
+                           *((state["tracks"][track], fields) for track, fields in (*p.get("track_positions", {}).items(), *p.get("vocals", {}).items()))):
+        for field, value in fields.items():
+            hold(holder, field, value)
 
 
 def _effects_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -215,7 +231,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "owner": p["owner"],
         "id": revision,
     }
-    for key in ("mix", "bend_range", *_TRACK_SETTINGS_HELD):  # held only when given
+    for key in ("mix", "bend_range", *TRACK_UNSETTABLE):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
@@ -223,7 +239,7 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     _library_entries(state, revision, author, p)
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, *TRACK_TUNINGS, *VOCAL_SETTINGS):
+    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, TRACK_END, *TRACK_TUNINGS, *VOCAL_SETTINGS):
         if key in p:
             track[key] = p[key]
     for key in TRACK_PLACED:  # held only while there are some

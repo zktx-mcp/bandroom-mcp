@@ -4,7 +4,7 @@ it is then written with.
 It is read once, when it is written: what is kept is the values, each as any other is (``core.expression``), and none
 says where it came from. What the guide plays is what the reads show of it: a note's velocity as the melody has it, and
 the values the engine holds for the guide's track over the note sung (``core.held``, the read
-``get_state(detail='performed')``), so what the notes of a clip, an occurrence, a reset or a message of the song left it
+``get_state(detail='performed')``), so what the curves of a clip, a reset or a message of the song or the track left it
 at is what is read. A value held steps where it changes, and is kept so: no line is guessed between two steps.
 
 A source is named as the reads name it: ``velocity``; ``bend``, the key's own while it has one and the channel's else;

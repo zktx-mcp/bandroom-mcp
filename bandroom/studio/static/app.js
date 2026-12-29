@@ -476,8 +476,8 @@ export const trackColorOf = (id) => {
   return i < 0 ? "#8a909c" : trackColor(i);
 };
 const sectionColor = (name) => {
-  const names = [...new Set(studio.song.occurrences.map((s) => s.section))];
-  return SECTION_COLORS[names.indexOf(name) % SECTION_COLORS.length];
+  const at = studio.song.sections.findIndex((s) => s.section === name);
+  return SECTION_COLORS[at % SECTION_COLORS.length];
 };
 const pitchName = (p) => studio.song.pitch_names[p]; // named by the server, as the AI's reads name it
 // A tag or memo shown when the deleted ones are not: the server's `shown`, read in this one place.
@@ -963,14 +963,14 @@ function drawArrange() {
   ctx.fillStyle = "#1a1d22";
   ctx.fillRect(0, 0, w, RULER_H + rows * ROW_H);
 
-  if (!studio.song.occurrences.length) {
+  if (!studio.song.sections.length) {
     ctx.fillStyle = "#8a909c";
     ctx.fillText("No song structure yet. Ask your assistant to set one.", 12, RULER_H / 2);
     return;
   }
 
   // ruler: sections on top, bar numbers below
-  for (const s of studio.song.occurrences) {
+  for (const s of studio.song.sections) {
     const x0 = x(s.start_tick);
     const x1 = x(s.start_tick + s.ticks);
     ctx.fillStyle = sectionColor(s.section);
@@ -1005,7 +1005,7 @@ function drawArrange() {
     const pitches = t.notes.map((n) => n[2]);
     const lo = Math.min(...pitches);
     const span = Math.max(Math.max(...pitches) - lo, 1);
-    for (const s of studio.song.occurrences) {
+    for (const s of studio.song.sections) {
       if (!t.clips[s.section]) continue;
       const x0 = x(s.start_tick) + 1;
       const x1 = x(s.start_tick + s.ticks) - 2;
@@ -1025,7 +1025,7 @@ function drawArrange() {
 
   // section boundaries over the lanes
   ctx.fillStyle = "#3a404b";
-  for (const s of studio.song.occurrences) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
+  for (const s of studio.song.sections) ctx.fillRect(x(s.start_tick), RULER_H, 1, rows * ROW_H);
 
   // tags: a strip along the top of each tagged lane (or under the ruler for a tag on every track)
   tagMarks = [];
@@ -1141,7 +1141,7 @@ function drawRoll() {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#262a31";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of studio.song.occurrences) {
+  for (const s of studio.song.sections) {
     ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
@@ -1305,7 +1305,7 @@ function drawLanes(panel, owner, automation, modes) {
     ctx.fillStyle = line.isBar ? "#3a404b" : "#23262d";
     ctx.fillRect(Math.round(line.tick * scale), 0, 1, h);
   }
-  for (const s of studio.song.occurrences) {
+  for (const s of studio.song.sections) {
     ctx.fillStyle = sectionColor(s.section);
     ctx.fillRect(Math.round(s.start_tick * scale), 0, 2, h);
   }
@@ -1353,7 +1353,7 @@ function drawLanes(panel, owner, automation, modes) {
 const rollOffset = () => $("roll-scroll").scrollLeft;
 $("roll-scroll").addEventListener("scroll", drawCurves);
 
-const laneLabel = (c) => (c.automatic ? `${c.label ?? c.name} (automatic)` : c.label ?? c.name);
+const laneLabel = (c) => c.label ?? c.name;
 const curveRow = (y) => Math.floor((y - 4) / CURVE_ROW_H);
 
 // The plot's top is the origin of the full list, even when its canvas shows only the lower rows.
@@ -1699,7 +1699,7 @@ const ofShown = (gesture) => studio.isCurrent(gesture.project);
 // not answer). Picking a tag and moving the playhead only look at the song shown, and stay.
 const selects = (gesture) => ofShown(gesture) && !studio.readiness();
 // Whether the song shown can take a gesture: it has bars to point at.
-const takesGestures = () => !!studio.song?.occurrences.length && barCount() > 0;
+const takesGestures = () => !!studio.song?.sections.length && barCount() > 0;
 
 // The gesture ends, with the box it was drawing (``gesture.box``, never sent); the caller draws the picture again.
 function endGesture() {
@@ -1767,7 +1767,7 @@ for (const view of Object.values(views)) {
     if (gesture.box) drawArrange();
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!studio.song?.occurrences.length) return;
+    if (!studio.song?.sections.length) return;
     if (gesture?.view !== view) {
       if (view === views.arrange) hovering = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
       canvas.style.cursor = cursorOf(gestureAt(view, e));
@@ -1820,7 +1820,7 @@ for (const view of Object.values(views)) {
 // (``announce``), which decide whether a selection can be made.
 function pointHere() {
   if (gesture) gesture.view.canvas.style.cursor = cursorOf(gesture);
-  else if (hovering && studio.song?.occurrences.length) views.arrange.canvas.style.cursor = cursorOf(gestureAt(views.arrange, hovering));
+  else if (hovering && studio.song?.sections.length) views.arrange.canvas.style.cursor = cursorOf(gestureAt(views.arrange, hovering));
 }
 function shiftCursor(e) {
   if (e.key !== "Shift" || !hovering) return;

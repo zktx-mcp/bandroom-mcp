@@ -7,7 +7,7 @@ import pytest
 from bandroom.core.layout import song_layout
 from bandroom.export.tempo import tempo_points
 
-from .conftest import new_occurrences, error, payload, tool
+from .conftest import error, payload, tool
 from .midi_view import exported, tempos, track
 
 
@@ -15,15 +15,15 @@ BAR = 1920  # 4/4 at 480 ticks per quarter note
 
 
 def write_tempo(session, tempo_map, *, section="A"):
-    return tool(session, "set_structure", {"occurrence_settings": [{"occurrence": {"last": section}, "tempo_map": tempo_map}]})
+    return tool(session, "set_structure", {"sections": [{"name": section, "tempo_map": tempo_map}]})
 
 
 def read_tempo(session):
-    return payload(tool(session, "get_state", {"detail": "section", "section": "A"}))["occurrence_settings"][0]["tempo_map"]
+    return payload(tool(session, "get_state", {"detail": "section", "section": "A"}))["tempo_map"]
 
 
 def build(song, bars=8) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": bars, "chords": "C | G"}], "occurrences": new_occurrences("A")}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": bars, "chords": "C | G"}], "order": ["A"]}))
 
 
 def test_a_song_without_changes_keeps_its_one_tempo(empty) -> None:
@@ -38,7 +38,7 @@ def test_sudden_and_gradual_changes(empty) -> None:
     payload(write_tempo(empty, [{"bar": 7, "beat": 3, "bpm": 120}, {"bar": 5, "bpm": 96}, {"bar": 7, "bpm": 60, "ramp": True}]))
     assert read_tempo(empty) == [{"bar": 5, "bpm": 96}, {"bar": 7, "bpm": 60, "ramp": True}, {"bar": 7, "beat": 3, "bpm": 120}]
     changes = tempos(exported(empty))
-    assert changes[0] == (0, 96.0) and not any(0 < tick <= 4 * BAR for tick, _ in changes)
+    assert [change for change in changes if change[0] <= 4 * BAR] == [(0, 96.0), (4 * BAR, 96.0)]  # nothing before the first mark
     slowing = [(t, b) for t, b in changes if 4 * BAR < t < 6 * BAR]
     assert len(slowing) == 2 * BAR // 120 - 1  # a step every 120 ticks between the two changes
     assert [b for _, b in slowing] == sorted((b for _, b in slowing), reverse=True) and slowing[0][1] < 96 and slowing[-1][1] > 60
@@ -59,12 +59,12 @@ def test_tempo_changes_leave_the_structure_alone(empty) -> None:
     assert payload(tool(empty, "get_state"))["bpm"] == 96
 
 
-def test_occurrence_tempo_tells_what_it_keeps_but_does_not_play(empty) -> None:
+def test_a_sections_tempo_tells_what_it_keeps_but_does_not_play(empty) -> None:
     build(empty, bars=4)
     payload(write_tempo(empty, [{"bar": 4, "bpm": 96}]))
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))  # bar 4 is gone; its change is kept
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))  # bar 4 is gone; its change is kept
     done = payload(write_tempo(empty, [{"bar": 1, "bpm": 72}]))
-    assert done["not_played"] == ["occurrence_settings[last=A]: tempo_map[1]"]
+    assert done["not_played"] == ["A: tempo_map[1]"]
 
 
 def test_any_tempo_a_midi_file_holds_is_written(empty) -> None:
@@ -98,5 +98,6 @@ def test_wrong_tempo_changes_are_refused(empty, tempo_map, where) -> None:
     assert empty["store"].latest_revision() == revision
 
 
-def test_tempo_needs_a_structure(empty) -> None:
-    assert error(write_tempo(empty, [{"bar": 1, "bpm": 80}]))["code"] == "BAD_PAYLOAD"
+def test_tempo_needs_a_section(empty) -> None:
+    refused = error(write_tempo(empty, [{"bar": 1, "bpm": 80}]))
+    assert (refused["code"], refused["where"]) == ("BAD_SECTION", "sections[0].bars")  # a new one says how many bars it has

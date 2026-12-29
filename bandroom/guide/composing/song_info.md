@@ -2,7 +2,7 @@
 
 `set_song_info` changes the song's title, starting values and MIDI metadata such as copyright, markers and cue points. Give only what should change.
 
-A list is always the whole list, and it replaces what is on the song's bars; an empty list removes them. What is kept but not played stays (see below).
+A list is always the whole list, and it replaces what plays; an empty list removes that. What is kept but not played stays (see below). Every entry has an address: `section`, the `bar` counted in it, and optionally `beat` and `tick` (see Addresses in `structure`), so it moves with its section. Entries may come in any order.
 
 ```json set_song_info
 {"title": "Late Train", "bpm": 90, "key": "D", "time_sig": "4/4"}
@@ -11,30 +11,32 @@ A list is always the whole list, and it replaces what is on the song's bars; an 
 | Field | Meaning |
 |---|---|
 | `title` | The song's name. |
-| `key` | Fallback for sections without a key. Use `C`, `G`, `F#`, `Bb`, ... or minor `Am`, `F#m`, `Bbm`, ... |
-| `bpm` | Fallback for sections without a tempo, in quarter notes per minute. |
+| `key` | The key the song starts in, until a section writes another. Use `C`, `G`, `F#`, `Bb`, ... or minor `Am`, `F#m`, `Bbm`, ... |
+| `bpm` | The tempo the song starts at, until a section writes another, in quarter notes per minute. |
 | `time_sig` | Default for new sections. Use `4/4`, `3/4`, `6/8`, `12/8`, `5/4`, ... (a numerator of 1–255 over 1, 2, 4, 8, 16, 32, 64 or 128). |
 | `copyright` | The copyright notice, as text. |
 | `sequence_number` | A number 0-65535 that identifies this song among others. |
 | `smpte_offset` | Where the song starts on an SMPTE clock (for video): `frame_rate` (24, 25, 29.97 or 30) and `hours`, `minutes`, `seconds`, `frames`, `fractional_frames` (hundredths of a frame), each 0 when left out. |
-| `markers` | The whole list of markers: `bar` (over the whole song), `beat` and `tick` (optional) and `text`, in time order. Each section's name is already a marker; these are added. An empty list removes them. |
+| `metronome` | What the time signature events say of the click: `clocks_per_click` (MIDI clocks in a click, 24 to a quarter note; 24 when left out) and `notated_32nds_per_quarter` (8), each 0–255. A section or a signature change can say its own (see `structure`). No note and no timing depends on it. |
+| `track_end` | Where the file's first track, the song's own (its tempo, signatures, markers and messages), ends: an address, or a section's end (the bar after its last). Left out, it ends with the song. It never changes how long the song plays (see Track ends in `channel`). |
+| `markers` | The whole list of markers: an address and `text`. Each section's start is already a marker (its name, or its own `marker` text); these are added. An empty list removes them. |
 | `cue_points` | The whole list of cue points (where something happens: a sound effect, a scene), the same shape as `markers`. |
 | `texts` | The whole list of text events on the song, the same shape as `markers`. |
-| `system_exclusive` | The whole list of what the song sends to the whole synthesizer, each at a position: a reset, effects, tunings and drum kits by name, or bytes (below). An empty list removes them. |
-| `sequencer_specific` | The whole list of sequencer-specific meta events: a position and `data`, the bytes after the length (a manufacturer ID first, one byte or three starting with 0; each 0–255), for a program that reads them. An empty list removes them. |
+| `system_exclusive` | The whole list of what the song sends to the whole synthesizer, each at an address: a reset, effects, tunings and drum kits by name, or bytes (below). An empty list removes them. |
+| `sequencer_specific` | The whole list of sequencer-specific meta events: an address and `data`, the bytes after the length (a manufacturer ID first, one byte or three starting with 0; each 0–255), for a program that reads them. An empty list removes them. |
 | `synthesizer` | Settings of the studio's own synthesizer for the whole song (below). |
-| `unset` | Names of `copyright`, `sequence_number`, `smpte_offset` or `synthesizer` to take away, or of a list above to take away whole, what is kept but not played included. |
+| `unset` | Names of `copyright`, `sequence_number`, `smpte_offset`, `metronome`, `synthesizer` or `track_end` to take away, or of a list above to take away whole, what is kept but not played included. |
 
-The heading shows the effective opening `bpm`, `key` and `time_sig`. The reply and song detail give `starting_values` with the stored values. The stored signature is the default for new sections. Tempo and key are fallbacks for sections without their own values. Edit section grids and occurrence changes with `set_structure` (see `structure` and `tempo`).
+The heading shows the opening `bpm`, `key` and `time_sig` as they play. The reply and song detail give `starting_values` with the stored values. The stored signature is the default for new sections. Edit section grids, tempo and key changes with `set_structure` (see `structure` and `tempo`).
 
-An instrument track can carry its own `program_name`, `device_name`, `texts`, `system_exclusive` and `sequencer_specific` (see `set_track` in `tools`).
+An instrument track can carry its own `program_name`, `device_name`, `midi_instrument_name`, `file_author`, `texts`, `system_exclusive` and `sequencer_specific` (see `set_track` in `tools`).
 
 ## System exclusive
 
-A system exclusive message talks to the synthesizer itself rather than to one channel. Each entry has a position and one thing it sends: a reset message by name, something the whole synthesizer keeps, or a message's bytes:
+A system exclusive message talks to the synthesizer itself rather than to one channel. Each entry has an address and one thing it sends: a reset message by name, something the whole synthesizer keeps, or a message's bytes:
 
 ```json set_song_info system_exclusive
-[{"bar": 1, "message": "gs_reset"}, {"bar": 1, "key_tuning": {"program": 0, "keys": [{"key": "E4", "cents": -14}]}}, {"bar": 9, "data": [65, 16, 66, 18, 64, 3, 0, 1, 17, 43]}]
+[{"section": "Intro", "bar": 1, "message": "gs_reset"}, {"section": "Intro", "bar": 1, "key_tuning": {"program": 0, "keys": [{"key": "E4", "cents": -14}]}}, {"section": "A", "bar": 5, "data": [65, 16, 66, 18, 64, 3, 0, 1, 17, 43]}]
 ```
 
 | Entry | What it sends |
@@ -58,20 +60,20 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 | `gm2_on` | General MIDI 2 System On: sound variations are chosen by `bank_lsb` at bank 121 and drum kits at bank 120. NRPNs are ignored, so clips' `parameters` do nothing. |
 | `xg_on` | Yamaha XG System On: sound variations are chosen by `bank_lsb`, drum kits by bank 127 (the studio's synthesizer plays a sound found at bank 126, XG's sound effects, as a pitched one), and XG's effects play instead of GS's (see `effects`). |
 
-- A system reset can clear earlier settings. To initialize the song, put the reset first in the song list at bar 1, beat 1, tick 0. Bandroom sends the starting instruments, tuning, `gs` and `xg` settings and effects at the beginning. A later reset does not automatically resend them: a `settings` entry of `{}` in a track's own list there sends that track's settings again, an `instrument_changes` entry its instrument (see `channel`), and an `effects` entry sets the effects from there (see `effects`). Check the values after the reset with `detail="performed"`.
+- A system reset can clear earlier settings. To initialize the song, put the reset first in the song list at bar 1, beat 1, tick 0 of the first section. Bandroom sends the starting instruments, tuning, `gs` and `xg` settings and effects at the beginning. A later reset does not automatically resend them: a `settings` entry of `{}` in a track's own list there sends that track's settings again, an `instrument_changes` entry its instrument (see `channel`), and an `effects` entry sets the effects from there (see `effects`). Check the values after the reset with `detail="performed"`.
 - The song's system decides which bank finds a sound. After changing it, read each track's `sound` with `detail="performed"`: a soundfont's own numbers may find another sound there, or none.
 - Any other reset goes as `data`, such as GM System Off, `[126, 127, 9, 2]`, after which the studio's synthesizer starts from GS's defaults; another device may go back to settings of its own. It takes back what the four do, bends that hold and the bend range included (see `channel`). Bytes that are one of the four are kept by its name.
 - A GS device wants 50 ms after GS Reset or GM System On before the next message (General MIDI 2 gives a device 100 ms after GM2 System On), but the file sends the song's settings right after it, at the same moment. On such a device they may be lost, and the song can sound worse than with none; the studio is not affected. Leave it out unless the file is for a synthesizer that needs one. The studio shows beside the revision which systems the song resets to.
 - After `gm_on` a GS synthesizer ignores bank selects and NRPNs. Instrument variations, sounds from other soundfonts, a second drum track, the song's effects, the tracks' `gs` settings and clips' `parameters` may not be heard as written. The performed read shows the effects, the receiving parts and each part's `sound` and held values.
 - `data` is the bytes between F0 and F7, the manufacturer ID first (one byte, or three starting with 0), each 0–127; the file gets them as given, so a Roland message needs its own checksum.
 - Bandroom assigns MIDI channels to instrument tracks when writing the file. Assignments can change as instruments come and go, so a message addressing a part (`40 1x ...`) cannot reliably target a track. For a track's own part use `gs` or `xg`; for a part that listens to another's channel, see Setting one layer alone in `channel`.
-- An instrument track's own list takes `message`, `data`, `settings` and, on a drum track, `drum_keys` (see `channel`). Within each instrument track, `message` and `data` at a position go out in list order before its channel messages, `drum_keys` right after a change of instrument there, because a new kit sets its keys anew, and `settings` after both, except the drum part they choose: it goes out before the instrument. At the opening, the conductor track puts the song’s entries before the effects `set_effects` chose. Each instrument track puts its own `message` and `data` before its instrument, mix, `gs` and `xg` settings. Check the combined result if different tracks send messages at the same tick.
+- An instrument track's own list takes `message`, `data`, `settings` and, on a drum track, `drum_keys` (see `channel`). Within each instrument track, `message` and `data` at a place go out in list order before its channel messages, `drum_keys` right after a change of instrument there, because a new kit sets its keys anew, and `settings` after both, except the drum part they choose: it goes out before the instrument. A `tick_order` changes that (see Order at one tick in `channel`). At the opening, the conductor track puts the song’s entries before the effects `set_effects` chose. Each instrument track puts its own `message` and `data` before its instrument, mix, `gs` and `xg` settings. Check the combined result if different tracks send messages at the same tick.
 - What has a name here or in `mix`, `effects` and `channel` is better written by name: it is checked, and it can be read back. Write `data` for anything else.
 
 ### Master settings
 
 ```json set_song_info system_exclusive
-[{"bar": 1, "master": {"fine_tuning": -32, "coarse_tuning": 0}}, {"bar": 33, "master": {"volume": 12000}}]
+[{"section": "Intro", "bar": 1, "master": {"fine_tuning": -32, "coarse_tuning": 0}}, {"section": "Outro", "bar": 5, "master": {"volume": 12000}}]
 ```
 
 `volume` is 0–16383 (the start), `balance` −8192 to 8191 (0 center), `fine_tuning` −100 to 100 cents and `coarse_tuning` −64 to 63 semitones. Tuning leaves drums alone, and none of them reaches sung lines or what those send into the effects. A value stays until the next entry or a reset.
@@ -85,7 +87,7 @@ A system exclusive message talks to the synthesizer itself rather than to one ch
 `user_drum_set` fills GS user drum set 1 or 2, key by key, with sounds of other kits:
 
 ```json set_song_info system_exclusive
-[{"bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "source_program": 25, "source_key": 40, "pitch": -2}, {"key": 42, "source_program": 0, "source_key": 42, "level": 90}]}}]
+[{"section": "Intro", "bar": 1, "user_drum_set": {"set": 1, "keys": [{"key": 38, "source_program": 25, "source_key": 40, "pitch": -2}, {"key": 42, "source_program": 0, "source_key": 42, "level": 90}]}}]
 ```
 
 - A drum track plays set 1 with the instrument `{"program": 64, "drums": true}` and set 2 with program 65. A soundfont of the song that has a kit of its own at that number plays that kit instead, and an instrument with a `bank_lsb` of 1 (the SC-55's map) finds no user set. Nor does any track in XG or GM2, though the entry is taken there. `sound` in `detail="performed"` tells which it is.
@@ -108,7 +110,7 @@ The song's effects go out as GS or XG messages, which a General MIDI 2 device ne
 Reverb type 4 with a time of 70, and chorus type 2:
 
 ```json set_song_info system_exclusive
-[{"bar": 1, "message": "gm2_on"}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 0, 4]}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 1, 70]}, {"bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 2, 0, 2]}]
+[{"section": "Intro", "bar": 1, "message": "gm2_on"}, {"section": "Intro", "bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 0, 4]}, {"section": "Intro", "bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 1, 1, 70]}, {"section": "Intro", "bar": 1, "data": [127, 127, 4, 5, 1, 1, 1, 1, 2, 0, 2]}]
 ```
 
 - General MIDI 2 has reverb types 0–4 and 8 and chorus types 0–5. Keep to those for a device: only the studio's synthesizer takes more (reverb 5–7 and chorus 6 and 7, the GS types `mix` lists, counted from 0; reverb 8 is its `plate`).
@@ -130,7 +132,7 @@ Reverb type 4 with a time of 70, and chorus type 2:
 - Pitch: `key_shift` (semitones) and `fine_tuning` (cents), both without drums; `pitch_based_key_shift` makes `coarse_tuning` (a track's and `master`'s) bend each sample instead of choosing another key's, and leaves `key_shift` as it is.
 - Playing: `retrigger` (a key struck again ends its earlier note), `interpolation` (how smoothly samples are read), `custom_vibrato` (the vibrato NRPNs play the synthesizer's own vibrato).
 - `get_guide(block="synthesizer")` lists the values each takes, where it starts and what it does, the numbers of `custom_vibrato` too.
-- They hold from the start of the song. To change one on the way, place it in `system_exclusive`: `{"bar": 17, "synthesizer": {"reverb_gain": 0.5}}`, with a value for each it gives, holds from bar 17 until another entry changes it. No reset changes them. An entry gives only what changes, so to go back give the value from before.
+- They hold from the start of the song. To change one on the way, place it in `system_exclusive`: `{"section": "B", "bar": 5, "synthesizer": {"reverb_gain": 0.5}}`, with a value for each it gives, holds from bar 5 of B until another entry changes it. No reset changes them. An entry gives only what changes, so to go back give the value from before.
 - A change of `key_shift` or `pitch_based_key_shift` on the way ends every note that sounds, so place it where notes have ended.
 - The studio, `listen` and `export_wav` play them. No MIDI or RMIDI file carries them, so `export_midi` lists them in `not_in_file`. Where the file matters, choose what MIDI has: `master` or the track volumes for the level, `coarse_tuning` for a track's key.
 - `get_state` with `detail="performed"` shows them as the synthesizer holds them: in `synthesizer_settings`, or among the bars when an entry changes them.
@@ -139,14 +141,14 @@ Reverb type 4 with a time of 70, and chorus type 2:
 
 - A bar has as many beats as its time signature says, and a beat is the time signature's lower number: in `6/8` a bar has six eighth-note beats of 240 ticks.
 - Positions in a clip (`bar:beat:tick`) count bars from the start of the section, each bar in its own time signature. In a section whose second bar is `3/4`, `2:3:0` is that bar's last beat and `2:4:0` is refused.
-- Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar. Occurrence marks use their own grid (see `tempo`).
-- Song and track lists keep their song-bar addresses through ordinary structure edits. Section grids and occurrence settings follow the section or occurrence.
+- Chord beats (`Dm7:2 G7:1`) add up to the beats of their own bar.
+- Tempo and key marks and the entries of song and track lists count bars, beats and ticks the same way, on their section's bars. They keep their address through ordinary structure edits.
 
 ## What is kept but not played
 
-A trim or omission keeps material outside the performed bars. It can return when the position becomes available. See `structure` for the rules after rebar. A section left out of the order keeps its grid, clips, chords and tags. Notes that start in the song and ring past its end stop there in playback, with their written lengths intact.
+Playing fewer bars of a section, or leaving a section out of the order, keeps what is written there. It plays again when the song has its place again. See `structure` for the rules after rebar. A section left out of the order keeps its grid, clips, chords, marks, tags and what the song and its tracks place in it. Notes that start in the song and ring past its end stop there in playback, with their written lengths intact.
 
-A whole write of a song or track position list replaces its entries that play and keeps those that do not, where they are, even one a rebar left silent at an address the song has (see `structure`). You can send those entries back as read. `unset` clears a whole list. Charts keep bars beyond the section's visible end, and clip replacement keeps notes and curve points at positions that no longer play. A clip unsets only its automation fields, so edit kept notes once their section plays their place again. An occurrence's `tempo_map` or `key_changes` written whole keeps only marks with no place in the bars the named occurrence plays: a mark another row's setting overrides is replaced where it has such a place and kept where it has none (see `tempo`). A signature change within the bars of a section out of the order is replaced like the rest.
+A whole write of a song or track list replaces its entries that play and keeps those that do not, where they are, even one a rebar left silent at an address the song has (`kept_silent`, see `structure`). You can send those entries back as read. `unset` clears a whole list. Charts, tempo and key marks and signature changes keep what is beyond the bars their section plays, and clip replacement keeps notes and curve points at positions that no longer play. A clip unsets only its automation fields, so edit kept notes once their section plays their place again.
 
 `get_state` counts items kept but not played in `not_played_count`. Song and instrument track detail list `not_played` when applicable. Clip detail gives it alongside the whole written clip. Every write, a tag or memo write included, answers what it leaves kept: a structure edit all of it, any other write what it newly keeps and what is kept in the lists or clips it wrote. Check `returned` for items reported as playable again. Longer lists may be summarized by `count`, the song's own `song` count, `by_track` (a count per track name) and `read_more`. When two lines' labels read alike but belong to different tracks or to the song, each label ends with whose it is, before the colon: `Keys@Bridge@A (track Keys): notes[0]`, or `(song)`. Tags whose music is absent show as `missing`.
 

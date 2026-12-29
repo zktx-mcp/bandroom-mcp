@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from .conftest import new_occurrences, error, payload, tool
+from .conftest import error, payload, tool
 from .midi_view import exported, track
 
 NOTE = {"pitch": "C4", "duration": "4n", "velocity": 80}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "W", "bars": 2, "chords": "C | G"}, {"name": "B", "bars": 2}], "occurrences": new_occurrences("A", "W", "B")}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "W", "bars": 2, "chords": "C | G"}, {"name": "B", "bars": 2}], "order": ["A", "W", "B"]}))
     payload(tool(song, "create_track", {"track": "Lead", "instrument": "Flute"}))
 
 
@@ -19,8 +19,8 @@ def test_title_key_and_time_signature(empty) -> None:
     assert (out["title"], out["key"], out["time_sig"], out["bar_count"]) == ("Waltz Inside", "D", "4/4", 6)
     assert out["starting_values"]["time_sig"] == "3/4"
     conductor = track(exported(empty), 0)
-    assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 4, 4), (7680, 4, 4)]
-    assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "D"), (3840, "D"), (7680, "D")]
+    assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4)]  # only where it changes
+    assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "D")]
     assert [m.name for _, m in conductor if m.type == "track_name"] == ["Waltz Inside"]
     assert error(tool(empty, "set_song_info", {"key": "D"}))["code"] == "NO_CHANGE"
 
@@ -44,16 +44,14 @@ def test_a_time_signature_change_moves_the_bars_after_it(empty) -> None:
     midi = exported(empty)
     conductor, lead = track(midi, 0), track(midi, 1)
     assert [(t, m.numerator, m.denominator) for t, m in conductor if m.type == "time_signature"] == [(0, 4, 4), (3840, 3, 4), (3840 + 2880, 4, 4)]
-    assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840, "Am"), (3840 + 2880, "E")]  # the song was created in A minor
+    assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840 + 2880, "E")]  # the song was created in A minor
     assert [t for t, m in lead if m.type == "note_on"] == [3840 + 1440 + 960, 3840 + 2880]
     summary = payload(tool(empty, "get_state"))
-    assert [(s["section"], s["start_bar"]) for s in summary["occurrences"]] == [("A", 1), ("W", 3), ("B", 5)]
-    assert [payload(tool(empty, "get_state", {"detail": "section", "section": name}))["occurrences"][0]["start_bar"] for name in ("A", "W", "B")] == [1, 3, 5]
+    assert [(s["section"], s["start_bar"]) for s in summary["sections"]] == [("A", 1), ("W", 3), ("B", 5)]
+    assert [payload(tool(empty, "get_state", {"detail": "section", "section": name}))["start_bar"] for name in ("A", "W", "B")] == [1, 3, 5]
     # The note reads back at its position in the 3/4 bars.
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "W", "track": "Lead"}))
     assert notes["notes"][0][0] == "2:3:0"
-
-
 
 
 def test_invalid_signatures_and_keys_are_refused(empty) -> None:
@@ -62,18 +60,13 @@ def test_invalid_signatures_and_keys_are_refused(empty) -> None:
     for change in ({"bar": 1, "time_sig": "3/4"}, {"bar": 9, "time_sig": "3/4"}, {"bar": 2, "time_sig": "3/5"}):
         assert error(tool(empty, "set_structure", {"sections": [{"name": "W", "time_sig_changes": [change]}]}))["code"] == "BAD_TIME_SIG"
     for change in ({"bar": 2, "key": "H"}, {"bar": 2}):
-        assert error(tool(empty, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "W"}, "key_changes": [change]}]}))["code"] == "BAD_KEY"
+        assert error(tool(empty, "set_structure", {"sections": [{"name": "W", "key_changes": [change]}]}))["code"] == "BAD_KEY"
     assert empty["store"].latest_revision() == revision
 
 
-
-
-
-def test_an_occurrence_with_its_own_time_signature_uses_a_copy(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A", "A")}))
-    first, _ = payload(tool(empty, "get_state"))["occurrences"]
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A2", "copy_of": "A", "time_sig": "6/8"}],
-        "occurrences": [first, *new_occurrences("A2", "A")]}))
+def test_a_copy_takes_a_time_signature_of_its_own(empty) -> None:
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A2", "copy_of": "A", "time_sig": "6/8"}, {"name": "A3", "copy_of": "A"}], "order": ["A", "A2", "A3"]}))
     assert [(tick, msg.numerator, msg.denominator) for tick, msg in track(exported(empty), 0) if msg.type == "time_signature"] == [
         (0, 4, 4), (3840, 6, 8), (3840 + 2 * 1440, 4, 4)
     ]

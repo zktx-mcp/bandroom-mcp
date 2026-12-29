@@ -242,7 +242,7 @@ async function supply(generation, ids, schedule, vocalIds) {
 // Whether a read of the song (its playback) changes only the mix of the performance an instance holds: the same banks,
 // the same synthesizer settings (given to an instance only as it is made), and the same messages but the ones the build
 // marks as mix levels (``mix``: their values, and a send set or no longer set), at the same groups, with the same items
-// beside them at the same places among the unmarked messages.
+// beside them at the same places among the unmarked messages, and the same end, which can be past every message.
 function mixOnly(held, playback) {
   if (!held?.schedule || !playback.schedule) return false;
   const banks = (p) => p.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
@@ -257,7 +257,7 @@ function mixOnly(held, playback) {
     });
   };
   return same(banks(held), banks(playback)) && same(held.schedule.synthesizer, playback.schedule.synthesizer)
-    && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback)) && same(placed(held), placed(playback));
+    && same(held.schedule.end, playback.schedule.end) && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback)) && same(placed(held), placed(playback));
 }
 
 // Whether a track's mix can be set on the instance that plays or waits where it is, in the song shown: the song sends

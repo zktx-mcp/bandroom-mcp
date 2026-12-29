@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import Any
 
-from bandroom.core.layout import Layout, Span, among, bar_labels, bars_text, song_layout
+from bandroom.core.layout import among, bar_labels, bars_text, song_layout
 from bandroom.core.state import is_vocal, ordered_tracks
 from bandroom.core.tool_input import check_argument_names
 from bandroom.core.inputs import song_bars, track_named
@@ -114,24 +114,13 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
     # in song order (the order the tracks were created); a track deleted since is gone from it
     picked = [(name, track) for name, track in ordered_tracks(state) if track["id"] in chosen]
     ids, tracks = [track["id"] for _, track in picked], [name for name, _ in picked]
-    clipped = [name for name, track in picked if not is_vocal(track)]  # a vocal track has no clips to share
     first, last = selection.get("from_bar"), selection.get("to_bar")
     if not tracks or not isinstance(first, int) or not isinstance(last, int) or not among(layout.total_bars, first):
         return None
     last = min(last, layout.total_bars)
     bars = bars_text(first, last)
-    spans = layout.split(first, last)
-    sections = [
-        {
-            "section": span.occurrence.section,
-            "occurrence": span.occurrence.number,
-            "occurrence_id": span.occurrence.id,
-            **({"bars_in_section": bars_text(span.from_bar, span.to_bar), "pass": span.pass_} if span.pass_ is not None else {}),
-            "whole_section": span.pass_ is not None and (span.from_bar, span.to_bar) == (1, layout.section_lengths[span.occurrence.section]),
-        }
-        for span in spans
-    ]
-    shared = sorted({span.occurrence.section for span in spans if _played_again(layout, span)}) if clipped else []
+    sections = [{"section": section.name, "bars_in_section": bars_text(from_bar, to_bar), "whole_section": (from_bar, to_bar) == (1, section.bars)}
+                for section, from_bar, to_bar in layout.crossing(first, last)]
     out: dict[str, Any] = {
         "tracks": tracks,
         "track_ids": ids,  # what the studio holds them by
@@ -143,38 +132,22 @@ def describe(selection: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]
         "selected_at_revision": selection.get("revision"),
         "song_changed_since": selection.get("revision") != state["revision"],
     }
-    crossing = _written_into(decided, clipped, layout.tick(first))
+    # a vocal track places no notes
+    crossing = _written_into(decided, [name for name, track in picked if not is_vocal(track)], layout.tick(first))
     if crossing:
         out["written_into"] = crossing
-    if shared:
-        out["warning"] = (
-            f"Section {', '.join(shared)} plays the selected bars more than once (another occurrence or another pass of a repeat), and the clips of {', '.join(clipped)} there are shared. "
-            "Ask whether the person wants to change every one or only the selected one."
-        )
     return out
-
-
-def _played_again(layout: Layout, span: Span) -> bool:
-    """Whether the section bars a span covers are played more than once in the song: in another occurrence or in
-    another pass of a repeat. Their clip is shared then, and a change to it changes every one."""
-    bars = {row.source_bar for row in span.rows if row.pass_ is not None}
-    plays = {(occurrence.index, row.pass_) for occurrence in layout.of(span.occurrence.section) for row in occurrence.rows
-             if row.pass_ is not None and row.source_bar in bars}
-    return len(plays) > 1
 
 
 def _written_into(decided: Sending, tracks: list[str], start: int) -> list[dict[str, Any]]:
     """Notes written to start before the selection and last into it, as the build places them: where they are
     written, an earlier section's clip. A fact of placement only: whether one still sounds there (a mode message may
     cut it, a pedal hold it) is not known from it."""
-    layout = decided.layout
     out: list[dict[str, Any]] = []
-    for track_name in tracks:  # instrument tracks: a vocal track places no notes
-        counts: dict[int, int] = {}
+    for track_name in tracks:
+        counts: dict[str, int] = {}  # in song order, as the notes are placed
         for note in decided.tracks[track_name].placed:
             if note.start < start < note.end:
-                counts[note.occurrence.index] = counts.get(note.occurrence.index, 0) + 1
-        for index, count in sorted(counts.items()):
-            occurrence = layout.occurrences[index]
-            out.append({"track": track_name, "section": occurrence.section, "occurrence": occurrence.number, "occurrence_id": occurrence.id, "notes": count})
+                counts[note.section.name] = counts.get(note.section.name, 0) + 1
+        out += [{"track": track_name, "section": section, "notes": count} for section, count in counts.items()]
     return out

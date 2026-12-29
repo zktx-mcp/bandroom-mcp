@@ -157,8 +157,8 @@ function holdSamples(named, samples) {
  * Where a schedule holds its tracks' mix levels: the messages the build marks `mix`, by channel and controller
  * (channel × 128 + controller), in order, each with its index, origin and value and its place (`places`: how many
  * unmarked messages come before it); and each origin's setup on each channel (`setups`): its first message there,
- * marked or not, with its index and place (the build lays a track's mix at the song's start, after the track's own
- * setup there). Two schedules of one song that differ only in their marked messages (a mix change) give every unmarked
+ * marked or not, with its index and place (the build lays a track's mix at the song's start, before any message of the
+ * track that decides a controller there, so its first message can be a mix level). Two schedules of one song that differ only in their marked messages (a mix change) give every unmarked
  * message the same place, so a place is one point of the song in both. A message never delivered (a track whose sound
  * cannot be played) holds nothing. A channel here is the part that receives it, and a controller of a part is decided
  * only by the channel messages and resets an instance follows (``hostOf``): the page previews and adopts a mix only
@@ -449,8 +449,8 @@ class SongProcessor extends AudioWorkletProcessor {
      * - with none delivered, the controller holds `origin`'s mix level only as a level the track sends none of (a send
      *   never set): the engine holds it as it started or as a reset of the system left it (`resetAt`), with no message
      *   deciding it since, and that start or reset came before the track's setup on the part (``mixPlaces``), which is
-     *   delivered: the build lays every level the track sends after it, whichever of them a curve holds instead. A value
-     *   a message decided it at holds as decided.
+     *   delivered: every level the track sends at the song's start is delivered with it, whichever of them a curve holds
+     *   instead. A value a message decided it at holds as decided.
      * While the part places its notes at random, the pan holds the song's level under that, and no preview of it.
      */
     levelOf(instance, origin, key) {

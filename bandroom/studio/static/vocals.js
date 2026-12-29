@@ -181,8 +181,8 @@ async function showGiven(project, v) {
   const { notes, not_sung: notSung } = told.expression, sung = told.given?.expression;
   $("given-text").replaceChildren(...[
     ...under("Expression written now, for its next render", notes?.map(([number, at, set]) => `Note ${number} (${at}): ${inWords(set)}`)),
-    ...under("Expression kept for notes it does not sing now", notSung?.map(({ pitch, at, section, occurrence, pass, set }) =>
-      `${pitch}${section === null ? ", in an occurrence outside the current order" : ` at ${at} of ${section} (occurrence ${occurrence}, pass ${pass})`}: ${inWords(set)}`)),
+    ...under("Expression kept for notes it does not sing now", notSung?.map(({ pitch, at, section, set }) =>
+      `${pitch}${section === null ? ", in a section out of the song" : ` at ${at} of ${section}`}: ${inWords(set)}`)),
     ...(told.given?.remarks ?? []),
     ...under("Expression this render was sung with, and the lines the engine's score had for it ([ticks from the note's start, value], read every 5 ticks)",
       sung?.notes.flatMap(([number, start, set, lines]) => [`Note ${number} (${start.toFixed(3)} s): ${inWords(set)}`,

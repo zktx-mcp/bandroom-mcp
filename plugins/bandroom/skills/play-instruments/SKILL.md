@@ -39,7 +39,7 @@ For a new part, write the notes first. Then shape them as that player would, wit
 Two cases to listen for:
 
 - Some expressive sounds stay almost silent until the breath controller (CC 2) moves. If the first note is missing or too quiet, start that curve on the first note.
-- A sustain pedal goes down or up in one step. If a pedal curve you wrote blurs a chord change, lift it at the change and press it again just after the new chord starts. If the piano already sounds clean, leave the pedal Bandroom adds.
+- A sustain pedal goes down or up in one step, and no pedal sounds unless a `sustain` curve writes it. If a piano sounds dry where it should ring, write one. If a pedal curve blurs a chord change, lift it at the change and press it again just after the new chord starts.
 
 These are fixes for what you find in this part, not steps for every track.
 

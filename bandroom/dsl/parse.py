@@ -94,9 +94,9 @@ T = TypeVar("T", int, Fraction)
 
 def shifted(place: T, origin: int | T, to: int | T) -> T:
     """``place`` in a stretch counted from ``origin``, counted from ``to`` instead: the one translation between the
-    origins the same music is counted from. Ticks (from the section, the written form, the occurrence, the bar or the
-    song: 0 where a stretch starts), beats (1 in a written position, 0 in a bar's arithmetic) and bars (song bars, an
-    occurrence's own bars, a row's index: 1 or 0 where it starts) alike; an exclusive end is the caller's."""
+    origins the same music is counted from. Ticks (from the section, the bar or the song: 0 where a stretch starts),
+    beats (1 in a written position, 0 in a bar's arithmetic) and bars (song bars, a section's own bars, a row's index:
+    1 or 0 where it starts) alike; an exclusive end is the caller's."""
     return to + place - origin  # type: ignore[return-value]
 
 
@@ -165,12 +165,26 @@ def _as_written(value: Any) -> Any:
     return str(value) if isinstance(value, bool) else value
 
 
+TICK_ORDER = 0  # the order at its tick of what gives none
+
+
+def parse_tick_order(value: Any, *, code: str, where: str) -> int:
+    """The order of something among what a track sends at one tick (``tick_order``): a whole number, below 0 before what
+    gives none and above it after; ``TICK_ORDER`` when left out (None)."""
+    if value is None:
+        return TICK_ORDER
+    if not is_whole(value):
+        raise BandroomError(code, f"tick_order must be a whole number, got {value!r}", where=where,
+                            hint="It orders what one track sends at the same tick: lower goes first, and what gives none has 0.")
+    return value
+
+
 def parse_duration(value: str | int, *, where: str | None = None) -> int:
     """Return a duration in ticks."""
     value = _as_written(value)
     if is_whole(value):
-        if value <= 0:
-            raise BandroomError("BAD_DURATION", f"Duration must be positive, got {value}", where=where)
+        if value < 0:
+            raise BandroomError("BAD_DURATION", f"Duration must not be below 0, got {value}", where=where)
         return value
     text = str(value)
     m = _LENGTH_RE.fullmatch(text)

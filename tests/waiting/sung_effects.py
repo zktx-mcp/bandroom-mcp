@@ -143,7 +143,7 @@ async def check_a_vocal_track_and_an_instrument_of_the_same_sound_respond_to_the
                 angle = (500 + 15) / 1000 * math.pi / 2
                 assert close(vocal, [math.cos(angle), math.sin(angle)], abs_=2e-4), vocal
 
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         await ask(empty, "set_effects", xg_variation={"type": "delay_lcr", "connection": "system"})
         await sends("xg", (("reverb", 127), ("chorus", 127), ("delay", 127)))
 
@@ -164,7 +164,7 @@ async def check_a_send_that_reaches_nothing_gives_nothing_and_the_song_says_so()
 async def check_in_xg_the_third_send_reaches_the_variation_only_while_it_is_a_system_effect():
     async with project() as empty:
         await song(empty)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "xg_on"}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         dry = await plays(empty, "xg-dry", sung_mix())
         assert await reaches(empty) == {"reverb": "xg_reverb", "chorus": "xg_chorus", "delay": "nothing"}
         for send in ("reverb", "chorus"):
@@ -183,7 +183,7 @@ async def check_the_sends_follow_the_songs_effects_where_an_entry_or_a_reset_cha
         await song(empty)
 
         async def back(name, entry, send):
-            await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, **entry}])
+            await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, **entry}])
             dry = await plays(empty, f"{name}-dry", sung_mix(), HELD, quanta=SECOND_BAR + 375)
             found = returned(await plays(empty, name, sung_mix(**{send: 127}), HELD, quanta=SECOND_BAR + 375), dry)
             assert peak(found, RATE, SECOND_BAR * QUANTUM) > HEARD, name

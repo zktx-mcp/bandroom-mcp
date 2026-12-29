@@ -11,10 +11,11 @@ Shift+drag on the studio’s track lanes marks tracks and whole bars. Shift+clic
 `get_selection` returns
 
 - `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
-- `sections` lists each uninterrupted span. It includes the section, numeric `occurrence` and `occurrence_id`. Spans within the section give `bars_in_section` and `pass`, and `whole_section` is true for one complete pass through the section. Appended spans omit `bars_in_section` and `pass`.
-- `written_into` when notes written to start before the selection last into it: per track, the `section`, `occurrence` and `occurrence_id` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
+- `sections`: each section the bars cross, with `bars_in_section` (its own bars, as clips and addresses count them) and `whole_section`, true when all of what it plays is selected;
+- `written_into` when notes written to start before the selection last into it: per track, the `section` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
 - `song_changed_since` compares the current revision with `selected_at_revision`. Even a tag or memo can advance the revision. Check that the selection still points at what the person means.
-- `warning` when the selected bars of a section play more than once (in another occurrence, or in another pass of a repeat): the clips of the instrument tracks it names are shared, so a change applies to every one (see below). A vocal track has no clip and is its own target; never change its guide for it.
+
+A vocal track has no clip and is its own target; never change its guide for it.
 
 `selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
 
@@ -25,24 +26,18 @@ The tables below give the usual musical terms and a few plain ways of saying the
 ## Before changing notes or automation
 
 1. Read the selection, then the clip of each selected instrument track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back. A vocal track's words and expression: `detail="lyrics"`.
-2. If the selection has a `warning`, the clips it names are shared. Ask whether the change is for every occurrence or only this one; for only this one, first follow "Only this occurrence".
+2. A section plays once, so a change to its clips changes only that passage. When the same music comes again in other sections (often copies, named alike), and the person may mean it everywhere, ask, and write each section's clip.
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 
-## Only this occurrence
+## Changing the arrangement
 
-**Check vocals before changing the arrangement.** Even a change for the drums can affect a vocal on another track. Replacing an occurrence gives the copy a new ID. Writing out a repeat can change the pass or position of a note. The next render leaves out expression kept for the old notes, even if the melody and fit stay the same.
+Repeating, inserting, cutting or moving a passage is one `set_structure` call: a copy for each time the music comes again (`copy_of`, `copy_bars`), and the new `order` (see `structure`).
 
-Use `get_state` with `detail="song"` to find the vocals and guides. Check each affected vocal's `detail="lyrics"` and its guide's `detail="melody"`, including for unselected, muted or locked tracks. Match the notes with expression to the occurrences and passes you're changing. Explain what would stop applying. If that effect is unclear or outside the person's instructions, ask before changing anything. A lock still prevents you from writing that vocal or asking it to sing. Only the person can unlock it.
+**Check vocals first.** Even a change for the drums can affect a vocal on another track, because a vocal is fitted to its guide's whole melody. Use `get_state` with `detail="song"` to find the vocals and guides, including unselected, muted or locked tracks. A copy that takes in the guide takes in the vocal's words and expression too, unless `copy_tracks` leaves it out. Moving or cutting a section with guide notes can leave the fit stale. Explain what would stop applying. If that effect is unclear or outside the person's instructions, ask before changing anything. A lock still prevents you from writing that vocal or asking it to sing. Only the person can unlock it.
 
-For a single pass, write the repeat out as bars of its own. For one occurrence of a section that stays in the song, give it its own section with `copy_of` in one `set_structure` call (see `structure`):
+Values last until something changes them (tempo, key, controllers, bends, sounds), so what comes after a passage that was moved, inserted or cut can start from other values than before. Compare `detail="performed"` for the bars after each new join with what you read before, and write the values that passage needs at its start.
 
-1. Read the summary's `occurrences` and the source's `occurrence_settings` (`detail="section"`). For each field (`transpose`, `repeat_bars`, `appended_bars`, `tempo_map`, `key_changes`) the visit used its own `id` row if that row has the field, otherwise the source's `last` row if the visit was the source's last.
-2. Check those values before any edit. The copy takes no occurrence setting, and its new row accepts only what a new write accepts: a repeat inside the copy's written bars, tempo and key marks where it plays. A value kept outside them (a repeat past the written bars, a mark in `not_played`) is refused (`BAD_SECTION`, `BAD_TEMPO`, `BAD_KEY`), yet can still shape what plays, as a ramp toward a kept mark does. If one is there, tell the person what the copy would lose before changing anything.
-3. In `occurrences`, put the copy where that visit is, with `"id": null`, and keep every other row's `id`. Give the values on the copy's `last` row. The copy starts with the clips and chords; the old `id` row stays stored under that id and no longer plays.
-4. Replacing an earlier visit, leave the source's `last` row as it is: it still belongs to the visit after.
-5. Replacing the last visit, the source's `last` fields now reach its new last visit, except a field that visit's own `id` row has. `unset` them on the source's `last` row unless the person wants them there. `unset` takes a whole field, kept entries included, so ask the person first about a field that keeps one.
-
-After either change, read `get_selection` again. The selected bars may hold other music now. Compare the visits' tempo, key and held values in `detail="performed"` with what you read before. Recheck each affected vocal's fit, sung notes and `expression.not_sung` in lyrics detail. A saved recording still plays as before, so listening alone cannot check the next render. Tell the person what changed and ask them to listen before changing the copy's clip.
+After the change, read `get_selection` again. The selected bars may hold other music now. Recheck each affected vocal's fit, sung notes and `expression.not_sung` in lyrics detail. A saved recording still plays as before, so listening alone cannot check the next render. Tell the person what changed and ask them to listen.
 
 ## Loudness
 
@@ -71,10 +66,10 @@ Tips:
 | Tenuto | Held, full value | Lengths to about 95–100% of the gap to the next note. |
 | Vibrato | More / less vibrato, wobble | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
 | Scoop, fall, slide | Bend into / out of the note | A `bend` curve: start 0.3–1 semitone below and reach 0 within 60–120 ticks (scoop), or drop at the very end (fall). Within the track's bend range (±2 unless `bend_range` is set; see `mix`). |
-| Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`; it replaces the automatic piano pedal in that clip. |
+| Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`: 127 down, 0 up, usually lifted and pressed again at each chord change. A piano has no pedal but the one you write, and it stays down until a 0 (see `automation`). |
 | Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |
 | Marcato, sforzando | Strong accent | +25–35 velocity, short, and the next notes a little softer. |
-| Fermata | Hold, pause | Dip the tempo around the note with `set_structure` (ramp down into it, back to tempo after it), so the instruments wait together. A saved vocal keeps its original timing. Lengthening one instrument’s note alone leaves the others running on. |
+| Fermata | Hold, pause | Dip the tempo around the note with the section's `tempo_map` (ramp down into it, back to tempo after it), so the instruments wait together. A saved vocal keeps its original timing. Lengthening one instrument’s note alone leaves the others running on. |
 
 ## Feel and time
 
@@ -83,7 +78,7 @@ Tips:
 | Looser, more human | Less stiff | Apply the performance pass from `performance` to the selection. |
 | Tighter | Cleaner, more together | Move the notes back towards the grid by half to two thirds of their offset; narrow the velocity spread. |
 | Laid back / ahead | Behind the beat, ahead of the beat | Move the whole selection later / earlier by 5–15 ms (more on the backbeat). |
-| Ritardando, accelerando | Slow down, speed up | Tempo changes with `ramp` (`set_structure`, see `tempo`): a plain change where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. Read the current `tempo_map` first and send the whole list back. |
+| Ritardando, accelerando | Slow down, speed up | Tempo marks with `ramp` in the section (`set_structure`, see `tempo`): a plain mark where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. The new tempo goes on into the next section, so give that its `bpm` to go back. Read the current `tempo_map` first and send the whole list back. |
 
 ## Texture
 

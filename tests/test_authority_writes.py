@@ -8,14 +8,14 @@ from contextlib import contextmanager
 import pytest
 
 from .authority_support import ask, install, start, studio, track_ref, track_row, write
-from .conftest import REFERENCE_FORM, error, new_occurrences, opened, payload, reference_name, reference_song, tool
+from .conftest import REFERENCE_FORM, error, opened, payload, reference_name, reference_song, tool
 
 pytestmark = pytest.mark.usefixtures("engine_not_run")  # the studio's reads here are made without an engine run
 
 @pytest.fixture
 def shortened(empty):
     start(empty, 2)
-    marker = {"bar": 2, "text": "solo"}
+    marker = {"section": "A", "bar": 2, "text": "solo"}
     ask(empty, "set_song_info", markers=[marker])
     cut = ask(empty, "set_structure", sections=[{"name": "A", "bars": 1}])
     return empty, marker, cut["revision"]
@@ -23,7 +23,7 @@ def shortened(empty):
 
 def test_refusal_points_into_the_submitted_list(shortened):
     session, kept, revision = shortened
-    result = tool(session, "set_song_info", {"markers": [kept, {"bar": 3, "text": "coda"}]})
+    result = tool(session, "set_song_info", {"markers": [kept, {"section": "A", "bar": 3, "text": "coda"}]})
     refusal = error(result)
     assert ask(session, "get_state")["revision"] == revision
     assert ask(session, "get_state", detail="song")["markers"] == [kept]
@@ -49,14 +49,12 @@ def test_a_kept_entry_sent_back_with_its_address_defaults_written_out_is_the_sam
     assert refusal["code"] == "NO_CHANGE" and ask(session, "get_state")["revision"] == revision
 
 
-@pytest.mark.parametrize("spelled", [{"pass": 1}, {"pass": 1, "beat": 1, "tick": 0}, {"pass": 1.0}])
-def test_a_kept_tempo_entry_sent_back_on_its_first_pass_written_out_is_the_same_entry(empty, spelled):
-    start(empty, 4)
+@pytest.mark.parametrize("spelled", [{}, {"beat": 1, "tick": 0}, {"beat": 1.0}])
+def test_a_kept_tempo_mark_sent_back_with_its_address_defaults_written_out_is_the_same_entry(empty, spelled):
     entry = {"bar": 4, "bpm": 90}
-    ask(empty, "set_structure", occurrence_settings=[{"occurrence": {"last": "A"}, "tempo_map": [entry]}])
+    start(empty, 4, tempo_map=[entry])
     revision = ask(empty, "set_structure", sections=[{"name": "A", "bars": 2}])["revision"]  # bar 4 is kept, not played
-    resent = [{"occurrence": {"last": "A"}, "tempo_map": [{**entry, **spelled}]}]
-    refusal = error(tool(empty, "set_structure", {"occurrence_settings": resent}))
+    refusal = error(tool(empty, "set_structure", {"sections": [{"name": "A", "tempo_map": [{**entry, **spelled}]}]}))
     assert refusal["code"] == "NO_CHANGE" and ask(empty, "get_state")["revision"] == revision
     assert "tempo_map" in refusal["hint"] and "unset" in refusal["hint"], refusal  # a list leaving it out keeps it: said so
 
@@ -65,7 +63,7 @@ def test_a_write_changing_one_field_with_an_unchanged_list_sent_back_changes_tha
     session, kept, revision = shortened
     done = ask(session, "set_song_info", title="Night Bus", markers=[kept])
     assert done["revision"] == revision + 1
-    assert done["not_played"] == ["markers[0] at bar 2"]  # the list it sent is what it reached: its kept entry is said
+    assert done["not_played"] == ["markers[0] at bar 2 of A"]  # the list it sent is what it reached: its kept entry is said
     song = ask(session, "get_state", detail="song")
     assert song["title"] == "Night Bus" and song["markers"] == [kept]  # the kept marker stays kept, once
 
@@ -90,9 +88,9 @@ def test_an_unchanged_clip_is_not_explained_by_another_clips_kept_notes(song):
 
 
 def test_a_clip_write_says_what_a_transposition_of_its_section_leaves_unplayed(song):
-    """A clip rewritten is reached where its section is played, transposed occurrences included: a note it keeps that
-    a transposition puts out of range is said again, as the clip's own kept notes are."""
-    ask(song, "set_structure", occurrence_settings=[{"occurrence": {"last": "A"}, "transpose": 12}])
+    """A clip rewritten is reached where its section plays, transposed as it is there: a note it keeps that the
+    transposition puts out of range is said again, as the clip's own kept notes are."""
+    ask(song, "set_structure", sections=[{"name": "A", "transpose": 12}])
     high = {"position": "1:1:0", "pitch": 120, "duration": "4n"}
     assert write(song, "Piano", notes=[high]).get("not_played")
     low = {"position": "1:2:0", "pitch": 60, "duration": "4n"}
@@ -107,28 +105,17 @@ def test_a_signature_change_of_a_section_out_of_the_song_is_not_said_to_be_kept_
     """A section out of the order keeps its signature change unplayed, but a list written whole replaces the changes on
     the bars the section has: the list sent back as read changes nothing and is not explained as one a write keeps."""
     changes = [{"bar": 2, "time_sig": "3/4"}]
-    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2, "time_sig_changes": changes}, {"name": "B", "bars": 1}], occurrences=new_occurrences("A", "B"))
-    ask(empty, "set_structure", occurrences=ask(empty, "get_state")["occurrences"][1:])
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2, "time_sig_changes": changes}, {"name": "B", "bars": 1}], order=["A", "B"])
+    ask(empty, "set_structure", order=["B"])
     refusal = error(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig_changes": changes}]}))
     assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
     ask(empty, "set_structure", sections=[{"name": "A", "time_sig_changes": []}])  # as the write rules have it: replaced
     assert not ask(empty, "get_state", detail="section", section="A").get("time_sig_changes")
 
 
-def test_marks_another_rows_setting_replaces_are_not_said_to_be_kept_by_a_write(empty):
-    """An occurrence id's marks replace the last row's at the same addresses, so those are not played; a list written
-    whole on the last row replaces them all the same (see the tempo guide), and is not explained as keeping them."""
-    a = start(empty, 2)
-    last = {"occurrence": {"last": "A"}, "tempo_map": [{"bar": 2, "bpm": 90}], "key_changes": [{"bar": 2, "key": "D"}]}
-    own = {"occurrence": {"id": a}, "tempo_map": [{"bar": 2, "bpm": 100}], "key_changes": [{"bar": 2, "key": "E"}]}
-    ask(empty, "set_structure", occurrence_settings=[last, own])
-    refusal = error(tool(empty, "set_structure", {"occurrence_settings": [last]}))
-    assert refusal["code"] == "NO_CHANGE" and "unset" not in refusal["hint"], refusal
-
-
 def test_things_of_two_holders_whose_lines_read_alike_stay_apart(empty):
     """Track Keys@Bridge in section A and track Keys in section Bridge@A: each kept note is said on its own line."""
-    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2}, {"name": "Bridge@A", "bars": 2}], occurrences=new_occurrences("A", "Bridge@A"))
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 2}, {"name": "Bridge@A", "bars": 2}], order=["A", "Bridge@A"])
     for track, section in (("Keys@Bridge", "A"), ("Keys", "Bridge@A")):
         ask(empty, "create_track", track=track, instrument="Flute")
         write(empty, track, section=section, notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])
@@ -139,8 +126,8 @@ def test_things_of_two_holders_whose_lines_read_alike_stay_apart(empty):
 
 def test_a_track_named_song_is_counted_apart_from_the_song(empty):
     """Given by whose they are, the song's things and a track called song are never counted as one."""
-    ask(empty, "set_structure", sections=[{"name": "A", "bars": 85}], occurrences=new_occurrences("A"))
-    ask(empty, "set_song_info", markers=[{"bar": bar, "text": f"mark {bar}"} for bar in range(2, 86)])
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 85}], order=["A"])
+    ask(empty, "set_song_info", markers=[{"section": "A", "bar": bar, "text": f"mark {bar}"} for bar in range(2, 86)])
     ask(empty, "create_track", track="song", instrument="Flute")
     write(empty, "song", notes=[{"position": "5:1:0", "pitch": 60, "duration": "4n"}])
     for bars, field in ((1, "not_played"), (85, "returned")):
@@ -150,7 +137,7 @@ def test_a_track_named_song_is_counted_apart_from_the_song(empty):
 
 def test_cut_and_restore_summarize_the_change_on_the_reference_song(empty):
     reference_song(empty, in_multibyte=True)
-    sections = {reference_name(name, True): bars for name, bars in dict(REFERENCE_FORM).items()}
+    sections = {reference_name(name, True): bars for name, bars in REFERENCE_FORM}
     sizes = {}
     for field in ("not_played", "returned"):
         rows = [{"name": name, "bars": 1 if field == "not_played" else bars} for name, bars in sections.items()]

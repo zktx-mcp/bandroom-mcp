@@ -53,7 +53,7 @@ Bandroom never follows a link and reads nothing outside `Resources/`. `problems`
 
 ## Fitting lyrics to a melody
 
-1. Read the melody of the instrument track to follow (its guide): `get_state` with `detail="melody"` and `track`. Its `notes` are every note the track plays over the whole song, in order, each `[number, start, section, occurrence, pass, pitch, duration, velocity]`: the note number (from 1), the song position (`bar:beat:tick`), which section, which time it plays, which pass. A section played twice gives its notes twice, with other numbers. Keep its `melody`.
+1. Read the melody of the instrument track to follow (its guide): `get_state` with `detail="melody"` and `track`. Its `notes` are every note the track plays over the whole song, in order, each `[number, start, section, pitch, duration, velocity]`: the note number (from 1), the song position (`bar:beat:tick`) and its section among them. Keep its `melody`.
 2. Split the text into syllables and choose the notes for each. Write the words again whole, with their `fit`:
 
 `{"track": "Lead vocal", "text": "Sun is rising\n", "language": "en", "fit": {"track": "Lead", "melody": "<the melody you read>", "syllables": [[4, [1]], [7, [2]], [9, [3]], [14, [4, 5]]]}}`
@@ -62,15 +62,15 @@ Each syllable is `[end, notes]`: the text from where the syllable before ended u
 
 The syllables run in the text's order and end at its end. List notes in the order they play. Each must start later than the previous one in that fit (`BAD_LYRICS` identifies the offending note). The guide is only read: its owner, lock and mute do not matter. `fit.track` must be an instrument track.
 
-**Verses on a repeated melody.** Fit `"Verse 1"` to notes 1–5 and `"Verse 2"` to notes 6–10 of the same guide, as two vocal tracks or one whose fit lists both passes.
+**Verses on a repeated melody.** Fit `"Verse 1"` to notes 1–5 and `"Verse 2"` to notes 6–10 of the same guide, as two vocal tracks or one whose fit lists both verses.
 
 **Harmony and choir.** Each vocal track sings one note at a time. Several can follow the same guide and sing the same notes with different voices or pick different notes of each chord. You can also write each part on a separate guide instrument and fit its vocal track to that guide.
 
 ## When the melody changes
 
-A fit holds while the melody it was made on is the guide's: the same notes in the same order, at the same ticks, lengths and pitches. An edit that changes those makes it `stale` (notes added, removed, moved, lengthened or repitched, a transposition, a section moved, repeated or left out where the guide plays, the guide deleted); one that leaves them keeps it (velocity, automation, a note lyric, an order that plays the same notes at the same ticks). An edit reports vocal tracks newly stale in `lyrics_stale` (a `count` when the answer has much else to list). A stale fit keeps all it holds, but until you write it again its words are not sent or shown in time and the track cannot be rendered. No render is changed by this: `line` says whether the track has one. A rename or tempo change keeps the fit. An instrument track made again under the same name is another track. Writing the melody back as it was makes the fit current again.
+A fit holds while the melody it was made on is the guide's: the same notes in the same order, at the same ticks, lengths and pitches. An edit that changes those makes it `stale` (notes added, removed, moved, lengthened or repitched, a transposition, a section moved, added or left out where the guide plays, the guide deleted); one that leaves them keeps it (velocity, automation, a note lyric, an order that plays the same notes at the same ticks). An edit reports vocal tracks newly stale in `lyrics_stale` (a `count` when the answer has much else to list). A stale fit keeps all it holds, but until you write it again its words are not sent or shown in time and the track cannot be rendered. No render is changed by this: `line` says whether the track has one. A rename or tempo change keeps the fit. An instrument track made again under the same name is another track. Writing the melody back as it was makes the fit current again.
 
-Even with a current fit, a new occurrence ID or a different repeat pass can leave vocal expression behind. Check `expression.not_sung` in lyrics detail and see "Only this occurrence" in `directions` before changing the order or writing out a repeat.
+A copy of a section (`copy_of`) can take in what a vocal track sings there: its words, fit and expression, refitted to the copied notes (see `structure`). Even with a current fit, a section put in another's place can leave vocal expression behind. Check `expression.not_sung` in lyrics detail and see "Changing the arrangement" in `directions` before changing the order.
 
 A write with a `melody` that is not the guide's now is refused (`BAD_LYRICS`, `where` is `fit.melody`): read it again.
 
@@ -88,7 +88,7 @@ If the resource reader fails, `resources_unavailable` says why, and the rest of 
 
 ## Lyrics and note lyrics
 
-A note's own `lyric` (see `tools`) is a note lyric: MIDI text on that note, the same every time its clip plays, with no voice. Both go into the MIDI file as lyric events in time order: each note lyric on its note, each syllable of a current fit at its onset. A MIDI file cannot say which vocal track a lyric event belongs to; Bandroom keeps them apart.
+A note's own `lyric` (see `tools`) is a note lyric: MIDI text on that note, with no voice. Both go into the MIDI file as lyric events in time order: each note lyric on its note, each syllable of a current fit at its onset. A MIDI file cannot say which vocal track a lyric event belongs to; Bandroom keeps them apart.
 
 ## Who writes lyrics
 

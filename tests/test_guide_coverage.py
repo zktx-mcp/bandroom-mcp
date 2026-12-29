@@ -21,15 +21,17 @@ from bandroom.core.lyrics import CURRENT, FIT_FIELDS, LYRICS_FIELDS, MARK_FIELDS
 from bandroom.core.rules import MIX_KEYS, MODE_MESSAGES, SONG_INFO_FIELDS, TUNING_SETTINGS
 from bandroom.core.tracks import PATCH_FIELDS
 from bandroom.core.state import EVENT_TYPES
+from bandroom.core.structure import MARK_FIELDS as SECTION_MARK_FIELDS, STRUCTURE_FIELDS
 from bandroom.dsl.automation import CONTROLLER_NAMES, SHAPES
 from bandroom.dsl.compile_notes import CLIP_FIELDS, NOTE_FIELDS
 from bandroom.export.effects import EFFECTS, SETTINGS, block_fields
 from bandroom.export.exclusive_entries import DRUM_KEY, MASTER, SONG_ENTRIES, TRACK_ENTRIES, USER_DRUM_KEY
 from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER
 from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, DRUM_PART_SETTINGS, PART_SETTINGS, RESET_MESSAGES, XG_PART_SETTINGS
+from bandroom.export.tempo import METRONOME
 from bandroom.mcp_tools import guide, guide_topics
 
-from .conftest import new_occurrences, payload, registered_tools, tool, use_soundfonts
+from .conftest import payload, registered_tools, tool, use_soundfonts
 
 
 # Errors that no tool call can return: the studio, the command line, setup, and what only the person or Bandroom
@@ -108,7 +110,8 @@ def test_every_tool_parameter_is_explained(song) -> None:
         *((f"{effect} types and settings", [effect, *(settings["type"].choices if "type" in settings else ()), *settings]) for effect, settings in SETTINGS.items()),
         # An effect whose settings depend on its type: get_guide(block, type) lists the types and their own settings.
         *((f"{effect} settings", [effect, *block_fields(effect)]) for effect in EFFECTS if effect not in SETTINGS),
-        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "xg", "synthesizer", "mode_messages", "channels", "bank_lsb"]),
+        ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "xg", "synthesizer", "mode_messages", "channel_messages",
+                             "track_end", "channels", "bank_lsb"]),
         # The controller settings are named by the rule <source>_to_<destination>, from its sources and destinations.
         ("GS and XG part settings", [*(name for name in (*PART_SETTINGS, *XG_PART_SETTINGS) if "_to_" not in name), *CONTROL_SOURCES, *CONTROL_DESTINATIONS,
                                      *(name for settings in DRUM_PART_SETTINGS.values() for name in settings)]),
@@ -118,10 +121,11 @@ def test_every_tool_parameter_is_explained(song) -> None:
         ("mode messages", list(MODE_MESSAGES)),
         ("an instrument by its numbers", list(PATCH_FIELDS)),
         ("song info fields", list(SONG_INFO_FIELDS)),
-        ("tempo fields", ["bar", "beat", "bpm", "ramp", "tempo_map", "seconds"]),
-        ("get_state views", ["summary", "section", "notes", "clip", "lyrics", "melody"]),
+        ("section fields", [*STRUCTURE_FIELDS["sections"][0], *SECTION_MARK_FIELDS["tempo_map"], *METRONOME]),
+        ("tempo fields", ["bar", "beat", "tick", "bpm", "ramp", "tempo_map", "seconds"]),
+        ("get_state views", ["summary", "section", "notes", "clip", "lyrics", "melody", "performed", "sent"]),
         ("tag fields", ["tag", "location", "memos", "memo", "text", "author", "status", "deleted", "mentions", "missing", "missing_tracks", "labels", "mentions_you", "not_shown", "not_shown_mentions_you", "tag_count", "created_at_revision"]),
-        ("selection fields", ["tracks", "bars", "labels", "sections", "occurrence", "bars_in_section", "whole_section", "song_changed_since", "warning"]),
+        ("selection fields", ["tracks", "bars", "labels", "sections", "bars_in_section", "whole_section", "song_changed_since", "written_into"]),
         ("write responses", ["written", "range", "note_lyrics", "automation", "changes_by_others", "lyrics_stale"]),
         ("lyrics fields", [*LYRICS_FIELDS, *FIT_FIELDS, *MARK_FIELDS, CURRENT, STALE, UNFITTED, "input", "pieces", "sung", "kind", "guide",
                            "line", "needs", "request", "given", "given_unavailable", "work_unavailable"]),
@@ -186,7 +190,7 @@ def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, l
     tool_name, arguments = example_call(label, json.loads(text), {t["name"]: t for t in registered_tools(empty)})
     use_soundfonts(empty["ws"])  # its sounds include the variation an example names
     sections = [("Intro", 4), ("A", 8), ("B", 8), ("C", 8), ("Outro", 8)]  # 36 bars, each section once: every bar an example names
-    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections], "occurrences": new_occurrences(*(row["name"] for row in [{"name": name, "bars": bars} for name, bars in sections]))}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": bars} for name, bars in sections], "order": [name for name, _ in sections]}))
     for track, instrument in (("Keys", "Acoustic Grand Piano"), ("Strings", "String Ensemble 1"), ("Pad2", "Pad 2 (warm)")):
         payload(tool(empty, "create_track", {"track": track, "instrument": instrument}))
     if tool_name == "write_expression":  # it is written for a vocal track's notes: eight on the guide, from bar 5 on, each sung
@@ -208,5 +212,5 @@ def test_the_summary_row_names_only_what_the_summary_holds(song) -> None:
     song["store"].append("human", "track_updated", {"track": "Piano", "owner": "human"})  # a track says its owner when not the main agent's
     song["store"].append("ai.main", "track_created", {"track": "Lead vocal", "kind": "vocal"})  # a vocal track says its kind
     summary = payload(tool(song, "get_state"))
-    held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["occurrences"] for field in section}
-    assert "occurrences" in named and named <= held, named - held  # the row is found and read
+    held = set(summary) | {field for track in summary["tracks"] for field in track} | {field for section in summary["sections"] for field in section}
+    assert "sections" in named and named <= held, named - held  # the row is found and read

@@ -10,8 +10,7 @@ from .harness import Q, ask, install, project, start, studio, write
 async def check_a_curve_cut_at_the_song_end_is_held_on_its_way_to_the_target_past_it():
     async with project() as empty:
         await install(empty)
-        await start(empty, 4, bpm=120, time_sig_changes=[{"bar": 3, "time_sig": "3/4"}])
-        await ask(empty, "set_structure", occurrence_settings=[{"occurrence": {"last": "A"}, "tempo_map": [{"bar": 4, "bpm": 54, "ramp": True}]}])
+        await start(empty, 4, bpm=120, time_sig_changes=[{"bar": 3, "time_sig": "3/4"}], tempo_map=[{"bar": 4, "bpm": 54, "ramp": True}])
         await ask(empty, "create_track", track="Lead", instrument="Violin")
         await write(empty, notes=[{"position": "1:1:0", "pitch": 60, "duration": 12 * Q}],
                     controllers=[{"controller": "expression", "points": [["4:1:0", 106], ["1:1:0", 40]]}])

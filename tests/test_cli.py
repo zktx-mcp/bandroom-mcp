@@ -83,7 +83,7 @@ def test_export_warns_when_a_clip_compiles_differently_than_when_it_was_written(
     assert run(["export"]) == 0
     printed = capsys.readouterr()
     assert "Wrote" in printed.out
-    assert sorted(line.split(":")[:2] for line in printed.err.splitlines()) == [["warning", " Drums@B"], ["warning", " Piano@A"]]
+    assert sorted(line.split(":")[:2] for line in printed.err.splitlines()) == [["warning", " Drums@B"], ["warning", " Piano@A"], ["warning", " Piano@A2"]]
 
 
 def test_errors_print_code_and_hint(tmp_path, cd, capsys):

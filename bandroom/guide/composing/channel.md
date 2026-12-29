@@ -1,6 +1,6 @@
-# Channel settings: tuning, GS and XG part settings, drum parts and mode messages
+# Channel settings: tuning, GS and XG part settings, drum parts, single messages, order and track ends
 
-Only instrument tracks use MIDI channels. Vocal tracks do not count toward the channel limit (see `tools`). Besides the instrument, mix and bend range (see `mix`), an instrument track can set channel tuning, GS and XG part settings, what the studio's synthesizer alone has, and channel mode messages. All are `set_track` settings, and all but the mode messages can also be given to `create_track`.
+Only instrument tracks use MIDI channels. Vocal tracks do not count toward the channel limit (see `tools`). Besides the instrument, mix and bend range (see `mix`), an instrument track can set channel tuning, GS and XG part settings, what the studio's synthesizer alone has, channel mode messages, single channel messages and where its MIDI track ends. All are `set_track` settings, and all but the lists of placed messages can also be given to `create_track`. Every placed entry has an address: `section`, the `bar` counted in it, optional `beat` and `tick` (see Addresses in `structure`).
 
 ## Tuning
 
@@ -17,8 +17,8 @@ Only instrument tracks use MIDI channels. Vocal tracks do not count toward the c
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.
 - In the MIDI file, explicit settings are sent at the start of the track as registered parameters. Fine tuning uses RPN 1, coarse tuning RPN 2 and modulation depth range RPN 5. The export sends bend range (RPN 0) when it differs from 2 semitones. Fine tuning uses 14 bits, so 100 cents comes out just under 100.
-- Check the performed values after a system reset. Bandroom does not resend these settings after `reset_all_controllers`.
-- They hold from the start until a `settings` entry of the track or a reset changes them (see Settings from a bar on below). A `bend` curve glides, a `modulation` curve moves the vibrato within the `modulation_depth_range`, `transpose` moves a whole occurrence (see `structure`), and a `master` entry tunes every track but drums (see `song_info`).
+- Check the performed values after a system reset. Bandroom does not resend these settings after a reset.
+- They hold from the start until a `settings` entry of the track or a reset changes them (see Settings from a bar on below). A `bend` curve glides, a `modulation` curve moves the vibrato within the `modulation_depth_range`, `transpose` moves a whole section (see `structure`), and a `master` entry tunes every track but drums (see `song_info`).
 - Drum channels commonly ignore channel tuning. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
 
 ## Settings from a bar on
@@ -26,12 +26,12 @@ Only instrument tracks use MIDI channels. Vocal tracks do not count toward the c
 A `settings` entry in the track's `system_exclusive` changes settings at a place in the song. It sends what it gives and nothing else:
 
 ```json set_track system_exclusive
-[{"bar": 9, "settings": {"fine_tuning": -14, "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}}}, {"bar": 17, "settings": {"fine_tuning": 0}}]
+[{"section": "A", "bar": 5, "settings": {"fine_tuning": -14, "gs": {"scale_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}}}, {"section": "B", "bar": 1, "settings": {"fine_tuning": 0}}]
 ```
 
 - It takes `bend_range`, `fine_tuning`, `coarse_tuning`, `modulation_depth_range`, `gs`, `xg` and `synthesizer`, with values as `set_track` takes them, and `octave_tuning`, which only an entry takes.
 - `{}` sends the track's own settings again: what the track itself sets of tuning, `bend_range`, `gs`, `xg` and `synthesizer`. Of what entries before it set and the track does not, it takes back four things, each only while it still holds: `bend_range` to 2, `octave_tuning` to 0, the `synthesizer` settings to their defaults, and a part `pan` to the mix. A pan a curve has set since then stays, and so does a `gs` `scale_tuning` given after the `octave_tuning`. The mix's pan goes out on the track's channel, as the whole mix does, so it does not reach the track's part while `data` has that part listen to another channel or none: end a part `pan` there by a number, for example `{"gs": {"pan": 64}}`.
-- Anything else an earlier entry set stays until something else sets it, as `scale_tuning` does at bar 17 above: give its value to take it back (all 0), or `{}` where the track has one of its own.
+- Anything else an earlier entry set stays until something else sets it, as `scale_tuning` does in B above: give its value to take it back (all 0), or `{}` where the track has one of its own.
 - It works while notes and key bends hold. `fine_tuning`, `coarse_tuning`, `modulation_depth_range` and `bend_range` reach every part that receives the track's channel; `octave_tuning`, `gs`, `xg` and `synthesizer` reach only the track's own part (see the last section).
 - `octave_tuning` is twelve whole numbers from −100 to 99 cents, C to B, for example `{"octave_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}`. It tunes the same table as `gs` `scale_tuning`, over a wider span and in General MIDI too, and the later of the two holds.
 - `bend_range` changes how far a full bend reaches from there on. Bends stay the semitones you wrote: each one is sent for the range in force where it plays, and a bend that still holds is sent again so its pitch does not jump. A new bend wider than the range in force anywhere it plays is refused, and so is a new range narrower than a bend that plays in it; what the track gives at other places does not matter. A point the song does not play is held to the widest range the track gives. A bend already written that a change of structure or a reset message leaves too wide is kept, plays as far as the range goes, and is listed while its track has a channel (`TOO_MANY_TRACKS` in `errors`): `tracks_beyond_bend_range` in write answers, `bends_beyond_range` in `detail="track"`, and a note on the track in the studio.
@@ -72,15 +72,14 @@ Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure
 
 ### Random pan
 
-`mix` `pan` is the base for the whole song. `pan` in `gs` (or `xg`, in a song in XG) is what the song says from its place on, and is sent after the mix's there. Random from the first note, left of center from bar 9, random again from bar 17:
+`mix` `pan` is the base for the whole song. `pan` in `gs` (or `xg`, in a song in XG) is what the song says from its place on, and is sent after the mix's there. Random from the first note, left of center from A, random again from B:
 
 ```json set_track
-{"track": "Keys", "gs": {"pan": "random"}, "system_exclusive": [{"bar": 9, "settings": {"gs": {"pan": 40}}}, {"bar": 17, "settings": {"gs": {"pan": "random"}}}]}
+{"track": "Keys", "gs": {"pan": "random"}, "system_exclusive": [{"section": "A", "bar": 1, "settings": {"gs": {"pan": 40}}}, {"section": "B", "bar": 1, "settings": {"gs": {"pan": "random"}}}]}
 ```
 
 - It holds, a number as `random` does, until the next pan sent: a point of a `pan` curve (see `automation`), a later `pan` in an entry, a reset message, or `{}` on a track without a part `pan`. A curve, the mix and `{}` send theirs on the track's channel, which the track's part does not take while `data` has it listen elsewhere (see the last section): end it there by a number in an entry.
-- In a track whose clips write a `pan` curve anywhere, every section starts by returning the pan to the mix, and that ends it too. An entry at the very bar a section starts is sent after that return, so it holds.
-- Once ended it does not come back by itself: give `random` again where it should start again, for such a track at the start of each section that wants it.
+- Once ended it does not come back by itself: give `random` again where it should start again.
 - 0 is not taken, because a part's 0 means random. For hard left use `mix` `pan` 0 or a `pan` curve point of 0.
 - General MIDI 1 ignores it. Elsewhere the performed read shows `randomPan` 1 while it holds, beside the number the part's `pan` last held. That is the setting. Each note gets its place when it starts, and no read tells which; a drum key whose own `pan` (see `drum_keys` below) is not 64 goes by that instead. Do not count on the places being the same, or other ones, the next time the song plays.
 
@@ -114,7 +113,7 @@ A drum track plays as a drum part from the start: the first on channel 10, the o
 
 `drum_keys` reaches every track on that map or setup, so tracks on the same one share what it sets. The studio's synthesizer keeps one number for GS and XG together: `gs_map` 1 is `part_mode` `drum`, `gs_map` 2 is `xg_setup` 1, and `xg_setup` 2 to 16 have no GS map. Give a track one of its own to keep its keys to itself, which holds until a reset. One that chooses none starts on `gs_map` 1; in XG the track on MIDI channel 10 starts on `xg_setup` 1. `shared_addresses` in `get_state` names the tracks that can be on one as the song is written, so it is no proof that a key is a track's alone: it does not follow messages given as `data`, nor any reset, `gs_reset`, `gm_on`, `gm2_on` and `xg_on` included. A reset puts every part back on what the system starts it with, and from there `drum_keys` can reach a track the list does not name. Give each drum track its kit and map back there (an `instrument_changes` entry and a `settings` entry of `{}`; see Settings from a bar on), and look at the performed read after the reset: `drumMap` is the number each part holds, `gs_map` as it is and `xg_setup` plus 1, and values such as `drum 38 level` are what it holds for a key.
 
-What a key does goes in the track's `system_exclusive` as `drum_keys`, with the map or setup the track plays from, for example `{"bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1}, {"key": 42, "assign_group": 1}]}}` (or `"xg_setup": 1`):
+What a key does goes in the track's `system_exclusive` as `drum_keys`, with the map or setup the track plays from, for example `{"section": "Intro", "bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1}, {"key": 42, "assign_group": 1}]}}` (or `"xg_setup": 1`):
 
 | Setting | Values | Meaning |
 |---|---|---|
@@ -128,8 +127,8 @@ What a key does goes in the track's `system_exclusive` as `drum_keys`, with the 
 | `to_delay`, `to_variation` | 0–127 | `to_delay` with `gs_map` only, `to_variation` with `xg_setup` only. |
 
 - A key's pitch, level, pan and sends can also be curves of a clip: `parameters` with an `nrpn` (see `automation`), which move over time and reach this track alone, in GS and XG. General MIDI 1 and 2 ignore NRPNs: in GM2 use `drum_keys`.
-- Selecting a kit sets its keys to the kit's own. An entry at the bar of an `instrument_changes` entry is sent after it; one before it is lost with the change.
-- `drum_keys` reaches the parts that play from that map or setup when it is sent. At one place each track sends all it has before the next, in the order the tracks were created: a track that selects its kit after the entry has the kit's own keys, and a note of an earlier track at that same tick has already started without it. To set the keys for every track that shares them, put the entry in the last of those tracks, one tick before their first hit (or, at bar 1, let the hits it should shape start at least a tick later), and check `drum 38 level` and the like for each track in the performed read.
+- Selecting a kit sets its keys to the kit's own. An entry at the place of an `instrument_changes` entry is sent after it; one before it is lost with the change.
+- `drum_keys` reaches the parts that play from that map or setup when it is sent. At one place each track sends all it has before the next, in the order the tracks were created: a track that selects its kit after the entry has the kit's own keys, and a note of an earlier track at that same tick has already started without it. `tick_order` does not change that: it orders what one track sends. To set the keys for every track that shares them, put the entry in the last of those tracks, one tick before their first hit (or, at the song's start, let the hits it should shape start at least a tick later), and check `drum 38 level` and the like for each track in the performed read.
 - To choose which kit's sound each key plays, make a `user_drum_set` (see `song_info`).
 
 ## The studio synthesizer's settings of a track
@@ -151,14 +150,14 @@ What a key does goes in the track's `system_exclusive` as `drum_keys`, with the 
 
 - Only the studio, `listen` and the WAV file have them. `export_midi` lists them in `not_in_file`, because no other synthesizer can be told. Prefer `mix` volume and pan, `coarse_tuning` and `fine_tuning`, which the MIDI file carries.
 - `null` returns a setting to the synthesizer's own, and `unset: ["synthesizer"]` all of them. The song's own are in `song_info`.
-- To change one during the song, place it: `{"bar": 17, "settings": {"synthesizer": {"gain": 0.5}}}` (see Settings from a bar on above). It holds from there, through any reset message, until another entry changes it or `{}` returns the track's own. The performed read shows it among the bars.
+- To change one during the song, place it: `{"section": "B", "bar": 1, "settings": {"synthesizer": {"gain": 0.5}}}` (see Settings from a bar on above). It holds from there, through any reset message, until another entry changes it or `{}` returns the track's own. The performed read shows it among the bars.
 
 ## Mode messages
 
-Channel mode messages change how the channel plays from a position in the song on. `set_track(track, mode_messages=[...])` takes the whole list each time, in time order; an empty list removes those on the song's bars, and `unset=["mode_messages"]` the list whole, those kept past a shortened song included.
+Channel mode messages change how the channel plays from a position in the song on. `set_track(track, mode_messages=[...])` takes the whole list each time, in any order; an empty list removes those that play, and `unset=["mode_messages"]` the list whole, those kept but not played included.
 
 ```json set_track mode_messages
-[{"bar": 1, "message": "mono_on"}, {"bar": 17, "message": "poly_on"}, {"bar": 33, "beat": 3, "message": "all_notes_off"}]
+[{"section": "Intro", "bar": 1, "message": "mono_on"}, {"section": "B", "bar": 1, "message": "poly_on"}, {"section": "Outro", "bar": 5, "beat": 3, "message": "all_notes_off"}]
 ```
 
 | `message` | Controller | What happens |
@@ -169,21 +168,74 @@ Channel mode messages change how the channel plays from a position in the song o
 | `all_sound_off` | 120 | Silences the channel at once, ringing sound included. |
 | `reset_all_controllers` | 121 | Returns bend, both kinds of pressure, modulation, expression and the pedals (sustain, portamento, sostenuto, soft) to rest, as MIDI's recommended practice RP-015 asks. Volume, pan, effect sends, the sound controllers 70–79, the instrument, tuning, bend range and NRPN values stay. |
 | `omni_off`, `omni_on` | 124, 125 | Whether a receiving device listens to this channel only or to all channels, on hardware that switches. Either one also ends every note still on, like `all_notes_off`; the studio's synthesizer does only that and keeps receiving this channel alone. |
+| `local_control` | 122 | Whether a keyboard's own keys play its sound: `on` is `true`, or `false` to play only what arrives by MIDI. For a hardware instrument that receives the file. The studio's synthesizer has no keys and does nothing with it. |
 
-- `bar` counts over the whole song; `beat` and `tick` are optional. Several messages may share a position; they go out in list order.
-- Messages stay on their bars when sections change, like instrument changes; one past the end of a shortened song is kept but not sent (see `song_info`).
-- Bandroom writes section starting values for controllers used in clips except portamento control (84). See `automation`. A `reset_all_controllers` message is a separate event on the channel.
+- Several messages may share a place; they go out in list order.
+- Messages move with their section, like instrument changes; one whose place the song does not have now is kept but not sent (see `song_info`).
+- No value comes back by itself after `reset_all_controllers`: write the ones the music needs from there.
 - `get_state` with `detail="track"` shows `mode_messages`; the studio marks them under the piano roll.
+
+## Single channel messages
+
+`channel_messages` sends one message for each entry, exactly as written, for what no other setting writes: a bank select or program change alone, a registered or non-registered parameter step by step, a data increment, or a bend by the wheel's own number. Everything that has a field of its own (`instrument_changes`, tuning, `bend_range`, a clip's curves) is better written there, because it is checked and shown by name.
+
+```json set_track channel_messages
+[{"section": "A", "bar": 5, "controller": 101, "value": 0}, {"section": "A", "bar": 5, "controller": 100, "value": 1}, {"section": "A", "bar": 5, "controller": 96, "value": 0},
+ {"section": "B", "bar": 1, "program": 5, "program_name": "EP soft"}, {"section": "B", "bar": 2, "pitch_bend": -4096}, {"section": "B", "bar": 3, "pitch_bend": 0}]
+```
+
+Each entry gives exactly one of these beside its address (and `tick_order`):
+
+| Entry | What it sends |
+|---|---|
+| `controller` and `value` (0–127) | One of controllers 0 and 32 (bank select), 6 and 38 (data entry), 96 and 97 (data increment and decrement), 98 and 99 (NRPN number), 100 and 101 (RPN number). Other controllers are a clip's `controllers`, and 120–127 are `mode_messages`. |
+| `program` | A program change, 0–127. |
+| `pitch_bend` | The wheel's own number, −8192 to 8191, 0 at rest. A clip's `bend` is in semitones; this one is not, so it is not sent again when the bend range changes. |
+
+- To choose a program in another bank, send controller 0, controller 32 and then `program`, at one place and in that order: MIDI has a bank select wait for the next program change, and a `program` alone stay in the bank selected last. For a sound the song names, `instrument_changes` sends all three.
+- `program_name` goes with a `program` or a bank select: the name the MIDI file gives the program there, right before that message. Where a bank select and a `program` make one choice, give it to the first of them, so that it stands before the whole choice.
+- The list is whole each time, as the others are. A wrong entry gives `BAD_CHANNEL_MESSAGE`.
+- A `program` here chooses a sound by numbers alone. The studio's synthesizer looks for it in the soundfont of the sound the track plays then, or, after a bank select of yours with controller 32, in the song's default soundfont. It plays another sound where that one has none at the numbers, so read `sound` in `detail="performed"`. `instrument_changes` chooses a sound by name and soundfont.
+- Data entry for RPN 0 sets the bend range the track's bends are written for from there on. Data increment and decrement (96, 97) are sent as written. The studio's synthesizer does not act on them and other devices may, so what they change cannot be read back; after a step of the bend range, an export says from where bends may differ on such a device.
+- Send data entry as controller 6 and then 38, both each time, `"value": 0` for 38 when there is no fine part. In MIDI a new 6 sets the fine part to 0, and Bandroom writes bends for that range. The studio's synthesizer keeps the last 38 instead: with RPN 0 selected, 6 at 1, 38 at 50 and then 6 at 2 leave it at 2.5 semitones, and bends reach further there than written. The same holds for a 38 sent before its 6. Compare `bend range` among the bars of `detail="performed"` with the steps in its `sent`. The `bend_range` of a track or a `settings` entry sends both.
+- Parameter numbers stay selected on the channel. A clip's `parameters` and the track's settings always select their own first, so they never write into yours, but they do change the selection: put a selection and its data entry at one place.
+
+## Order at one tick
+
+What a track sends at one tick goes out in this order: texts, `sequencer_specific`, `system_exclusive`, an instrument change, `drum_keys`, mode messages, `settings`, channel messages, curves, note ends, note lyrics, note starts. Entries of one list keep the order given. At the seam of two sections, a value a curve reaches at the end of the first goes before all that the next has there. That is usually what you want: a new sound, pedal or bend is there before the note.
+
+To change it, give `tick_order`, a whole number, 0 when left out. Lower goes first, whatever the kind. Every placed entry takes it, a note (for its start; `end_tick_order` for its end) and a curve point (its fourth item):
+
+```json write_clips clip
+{"section": "A", "kind": "notes",
+ "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}, {"position": "1:3:0", "pitch": "E4", "duration": "2n", "tick_order": -1}],
+ "controllers": [{"controller": "sustain", "points": [["1:1:0", 127, "step", 1], ["1:3:0", 0, "step"]]}]}
+```
+
+Here the pedal goes down right after the first note starts, and the second note starts before the pedal is lifted. At the song's start, the instrument, mix and settings the track itself has go out at order 0 too, so a note there with a negative `tick_order` starts before them, without the track's sound and levels. The order holds inside a track. Between tracks, the song's own track goes first, then the tracks in the order they were created.
+
+## Track ends
+
+Every track of a MIDI file has an end (its End of Track), after its last event. Bandroom puts it where the song ends. `track_end` puts a track's own elsewhere, for a file whose tracks must be of different lengths:
+
+```json set_track track_end
+{"section": "Outro", "bar": 9}
+```
+
+- It is an address, or a section's end as here (the bar after its last, beat 1, tick 0). It moves with its section, and `unset: ["track_end"]` removes it. The song's own track has one too, in `set_song_info`.
+- It may leave silence after the last note, or end long before the other tracks do. It is a mark in the file: it stops no note, sends nothing, and changes neither other tracks nor how long the song plays.
+- A track cannot end before its last event. A `track_end` before one, or an event newly written after it, is refused (`BAD_TRACK_END`), naming the event. When a change of the structure or the song's settings puts an event after it, the file ends the track with that event. What is after the end then may be edited, moved nearer or taken away. Until you move or `unset` the end, nothing more may be written there, and nothing there may be moved later or made longer, even where a later event stands already. Answers and reads say so: `track_ends_unmet` in write answers, `track_end_unmet` in track and song detail, with `track_end`, `at` and the `event`.
+- `detail="performed"` with `track` gives where the track ends as `end` in `sent` (see `performed`).
 
 ## Two parts on one channel, or a part on none
 
 A track sends on its MIDI channel, and the synthesizer's part of the same number plays it. For two sounds on the same notes, a second track with a copy of the clips is enough and keeps a mix of its own. To have a part listen to another channel, or to none, from a bar on, send the message as `data`:
 
 ```json set_song_info system_exclusive
-[{"bar": 9, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]}, {"bar": 17, "data": [65, 16, 66, 18, 64, 18, 2, 1, 43]}]
+[{"section": "A", "bar": 1, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]}, {"section": "B", "bar": 1, "data": [65, 16, 66, 18, 64, 18, 2, 1, 43]}]
 ```
 
-From bar 9 the part of channel 2 plays channel 1 beside channel 1's own part, and from bar 17 its own channel again.
+From A the part of channel 2 plays channel 1 beside channel 1's own part, and from B its own channel again.
 
 - GS: `[65, 16, 66, 18, 64, P, 2, C, S]`. `P` is 16 plus the part's number: the channel itself for channels 1–9, 0 for channel 10, the channel less 1 for 11–16. `C` is the channel to receive, less 1, or 16 for none. `S` is 128 less the remainder of 66 + `P` + `C` divided by 128, and 0 when that gives 128.
 - XG: `[67, 16, 76, 8, N, 4, C]`. `N` is the part's channel less 1, `C` the channel to receive less 1, or 127 for none.
@@ -193,20 +245,20 @@ From bar 9 the part of channel 2 plays channel 1 beside channel 1's own part, an
 
 ### Setting one layer alone
 
-A part that listens to another part's channel can still be set by itself, by messages addressed to the part. For example, part 2 (channel 2) from bar 9 as a layer of the track on channel 1: it listens from the bar on, and one tick later gets its own sound (String Ensemble 1), level 60 and pan 100:
+A part that listens to another part's channel can still be set by itself, by messages addressed to the part. For example, part 2 (channel 2) from A as a layer of the track on channel 1: it listens from the bar on, and gets its own sound (String Ensemble 1), level 60 and pan 100. The messages are placed on that track, with a `tick_order` that puts them after what else it sends there:
 
-```json set_song_info system_exclusive
+```json set_track system_exclusive
 [
-  {"bar": 9, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]},
-  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 0, 0, 48, 126]},
-  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 25, 60, 89]},
-  {"bar": 9, "tick": 1, "data": [65, 16, 66, 18, 64, 18, 28, 100, 46]}
+  {"section": "A", "bar": 1, "tick_order": 1, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]},
+  {"section": "A", "bar": 1, "tick_order": 1, "data": [65, 16, 66, 18, 64, 18, 0, 0, 48, 126]},
+  {"section": "A", "bar": 1, "tick_order": 1, "data": [65, 16, 66, 18, 64, 18, 25, 60, 89]},
+  {"section": "A", "bar": 1, "tick_order": 1, "data": [65, 16, 66, 18, 64, 18, 28, 100, 46]}
 ]
 ```
 
 1. **Choose the part.** Read `detail="performed"`: a part in no track's `receivers` is free. One a track plays on loses that track's own notes to it while it listens elsewhere.
 2. **Make the bytes.** GS: `[65, 16, 66, 18, 64, Q, A, V, S]`, with `Q` (16, 32 or 64 plus the part's number, counted as `P` above), address `A` and value `V` from the table. `S` is 128 less the remainder of 64 + `Q` + `A` + every value divided by 128, and 0 when that gives 128: above, 64 + 18 + 25 + 60 = 167, remainder 39, so 89. XG: `[67, 16, 76, 8, N, A, V]`, with no check byte.
-3. **Place them.** Among what is sent at one tick, `data` goes before the instrument, the mix, tuning and curves, and the layer takes those from the channel it listens to. So where the track sends an instrument or a value too (the start of the song, an `instrument_changes` entry, `{}`, the start of a section for a controller its clips write), put the layer's messages one tick later and write the first note no earlier than that; later ones of the track replace the layer's again.
+3. **Place them.** Among what is sent at one tick, `data` goes before the instrument, the mix, tuning and curves, and the layer takes those from the channel it listens to. So where the track sends an instrument or a value too (the start of the song, an `instrument_changes` entry, `{}`, a point of a curve), put the layer's messages on that track, as here, with `tick_order` 1, and give the notes that start there `tick_order` 2 (see Order at one tick). Nothing has to move in time. In the song's own list they would go before all that the track sends there. Later instruments and values of the track replace the layer's again.
 4. **Check.** The performed read lists the part in that track's `receivers`, and its `parts` give the sound and values it holds from there. Moving, adding or deleting tracks can move the channels, so read it again after that.
 
 | What | GS `Q`, `A` | GS `V` | XG `A` | XG `V` |

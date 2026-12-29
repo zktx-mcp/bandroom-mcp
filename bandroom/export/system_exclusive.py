@@ -200,7 +200,7 @@ def _control(destination: str) -> dict[str, Any]:
 
 # A track's GS part settings, in the order they are sent: what no channel message does the same. ``pan`` is the pan CC10
 # sets too, with the random placement CC10 has no value for; where a track gives it, it goes out after the pan of the
-# track's mix (``automation._part_pan``). ``poly`` is the mode the mono and poly mode messages set, without their All Notes
+# track's mix (``automation.MIX``). ``poly`` is the mode the mono and poly mode messages set, without their All Notes
 # Off. A drum track's ``drum_map`` is one more, sent before its instrument (``drum_part_messages``).
 PART_SETTINGS: dict[str, Parameter] = {
     "poly": _part(1, 0x13, "switch"),

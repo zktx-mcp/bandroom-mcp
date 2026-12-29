@@ -10,14 +10,14 @@ from bandroom.errors import BandroomError
 from bandroom.export.mix import mix_for
 from bandroom.midi.numbers import CHORUS, PAN, REVERB, VOLUME
 
-from .conftest import new_occurrences, error, payload, post, serving, studio_song, tool
+from .conftest import error, payload, post, serving, studio_song, tool
 from .midi_view import exported, track
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 1440, "velocity": 70}
 
 
 def build(song) -> None:
-    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")}))
+    payload(tool(song, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 1}], "order": ["A", "B"]}))
 
 
 def messages(song, index=1) -> list:
@@ -54,14 +54,13 @@ def test_a_track_without_its_own_settings_plays_its_instruments(empty) -> None:
     assert state_hash(empty["store"].state) == before
 
 
-def test_mix_curves_return_to_the_tracks_own_mix(empty) -> None:
+def test_a_mix_curve_leaves_its_last_value_where_it_ends(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Pad", "instrument": "Pad 2 (warm)", "mix": {"volume": 60}}))
     fade = {"section": "A", "kind": "notes", "notes": [NOTE], "controllers": [{"controller": "volume", "points": [["1:1:0", 60], ["2:4:0", 10]]}]}
     payload(tool(empty, "write_clips", {"track": "Pad", "clips": [fade, {"section": "B", "kind": "notes", "notes": [NOTE]}]}))
     volume = [(t, m.value) for t, m in messages(empty) if m.type == "control_change" and m.control == VOLUME]
-    assert volume[0] == (0, 60) and min(v for _, v in volume) == 10
-    assert volume[-1] == (3840, 60)  # section B starts from the track's own mix again
+    assert volume[0] == (0, 60) and volume[-1] == (1920 + 3 * 480, 10)  # and nothing at B's start: it plays at 10 on
 
 
 def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
@@ -75,10 +74,13 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     assert widened == 12 and type(widened) is int  # a number is recorded as it was sent
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
     events = messages(empty)
-    # Registered parameter 0 (bend range): select, 12 semitones, 0 cents, deselect; in this order, before the mix.
-    setup = [(m.control, m.value) for t, m in events if t == 0 and m.type == "control_change" and m.control not in (0, 32)][:6]
-    assert setup == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
-    bends = [m.pitch for t, m in events if m.type == "pitchwheel" and t < 3840]  # section A; B starts back at rest
+    # Registered parameter 0 (bend range): select, 12 semitones, 0 cents, deselect; in this order, with nothing between
+    # them, before the first bend.
+    setup = [(m.control, m.value) if m.type == "control_change" else m.type for t, m in events if t == 0]
+    first = setup.index((101, 0))
+    assert setup[first:first + 6] == [(101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127)]
+    assert setup.count((101, 0)) == 1 and first + 6 <= setup.index("pitchwheel")
+    bends = [m.pitch for t, m in events if m.type == "pitchwheel"]
     assert bends[0] == 0 and bends[-1] == round(-7 / 12 * 8192)
     # The range cannot shrink below a bend that is already written.
     err = error(tool(empty, "set_track", {"track": "Lead", "bend_range": 5}))
@@ -163,10 +165,8 @@ def test_a_mix_finds_each_track_by_the_id_of_the_row_the_person_saw(song, studio
 
 @pytest.mark.usefixtures("engine_not_run")
 def test_the_studio_is_told_where_the_song_holds_a_tracks_mix_level(empty) -> None:
-    # A repeated bar whose volume curve starts on beat 2: its first pass starts at the track's mix, and its second pass
-    # returns to it (a return the curve lays, which is the mix level), as section B's reset does.
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B"),
-                                          "occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}]}))
+    # A volume curve that starts on beat 2: the track's mix holds up to it, and the curve's value from there on.
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "order": ["A", "B"]}))
     payload(tool(empty, "create_track", {"track": "Keys", "instrument": 0, "mix": {"volume": 60}}))
     dip = {"controller": "volume", "shape": "step", "points": [["1:2:0", 30]]}
 
@@ -176,16 +176,16 @@ def test_the_studio_is_told_where_the_song_holds_a_tracks_mix_level(empty) -> No
         keys = song["tracks"][0]["id"]
         held = {m["tick"]: (m["data"][2], m.get("mix", False)) for m in song["playback"]["schedule"]["messages"]
                 if m["origin"] == keys and m["data"][0] & 0xF0 == 0xB0 and m["data"][1] == VOLUME}
-        return song["playback"], {tick: held.get(tick) for tick in (0, 480, 1920, 2400, 3840)}
+        return song["playback"], held
 
     with serving(empty["ws"], empty["store"]) as studio:
         before, held = volumes(studio, dip["points"])
-        assert held == {0: (60, True), 480: (30, False), 1920: (60, True), 2400: (30, False), 3840: (60, True)}
-        # a point where the mix level was, at its value: the same bytes, but the curve's level there from now on, so
+        assert held == {0: (60, True), 480: (30, False)}
+        # a point where the mix level was, at its value: the curve's level there from now on, not the mix's, so
         # another performance
         after, held = volumes(studio, [["1:1:0", 60], *dip["points"]])
-        assert held == {0: (60, False), 480: (30, False), 1920: (60, False), 2400: (30, False), 3840: (60, True)}
-        assert after["midi"] == before["midi"] and after["performance"] != before["performance"]
+        assert held == {0: (60, False), 480: (30, False)}
+        assert after["performance"] != before["performance"]
 
 
 def test_wrong_settings_are_refused(empty) -> None:

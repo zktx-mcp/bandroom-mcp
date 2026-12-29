@@ -13,7 +13,7 @@ from bandroom.export.effects import EFFECTS, effect_messages
 from bandroom.export.smf import export_bytes
 from bandroom.export.system_exclusive import gs_data, xg_data
 
-from .conftest import new_occurrences, error, payload, tool
+from .conftest import error, payload, tool
 from .midi_view import exported, track
 
 
@@ -37,13 +37,13 @@ def test_gs_message_bytes() -> None:
 
 
 def test_a_song_without_effects_writes_no_sysex_and_reads_the_defaults(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     assert sysex(empty) == []
     assert payload(tool(empty, "get_state", {"detail": "song"}))["effects"] == DEFAULTS
 
 
 def test_effects_reach_the_midi_type_first(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     untouched = state_hash({**empty["store"].state, "revision": 0})
     made = payload(tool(empty, "set_effects", {"reverb": {"time": 90, "type": "hall1", "level": 70}, "chorus": {"type": "chorus2"}}))
     assert made["effects"] == {**DEFAULTS, "reverb": {"type": "hall1", "time": 90, "level": 70}, "chorus": {"type": "chorus2"}}
@@ -63,7 +63,7 @@ def test_effects_reach_the_midi_type_first(empty) -> None:
 def test_the_synthesizer_s_own_reverb_goes_beside_the_file(empty) -> None:
     """GS has eight reverb types, so no file carries the synthesizer's ninth: the synthesizer takes it where it would
     stand, before the settings choosing it would set back, and the export says so. Bytes the song gives itself go out."""
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     reverb = {"type": "spessa1", "time": 90}
     assert payload(tool(empty, "set_effects", {"reverb": reverb}))["effects"]["reverb"] == reverb
     assert sysex(empty) == [tuple(patch(0x34, 90))]
@@ -71,13 +71,13 @@ def test_the_synthesizer_s_own_reverb_goes_beside_the_file(empty) -> None:
     own, = built.beside
     assert (own.tick, own.data, own.origin, built.not_in_file) == (0, bytes([0xF0, *patch(0x30, 8), 0xF7]), None, ["reverb.type"])
     assert built.schedule[own.before].data == bytes([0xF0, *patch(0x34, 90), 0xF7])
-    payload(tool(empty, "set_song_info", {"system_exclusive": [{"bar": 2, "effects": {"reverb": {"type": "spessa1"}}}, {"bar": 2, "data": patch(0x30, 8)}]}))
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "effects": {"reverb": {"type": "spessa1"}}}, {"section": "A", "bar": 2, "data": patch(0x30, 8)}]}))
     assert sysex(empty) == [tuple(patch(0x34, 90)), tuple(patch(0x30, 8))]
     assert export_bytes(empty["store"].state).not_in_file == ["reverb.type", "system_exclusive.reverb.type"]
 
 
 def test_wrong_effects_are_refused(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     revision = empty["store"].latest_revision()
     for args, where in (
         ({"reverb": {"type": "cathedral"}}, "reverb.type"),
@@ -162,7 +162,7 @@ def test_a_typed_effect_sends_its_type_its_parameters_then_the_rest() -> None:
 
 
 def with_tracks(empty, *names: str) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     for name in names:
         payload(tool(empty, "create_track", {"track": name, "instrument": 0}))
 
@@ -186,7 +186,7 @@ def test_an_insertion_effect_stays_on_the_track_it_was_given(empty) -> None:
     payload(tool(empty, "set_effects", {"xg_insertion1": {"track": "Low"}}))
     assert on() == "Low" and sysex(empty)[-1] == part(1)
     # From a bar on it can move to another track, or play on none; the answer reads as it was given.
-    entries = [{"bar": 1, "beat": 3, "effects": {"xg_insertion1": {"track": "Keys"}}}, {"bar": 2, "effects": {"xg_insertion1": {"track": None}}}]
+    entries = [{"section": "A", "bar": 1, "beat": 3, "effects": {"xg_insertion1": {"track": "Keys"}}}, {"section": "A", "bar": 2, "effects": {"xg_insertion1": {"track": None}}}]
     assert payload(tool(empty, "set_song_info", {"system_exclusive": entries}))["system_exclusive"] == entries
     assert sysex(empty)[-3:] == [part(1), part(0), part(127)]
 
@@ -226,7 +226,7 @@ def test_wrong_typed_effects_are_refused(empty) -> None:
 
 
 def test_the_delay_and_equalizer_reach_the_midi(empty) -> None:
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "occurrences": new_occurrences("A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
     made = payload(tool(empty, "set_effects", {"delay": {"type": "pan_delay1", "time": 0x61, "feedback": -20}, "eq": {"low_frequency": 400, "low_gain": -6, "high_gain": 3}}))
     assert made["effects"]["delay"] == {"type": "pan_delay1", "time": 0x61, "feedback": -20}
     assert made["effects"]["eq"] == {"low_frequency": 400, "low_gain": -6, "high_gain": 3}

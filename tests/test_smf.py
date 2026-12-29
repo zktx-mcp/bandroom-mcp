@@ -17,7 +17,7 @@ def golden_state(tmp_path):
 def test_midi_contents(tmp_path):
     result = export_bytes(golden_state(tmp_path))
     assert result.warnings == []
-    assert result.notes == 6 * 2 + 4 * 2 + 1 + 3  # Piano and Bass A play twice
+    assert result.notes == 6 * 2 + 4 * 2 + 1 + 3  # Piano and Bass play the same in A and A2
     midi = read_midi(result.data)
     assert midi.format == 1 and midi.ticks_per_beat == 480
     assert midi.track_count == 4
@@ -27,9 +27,9 @@ def test_midi_contents(tmp_path):
     meta = {(m.type, t): m for t, m in conductor}
     assert meta[("time_signature", 0)].numerator == 3 and meta[("time_signature", 0)].denominator == 4
     assert meta[("key_signature", 0)].key == "F#m"
-    assert tempos(midi) == [(0, 92.5), (2 * 1440, 100.0), (3 * 1440, 92.5)]
+    assert tempos(midi) == [(0, 92.5), (2 * 1440, 100.0)]  # A2 sets none, so B's goes on
     markers = [(t, m.text) for t, m in conductor if m.type == "marker"]
-    assert markers == [(0, "A"), (2 * 1440, "B"), (3 * 1440, "A")]
+    assert markers == [(0, "A"), (2 * 1440, "B"), (3 * 1440, "A2")]
 
     names = [next(m.name for _, m in track(midi, i) if m.type == "track_name") for i in (1, 2, 3)]
     assert names == ["Piano", "Bass", "Drums"]
@@ -40,7 +40,7 @@ def test_midi_contents(tmp_path):
     assert [m.program for _, m in bass if m.type == "program_change"] == [32]
     assert ("text", "bandroom:author=ai.main") in [(m.type, getattr(m, "text", None)) for _, m in piano]
 
-    # Triplets land on exact ticks; the second A repeats the first A three bars later.
+    # Triplets land on exact ticks; A2 plays what A does three bars later.
     piano_on = [(t, m.note) for t, m in piano if m.type == "note_on"]
     assert (960 + 160, 64) in piano_on and (960 + 320, 66) in piano_on
     assert (3 * 1440 + 960 + 160, 64) in piano_on

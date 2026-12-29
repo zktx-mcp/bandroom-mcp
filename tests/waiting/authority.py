@@ -18,7 +18,7 @@ from bandroom.export.system_exclusive import gs_data
 from ..authority_reads import at, bar, bar_rows, check_sound, check_unavailable, lane, sound
 from ..authority_support import chunks, events, lists_without_dmod, soundfont_of, track_row, unpack_rmidi
 from ..midi_view import song_bytes
-from ..support import chunk, finished, new_occurrences, opened
+from ..support import chunk, finished, opened
 from .harness import (
     BAR, DEFAULT, SOUNDS, Q, ask, bank, download, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
     write,
@@ -56,11 +56,11 @@ async def check_a_curve_without_notes_still_has_distinct_ticks_in_one_audio_bloc
 async def check_the_pedal_lift_and_the_silent_last_bar_are_observed():
     async with project() as empty:
         await install(empty)
-        await ask(empty, "set_structure", sections=[{"name": "A", "bars": 3}, {"name": "B", "bars": 1}],
-                  occurrences=new_occurrences("A", "B"))
+        await ask(empty, "set_structure", sections=[{"name": "A", "bars": 3}, {"name": "B", "bars": 1}], order=["A", "B"])
         await ask(empty, "create_track", track="Lead", instrument=0)
-        await write(empty, notes=[{"position": "3:1:0", "pitch": 60, "duration": "1n"}])
-        end = 3 * BAR  # the last note and its automatic pedal end here; bar 4 is the song's too, and silent
+        await write(empty, notes=[{"position": "3:1:0", "pitch": 60, "duration": "1n"}], controllers=[{"controller": "sustain", "points": [["3:1:0", 127]]}])
+        await write(empty, section="B", notes=[], controllers=[{"controller": "sustain", "points": [["1:1:0", 0]]}])
+        end = 3 * BAR  # the last note ends here and its pedal is lifted; bar 4 is the song's too, and silent
         sent = events(song_bytes(empty), "Lead")
         assert any(t == end and m.type == "control_change" and m.control == 64 and m.value == 0 for t, m in sent)
         states = await play(empty)
@@ -69,20 +69,19 @@ async def check_the_pedal_lift_and_the_silent_last_bar_are_observed():
         for reader in ("studio", "performed"):
             view = await studio(empty) if reader == "studio" else await bar(empty, 4)
             assert at(lane(view, "sustain"), end) == states[end]["cc"][64], reader
-            if reader == "studio":  # the export added the pedal and no clip writes one: the lane says so
-                assert next(c for c in track_row(view)["lanes"] if c["name"] == "sustain").get("automatic") is True
 
 
 async def check_pressure_bend_pedal_reset_and_system_reads_are_what_the_engine_held():
     async with project() as empty:
         await install(empty)
         await start(empty, 3, bpm=120)
-        await ask(empty, "create_track", track="Lead", instrument=0)  # a piano: the automatic pedal plays under its notes
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "message": "gm_on"}])
-        await ask(empty, "set_track", track="Lead", mode_messages=[{"bar": 3, "message": "reset_all_controllers"}])
+        await ask(empty, "create_track", track="Lead", instrument=0)
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "message": "gm_on"}])
+        await ask(empty, "set_track", track="Lead", mode_messages=[{"section": "A", "bar":3, "message": "reset_all_controllers"}])
         await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60, "duration": "2n"} for n in (1, 2, 3)],
                     pressure={"shape": "step", "points": [["1:1:0", 30], ["1:3:0", 90]]},
-                    bend={"shape": "step", "points": [["1:1:0", 0], ["2:1:0", 1.5]]})
+                    bend={"shape": "step", "points": [["1:1:0", 0], ["2:1:0", 1.5]]},
+                    controllers=[{"controller": "sustain", "shape": "step", "points": [["1:1:0", 127], ["1:3:0", 0], ["2:1:0", 127]]}])
         states = await play(empty)
         ticks = sorted(states)
         view = await studio(empty)
@@ -93,7 +92,7 @@ async def check_pressure_bend_pedal_reset_and_system_reads_are_what_the_engine_h
             assert [at(line, t) for t in ticks] == [value for _, value in expected], name
         assert {at(lane(view, "pressure"), t) for t in (0, 2 * Q)} == {30, 90}  # the reads move where the curve moves
         assert at(lane(view, "bend"), 2 * BAR - 1) == 1.5 and at(lane(view, "bend"), 2 * BAR) == 0  # the reset returns it to rest
-        assert {value for _, value in lane(view, "sustain")} == {0, 127}  # the automatic pedal goes down and up
+        assert at(lane(view, "sustain"), 2 * BAR - 1) == 127 and at(lane(view, "sustain"), 2 * BAR) == 0  # the reset lifts the pedal
         assert all(at(view["systems"], t) == states[t]["system"] for t in ticks)
         assert [system for _, system in view["systems"]] == ["gs", "gm"]  # the engine starts in GS; the message moves it
         assert (await bar(empty, 2))["synthesizer"]["system"] == states[BAR]["system"] == "gm"
@@ -106,7 +105,7 @@ async def check_the_studio_shows_every_held_value_the_performed_read_gives():
     async with project() as empty:
         await install(empty)
         await start(empty, 3, bpm=120)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 3, "data": [127, 127, 4, 1, 0, 64]}])  # master volume
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":3, "data": [127, 127, 4, 1, 0, 64]}])  # master volume
         await ask(empty, "create_track", track="Drums", instrument="drums")
         await write(empty, track="Drums", notes=[{"position": f"{n}:1:0", "pitch": 42, "duration": "8n"} for n in (1, 2, 3)],
                     parameters=[{"nrpn": [26, 42], "points": [["1:1:0", 90]]}],
@@ -131,8 +130,8 @@ async def check_a_track_giving_up_its_channel_only_shows_what_can_still_be_sent(
         await start(empty)
         await ask(empty, "create_track", track="Lead", instrument=73)
         await write(empty, notes=[], controllers=[{"controller": "expression", "points": [["2:1:0", 51]]}])
-        await ask(empty, "set_track", track="Lead", mode_messages=[{"bar": 1, "message": "mono_on"}],
-                  system_exclusive=[{"bar": 1, "data": [125, 7]}])
+        await ask(empty, "set_track", track="Lead", mode_messages=[{"section": "A", "bar":1, "message": "mono_on"}],
+                  system_exclusive=[{"section": "A", "bar":1, "data": [125, 7]}])
         await ask(empty, "set_structure", sections=[{"name": "A", "bars": 1}])
         for i in range(15):
             name = f"Strings {i}"
@@ -151,8 +150,8 @@ async def check_all_routes_share_the_file_for_a_single_bank_without_collisions()
         await install(empty)
         await start(empty)
         await ask(empty, "create_track", track="Lead", instrument=40)
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "message": "gm_on"}])
-        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 73}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "gm_on"}])
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"section": "A", "bar":2, "instrument": 73}])
         made = await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60 + n, "duration": 480} for n in (1, 2)])
         latest = await ask(empty, "export_midi")
         assert (latest["path"], latest["revision"]) == (str(empty["ws"].common_mid), made["revision"])
@@ -198,7 +197,7 @@ async def check_only_the_download_checks_setup_and_silent_changes():
             assert headers[40, 0] == "Solo Bow" and headers[40, 1] == "Second"
             assert max(t for t, _ in events(midi)) == 0 and await download(empty, "song.mid") == before
             await start(empty)
-            await ask(empty, "set_track", track="First", instrument_changes=[{"bar": 2, "instrument": 40, "soundfont": path.name}])
+            await ask(empty, "set_track", track="First", instrument_changes=[{"section": "A", "bar":2, "instrument": 40, "soundfont": path.name}])
             said, _ = await rmidi_file(empty)
             assert [m["tick"] for m in said["moves"]] == [0, BAR]
             before = await download(empty, "song.mid")
@@ -264,7 +263,7 @@ async def check_fixed_tone_numbers_keep_the_later_same_tick_selection():
         # The second track addresses the first part after the first track sent its setup. The raw
         # Tone Number needs the first bank's 73, despite there being no such written use.
         tone = gs_data((0x40, 0x11, 0), [0, 73])
-        await ask(empty, "set_track", track="Other", system_exclusive=[{"bar": 1, "data": tone}])
+        await ask(empty, "set_track", track="Other", system_exclusive=[{"section": "A", "bar":1, "data": tone}])
         _, file = await rmidi_file(empty)
         midi, headers, _ = unpack_rmidi(file)
         assert {headers[40, 0], headers[73, 0], headers[73, 1]} == {"Solo Bow", "Air Flute", "B73"}
@@ -281,7 +280,7 @@ async def check_both_fixed_kit_requests_remain_fixed():
         await ask(empty, "create_track", track="Other", instrument="drums", soundfont=path.name)
         # At bar two each GS part has its own binding, which cannot travel with the two raw messages.
         raw = [gs_data((0x40, block, 0), [0, 8]) for block in (0x10, 0x11)]
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 2, "data": data} for data in raw])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "data": data} for data in raw])
         original = await download(empty, "song.mid")
         assert [tuple(m.data) for t, m in events(original) if t == BAR and m.type == "sysex"] == list(map(tuple, raw))
         status, body, _ = await request(empty, "rmidi")
@@ -305,7 +304,7 @@ async def check_a_program_move_must_preserve_the_received_key_under_tuning():
             await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 60}])
         # Only program 1 would turn received key 42 into key 43.
         tuning = [127, 127, 8, 2, 1, 1, 42, 43, 0, 0]
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 1, "data": tuning}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "data": tuning}])
         said, file = await rmidi_file(empty)
         midi, headers, _ = unpack_rmidi(file)
         move, = said["moves"]
@@ -330,7 +329,7 @@ async def check_a_program_move_must_preserve_the_pitch_of_a_fixed_key():
                 await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 2 * BAR}])
             for place in (1, 2):
                 await ask(empty, "set_song_info", system_exclusive=[
-                    {"bar": place, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
+                    {"section": "A", "bar": place, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
                 said, file = await rmidi_file(empty)
                 midi, headers, _ = unpack_rmidi(file)
                 move, = said["moves"]
@@ -352,11 +351,11 @@ async def check_a_tuning_after_all_sound_off_keeps_no_earlier_fixed_key():
         for name, extra in (("First", {}), ("Other", {"soundfont": path.name})):
             await ask(empty, "create_track", track=name, instrument={"drums": True, "program": 8}, **extra)
             await write(empty, name, notes=[{"position": "1:1:0", "pitch": 42, "duration": 60}, {"position": "2:2:0", "pitch": 44, "duration": 60}])
-        await ask(empty, "set_song_info", system_exclusive=[{"bar": 3, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
+        await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":3, "key_tuning": {"program": 1, "keys": [{"key": 42, "cents": 0}]}}])
         moved = {}
         for message in ("all_notes_off", "all_sound_off"):
             for name in ("First", "Other"):
-                await ask(empty, "set_track", track=name, mode_messages=[{"bar": 2, "message": message}])
+                await ask(empty, "set_track", track=name, mode_messages=[{"section": "A", "bar":2, "message": message}])
             said, file = await rmidi_file(empty)
             _, headers, _ = unpack_rmidi(file)
             move, = said["moves"]
@@ -367,7 +366,7 @@ async def check_a_tuning_after_all_sound_off_keeps_no_earlier_fixed_key():
 
 def _shared_by_two_parts(rhythm: int) -> list[dict]:
     """Raw GS messages that let parts 0 and 1 both receive the first channel, ``rhythm`` of them as a drum part."""
-    return [{"bar": 1, "data": gs_data((0x40, 0x11 + rhythm, 0x15), [1])}, {"bar": 1, "data": gs_data((0x40, 0x12, 0x02), [0])}]
+    return [{"section": "A", "bar": 1, "data": data} for data in (gs_data((0x40, 0x11 + rhythm, 0x15), [1]), gs_data((0x40, 0x12, 0x02), [0]))]
 
 
 async def _rmidi_result(session):
@@ -401,7 +400,7 @@ async def check_a_shared_selection_moves_the_competing_melody_and_leaves_its_kit
                 await ask(empty, "create_track", track="Lead", instrument=40, soundfont=path.name)
                 await write(empty)
                 await ask(empty, "set_song_info", system_exclusive=[
-                    *_shared_by_two_parts(rhythm), {"bar": 1, "data": gs_data((0x40, 0x13, 0), [0, 40])}])
+                    *_shared_by_two_parts(rhythm), {"section": "A", "bar": 1, "data": gs_data((0x40, 0x13, 0), [0, 40])}])
                 results[own, rhythm] = await _rmidi_result(empty)
             kit = "Second Kit" if own else "House Kit"
             expected[own, rhythm] = (
@@ -426,7 +425,7 @@ async def check_a_competing_kit_does_not_move_the_melody_that_shares_its_selecti
             await write(empty)
             shared = _shared_by_two_parts(rhythm)
             for held in (False, True):
-                raw = [{"bar": 2, "data": gs_data((0x40, 0x10, 0), [0, 8])}] if held else []
+                raw = [{"section": "A", "bar": 2, "data": gs_data((0x40, 0x10, 0), [0, 8])}] if held else []
                 await ask(empty, "set_song_info", system_exclusive=[*shared, *raw])
                 results[rhythm, held] = await _rmidi_result(empty)
     served = ([("Kit", 9, "Room A", 1, 0)],
@@ -484,7 +483,7 @@ async def check_a_refused_build_leaves_writing_readable_without_reusing_the_old_
             name = f"Part {i}"
             await ask(empty, "create_track", track=name, instrument=40)
             if i == 0:  # what a track sends besides notes
-                await ask(empty, "set_track", track=name, mode_messages=[{"bar": 1, "message": "mono_on"}], system_exclusive=[{"bar": 1, "data": [125, 7]}])
+                await ask(empty, "set_track", track=name, mode_messages=[{"section": "A", "bar":1, "message": "mono_on"}], system_exclusive=[{"section": "A", "bar":1, "data": [125, 7]}])
             if i == 15:
                 assert await play(empty)  # the preceding song really can be performed
                 sent = track_row(await studio(empty), "Part 0")
@@ -524,13 +523,41 @@ async def check_an_instrument_change_is_still_held_when_reading_only_a_later_bar
         extra = "Winds.sf2"
         (folder / extra).write_bytes(await bank((("Bamboo", 73, 0),)))
         await ask(empty, "create_track", track="Lead", instrument=40)
-        await ask(empty, "set_track", track="Lead", instrument_changes=[{"bar": 2, "instrument": 73, "soundfont": extra}])
+        await ask(empty, "set_track", track="Lead", instrument_changes=[{"section": "A", "bar":2, "instrument": 73, "soundfont": extra}])
         await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 64, "duration": 480} for n in (1, 2, 3)])
         states = await play(empty)
         assert states[0]["sound"]["soundfont"] == DEFAULT
         assert states[BAR]["sound"]["soundfont"] == extra
         assert states[BAR]["sound"] == states[2 * BAR]["sound"]
         check_sound(await bar(empty, 3), states[2 * BAR]["sound"])
+
+
+async def check_a_program_sent_alone_is_chosen_by_its_number_and_stays_as_written():
+    async with project() as empty:
+        folder = await install(empty)
+        await start(empty, 3)
+        await ask(empty, "create_track", track="Lead", instrument=40)
+        await write(empty)
+        flute = [{"section": "A", "bar": 2, "program": 73}]
+        await ask(empty, "set_track", track="Lead", channel_messages=flute)
+        states = await play(empty)
+        assert states[0]["sound"]["name"] == "Solo Bow" and states[BAR]["sound"]["name"] == "Air Flute"
+        check_sound(await bar(empty, 3), states[BAR]["sound"])
+        said, file = await rmidi_file(empty)  # the file carries the sound it chose, under the number written
+        midi, headers, _ = unpack_rmidi(file)
+        assert said["moves"] == [] and (headers[40, 0], headers[73, 0]) == ("Solo Bow", "Air Flute")
+        assert [(t, m.program) for t, m in events(midi, "Lead") if m.type == "program_change"] == [(0, 40), (BAR, 73)]
+        # A track of another soundfont: the number is looked up in it, and in the default one after a bank select of its own.
+        path = folder / "Second.sf2"
+        path.write_bytes(await bank((("Second Bow", 40, 0), ("Second Flute", 73, 0))))
+        await ask(empty, "create_track", track="Other", instrument=40, soundfont=path.name)
+        await write(empty, "Other")
+        await ask(empty, "set_track", track="Other", channel_messages=[*flute, {"section": "A", "bar": 3, "controller": 32, "value": 0}, {"section": "A", "bar": 3, "program": 73}])
+        states = await play(empty, channel=1)
+        for number, name, soundfont in ((1, "Second Bow", path.name), (2, "Second Flute", path.name), (3, "Air Flute", DEFAULT)):
+            chosen = states[(number - 1) * BAR]["sound"]
+            assert (chosen["name"], chosen["soundfont"]) == (name, soundfont), (number, chosen)
+            check_sound(await bar(empty, number), chosen, "Other")
 
 
 def _lacking(read) -> list[tuple[str, str]]:
@@ -647,16 +674,14 @@ async def check_the_listing_the_offer_and_the_performance_name_one_bank_for_one_
 # --- time (tests/test_authority_time.py) -----------------------------------------------------------------------------
 
 
-async def check_last_moves_and_shared_clip_edits_reach_the_remaining_occurrence():
+async def check_a_section_plays_what_is_written_in_it_wherever_the_order_puts_it():
     async with project() as empty:
         await install(empty)
-        order = (await ask(empty, "set_structure", sections=[{"name": "Verse", "bars": 1}],
-                           occurrences=new_occurrences("Verse", "Verse")))["occurrences"]
-        await ask(empty, "set_structure", occurrence_settings=[{
-            "occurrence": {"last": "Verse"}, "tempo_map": [{"bar": 1, "bpm": 80}], "key_changes": [{"bar": 1, "key": "A"}],
-        }])
+        await ask(empty, "set_structure", sections=[{"name": "Verse", "bars": 1}], order=["Verse"])
         await ask(empty, "create_track", track="Lead", instrument=40)
         await write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 45]]}])
+        await ask(empty, "set_structure", sections=[{"name": "Verse 2", "copy_of": "Verse", "tempo_map": [{"bar": 1, "bpm": 80}], "key_changes": [{"bar": 1, "key": "A"}]}],
+                  order=["Verse", "Verse 2"])
         await ask(empty, "set_song_info", bpm=112, key="F")
         edit = await write(empty, section="Verse", controllers=[{"controller": "expression", "points": [["1:1:0", 83]]}])
         states = await play(empty)
@@ -664,14 +689,13 @@ async def check_last_moves_and_shared_clip_edits_reach_the_remaining_occurrence(
         assert result["revision"] == edit["revision"]
         rows = bar_rows(result)
         assert list(rows) == [1, 2]
-        for number, bpm, key in [(1, 112, "F"), (2, 80, "A")]:
+        for number, name, bpm, key, level in [(1, "Verse", 112, "F", 83), (2, "Verse 2", 80, "A", 45)]:
             row = rows[number]
             tick = (number - 1) * BAR
-            assert row["occurrence"] == order[number - 1]["id"]
-            assert (row["tempo"], row["key"]) == (bpm, key)
+            assert (row["section"], row["section_bar"], row["tempo"], row["key"]) == (name, 1, bpm, key)
             # a later bar of a read gives only what differs: the bar read alone gives every value
-            assert at(lane(await bar(empty, number), "expression"), tick) == states[tick]["cc"][11] == 83
-        await ask(empty, "set_structure", occurrences=order[:1])
+            assert at(lane(await bar(empty, number), "expression"), tick) == states[tick]["cc"][11] == level
+        await ask(empty, "set_structure", order=["Verse 2"])
         remaining = await bar(empty, 1)
-        assert remaining["occurrence"] == order[0]["id"]
-        assert (remaining["tempo"], remaining["key"]) == (80, "A")
+        assert (remaining["section"], remaining["tempo"], remaining["key"]) == ("Verse 2", 80, "A")
+        assert at(lane(remaining, "expression"), 0) == 45

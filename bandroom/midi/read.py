@@ -155,6 +155,15 @@ def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
     return out
 
 
+def message_event(data: bytes, tick: int) -> Event:
+    """One message of a track that ``smf`` built, by its bytes (``Scheduled.data``), as the event the file's reading
+    gives of it."""
+    if data[0] == _META:
+        length_end = next(at for at in range(2, len(data)) if data[at] < _BEGIN) + 1  # the last byte of a variable-length quantity
+        return _event(*_meta_fields(data[1], data[length_end:]), tick, 0, 0)
+    return _event(*_fields(mido.Message.from_bytes(list(data))), tick, 0, 0)
+
+
 def _meta_fields(type_byte: int, body: bytes) -> tuple[str, int | None, dict[str, Any]]:
     """A meta event from its type and its data, as ``_track`` framed them: a text kept byte for byte, one character per
     byte (the library would decode it with a character set it keeps for the whole process); the rest as the library

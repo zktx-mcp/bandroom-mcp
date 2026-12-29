@@ -9,7 +9,7 @@ from bandroom.export.smf import export_bytes
 from bandroom.midi.read import read_midi
 
 from .conftest import nothing_held
-from .conftest import new_occurrences, error, payload, tool, use_soundfonts
+from .conftest import error, payload, tool, use_soundfonts
 from .midi_view import exported, track
 
 BAR = 1920
@@ -17,7 +17,7 @@ BAR = 1920
 
 def lead_song(empty):
     use_soundfonts(empty["ws"])  # Grand Piano and Mellow Grand Piano (bank 8) at program 0, the Brush kit at 40
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B", "A")}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": name, "bars": 1} for name in ("A", "B", "C")], "order": ["A", "B", "C"]}))
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Flute"}))
     return empty
 
@@ -79,29 +79,30 @@ def test_a_soundfont_generator_nrpn_sends_its_lsb_before_the_msb(empty) -> None:
     assert entries(480) == [(99, 120), (98, 100), (6, 64), (38, 64)]  # not a direct generator: the generic order
 
 
-def test_mode_messages_sit_on_the_songs_bars(empty) -> None:
+def test_mode_messages_play_with_their_sections(empty) -> None:
     lead_song(empty)
-    done = payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": [{"bar": 1, "message": "mono_on", "channels": 0}, {"bar": 3, "beat": 2, "message": "poly_on"}]}))
-    assert done["mode_messages"] == [{"bar": 1, "message": "mono_on", "channels": 0}, {"bar": 3, "beat": 2, "message": "poly_on"}]
+    mono, poly = {"section": "A", "bar": 1, "message": "mono_on", "channels": 0}, {"section": "C", "bar": 1, "beat": 2, "message": "poly_on"}
+    assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": [mono, poly]}))["mode_messages"] == [mono, poly]
     assert [(t, m.control, m.value) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126, 0), (2 * BAR + 480, 127, 0)]
-    # A message whose bar leaves the song is kept but not sent.
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "occurrences": new_occurrences("A", "B")}))
-    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mode_messages"][1]["bar"] == 3
+    # A message whose section leaves the song is kept but not sent.
+    payload(tool(empty, "set_structure", {"order": ["A", "B"]}))
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))["mode_messages"] == [mono, poly]
     assert [(t, m.control) for t, m in lead(empty) if m.type == "control_change" and m.control >= 120] == [(0, 126)]
-    assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []}))["mode_messages"] == [{"bar": 3, "beat": 2, "message": "poly_on"}]  # kept: not on the song's bars
+    assert payload(tool(empty, "set_track", {"track": "Lead", "mode_messages": []}))["mode_messages"] == [poly]  # kept: its section is out of the song
     assert payload(tool(empty, "set_track", {"track": "Lead", "unset": ["mode_messages"]})).get("mode_messages") is None
 
 
 def test_bad_mode_messages_are_refused(empty) -> None:
     lead_song(empty)
     for messages, where in (
-        ([{"bar": 1, "message": "local_control"}], "mode_messages[0].message"),
-        ([{"bar": 1, "message": "poly_on", "channels": 1}], "mode_messages[0].channels"),
-        ([{"bar": 1, "message": "mono_on", "channels": 17}], "mode_messages[0].channels"),
-        ([{"bar": 2, "message": "poly_on"}, {"bar": 1, "message": "mono_on"}], "mode_messages[1]"),
-        ([{"bar": 9, "message": "poly_on"}], "mode_messages[0].bar"),
+        ({"bar": 1, "message": "omni"}, "mode_messages[0].message"),
+        ({"bar": 1, "message": "local_control"}, "mode_messages[0].on"),
+        ({"bar": 1, "message": "poly_on", "on": True}, "mode_messages[0].on"),
+        ({"bar": 1, "message": "poly_on", "channels": 1}, "mode_messages[0].channels"),
+        ({"bar": 1, "message": "mono_on", "channels": 17}, "mode_messages[0].channels"),
+        ({"bar": 9, "message": "poly_on"}, "mode_messages[0].bar"),
     ):
-        failed = error(tool(empty, "set_track", {"track": "Lead", "mode_messages": messages}))
+        failed = error(tool(empty, "set_track", {"track": "Lead", "mode_messages": [{"section": "A", **messages}]}))
         assert (failed["code"], failed["where"]) == ("BAD_MODE_MESSAGE", where), messages
 
 
@@ -121,14 +122,13 @@ def test_a_clip_reads_back_its_key_pressure_parameters_and_point_shapes(empty) -
     assert (1440, 60) in expression and not [t for t, _ in expression if 960 < t < 1440]  # the curve's own step from the second point on
 
 
-def test_key_pressure_returns_to_rest_and_parameters_hold_across_sections(empty) -> None:
+def test_key_pressure_and_parameters_hold_across_sections(empty) -> None:
     lead_song(empty)
     clip = {"section": "A", "kind": "notes", "notes": [], "key_pressure": [{"pitch": 72, "points": [["1:1:0", 50]]}], "parameters": [{"nrpn": [1, 33], "points": [["1:1:0", 90]]}]}
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
-    events = lead(empty)
-    assert [(t, m.value) for t, m in events if m.type == "polytouch"] == [(0, 50), (BAR, 0), (2 * BAR, 50)]  # B starts at rest
-    data = [t for t, m in events if m.type == "control_change" and m.control == 6]
-    assert data == [0, 2 * BAR]  # set where A plays; B keeps it: a parameter's resting value is the synthesizer's
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip, {**clip, "section": "C"}]}))
+    events = lead(empty)  # sent where A and C write them; B, which writes nothing, returns neither
+    assert [(t, m.value) for t, m in events if m.type == "polytouch"] == [(0, 50), (2 * BAR, 50)]
+    assert [t for t, m in events if m.type == "control_change" and m.control == 6] == [0, 2 * BAR]
 
 
 def test_bad_curves_are_refused(empty) -> None:
@@ -179,8 +179,8 @@ def test_an_instrument_by_its_numbers(empty) -> None:
     ):
         failed = error(tool(empty, "set_track", {"track": "Kit" if numbers.get("drums") else "Lead", "instrument": numbers}))
         assert (failed["code"], failed["where"]) == ("BAD_INSTRUMENT", where), numbers
-    changed = payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"bar": 2, "instrument": {"program": 16, "bank_lsb": 5}}]}))
-    assert changed["instrument_changes"] == [{"bar": 2, "instrument": "sound.program_16_bank_lsb_5@1"}]
+    changed = payload(tool(empty, "set_track", {"track": "Lead", "instrument_changes": [{"section": "B", "bar": 1, "instrument": {"program": 16, "bank_lsb": 5}}]}))
+    assert changed["instrument_changes"] == [{"section": "B", "bar": 1, "instrument": "sound.program_16_bank_lsb_5@1"}]
 
 
 def test_the_studio_plays_the_bank_lsb_the_file_sends(empty) -> None:
@@ -201,7 +201,7 @@ def test_the_studio_plays_the_bank_lsb_the_file_sends(empty) -> None:
 
 def test_the_studio_shows_the_fine_tuning_and_the_mode_messages_played(empty) -> None:
     lead_song(empty)
-    payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": -5, "mode_messages": [{"bar": 2, "message": "all_notes_off"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": -5, "mode_messages": [{"section": "B", "bar": 1, "message": "all_notes_off"}]}))
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 72, "duration": "4n"}]}]}))
     [lead_row] = timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"]
     assert lead_row["fine_tuning"] == -5 and lead_row["mode_messages_played"] == [[0, None], [BAR, ["all_notes_off"]]]
@@ -209,7 +209,7 @@ def test_the_studio_shows_the_fine_tuning_and_the_mode_messages_played(empty) ->
 
 def test_a_reset_of_all_controllers_leaves_the_registered_parameters(empty) -> None:
     lead_song(empty)
-    payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": 10, "mode_messages": [{"bar": 2, "message": "reset_all_controllers"}]}))
+    payload(tool(empty, "set_track", {"track": "Lead", "fine_tuning": 10, "mode_messages": [{"section": "B", "bar": 1, "message": "reset_all_controllers"}]}))
     sent = track(exported(empty), 1)
     at_reset = [(m.control, m.value) for tick, m in sent if tick == BAR and m.type == "control_change"]
     assert (121, 0) in at_reset and not {101, 100, 6} & {control for control, _ in at_reset}

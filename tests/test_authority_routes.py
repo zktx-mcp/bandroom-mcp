@@ -11,13 +11,14 @@ import json
 import pytest
 
 from bandroom import engine as engine_module
+from bandroom.dsl.parse import TICK_ORDER
 from bandroom.engine import held as engine_held, performance
 from bandroom.export.smf import export_bytes
 from bandroom.soundfont import soundfont_folder
 from bandroom.studio import server as studio_server
 
 from .authority_support import BAR, DEFAULT, SOUNDS, Q, ask, download, events, install, request, start, studio, track_row, write
-from .conftest import finished, new_occurrences, opened, soundfont_file
+from .conftest import finished, opened, soundfont_file
 
 pytestmark = pytest.mark.usefixtures("engine_not_run")
 
@@ -45,8 +46,7 @@ def test_the_picture_and_the_playback_belong_to_one_read(empty, monkeypatch):
 
 def test_only_sections_that_send_notes_or_automation_are_listed(empty):
     install(empty)
-    ask(empty, "set_structure", sections=[{"name": name, "bars": 1} for name in ("A", "B")],
-        occurrences=new_occurrences("A", "B"))
+    ask(empty, "set_structure", sections=[{"name": name, "bars": 1} for name in ("A", "B")], order=["A", "B"])
     ask(empty, "create_track", track="Lead", instrument=73)
     write(empty, notes=[])
     write(empty, section="B", notes=[], controllers=[{"controller": "expression", "points": [["1:1:0", 51]]}])
@@ -136,12 +136,12 @@ def test_an_uncached_run_refuses_a_soundfont_replaced_after_the_decision(empty, 
 
 
 def test_each_sent_note_and_lane_value_keeps_where_it_was_written(empty):
-    # Notes written out of time order with a twin, one of them past where the section is later shortened to one
-    # repeated bar (kept, not played), and a curve whose points are written out of order, two of them at one tick. Each
-    # message the build sends names what was written by its place in the clip, whatever is left out, sorted, repeated or
-    # written in another order: a note by its index in the clip's notes and its pass; a curve's value by the curve's
-    # place, the pass and the section tick its value was read at, and the written point it is or moves from. None of it
-    # is in the bytes, the performance's identity or what the page is given.
+    # Notes written out of time order with a twin, one of them past where the section is later shortened to one bar
+    # (kept, not played), and a curve whose points are written out of order, two of them at one tick. Each message the
+    # build sends names what was written by its section and its place in the clip, whatever is left out, sorted, copied or
+    # written in another order: a note by its index in the clip's notes; a curve's value by the curve's place, the section
+    # tick its value was read at, and the written point it is or moves from. None of it is in the bytes, the performance's
+    # identity or what the page is given.
     install(empty)
     start(empty, 2, bpm=120)
     ask(empty, "create_track", track="Lead", instrument=40)
@@ -151,7 +151,7 @@ def test_each_sent_note_and_lane_value_keeps_where_it_was_written(empty):
     write(empty, notes=notes, controllers=curve)
 
     def sent():
-        """The build's notes by tick, each as (occurrence, pass, note index), and its expression values by tick."""
+        """The build's notes by tick, each as (section id, note index), and the last expression value at each tick."""
         built = export_bytes(empty["store"].state)
         starts, expression = {}, {}
         for m in built.schedule:
@@ -161,33 +161,33 @@ def test_each_sent_note_and_lane_value_keeps_where_it_was_written(empty):
                 starts.setdefault(m.tick, []).append(tuple(row))
             elif m.data[0] & 0xF0 == 0xB0 and m.data[1] == 11:
                 expression[m.tick] = m.source
-        (occurrence, _, _), = starts[0]
-        return built, occurrence, {tick: sorted(rows) for tick, rows in starts.items()}, expression
+        return built, {tick: sorted(rows) for tick, rows in starts.items()}, expression
 
-    def value(occurrence, pass_, tick, point, by="point"):
-        """A curve value's source: the expression curve, first in the clip's controllers, read on a pass at a section
-        tick from a written point."""
-        return ("curve", occurrence, "controller", 11, ("controllers", 0, None), (by, pass_, tick, point))
+    def value(section, tick, point, by="point"):
+        """A curve value's source: the expression curve, first in the clip's controllers, read at a section tick from a
+        written point."""
+        return ("curve", section, "controller", 11, ("controllers", 0, None), (by, tick, point, TICK_ORDER, False))
 
-    _, o, starts, expression = sent()
-    assert starts == {0: [(o, 1, 2)], Q: [(o, 1, 1), (o, 1, 3)], BAR: [(o, 1, 0)]}
+    a = empty["store"].state["structure"]["sections"]["A"]["id"]
+    _, starts, expression = sent()
+    assert starts == {0: [(a, 2)], Q: [(a, 1), (a, 3)], BAR: [(a, 0)]}
     # the first point is the second written, a filled step names the point it moves from, and of the two written at
-    # beat 3 the last written is sent
-    assert [expression[tick] for tick in (0, Q, 2 * Q)] == [value(o, 1, 0, 1), value(o, 1, Q, 1, "fill"), value(o, 1, 2 * Q, 2)]
+    # beat 3 the last written is sent last
+    assert [expression[tick] for tick in (0, Q, 2 * Q)] == [value(a, 0, 1), value(a, Q, 1, "fill"), value(a, 2 * Q, 2)]
 
-    ask(empty, "set_structure", sections=[{"name": "A", "bars": 1, "bpm": 120}],
-        occurrence_settings=[{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}])
-    retained, o, starts, expression = sent()
-    # the note past the shortened section is kept and not played; the others keep their written places on both passes
-    assert starts == {0: [(o, 1, 2)], Q: [(o, 1, 1), (o, 1, 3)], BAR: [(o, 2, 2)], BAR + Q: [(o, 2, 1), (o, 2, 3)]}
-    # the second pass reads the same section ticks again: the same written points, at their section ticks, on pass 2
-    assert [expression[BAR + tick] for tick in (0, Q, 2 * Q)] == [value(o, 2, 0, 1), value(o, 2, Q, 1, "fill"), value(o, 2, 2 * Q, 2)]
+    ask(empty, "set_structure", sections=[{"name": "A", "bars": 1}])
+    ask(empty, "set_structure", sections=[{"name": "A2", "copy_of": "A"}], order=["A", "A2"])
+    b = empty["store"].state["structure"]["sections"]["A2"]["id"]
+    retained, starts, expression = sent()
+    # the note past the shortened section is kept and not played; the others keep their written places, the copy's its own
+    assert starts == {0: [(a, 2)], Q: [(a, 1), (a, 3)], BAR: [(b, 2)], BAR + Q: [(b, 1), (b, 3)]}
+    assert [expression[BAR + tick] for tick in (0, Q, 2 * Q)] == [value(b, 0, 1), value(b, Q, 1, "fill"), value(b, 2 * Q, 2)]
     kept = performance(empty["ws"], empty["store"].state)
 
     write(empty, notes=notes[::-1], controllers=curve)
-    reordered, o, starts, _ = sent()
+    reordered, starts, _ = sent()
     # the same notes in another written order: the same bytes and performance, each message naming its note's new place
-    assert starts == {0: [(o, 1, 1)], Q: [(o, 1, 0), (o, 1, 2)], BAR: [(o, 2, 1)], BAR + Q: [(o, 2, 0), (o, 2, 2)]}
+    assert starts == {0: [(a, 1)], Q: [(a, 0), (a, 2)], BAR: [(b, 2)], BAR + Q: [(b, 1), (b, 3)]}
     played = performance(empty["ws"], empty["store"].state)
     assert reordered.data == retained.data and played.id == kept.id
     assert all("source" not in row for row in played.rows())

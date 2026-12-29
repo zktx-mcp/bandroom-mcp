@@ -17,7 +17,25 @@
     },
     "compiled_hash": "890cd0fc5d1352045ccbd925b18bb842b8e6576b22ac657efb0d589b6b7b0dc3",
     "compiler": "notes/1",
-    "revision": 12
+    "revision": 6
+   },
+   "Verse 2": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": "1n",
+       "pitch": "E4",
+       "position": "1:1:0",
+       "velocity": 80
+      }
+     ],
+     "section": "Verse 2"
+    },
+    "compiled_hash": "890cd0fc5d1352045ccbd925b18bb842b8e6576b22ac657efb0d589b6b7b0dc3",
+    "compiler": "notes/1",
+    "revision": 6
    }
   }
  },
@@ -78,20 +96,10 @@
   "title": "Tags"
  },
  "structure": {
-  "occurrence_settings": [],
-  "occurrences": [
-   {
-    "id": "4.0/4:1",
-    "section": "Verse"
-   },
-   {
-    "id": "4.1/4:2",
-    "section": "B"
-   },
-   {
-    "id": "4.0/4:3",
-    "section": "Verse"
-   }
+  "order": [
+   "Verse",
+   "B",
+   "Verse 2"
   ],
   "sections": {
    "B": {
@@ -104,6 +112,12 @@
     "chords": "E | A",
     "id": "4.0",
     "time_sig": "4/4"
+   },
+   "Verse 2": {
+    "bars": 2,
+    "chords": "E | A",
+    "id": "4.2",
+    "time_sig": "4/4"
    }
   }
  },
@@ -115,9 +129,8 @@
     "sections": [
      {
       "from_bar": 1,
-      "id": "4.0",
-      "name": "Verse",
-      "occurrence": 2,
+      "id": "4.2",
+      "name": "Verse 2",
       "to_bar": 2
      }
     ],
@@ -163,9 +176,8 @@
     "sections": [
      {
       "from_bar": 1,
-      "id": "4.0",
-      "name": "A",
-      "occurrence": 2,
+      "id": "4.2",
+      "name": "A2",
       "to_bar": 2
      }
     ],

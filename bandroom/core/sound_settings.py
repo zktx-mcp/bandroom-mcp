@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple, Protocol
 
 from bandroom.core.inputs import require_kind, track_of
+from bandroom.core.layout import named_entry
 from bandroom.core.state import TRACK_GROUPS, TUNING_SETTINGS, merged_settings, track_names_by_id
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.dsl.automation import MAX_BEND_RANGE
@@ -56,8 +57,8 @@ def _value(parameter: _Takes, value: Any, where: str, code: str, hint: str | Non
 
 
 def _settings(table: Mapping[str, _Takes], given: Any, where: str, code: str, *, what: str, nulls: bool) -> dict[str, Any]:
-    """Settings of one table, each checked. ``nulls``: whether null takes one back to its default; an entry on the
-    song's bars says a value."""
+    """Settings of one table, each checked. ``nulls``: whether null takes one back to its default; an entry placed
+    in a section says a value."""
     require(isinstance(given, dict) and bool(given or nulls), code, f"'{where}' must be an object of {what}", where=where, hint=f"Give any of: {', '.join(table)}.")
     refuse_unknown(given, table, code, what, where=where, hint=f"Give any of: {', '.join(table)}.")
     for name, value in given.items():
@@ -93,7 +94,7 @@ _PARTS = {
 
 def _part(system: str, given: Any, *, drums: bool, entry: str | None = None) -> dict[str, Any]:
     """A track's part settings of one system (``gs``, ``xg``): settings its part of the synthesizer keeps. None for a
-    setting means: back to the synthesizer's own. ``entry``: the path of the entry on the song's bars that gives them,
+    setting means: back to the synthesizer's own. ``entry``: the path of the entry placed in a section that gives them,
     which says a value for each."""
     table, tracks_own, own_code, what = _PARTS[system]
     code, at = (own_code, system) if entry is None else (EXCLUSIVE, f"{entry}.{system}")
@@ -154,14 +155,14 @@ def bend_range(value: Any, *, entry: str | None = None) -> int | float:
 
 
 # What an entry of a track's list may give of its settings, each checked as set_track takes it: the whole of a track's
-# sound that can change on the song's bars, and ``octave_tuning``, the octave's twelve keys by cents, which only an entry
+# sound that can change inside the song, and ``octave_tuning``, the octave's twelve keys by cents, which only an entry
 # gives.
 _ENTRY_SETTINGS = ("bend_range", *TUNING_SETTINGS, OCTAVE_TUNING, *_PARTS, "synthesizer")
 
 
 def _track_settings(given: Any, where: str, drums: bool) -> dict[str, Any]:
     """The settings of a track an entry gives from its place on, the track's others left as they are there, as set_track
-    takes them; none given: the track's own again (``smf._own_again``)."""
+    takes them; none given: the track's own again (``export.automation``)."""
     require(isinstance(given, dict), EXCLUSIVE, f"'{where}' must be an object", where=where, hint=f"Give any of {', '.join(_ENTRY_SETTINGS)}, or {{}} for the track's own settings again.")
     refuse_unknown(given, _ENTRY_SETTINGS, EXCLUSIVE, "settings", where=where, hint=f"It takes: {', '.join(_ENTRY_SETTINGS)}.")
     out = {}
@@ -409,6 +410,8 @@ def exclusive_entry(state: dict[str, Any], item: dict[str, Any], where: str, *, 
     return {"message": named} if named else {"data": data}
 
 
-def shown_entry(entry: dict[str, Any], names: Mapping[int, str]) -> dict[str, Any]:
-    """An entry of a positioned list as it is read (``shown_effects``); one that names no track is itself."""
-    return {**entry, "effects": shown_effects(entry["effects"], names)} if "effects" in entry else entry
+def shown_entry(entry: dict[str, Any], names: Mapping[int, str], sections: Mapping[str, str]) -> dict[str, Any]:
+    """An entry of a positioned list as it is read: its section by name (``named_entry``) and the tracks its effects play
+    on (``shown_effects``)."""
+    shown = named_entry(entry, sections)
+    return {**shown, "effects": shown_effects(entry["effects"], names)} if "effects" in entry else shown

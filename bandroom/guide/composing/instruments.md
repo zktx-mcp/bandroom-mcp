@@ -23,7 +23,7 @@ An instrument track starts with one instrument and may switch instruments during
 
 - The drum kit is one track with `"drums"`; its notes are drum numbers: 35/36 kick, 37 rim, 38/40 snare, 39 clap, 42 closed hi-hat, 44 pedal hi-hat, 46 open hi-hat, 41/43/45/47/48/50 toms from low to high, 49/57 crash, 51/59 ride, 53 ride bell, 55 splash, 52 china, 54 tambourine, 56 cowbell.
 - An instrument the song already uses may also be given as `get_state` shows it (`gm.cello`).
-- Changing a track's instrument keeps its notes and its name. Acoustic and electric pianos (programs 0–5) get the automatic sustain pedal; other instruments do not.
+- Changing a track's instrument keeps its notes and its name.
 - Each family has its own default pan and reverb (see `mix`).
 
 ## More sounds in the soundfont
@@ -41,7 +41,7 @@ The person can put `.sf2` and `.sf3` files in `Resources/` or its subfolders. Th
 
 Every sound you choose keeps the soundfont it was taken from, the default one too: its path and content (`resource`, with its SHA-256). The studio asks for the sound from that file. When the file has nothing at the numbers asked for in the song's system, the synthesizer can settle on a sound of another soundfont the song uses; the performed read gives the sound and the soundfont it really selected. A GS user drum set is no file's sound: its keys come from other kits by their numbers (see `song_info`). Adding files, renaming them or making another one the default never changes a sound chosen before. When that file is missing, cannot be read, or another file was put at its path, the track is not played and nothing plays in its place: Play, `listen` and WAV export report the track and the reason, and can use the rest once the person switches it off. A sound chosen while no soundfont could be read keeps none, so it plays nothing until it is chosen again once `Resources/` holds a soundfont. Choosing the sound again, from a file there now, is how a track takes another file: a change of its sound, the person's choice unless they left it to you. Reading the written song and exporting ordinary MIDI need no soundfont. An RMIDI download needs its soundfonts even for muted tracks.
 
-Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"bar": 17, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. Use the returned reference when you need to identify a stored instrument. Read back changes when names repeat across banks.
+Give the soundfont with the instrument: `create_track(track="Keys", instrument="Grand Piano", soundfont="piano/Grand.sf2")`, or in `set_track`, or in an instrument change (`{"section": "B", "bar": 1, "instrument": "Strings", "soundfont": "orchestra/Strings.sf2"}`). The instrument is that soundfont's sound of that name, or its sound at that General MIDI number or name (`"Acoustic Grand Piano"` or `0`), or its drum kit for `"drums"`. Use the returned reference when you need to identify a stored instrument. Read back changes when names repeat across banks.
 
 ## An instrument by its numbers
 
@@ -81,14 +81,15 @@ Tell the person about these limits when they apply. Keep the original soundfonts
 
 ## Changing instrument during the song
 
-A track may switch instrument at positions in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in time order.
+A track may switch instrument at positions in the song: `set_track(track, instrument_changes=[...])`, the whole list each time, in any order.
 
 ```json set_track instrument_changes
-[{"bar": 17, "instrument": "String Ensemble 1"}, {"bar": 25, "beat": 3, "instrument": "Mellow Grand Piano"}]
+[{"section": "B", "bar": 1, "instrument": "String Ensemble 1"}, {"section": "C", "bar": 1, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 
-- `bar` counts over the whole song. The first instrument is already set at `bar` 1, `beat` 1, `tick` 0. A change must come later, even if only by one tick.
+- `section`, the `bar` in it, and optional `beat` and `tick` say where (see Addresses in `structure`). The track's own `instrument` is set at the song's start. Changes may share a place, also the song's start: they are sent in the order given, and the last one plays.
+- `program_name` and `midi_instrument_name` are the names the MIDI file gives the program and the instrument from there on; left out, the change is named by its sound.
 - An instrument is anything `instrument` takes: a General MIDI number or name, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
-- An empty list removes the changes on the song's bars; one kept past a shortened song stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.
+- An empty list removes the changes that play; one kept but not played stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.
 - Each change in the MIDI file sends both bank selects and a program change on the track's channel.
-- Changes stay on their bars when sections are added, removed or resized; one past the end of a shortened song is kept but not played (see `song_info`). Move them with `set_track`.
+- Changes move with their section when the order changes; one whose place the song does not have now is kept but not played (see `song_info`). Move them with `set_track`.

@@ -30,15 +30,20 @@ SUNG = [
 ]
 
 
+def in_both(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same notes in A (bars 1-2) and in A2 (bars 4-5)."""
+    return [{"section": section, "kind": "notes", "notes": notes} for section in ("A", "A2")]
+
+
 def write_sung(store: EventStore) -> None:
     build_song(store)
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": SUNG}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": in_both(SUNG)})
 
 
-def test_lyrics_follow_their_notes_in_every_repeat(store: EventStore) -> None:
+def test_lyrics_follow_their_notes_in_every_section(store: EventStore) -> None:
     write_sung(store)
     piano = views.timeline(store.state, nothing_held(store.state["revision"]))["tracks"][0]
-    # Section A plays at bar 1 and again at bar 4 (tick 5760); the note without a lyric is left out.
+    # Section A plays at bar 1 and A2 at bar 4 (tick 5760); the note without a lyric is left out.
     assert piano["note_lyrics"] == [[0, 480, "春"], [480, 480, "の "], [960, 960, "歌\n"], [5760, 480, "春"], [6240, 480, "の "], [6720, 960, "歌\n"]]
     assert len(piano["notes"]) == 8
 
@@ -47,7 +52,7 @@ def test_lyrics_do_not_change_the_notes(store: EventStore) -> None:
     write_sung(store)
     with_lyrics = views.timeline(store.state, nothing_held(store.state["revision"]))["tracks"][0]["notes"]
     plain = [{k: v for k, v in note.items() if k != "lyric"} for note in SUNG]
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": plain}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": in_both(plain)})
     assert views.timeline(store.state, nothing_held(store.state["revision"]))["tracks"][0]["notes"] == with_lyrics
 
 
@@ -64,7 +69,7 @@ def test_the_studio_shows_lyrics_in_the_order_the_file_sings_them(store: EventSt
     # order of the studio's own (by text) would show them the other way round
     notes = [{"position": "1:1:0", "pitch": "E4", "duration": "4n", "lyric": "a"}, {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": "b"},
              {"position": "1:2:0", "pitch": "D4", "duration": "4n", "lyric": "c"}]
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": notes}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": in_both(notes)})
     shown = [text for _, _, text in views.timeline(store.state, nothing_held(store.state["revision"]))["tracks"][0]["note_lyrics"]]
     sung = [m.text for _, m in named(read_midi(export_bytes(store.state).data), "Piano") if m.type == "lyrics"]
     assert shown == sung == ["b", "a", "c"] * 2
@@ -74,15 +79,15 @@ def test_a_lyric_of_any_length_is_kept_and_written_whole(store: EventStore) -> N
     build_song(store)
     line = "a whole line sung on one note, as some MIDI files carry it, " * 4 + "\n"  # lyrics have no length limit
     note = {"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": line}
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": [note]}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": in_both([note])})
     sung = [m.text for _, m in named(read_midi(export_bytes(store.state).data), "Piano") if m.type == "lyrics"]
-    assert sung == [line[:-1] + "\r"] * 2  # section A plays twice
+    assert sung == [line[:-1] + "\r"] * 2
 
 
 def test_a_blank_or_empty_lyric_is_kept_as_a_lyric_event_can_carry_it(store: EventStore) -> None:
     build_song(store)
     notes = [{"position": "1:1:0", "pitch": "C4", "duration": "4n", "lyric": " "}, {"position": "1:2:0", "pitch": "D4", "duration": "4n", "lyric": ""}]
-    store.append("ai.main", "clips_written", {"track": "Piano", "clips": [{"section": "A", "kind": "notes", "notes": notes}]})
+    store.append("ai.main", "clips_written", {"track": "Piano", "clips": in_both(notes)})
     sung = [(t, m.text) for t, m in named(read_midi(export_bytes(store.state).data), "Piano") if m.type == "lyrics"]
     assert sung == [(0, " "), (480, ""), (5760, " "), (6240, "")]
 
@@ -97,11 +102,11 @@ def test_a_lyric_that_is_not_text_is_rejected(store: EventStore) -> None:
 
 # --- lyrics: a vocal track's words kept apart from the notes, fitted to an instrument track's melody ------------------
 
-# A melody in section A, which the song plays twice (bars 1-2 and 4-5): notes 1-5 on its first time, 6-10 on its second.
+# A melody in A (bars 1-2) and the same one in A2 (bars 4-5): notes 1-5 in the first, 6-10 in the second.
 MELODY = [{"position": f"1:{beat}:0", "pitch": pitch, "duration": "4n"} for beat, pitch in zip(range(1, 5), ["C4", "D4", "E4", "F4"])] + [
     {"position": "2:1:0", "pitch": "G4", "duration": "2n"}
 ]
-SECOND_TIME = 5760  # where A starts again
+SECOND_TIME = 5760  # where A2 starts
 SUNG_BY = (*VOCAL_SETTINGS, "mix")  # what a vocal track is sung with, apart from its words
 
 
@@ -109,7 +114,7 @@ def with_melody(store: EventStore, notes: list[dict[str, Any]] = MELODY, *, trac
     if not store.state["tracks"]:
         build_song(store)
     create_track(store, "ai.main", track, "Choir Aahs")
-    store.append("ai.main", "clips_written", {"track": track, "clips": [{"section": "A", "kind": "notes", "notes": notes}]})
+    store.append("ai.main", "clips_written", {"track": track, "clips": in_both(notes)})
 
 
 def vocal(store: EventStore, name: str, author: str = "ai.main", **settings: Any) -> None:
@@ -158,7 +163,7 @@ def state_of(state: dict[str, Any], name: str) -> str:
 VERSE_1 = [("one ", [1]), ("two ", [2]), ("three ", [3]), ("four ", [4]), ("five\n", [5])]
 
 
-def test_two_verses_on_one_repeated_melody_are_sung_and_shown_alike(store: EventStore) -> None:
+def test_two_verses_on_a_melody_written_twice_are_sung_and_shown_alike(store: EventStore) -> None:
     with_melody(store)
     first, second = multibyte("*"), multibyte("* ")
     write(store, "verse1", VERSE_1)
@@ -181,8 +186,10 @@ def test_a_recorded_log_sings_two_verses_with_a_held_syllable_and_a_note_not_sun
     record(store, "lyrics")
     # notes at 0, 480, 960 (an eighth), 1200 (an eighth) and 1440 in each of the two bars: verse1 holds its last
     # syllable over the last two notes, verse2 sings the first, second and fourth notes of its bar (6, 7 and 9), leaving the third and fifth out
-    assert sent_lyrics(store.state, "Vocal") == [(0, "Sun "), (480, "is "), (960, "ri"), (1200, "sing\r"), (1920, "Moon "), (2400, "is "), (3120, "high\r")]
-    assert row(store.state, "Vocal")["lyrics"][0]["syllables"][-1] == [1200, 720, "sing\n"]
+    once = [(0, "Sun "), (480, "is "), (960, "ri"), (1200, "sing\r"), (1920, "Moon "), (2400, "is "), (3120, "high\r")]
+    assert sent_lyrics(store.state, "Vocal") == [*once, *((tick + 3840, text) for tick, text in once)]  # the two bars, then their copies
+    syllables = row(store.state, "Vocal")["lyrics"][0]["syllables"]
+    assert (syllables[3], syllables[-1]) == ([1200, 720, "sing\n"], [3840 + 1200, 720, "sing\n"])
     assert [lyrics["track"] for lyrics in views.song_view(store.state)["lyrics"]] == ["draft", "verse1", "verse2"]
     assert "text" not in store.state["tracks"]["draft"]  # draft's words were cleared: the vocal track stays
     assert store.state["tracks"]["verse1"]["lexicons"] == {"en": "lexicons/en.dict"}  # the lexicon a vocal track names
@@ -193,8 +200,12 @@ def test_a_recorded_log_sings_two_verses_with_a_held_syllable_and_a_note_not_sun
     assert {name: store.state["tracks"][name].get("mix") for name in ("draft", "verse1", "verse2")} == {
         "draft": None, "verse1": {"volume": 70, "reverb": 0}, "verse2": {"volume": 90, "pan": 40, "reverb": 70, "delay": 35}}
     # how each verse's own notes are sung: some of verse1's taken away again (note 3's whole), verse2's started over
-    written = {name: {number: set(one) for number, _, one in views.lyrics_view(store.state, name)["expression"]["notes"]} for name in ("verse1", "verse2")}
-    assert written == {"verse1": {1: {"dyn", "bend", "colors"}, 2: {"dyn", "vibrato"}, 4: {"dyn", "clr", "vel", "sounds"}, 5: {"glide", "fixed_pitch"}}, "verse2": {9: {"tenc"}}}
+    read = {name: {number: one for number, _, one in views.lyrics_view(store.state, name)["expression"]["notes"]} for name in ("verse1", "verse2")}
+    written = {name: {number: one for number, one in notes.items() if number <= 10} for name, notes in read.items()}
+    assert {name: {number: set(one) for number, one in notes.items()} for name, notes in written.items()} == {
+        "verse1": {1: {"dyn", "bend", "colors"}, 2: {"dyn", "vibrato"}, 4: {"dyn", "clr", "vel", "sounds"}, 5: {"glide", "fixed_pitch"}}, "verse2": {9: {"tenc"}}}
+    # the copies of the two bars (notes 11 to 20) are sung with all of it, value for value, and with nothing else
+    assert read == {name: {**notes, **{number + 10: one for number, one in notes.items()}} for name, notes in written.items()}
 
 
 def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
@@ -215,10 +226,10 @@ def test_a_fit_holds_only_on_the_melody_it_was_made_on(song: Session) -> None:
     assert refused["code"] == "BAD_LYRICS" and refused["where"] == "fit.melody"
     write(store, "verse1", VERSE_1)  # fitted again, to the melody as it is
     assert state_of(store.state, "verse1") == "current"
-    # a rename keeps the melody; a transposed occurrence changes it
+    # a rename keeps the melody; a transposed section changes it
     assert "lyrics_stale" not in payload(tool(song, "set_track", {"track": "Vocal", "new_name": "Lead"}))
     assert state_of(store.state, "verse1") == "current" and views.lyrics_view(store.state, "verse1")["guide"] == "Lead"
-    answer = payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 2}]}))
+    answer = payload(tool(song, "set_structure", {"sections": [{"name": "A2", "transpose": 2}]}))
     assert answer["lyrics_stale"] == ["verse1"]
 
 
@@ -359,7 +370,7 @@ def test_note_lyrics_and_lyrics_stay_apart_in_the_file_the_studio_and_what_is_su
 
 
 def test_two_voices_take_turns_then_sing_together_on_instruments_from_two_soundfonts(song: Session) -> None:
-    """A duet: the soprano sings the first A alone, the alto answers in B, and both sing the last A together, each
+    """A duet: the soprano sings A alone, the alto answers in B, and both sing A2 together, each
     vocal track on a guide of its own with its own voice, one guide's instrument from the default soundfont and the
     other's from a second one. Each vocal track sings only the notes its fit lists, and the vocal tracks change nothing
     the song sends besides its lyric events: the instruments still come from their soundfonts."""
@@ -367,13 +378,13 @@ def test_two_voices_take_turns_then_sing_together_on_instruments_from_two_soundf
     use_soundfonts(song["ws"], {"Test.sf2": PRESETS, "choir/Other.sf2": OTHER})
     payload(tool(song, "create_track", {"track": "Soprano", "instrument": "Choir Aahs"}))
     payload(tool(song, "create_track", {"track": "Alto", "instrument": "Bright Grand", "soundfont": "choir/Other.sf2"}))
-    payload(tool(song, "write_clips", {"track": "Soprano", "clips": [{"section": "A", "kind": "notes", "notes": MELODY}]}))
-    alto = {"A": [{"position": "1:1:0", "pitch": "A3", "duration": "2n"}, {"position": "1:3:0", "pitch": "G3", "duration": "2n"}],
-            "B": [{"position": "1:1:0", "pitch": "E4", "duration": "4n"}, {"position": "1:2:0", "pitch": "D4", "duration": "2n."}]}
+    payload(tool(song, "write_clips", {"track": "Soprano", "clips": in_both(MELODY)}))
+    low = [{"position": "1:1:0", "pitch": "A3", "duration": "2n"}, {"position": "1:3:0", "pitch": "G3", "duration": "2n"}]
+    alto = {"A": low, "B": [{"position": "1:1:0", "pitch": "E4", "duration": "4n"}, {"position": "1:2:0", "pitch": "D4", "duration": "2n."}], "A2": low}
     payload(tool(song, "write_clips", {"track": "Alto", "clips": [{"section": section, "kind": "notes", "notes": notes} for section, notes in alto.items()]}))
     before = [m for m in export_bytes(store.state).schedule]
-    # the soprano: notes 1-5 (first A) alone, 6-10 (last A) with the alto; the alto plays its A notes 1-2 unsung, answers
-    # on 3-4 (B), and sings 5-6 (last A)
+    # the soprano: notes 1-5 (A) alone, 6-10 (A2) with the alto; the alto plays its A notes 1-2 unsung, answers
+    # on 3-4 (B), and sings 5-6 (A2)
     write(store, "call", [("Where ", [1]), ("do ", [2]), ("you ", [3]), ("go ", [4]), ("now\n", [5]),
                           ("Home ", [6]), ("we ", [7]), ("go ", [8]), ("to", [9]), ("gether\n", [10])], track="Soprano", voice="soprano")
     write(store, "answer", [("Far ", [3]), ("away\n", [4]), ("Home ", [5]), ("we go\n", [6])], track="Alto", voice="choir/alto")
@@ -517,8 +528,8 @@ def test_a_vocal_tracks_words_are_written_and_read_before_there_is_any_instrumen
 def test_the_ai_reads_the_melody_and_fits_lyrics_to_it_through_the_tools(song: Session) -> None:
     with_melody(song["store"])
     melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Vocal"}))
-    assert melody["notes"][:2] == [[1, "1:1:0", "A", 1, 1, "C4", 480, 90], [2, "1:2:0", "A", 1, 1, "D4", 480, 90]]
-    assert melody["notes"][5] == [6, "4:1:0", "A", 2, 1, "C4", 480, 90] and len(melody["notes"]) == 10
+    assert melody["notes"][:2] == [[1, "1:1:0", "A", "C4", 480, 90], [2, "1:2:0", "A", "D4", 480, 90]]
+    assert melody["notes"][5] == [6, "4:1:0", "A2", "C4", 480, 90] and len(melody["notes"]) == 10
     text, syllables = fit_of(VERSE_1)
     payload(tool(song, "create_track", {"track": "verse1", "kind": "vocal", "voice": "tenor"}))
     answer = payload(tool(song, "write_lyrics", {"track": "verse1", "text": text, "fit": {"track": "Vocal", "melody": melody["melody"], "syllables": syllables}}))
@@ -526,15 +537,15 @@ def test_the_ai_reads_the_melody_and_fits_lyrics_to_it_through_the_tools(song: S
                       "syllable_count": 5, "sung_count": 5}
     assert payload(tool(song, "get_state", {"detail": "melody", "track": "Vocal"}))["sung"]["verse1"][0] == ["one ", [1]]
     assert payload(tool(song, "get_state", {"detail": "song"}))["lyrics"] == [{"track": "verse1", "state": "current", "guide": "Vocal", "voice": "tenor"}]
-    # the first bar of A's second occurrence played twice: two passes of one occurrence, each with notes of its own
-    answer = payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "repeat_bars": {"from_bar": 1, "to_bar": 1, "count": 2}}]}))
+    # A2's first bar, which verse1 does not sing, played once more as a section of its own: notes the fit was not made on
+    answer = payload(tool(song, "set_structure", {"sections": [{"name": "Tag", "copy_of": "A2", "copy_bars": [1, 1]}], "order": ["A", "B", "A2", "Tag"]}))
     assert answer["lyrics_stale"] == ["verse1"]
     melody = payload(tool(song, "get_state", {"detail": "melody", "track": "Vocal"}))
-    assert melody["notes"][8:10] == [[9, "4:4:0", "A", 2, 1, "F4", 480, 90], [10, "5:1:0", "A", 2, 2, "C4", 480, 90]] and len(melody["notes"]) == 14
+    assert melody["notes"][9:11] == [[10, "5:1:0", "A2", "G4", 960, 90], [11, "6:1:0", "Tag", "C4", 480, 90]] and len(melody["notes"]) == 14
     text, syllables = fit_of([("a", [10]), ("gain\n", [11])])
     payload(tool(song, "create_track", {"track": "verse2", "kind": "vocal"}))
     payload(tool(song, "write_lyrics", {"track": "verse2", "text": text, "fit": {"track": "Vocal", "melody": melody["melody"], "syllables": syllables}}))
-    assert sent_lyrics(song["store"].state, "Vocal") == [(SECOND_TIME + 1920, "a"), (SECOND_TIME + 2400, "gain\r")]
+    assert sent_lyrics(song["store"].state, "Vocal") == [(SECOND_TIME + 1920, "a"), (SECOND_TIME + 3840, "gain\r")]
 
 
 def test_words_that_read_as_json_are_kept_as_written_through_the_tools(song: Session) -> None:

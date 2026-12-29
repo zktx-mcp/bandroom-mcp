@@ -9,25 +9,33 @@ from typing import Any
 
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
 from bandroom.core.gm import DRUM_NOTES, instrument_name
-from bandroom.core.layout import OCCURRENCE_FORM, OCCURRENCE_POSITIONED, OCCURRENCE_WHOLE, beyond_bars, clip_label, Layout, Occurrence, entry_identity, governed, places_entry, repeat_fits, selector_identity, selector_text, setting_rows, settings_occurrence, song_layout
+from bandroom.core.layout import (
+    SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, named_entry, place_tick, section_names_by_id, song_layout,
+)
 from bandroom.core.inputs import in_song, require_kind, track_of
 from bandroom.core.matching import OneForOne
+from bandroom.core.signature import entry_label
 from bandroom.core.state import (
-    SONG_PLACED, SONG_UNSETTABLE, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
+    SONG_PLACED, SONG_UNSETTABLE, TRACK_END, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
     latest_version, library_body, library_ref, main_agent, ordered_tracks, patch_numbers, track_names_by_id, vocal_tracks, written_entry, written_patch,
 )
 from bandroom.core.sound_settings import shown_effects, shown_entry
-from bandroom.dsl.compile import clip_positions, curve_at, part_of
+from bandroom.dsl.compile import Compiled, clip_positions, curve_at, part_of
 from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pitch_name, shifted
-from bandroom.dsl.automation import Curve, bend_range_of, curve_name
+from bandroom.dsl.automation import bend_range_of, curve_name
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE
+from bandroom.export.automation import Sent, played_entries
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_SETS, drum_maps, shared_address, written_drum_map
+from bandroom.export.messages import in_file
 from bandroom.export.mix import MIX_LEVELS, track_mix
 from bandroom.export.synthesizer import PART_SYNTHESIZER
-from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, SUSTAIN
-from bandroom.export.smf import LYRICS, NOTE_LYRIC, Sending, bends_beyond, bends_beyond_range, beyond_places, event_order, in_file, lyric_events, sending, track_channels
+from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
+from bandroom.midi.read import TEXT_FIELDS, message_event, text_of
+from bandroom.export.smf import (
+    LYRICS, NOTE_LYRIC, Sending, bends_beyond, bends_beyond_range, beyond_places, last_build, lyric_events, sending, track_channels, unmet_ends,
+)
 from bandroom.core.lyrics import (
     CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, melody_identity, pieces, sung_on, vocal_mix, vocal_named, with_line_ends,
 )
@@ -40,12 +48,12 @@ from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import key_spans, time_map
 from bandroom.jsonutil import same_value
 
+
 def not_played(state: dict[str, Any], layout: Layout, *, owner: str | None = "") -> list[str]:
-    """What the song keeps but does not play, one line per list entry, tempo change, section's chords or clip:
-    "markers[1] at bar 9", "Lead.mode_messages[0] at bar 5",
-    "tempo_map[2] at bar 9", "chords.A: bars 5-8", "Piano@A: notes[4-9], bend.points[2]", "Piano@B: all (section B is out
-    of the song)". It plays again when the song has that place again. ``owner``: all of it (""), the song's own (None)
-    or a track's (its name)."""
+    """What the song keeps but does not play, one line per list entry, section's marks, section's chords or clip:
+    "markers[1] at bar 9 of A", "Lead.mode_messages[0] at bar 5 of B", "A: tempo_map[2]", "chords.A: bars 5-8",
+    "Piano@A: notes[4-9], bend.points[2]", "Piano@B: all (section B is out of the song)". It plays again when the song has
+    that place again. ``owner``: all of it (""), the song's own (None) or a track's (its name)."""
     items = [item for item in not_played_items(state, layout) if owner == "" or item.owner == owner]
     return _lines(items, prefixed=owner == "")
 
@@ -64,7 +72,7 @@ def returned_items(before: Classified, after: Classified) -> list[NotPlayed]:
 
 
 def lines(items: Iterable[NotPlayed]) -> list[str]:
-    """Things kept but not played, or brought back, as the answers list them: one line per list entry, tempo change,
+    """Things kept but not played, or brought back, as the answers list them: one line per list entry, section's marks,
     section's chords or clip, a track's own entries carrying its name."""
     return _lines(items, prefixed=True)
 
@@ -74,20 +82,14 @@ class NotPlayed:
     """One thing kept but not played: whose it is (None: the song's; or a track's name), the line it is listed on ("":
     a line of its own), what it is there (text, or a numbered entry such as ("notes", 4) that joins its neighbours),
     what it is however names and lists around it change (``key``), and what its line is of however it is named
-    (``holder``: a clip, a clip as an occurrence plays it, a section's chords or signature, an occurrence's settings),
-    so things of two holders whose lines read alike are never listed as one."""
+    (``holder``: a clip, a clip as its section's transposition plays it, a section's chords, a section's marks), so
+    things of two holders whose lines read alike are never listed as one."""
 
     owner: str | None
     line: str
     what: str | tuple[str, int]
     key: tuple[Any, ...]
     holder: tuple[Any, ...] = ()
-
-
-def _listed(field: str, i: int, item: dict[str, Any]) -> tuple[str, str]:
-    """A positioned list entry as the kept-and-played reads know it: what it is (``entry_identity`` of it as written),
-    and how a line names it ("tempo_changes[2] at bar 9")."""
-    return entry_identity(written_entry(item)), f"{field}[{i}] at bar {item['bar']}"
 
 
 def not_played_items(state: dict[str, Any], layout: Layout) -> list[NotPlayed]:
@@ -102,93 +104,80 @@ class _Entry:
 
     item: NotPlayed
     plays: bool
-    placed: bool | None = None  # for a clip's note or point of a key's curve (``KEYED``) whose place plays: whether an occurrence plays it
+    placed: bool | None = None  # for a clip's note or point of a key's curve (``KEYED``) whose place plays: whether the transposition leaves it in MIDI
     # for one that does not play: whether a write of its whole list, chart or clip that leaves it out keeps it in place,
-    # by the rule that write applies (``rules._with_not_played``, ``_signature_changes``, ``_section_chords``,
-    # ``_occurrence_list``, ``_with_not_played_parts``); a whole setting of an occurrence is no list and is never so
+    # by the rule that write applies (``rules._with_not_played``, ``rules._with_not_played_parts``,
+    # ``structure._signature_changes``, ``structure._chords``, ``structure._marks``)
     carried: bool = False
 
     @property
     def performs(self) -> bool:
         """Whether it plays as the song performs it: a clip's note or point of a key's curve whose place the section plays
-        only where an occurrence's transposition list says it plays (``classified``); anything else where it plays."""
+        only where the section's transposition keeps it in MIDI (``classified``); anything else where it plays."""
         return self.plays if self.placed is None else self.placed
 
 
 def classified(state: dict[str, Any], layout: Layout) -> Classified:
-    """Whether each thing of the song plays, decided once for both reads of it (``Classified``): list entries and tempo
-    changes play on bars or beats the song has, chords and clip notes and points on bars or beats their section plays,
-    a whole setting of an occurrence where it is in effect (a repeat only where it fits), a note or a key's curve in
-    an occurrence while its transposition keeps it in MIDI, and a tag while its music is in the song. What does not is
-    kept: also the chords and clips of sections out of the song, and the tags on music out of it ("tag bridge"; not
-    those of a deleted track, which does not come back). Without bars a song plays its lists and keeps nothing."""
+    """Whether each thing of the song plays, decided once for both reads of it (``Classified``): what the song and its
+    tracks place in the sections, a section's marks, chords, and clip notes and points play on bars and beats their
+    section plays, a note or a key's curve while the section's transposition keeps it in MIDI, and a tag while its music is
+    in the song. What does not is kept: also everything written in the sections out of the song, and the tags on music out
+    of it ("tag bridge"; not those of a deleted track, which does not come back). Without bars a song plays its lists and
+    keeps nothing."""
     out: list[_Entry] = []
     song = state["song"] or {}
-    structure = state.get("structure") or {}
-    sections = structure.get("sections", {})
+    sections = (state.get("structure") or {}).get("sections", {})
     ids = {name: section["id"] for name, section in sections.items()}
 
-    def listed(owner: str | None, holder: tuple[Any, ...], field: str, items: list[dict[str, Any]]) -> None:
+    def listed(owner: str | None, holder: tuple[Any, ...], held: dict[str, Any], fields: tuple[str, ...]) -> None:
         # a list written whole keeps what it holds that does not play, at an address the song has or not (an entry a
-        # rebar left silent stays so, ``Layout.not_played``; ``rules._with_not_played``)
-        out.extend(_Entry(NotPlayed(owner, "", text, (*holder, field, same)), not kept, carried=kept)
-                   for i, item in enumerate(items) for same, text in [_listed(field, i, item)] for kept in [layout.not_played(item)])
+        # rebar left silent stays so, ``Layout.not_played``; ``rules._with_not_played``); a track end is no list
+        for field in (*fields, TRACK_END):
+            ends = field == TRACK_END
+            for i, item in enumerate([held[field]] if ends and field in held else held.get(field) or []):
+                kept = layout.not_played(item, closing=ends)
+                out.append(_Entry(NotPlayed(owner, "", entry_label(None, field, i, item, layout.names[item["section"]]), (*holder, field, entry_identity(written_entry(item)))),
+                                  not kept, carried=kept and not ends))
 
-    for field in SONG_PLACED:
-        listed(None, ("song",), field, song.get(field) or [])
-    lengths = layout.lengths()
-    for row in structure.get("occurrence_settings", []) if layout.bars else []:
-        selector = selector_text(row["occurrence"])
-        kind, value = selector_identity(row["occurrence"], sections)
-        for field in (*OCCURRENCE_FORM, *(name for name in OCCURRENCE_WHOLE if name not in OCCURRENCE_FORM)):  # its bars first
-            occurrence = governed(layout, row["occurrence"], field)
-            if field in row:
-                plays = occurrence is not None and (field != "repeat_bars" or repeat_fits(row[field], layout.section_lengths[occurrence.section]))
-                out.append(_Entry(NotPlayed(None, selector, field, ("settings", kind, value, field, _same(row[field])), ("settings", kind, value)), plays))
-        named = settings_occurrence(layout, row["occurrence"])  # where a write of the row's lists places them
-        for field in OCCURRENCE_POSITIONED:
-            in_effect = governed(layout, row["occurrence"], field) is not None  # there: ``governed`` is ``named`` or None
-            for i, item in enumerate(row.get(field, [])):
-                placed = named is not None and places_entry(named, item)
-                # a list written whole keeps an entry only where the named occurrence's written form has no place for
-                # it (``rules._occurrence_list``); one another row's setting replaces there is replaced, and an absent
-                # occurrence takes its lists only as read
-                out.append(_Entry(NotPlayed(None, selector, (field, i), ("settings", kind, value, field, entry_identity(item)), ("settings", kind, value)),
-                                  in_effect and placed, carried=named is not None and not placed))
+    listed(None, ("song",), song, SONG_PLACED)
     for section, data in sorted(sections.items()) if layout.bars else []:
+        out_of_song = None if section in layout.by_name else f"all (section {section} is out of the song)"
+        # a written list keeps what is past the bars the section plays, whether it is in the song or not
         for i, change in enumerate(data.get("time_sig_changes", [])):
-            # a written list keeps the changes past the bars the section plays, whether it is in the song or not
-            out.append(_Entry(NotPlayed(None, section, ("time_sig_changes", i), ("signature", ids[section], _same(change)), ("signature", ids[section])),
+            out.append(_Entry(NotPlayed(None, section, out_of_song or ("time_sig_changes", i), ("signature", ids[section], _same(change)), ("section", ids[section])),
                               layout.holds_bar(section, change["bar"]), carried=beyond_bars(data, change["bar"])))
-        line, out_of_song = f"chords.{section}", f"all (section {section} is out of the song)"
+        for field in SECTION_MARKS:
+            for i, item in enumerate(data.get(field, [])):
+                placed = place_tick(layout.grids[section], data["bars"], item, closing=item.get("ramp", False) and "from" not in item) is not None
+                out.append(_Entry(NotPlayed(None, section, out_of_song or (field, i), (field, ids[section], entry_identity(item)), ("section", ids[section])),
+                                  placed and out_of_song is None, carried=not placed))
         for n, chords in enumerate(chord_bars(data.get("chords")), start=1):
-            what = out_of_song if section not in lengths else ("bar", n)
             beats = layout.grids[section].time_sig(n).numerator
             # a chart written keeps the bars past those its section plays; a section out of the song takes its chart
-            # only as read (``rules._section_chords``)
-            carry = section in lengths and beyond_bars(data, n)
-            out.extend(_Entry(NotPlayed(None, line, what, ("chord", ids[section], n, start, name), ("chord", ids[section])), layout.holds_bar(section, n), carried=carry)
+            # only as read (``structure._chords``)
+            carry = out_of_song is None and beyond_bars(data, n)
+            out.extend(_Entry(NotPlayed(None, f"chords.{section}", out_of_song or ("bar", n), ("chord", ids[section], n, start, name), ("chord", ids[section])),
+                              layout.holds_bar(section, n), carried=carry)
                        for name, start in chord_marks(chords, beats))
-    for track_name, track in instrument_tracks(state):  # a vocal track places nothing on the song's bars
-        for field in TRACK_PLACED:
-            listed(track_name, ("track", track["id"]), field, track.get(field) or [])
+    for track_name, track in instrument_tracks(state):  # a vocal track places nothing in the sections
+        listed(track_name, ("track", track["id"]), track, TRACK_PLACED)
         clips = state["clips"].get(track_name, {}) if layout.bars else {}
         compiled = layout.compile_track(track_name, clips)
         drums = is_drums(state, track["instrument"])
         for section, entry in sorted(clips.items()):
             where, clip = clip_label(track_name, section), entry["clip"]
             holder = ("clip", track["id"], ids.get(section))
-            if section not in lengths:
+            if section not in layout.by_name:
                 out_of_song = f"all (section {section} is out of the song)"
                 out += [_Entry(NotPlayed(track_name, where, out_of_song, (*holder, part_of(clip, place)), holder), False) for place, _ in clip_positions(clip)]
                 continue
             kept = [place for place, _ in compiled[section].not_played]  # in the order the clip keeps them
             held = set(kept)
-            # Each occurrence's transposition list: a note at its pitch there, a key's curve it sends there, each playing
-            # while its pitch is in MIDI. The same entries say which notes and curves an occurrence performs.
-            transposed: list[tuple[Place, _Entry | None]] = []  # None: a key's curve the occurrence sends nothing of
-            for here in (layout.standing(compiled[section], occurrence, drums=drums) for occurrence in layout.of(section)):
-                line, played_as = f"{where} ({here.occurrence.id})", ("transpose", track["id"], here.occurrence.id)
+            # What the section's transposition does: a note at its pitch there, a key's curve it sends there, each playing
+            # while its pitch is in MIDI. The same entries say which notes and curves the section performs.
+            transposed: list[tuple[Place, _Entry | None]] = []  # None: a key's curve the section sends nothing of
+            for here in layout.standing({section: compiled[section]}, drums=drums):
+                line, played_as = f"{where} (transposed)", ("transpose", track["id"], ids[section])
                 for note, pitch in here.notes:
                     place = Place("notes", note.index)
                     transposed.append((place, _Entry(NotPlayed(track_name, line, ("notes", note.index), (*played_as, part_of(clip, place)), played_as), pitch is not None)))
@@ -196,7 +185,7 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
                     if curve.kind in KEYED:  # it moves with its key
                         transposed.append((curve.place, _Entry(NotPlayed(track_name, line, curve.place.path, (*played_as, _same(curve_at(clip, curve.place))), played_as), not outside)
                                            if here.sends(curve) else None))
-            placed = {place for place, _ in transposed}  # a note or a key's curve whose performing an occurrence decides
+            placed = {place for place, _ in transposed}  # a note or a key's curve whose performing the transposition decides
             performed = {place for place, entry in transposed if entry is not None and entry.plays}
             # a clip written whole keeps these where they are (``rules._with_not_played_parts``)
             out += [_Entry(NotPlayed(track_name, where, _numbered(place), (*holder, part_of(clip, place)), holder), False, carried=True) for place in kept]
@@ -214,17 +203,12 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
 
 
 # How a thing kept before a change is found among the things after it (``Classified.find``): by its whole key (a
-# chord on a beat, a tag, a whole setting of an occurrence); among the things of its holder (its key but the last
-# part) that play, each taken once in their order; or in a list of the song or of a track, among all its entries with
-# those still kept first, each taken once, so a thing kept still is not taken for a played one of the same value.
+# chord on a beat, a tag); among the things of its key but the last part that play, each taken once in their order; or
+# in a list of the song or of a track, among all its entries with those still kept first, each taken once, so a thing kept
+# still is not taken for a played one of the same value.
 _DIRECT, _PLAYING, _KEPT_FIRST = "direct", "playing", "kept_first"
-_MATCHES = {"song": _KEPT_FIRST, "track": _KEPT_FIRST, "signature": _PLAYING, "clip": _PLAYING, "transpose": _PLAYING, "chord": _DIRECT, "tag": _DIRECT}
-
-
-def _match(key: tuple[Any, ...]) -> str:
-    if key[0] == "settings":
-        return _PLAYING if key[3] in OCCURRENCE_POSITIONED else _DIRECT
-    return _MATCHES[key[0]]
+_MATCHES = {"song": _KEPT_FIRST, "track": _KEPT_FIRST, "signature": _PLAYING, **dict.fromkeys(SECTION_MARKS, _PLAYING), "clip": _PLAYING, "transpose": _PLAYING,
+            "chord": _DIRECT, "tag": _DIRECT}
 
 
 class Classified:
@@ -239,7 +223,7 @@ class Classified:
         self._direct: dict[tuple[Any, ...], NotPlayed] = {}
         self._holders: dict[tuple[Any, ...], list[_Entry]] = {}
         for entry in entries:
-            if _match(entry.item.key) != _DIRECT:
+            if _MATCHES[entry.item.key[0]] != _DIRECT:
                 self._holders.setdefault(entry.item.key[:-1], []).append(entry)
             elif entry.performs:
                 self._direct.setdefault(entry.item.key, entry.item)
@@ -247,7 +231,7 @@ class Classified:
 
     def find(self, key: tuple[Any, ...]) -> NotPlayed | None:
         """Where the thing of ``key`` is listed here when it plays here, else None (it is kept still, or is gone)."""
-        rule = _match(key)
+        rule = _MATCHES[key[0]]
         if rule == _DIRECT:
             return self._direct.get(key)
         holder = key[:-1]
@@ -276,7 +260,7 @@ def _lines(items: Iterable[NotPlayed], *, prefixed: bool) -> list[str]:
     neighbouring entries ("notes[4]", "notes[5]"; bar 5, bar 6) written as one ("notes[4-5]", "bars 5-6"), and the same
     text once. Lines of two holders that read alike (a track Keys@Bridge's section A and a track Keys's section
     Bridge@A) each say whose they are: "Keys@Bridge@A (track Keys): notes[0]", "(song)" for the song's. ``prefixed``: a
-    track's entries on lines of their own carry its name ("Lead.mode_messages[0] at bar 5")."""
+    track's entries on lines of their own carry its name ("Lead.mode_messages[0] at bar 5 of B")."""
     groups: list[tuple[str, str | None, list[str | tuple[str, int]]]] = []
     by_holder: dict[tuple[str, tuple[Any, ...]], list[str | tuple[str, int]]] = {}
     for item in items:
@@ -334,13 +318,20 @@ def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     }
 
 
-def occurrence_list(occurrences: Iterable[Occurrence]) -> list[dict[str, Any]]:
-    """Occurrences in playing order, with their performed bar ranges."""
-    return [{"id": o.id, "section": o.section, "start_bar": o.start_bar, "bars": o.bars} for o in occurrences]
+def section_list(layout: Layout) -> list[dict[str, Any]]:
+    """The sections in the order the song plays them, each by its name and its id, which stays through a rename and which no
+    other section gets, with the song bar it starts at and how many it plays."""
+    return [{"section": section.name, "id": section.id, "start_bar": section.start_bar, "bars": section.bars} for section in layout.sections]
+
+
+def _set_aside(state: dict[str, Any], layout: Layout) -> dict[str, list[str]]:
+    """The sections kept out of the song's order, when there are some."""
+    names = sorted(name for name in (state.get("structure") or {}).get("sections", {}) if name not in layout.by_name)
+    return {"set_aside": names} if names else {}
 
 
 def song_brief(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    return {**song_heading(state, layout), "occurrences": occurrence_list(layout.occurrences), "track_count": len(state["tracks"])}
+    return {**song_heading(state, layout), "sections": section_list(layout), "track_count": len(state["tracks"])}
 
 
 READ_MORE = "get_state detail: 'song', 'section', 'track', 'lyrics', 'melody'. get_tags for memos."
@@ -351,7 +342,8 @@ def summary(state: dict[str, Any]) -> dict[str, Any]:
     layout = song_layout(state)
     return {
         **song_heading(state, layout),
-        "occurrences": occurrence_list(layout.occurrences),
+        "sections": section_list(layout),
+        **_set_aside(state, layout),
         "seconds": song_seconds(state, layout),
         "tracks": [_track_brief(state, track_name, track) for track_name, track in ordered_tracks(state)],
         "agents": [{"agent_id": agent_id, "role": body["role"]} for agent_id, body in agents(state).items()],
@@ -392,7 +384,8 @@ def lyrics_written(state: dict[str, Any], name: str) -> dict[str, Any]:
 
 def vocal_changes(before: dict[str, Any], after: dict[str, Any], *, structure: bool) -> tuple[list[str], dict[str, int]]:
     """Newly stale fits and, after a structure write, all notes with expression kept but not sung, by vocal track.
-    A new occurrence can keep the melody and fit while leaving the old occurrence's expression behind."""
+    A section put in another's place can keep the melody and fit while leaving the expression of the notes before it
+    behind."""
     if not any("fit" in record or (structure and "expression" in record) for _, record in vocal_tracks(after)):
         return [], {}
     now = fitted(after, sending(after))
@@ -485,8 +478,8 @@ def lyrics_syllables(decided: Sending, lyrics: Fitted, within: tuple[int, int] |
 
 def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     """An instrument track's melody as lyrics are fitted to it: every note it plays, numbered in the order it plays
-    them (each pass of each occurrence) with its velocity, the identity of that melody a fit is written with, and what the vocal
-    tracks that follow it now sing on those notes."""
+    them with its velocity, the identity of that melody a fit is written with, and what the vocal tracks that follow it now
+    sing on those notes."""
     track, current = track_of(state, track)
     require_kind(track, current, vocal=False, doing="has a melody to fit lyrics to")
     decided = sending(state)
@@ -499,9 +492,8 @@ def melody_view(state: dict[str, Any], track: str) -> dict[str, Any]:
     return {
         "track": track,
         "melody": melody_identity(current["id"], placed),
-        "format": ["performed note number", "start (bar:beat:tick over the song)", "section", "occurrence (which time the section plays)", "pass", "pitch",
-                   f"duration (ticks, PPQ {PPQ})", "velocity"],
-        "notes": [[n, format_position(p.start, grid), p.occurrence.section, p.occurrence.number, p.pass_, name(p.pitch), p.note.duration, p.note.velocity]
+        "format": ["performed note number", "start (bar:beat:tick over the song)", "section", "pitch", f"duration (ticks, PPQ {PPQ})", "velocity"],
+        "notes": [[n, format_position(p.start, grid), p.section.name, name(p.pitch), p.note.duration, p.note.velocity]
                   for n, p in enumerate(placed, FIRST_NOTE)],
         **({"sung": sung} if sung else {}),
         **({"stale": stale} if stale else {}),
@@ -518,7 +510,7 @@ def _track_brief(state: dict[str, Any], name: str, track: dict[str, Any]) -> dic
 
 
 def song_view(state: dict[str, Any]) -> dict[str, Any]:
-    """The song whole, beside its tracks: all its song info, tempo changes, chords, effects and the library
+    """The song whole, beside its tracks: all its song info, sections, chords, effects and the library
     (``song_written``), every vocal track's lyrics in a line (``_lyrics_row``), and what it keeps but does not play."""
     layout = song_layout(state)
     return {
@@ -529,7 +521,8 @@ def song_view(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def song_written(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
-    """``song_view`` but what the song keeps: as it is written, with how long it lasts."""
+    """``song_view`` but what the song keeps: as it is written, with how long it lasts. An entry a rebar left silent says
+    so (``state.KEPT_SILENT``)."""
     song = state["song"] or {}
     structure = state.get("structure") or {}
     library: dict[str, list[str]] = {}
@@ -540,15 +533,32 @@ def song_written(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     return {
         **song_heading(state, layout),
         "starting_values": {key: song.get(key) for key in ("time_sig", "bpm", "key")},
-        **{field: [shown_entry(written_entry(item), names) for item in song[field]] for field in SONG_PLACED if field in song},
-        **{field: song[field] for field in SONG_UNSETTABLE if field in song},
+        **{field: [shown_entry(item, names, layout.names) for item in song[field]] for field in SONG_PLACED if field in song},
+        **{field: named_entry(song[field], layout.names) if field == TRACK_END else song[field] for field in SONG_UNSETTABLE if field in song},
+        **_end_unmet(state, None),
         **_shared_addresses(state, song),
-        "sections": sorted(structure.get("sections", {})),
+        "sections": section_list(layout),
+        **_set_aside(state, layout),
         "chords": _chord_charts(structure),
         "seconds": song_seconds(state, layout),
         "effects": effects_view(state),
         "library": library,
     }
+
+
+def _end_unmet(state: dict[str, Any], name: str | None, decided: Sending | None = None) -> dict[str, Any]:
+    """Where a track (None: the song's conductor track) ends in the file when that is not where its ``track_end`` says:
+    with its last event, which comes later (``smf.unmet_ends``)."""
+    if TRACK_END not in (state["song"] or {} if name is None else state["tracks"][name]):
+        return {}
+    found = unmet_ends(decided or sending(state), state).get(name)
+    return {"track_end_unmet": found} if found else {}
+
+
+def track_ends_unmet(state: dict[str, Any]) -> dict[str | None, dict[str, Any]]:
+    """The same of the song (None) and every track, by name."""
+    owners = [state["song"] or {}, *state["tracks"].values()]
+    return unmet_ends(sending(state), state) if any(TRACK_END in owner for owner in owners) else {}
 
 
 def track_view(state: dict[str, Any], track: str) -> dict[str, Any]:
@@ -592,7 +602,7 @@ def _kept_soundfont(state: dict[str, Any], ref: str) -> str | None:
 
 def song_seconds(state: dict[str, Any], layout: Layout) -> float | None:
     """How long the song lasts at its tempos, in seconds (from the time map)."""
-    return round(time_map(state, layout).length, 1) if layout.occurrences else None
+    return round(time_map(state, layout).length, 1) if layout.sections else None
 
 
 def effects_view(state: dict[str, Any]) -> dict[str, Any]:
@@ -613,6 +623,7 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
         return {"track": track_name, "kind": VOCAL, "owner": current["owner"], "mix": vocal_mix(current), "own_mix": sorted(current.get("mix", {})),
                 **{key: current[key] for key in VOCAL_SETTINGS if key in current}}
     body = library_body(state, current["instrument"])
+    names = section_names_by_id((state.get("structure") or {}).get("sections", {}))
     return {
         "track": track_name,
         "instrument": current["instrument"],
@@ -628,7 +639,8 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
         **{field: body[field] for field in ("bank", "bank_lsb") if body.get(field)},
         "bend_range": bend_range_of(current),
         **{field: current[field] for field in TRACK_EXTRAS if field in current},
-        **{field: [written_entry(item) for item in current[field]] for field in TRACK_PLACED if field in current},
+        **{field: [named_entry(item, names) for item in current[field]] for field in TRACK_PLACED if field in current},
+        **({TRACK_END: named_entry(current[TRACK_END], names), **_end_unmet(state, track_name, decided)} if TRACK_END in current else {}),
         **_shared_addresses(state, current, decided),
     }
 
@@ -645,8 +657,9 @@ def _shared_addresses(state: dict[str, Any], owner: dict[str, Any], decided: Sen
     """What the named ``system_exclusive`` entries of the song or a track write that any number of tracks can play from
     (``shared_address``), each with the tracks that can play from it as the song is written: by their drum map or
     setup, the one a drum track has without choosing included (``drum_maps``), or by a user drum set or a program among
-    their instruments. Nothing when no entry writes one. Messages given as bytes and what a reset leaves are not read
-    here: which parts play from it is the synthesizer's, at each moment of the song, and the performed read tells it."""
+    their instruments and the program changes of their ``channel_messages``. Nothing when no entry writes one. Messages
+    given as bytes and what a reset leaves are not read here: which parts play from it is the synthesizer's, at each moment
+    of the song, and the performed read tells it."""
     addresses = dict.fromkeys(address for entry in owner.get("system_exclusive", []) if (address := shared_address(entry)) is not None)
     if not addresses:
         return {}
@@ -657,9 +670,11 @@ def _shared_addresses(state: dict[str, Any], owner: dict[str, Any], decided: Sen
     def plays_from(name: str, track: dict[str, Any], kind: str, number: int) -> bool:
         if kind in DRUM_KEY:
             return is_drums(state, track["instrument"]) and written_drum_map(kind, number) in drum_maps(decided.tracks[name].channel, track, xg_on=xg_on)
-        bodies = [library_body(state, ref) for ref in (track["instrument"], *(change["instrument"] for change in track.get("instrument_changes", [])))]
+        if kind == "user_drum_set" and not is_drums(state, track["instrument"]):  # a track changes only to instruments of its own kind
+            return False
         program = USER_DRUM_SETS[number] if kind == "user_drum_set" else number
-        return any(written_patch(body)[0] == program and (kind != "user_drum_set" or body_drums(body)) for body in bodies)
+        refs = (track["instrument"], *(change["instrument"] for change in track.get("instrument_changes", [])))
+        return program in (*(written_patch(library_body(state, ref))[0] for ref in refs), *(entry.get("program") for entry in track.get("channel_messages", [])))
 
     return {"shared_addresses": {f"{kind} {number}": [name for name, track in instrument_tracks(state) if plays_from(name, track, kind, number)]
                                  for kind, number in addresses}}
@@ -695,9 +710,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         sent = decided.tracks[track_name]
         clips = state["clips"].get(track_name, {})
         notes = [[p.start, p.note.duration, p.pitch, p.note.velocity] for p in sent.placed]
-        # the lyric events the file sends, in its order (``event_order``), which the page keeps: each source apart
+        # the lyric events the file sends, in its order (``LyricEvent.key``), which the page keeps: each source apart
         sung = singing.get(track_name, [])
-        sent_lyrics = sorted(lyric_events(sent, sung), key=event_order)
+        sent_lyrics = sorted(lyric_events(sent, sung), key=lambda event: event.key)
         # what the synthesizer holds for the track over the song (``track_held``): the parts that receive its channel,
         # and on each, where it receives it, the values the performed read shows, each as a lane, and the sound it
         # plays. A track whose sound cannot be played sends the synthesizer nothing: nothing held is its own, and it
@@ -706,7 +721,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         if lacking:
             held_rows: dict[str, Any] = {"receivers": [], "lanes": [], "sounds": [], "lacking": lacking}
         elif played is not None and sent.channel is not None:
-            held_rows = _track_rows(played, sent.channel, automatic=bool(sent.automation and sent.automation.pedalled_without_curve))
+            held_rows = _track_rows(played, sent.channel)
             # beside the lanes, what the performed read gives beside its bars, by its names there
             held_rows |= {"synthesizer_settings": settings["tracks"].get(track_name, {}), "user_drum_keys": _key_lanes(played, track["id"])}
         else:
@@ -721,19 +736,18 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
                 **patch_numbers(written_patch(body)),
                 # every soundfont the track's instrument uses play from, as each keeps it (``resource``: its path; none
                 # without a channel); null for a use that keeps none, which plays nothing
-                "soundfonts": sorted({_kept_soundfont(state, use.instrument) for _, use, _ in sent.instruments}, key=lambda f: f or ""),
+                "soundfonts": sorted({_kept_soundfont(state, row.use.instrument) for row in sent.rows if row.use is not None}, key=lambda f: f or ""),
                 "channel": sent.channel,
-                # whether it plays (notes or automation): without a channel, one that plays has none left, one that does not gave its channel up
+                # whether it plays (notes, automation or channel messages): without a channel, one that plays has none left, one that does not gave its channel up
                 "plays": sent.plays,
                 # the channel mode messages sent, as a series (``bandroom.spans``): [tick, the messages sent there] from
                 # each tick they are sent at, [0, null] before the first; empty without a channel, and when the song
                 # cannot be sent (``sending_error``)
-                "mode_messages_played": _mode_spans(sent.mode) if sent_at_all and sent.channel is not None else [],
+                "mode_messages_played": _mode_spans(track, sent.rows) if sent_at_all and sent.channel is not None else [],
                 # its system exclusive and sequencer-specific entries where the file sends them (one may send several
                 # messages), as [tick, the field each is in]: with or without a channel, and none when the song cannot
                 # be sent
-                "exclusive_played": [[at, "sequencer_specific" if message.is_meta else "system_exclusive"] for at, _, index, message in sent.exclusive
-                                     if message.is_meta or index[1] == 0 and in_file(message)] if sent_at_all else [],
+                "exclusive_played": [[at, source[0]] for source, at in _first_sent(sent.rows, ("system_exclusive", "sequencer_specific")).items()] if sent_at_all else [],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 # its note lyrics, and the syllables of each vocal track it guides (by its name and id), each as
@@ -777,10 +791,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
                       for bar in layout.bars for first, last in [bar.time_sig.beats]] if times else [],
         # The key from each point on, as [tick, key].
         "keys": [list(point) for point in key_spans(state, layout)] if song else [],
-        "occurrences": [
-            {**row, "start_tick": occurrence.start_tick, "ticks": occurrence.ticks}
-            for row, occurrence in zip(occurrence_list(layout.occurrences), layout.occurrences)
-        ],
+        "sections": [{**row, "start_tick": section.start_tick, "ticks": section.ticks} for row, section in zip(section_list(layout), layout.sections)],
         "total_ticks": layout.end,
         "chords": _chord_charts(structure),
         "order": [track["id"] for _, track in ordered_tracks(state)],
@@ -808,7 +819,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # null when the held values are not known (``held_unavailable``)
         "sends_reach": {send: [list(point) for point in played.song[name]] for send, name in SEND_REACHES.items()} if played is not None else None,
         # whether the song sends a system exclusive message given as its bytes (``_sends_exclusive_data``)
-        "exclusive_data": sent_at_all and _sends_exclusive_data(state, decided),
+        "exclusive_data": sent_at_all and _sends_exclusive_data(state, layout),
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
         # every tag, the deleted ones too, with whose it is as get_tags filters by author and whether get_tags shows it,
@@ -849,36 +860,43 @@ def held_series(held: Held) -> HeldSeries | None:
 _MIDI_RANGE = (DATA_BYTE_MIN, DATA_BYTE_MAX)
 
 
-def _mode_spans(mode: list[tuple[int, dict[str, Any]]]) -> list[list[Any]]:
-    """Channel mode messages as a series: the messages sent at each tick, in the order sent, and nothing before the
-    first."""
+def _first_sent(rows: list[Sent], fields: tuple[str, ...]) -> dict[tuple[Any, ...], int]:
+    """The entries of a track's lists ``fields`` that send a message of the file, each by its source (its list and index),
+    in the order sent, with the tick of its first."""
+    out: dict[tuple[Any, ...], int] = {}
+    for row in rows:
+        if row.source is not None and row.source[0] in fields and in_file(row.message):
+            out.setdefault(row.source, row.tick)
+    return out
+
+
+def _mode_spans(track: dict[str, Any], rows: list[Sent]) -> list[list[Any]]:
+    """The channel mode messages of a track with a channel as a series: the messages sent at each tick, in the order
+    sent, and nothing before the first."""
     sent: dict[int, list[str]] = {}
-    for at, entry in mode:
-        sent.setdefault(at, []).append(entry["message"])
+    for (_, n), at in _first_sent(rows, ("mode_messages",)).items():
+        sent.setdefault(at, []).append(track["mode_messages"][n]["message"])
     return [list(span) for span in from_start(sorted(sent.items()), None)]
 
 
-def _sends_exclusive_data(state: dict[str, Any], decided: Sending) -> bool:
+def _sends_exclusive_data(state: dict[str, Any], layout: Layout) -> bool:
     """Whether the song sends a system exclusive message given as its bytes (a ``data`` entry of the song's or a
     track's ``system_exclusive``, where it plays), not something by name: bytes whose effect on the parts (which
     channel each receives, its controllers) only the synthesizer decides, at the moment it takes them. Every other
     message the build sends leaves each part receiving its own channel and sets a part's controllers only by channel
     messages, resets and the pan given to the part itself (the studio's song processor follows those: playback.js
     ``studio.mixesLive``)."""
-    owners = [(state.get("song") or {}, decided.exclusive), *((track, decided.tracks[name].exclusive) for name, track in instrument_tracks(state))]
-    return any(not message.is_meta and "data" in owner["system_exclusive"][index[0]] for owner, sent in owners for _, _, index, message in sent)
+    owners = [state.get("song") or {}, *(track for _, track in instrument_tracks(state))]
+    return any("data" in entry for owner in owners for _, _, entry in played_entries(layout, owner.get("system_exclusive")))
 
 
-def _track_rows(played: HeldSeries, channel: int, *, automatic: bool = False) -> dict[str, Any]:
+def _track_rows(played: HeldSeries, channel: int) -> dict[str, Any]:
     """What the synthesizer holds for a track (``track_held``), as the studio draws it: ``receivers``, the parts that
     receive its channel as [tick, [part, ...]] from each tick they change (an empty list: none does); ``lanes``, the
     values the reads show on each of those parts where it receives the channel, each with its ``part`` and those
     stretches (``spans``); and ``sounds``, each of those parts' sound from each tick on, as [tick, [{part, sound},
     ...]] in the order of ``receivers``, with the reason for a null sound or the mark of a file preset
-    (``HeldSeries.sound``).
-    ``automatic``: the track's export says its sustain pedal is added
-    automatically and written by no clip (``Automation.pedalled_without_curve``), one indication for each sustain
-    lane."""
+    (``HeldSeries.sound``)."""
     receivers, stretches = track_held(played, channel)
     sounds = {part: played.sounds(part, marked=True) for part in stretches}
     changes = sorted({tick for tick, _ in receivers} | {tick for points in sounds.values() for tick, _ in points})
@@ -889,7 +907,7 @@ def _track_rows(played: HeldSeries, channel: int, *, automatic: bool = False) ->
             sounding.append([tick, now])
     return {
         "receivers": [[tick, list(parts_there)] for tick, parts_there in receivers],
-        "lanes": [{**lane, "part": part} for part, runs in stretches.items() for lane in _lanes(played, part, automatic=automatic, within=runs)],
+        "lanes": [{**lane, "part": part} for part, runs in stretches.items() for lane in _lanes(played, part, within=runs)],
         "sounds": sounding,
     }
 
@@ -914,7 +932,7 @@ def track_held(played: HeldSeries, channel: int) -> tuple[list[Point], dict[int,
     return receivers, dict(sorted(stretches.items()))
 
 
-def _lanes(played: HeldSeries, part: int | None, *, automatic: bool = False, within: list[Stretch] | None = None) -> list[dict[str, Any]]:
+def _lanes(played: HeldSeries, part: int | None, *, within: list[Stretch] | None = None) -> list[dict[str, Any]]:
     """The values the reads show of a part, or of the whole song (``part`` None) (``HeldSeries.shown``), each as
     {name, min, max, points: [tick, value]} (no min and max for a value that is not a number), one that holds the same
     over the whole song with its one point. A value a part no longer holds is null from where it stops. ``within``: a
@@ -922,13 +940,9 @@ def _lanes(played: HeldSeries, part: int | None, *, automatic: bool = False, wit
     ``spans`` ([start, end) ticks); outside them the lane has no value of the track's."""
     return [
         {"name": name, **_lane_range(played, part, name, points, within), "points": [list(point) for point in points],
-         **({"spans": [list(run) for run in within]} if within is not None else {}),
-         **({"automatic": True} if automatic and name == _SUSTAIN else {})}
+         **({"spans": [list(run) for run in within]} if within is not None else {})}
         for name, points in played.shown(part, within=within).items()
     ]
-
-
-_SUSTAIN = curve_name(CONTROLLER, SUSTAIN, drums=False)  # the sustain pedal's lane
 
 
 def _lane_range(played: HeldSeries, part: int | None, name: str, points: list[Point], within: list[Stretch] | None = None) -> dict[str, Any]:
@@ -951,9 +965,9 @@ def _lane_range(played: HeldSeries, part: int | None, name: str, points: list[Po
 _CONTROLLER_NAMES = frozenset(curve_name(CONTROLLER, number, drums=False) for number in DATA_BYTES)
 
 
-def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, Any]:
-    """What plays, bar by bar, over the song bars ``bars`` ("9" or "9-12"). For each bar: its written address
-    (occurrence, section, the section's bar and pass, or appended), whether a transition begins it, its time signature,
+def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str | None = None, conductor: bool = False) -> dict[str, Any]:
+    """What plays, bar by bar, over the song bars ``bars`` ("9" or "9-12"). For each bar: its written address (section and
+    the section's bar), whether a transition begins it, its time signature,
     start in seconds, tempo and key, and what the synthesizer holds: song-wide, and for each track with a channel the
     parts that receive it (``track_held``) and, on each of them, its sound and values where it receives the channel
     (``owned``). The first bar gives every value; a later bar only what differs from where the bar before it ends, and a
@@ -965,7 +979,9 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
     studio performs it, within ``held_limit``. What holds over the whole song is beside the bars: the synthesizer's own
     settings (``_settings_held``). So is where each key of a GS user drum set came from as the song struck it
     (``_keys_struck``). A track whose sound cannot be played sends the synthesizer nothing: it is left out of the bars
-    and listed with why (``lacking``)."""
+    and listed with why (``lacking``). ``track`` or ``conductor``: also what the MIDI file's track for that track, or for
+    the song itself, sends in those bars (``_sent_view``), whether or not the synthesizer is given it."""
+    require(track is None or not conductor, "BAD_ARGUMENT", "Give a track or conductor=true, not both", where="conductor", hint="The conductor track is the song's own: its tempo, signatures, markers and system exclusive.")
     layout = song_layout(state)
     first, last = _bar_range(bars, layout.total_bars)
     times = time_map(state, layout)
@@ -1048,12 +1064,10 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
     rows = []
     for number in range(first, last + 1):
         bar = layout.bars[shifted(number, 1, 0)]
-        occurrence = layout.occurrence_of[number]
         row: dict[str, Any] = {
             "bar": number,
-            "occurrence": occurrence.id,
-            "section": occurrence.section,
-            **({"section_bar": bar.source_bar, "pass": bar.pass_} if bar.pass_ is not None else {"appended": True}),
+            "section": layout.section_of[number].name,
+            "section_bar": bar.section_bar,
             **({"transition": True} if number in transitions else {}),
             "time_sig": str(bar.time_sig),
             "seconds": round(times.seconds(bar.start), 3),
@@ -1095,7 +1109,42 @@ def performed_view(state: dict[str, Any], held: Held, bars: str) -> dict[str, An
         # tracks whose sound cannot be played now, and why, whether or not the engine ran: their channel messages are not
         # sent, so nothing held is theirs
         out["lacking"] = [{key: entry[key] for key in ("track", "soundfont", "code", "message")} for entry in held.lacking]
+    if track is not None or conductor:
+        out["sent"] = _sent_view(state, layout, track, first, last)
     return out
+
+
+def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, first: int, last: int) -> dict[str, Any]:
+    """What the MIDI file's track for ``track`` (None: the conductor track, the song's own) sends over the song bars
+    ``first``-``last``, in the order of the file, and where it ends: the messages of the build, as a reading of the file
+    gives them (``message_event``). The song's last bar has what is sent at the song's end too."""
+    out: dict[str, Any] = {"conductor": True}
+    origin = None
+    if track is not None:
+        track, held = track_of(state, track)
+        require_kind(track, held, vocal=False, doing="sends MIDI messages")
+        out, origin = {"track": track}, held["id"]
+    try:
+        built = last_build(state)
+    except BandroomError as exc:
+        return {**out, "unavailable": exc.to_dict()}
+    if origin not in built.origins:  # it plays nothing and gave its channel up, so the file has no track of it
+        return {**out, "messages": [], "end": None}
+    sent = [message for message in built.schedule if message.origin == origin]
+    grid = layout.song_grid
+    start, end = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
+    events = [message_event(message.data, message.tick) for message in sent if start <= message.tick and (message.tick < end or last == layout.total_bars)]
+
+    def value(name: str, given: Any, text: str | None) -> Any:
+        return text if name in TEXT_FIELDS else list(given) if isinstance(given, tuple) else given
+
+    return {
+        **out,
+        "channel": next((message.data[0] & 0x0F for message in sent if message.data[0] < 0xF0), None),
+        "end": format_position(sent[-1].tick, grid),  # its End of Track is its last
+        "format": ["position (bar:beat:tick over the song)", "message", "its values"],
+        "messages": [[format_position(event.tick, grid), event.kind, {name: value(name, given, text_of(event)) for name, given in event.values}] for event in events],
+    }
 
 
 def _settings_held(held: Held, decided: Sending) -> dict[str, Any]:
@@ -1180,14 +1229,16 @@ def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
 
 
 def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
+    """A section as it is written, each setting it has, with the song bar it starts at while the song plays it, and its
+    clips in brief."""
     layout = song_layout(state)
     section = layout.section(section, where="section", retained=True)
     data = state["structure"]["sections"][section]
-    occurrences = layout.of(section)
+    here = layout.by_name.get(section)
     clips = {}
     for track_name, _ in ordered_tracks(state):
         entry = state["clips"].get(track_name, {}).get(section)
-        if entry and occurrences:
+        if entry and here:
             clips[track_name] = {
                 "kind": entry["clip"].get("kind"),
                 "author": entry["author"],
@@ -1196,14 +1247,9 @@ def section_view(state: dict[str, Any], section: str) -> dict[str, Any]:
             }
     return {
         "section": section,
-        "bars": data["bars"],
-        **({"written_bars": data["written_bars"]} if "written_bars" in data else {}),
-        "time_sig": data["time_sig"],
-        "time_sig_changes": data.get("time_sig_changes", []),
+        **({"start_bar": here.start_bar} if here else {"set_aside": True}),
+        **data,
         "chords": data.get("chords"),
-        **{key: data[key] for key in ("bpm", "key", "pedal_lifts") if key in data},
-        "occurrences": occurrence_list(occurrences),
-        "occurrence_settings": setting_rows(state["structure"], section),
         "clips": clips,
     }
 
@@ -1219,14 +1265,14 @@ def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dic
         "notes": len(compiled.notes),
         "range": f"{name(min(pitches))}-{name(max(pitches))}" if pitches else None,
         "note_lyrics": sum(1 for note in compiled.notes if note.lyric is not None),
-        "automation": curve_names(layout, clip["section"], compiled.curves, drums=drums),
+        "automation": curve_names(layout, clip["section"], compiled, drums=drums),
     }
 
 
-def curve_names(layout: Layout, section: str, curves: tuple[Curve, ...], *, drums: bool) -> list[str]:
+def curve_names(layout: Layout, section: str, compiled: Compiled, *, drums: bool) -> list[str]:
     """Which automation a compiled clip plays, by the names the studio shows, in the order the clip lists its curves:
-    those that send something where the section plays (``Layout.curve_plays``)."""
-    return [curve_name(curve.kind, curve.number, drums=drums) for curve in curves if any(layout.curve_plays(curve, o, drums=drums) for o in layout.of(section))]
+    those that send something where the section plays (``Standing.plays``)."""
+    return [curve_name(curve.kind, curve.number, drums=drums) for here in layout.standing({section: compiled}, drums=drums) for curve in compiled.curves if here.plays(curve)]
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
@@ -1262,5 +1308,5 @@ def notes_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any
         "section": section,
         "format": ["position (bar:beat:tick in the section)", "pitch (a drum number on a drum track)", f"duration (ticks, PPQ {PPQ})", "velocity"],
         "notes": notes,
-        "automation": curve_names(layout, section, compiled.curves, drums=drums) if compiled else [],
+        "automation": curve_names(layout, section, compiled, drums=drums) if compiled else [],
     }

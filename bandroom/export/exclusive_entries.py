@@ -1,6 +1,6 @@
 """What the entries of a ``system_exclusive`` list send: bytes as given, or something named, whose bytes are made here.
 
-A named entry says what it sets, on the song's bars, and its messages are made when the song is exported: they sit in
+A named entry says what it sets, at its place in a section, and its messages are made when the song is exported: they sit in
 the MIDI file and in what the studio plays as any other message does. One entry may send several.
 """
 
