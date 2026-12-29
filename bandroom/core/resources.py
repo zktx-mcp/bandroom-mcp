@@ -19,7 +19,7 @@ What the reader observed:
   read;
 - ``requested``: how each folder asked about (a lyrics' voice and vocoder) stands, "folder" or a problem, looked at
   part by part from ``Resources/`` as a config's files are;
-- ``engine``: what the singing engine says of itself (``engine.vocal.about``), or None without one: what it takes a
+- ``engine``: what the singing engine says of itself (``engine.vocal.about``), ready to sing or not, or None where nothing says it: what it takes a
   config to hold where a key is left out is only known from there.
 
 The problems, as observed:

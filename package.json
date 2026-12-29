@@ -36,7 +36,7 @@
   "files": [
     "dist/",
     "bandroom/",
-    "engine/vocal/dist/",
+    "engine/vocal/shipped.json",
     "engine/vocal/system.mjs",
     "vendor/python/",
     "LICENSE",
@@ -53,7 +53,7 @@
   },
   "scripts": {
     "build": "tsc -p .",
-    "test:node": "node --test --test-concurrency=1 test/waits.test.mjs test/boundaries.test.mjs",
+    "test:node": "node --test --test-concurrency=1 test/waits.test.mjs test/boundaries.test.mjs test/engine.test.mjs",
     "release:check": "node scripts/release-check.mjs"
   },
   "dependencies": {

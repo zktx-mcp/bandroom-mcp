@@ -157,7 +157,8 @@ class Renderings:
         elif what == "files":
             run.files = value
             part = work_read(self.ws, self.store, monotonic() + TIMEOUT_S).known.get(run.line.track, {})
-            changed, files = singing.changed_from(singing.known(run.line.record, value), part), sha256_hex(value)
+            build = run.singer.build
+            changed, files = singing.changed_from(singing.known(run.line.record, build, value), part), sha256_hex([build, value])  # both confirmed
             if changed and run.confirmed != files:
                 self._end(run, {"outcome": "confirmation_needed", "changed_from": changed, "files": files,
                                 "message": f"The files {run.line.name} is sung with changed since it was rendered: {', '.join(changed)}"})
@@ -175,7 +176,7 @@ class Renderings:
         the song moves on as it is kept, it is decided again on the song as it is then."""
         ws, store, deadline = self.ws, self.store, monotonic() + TIMEOUT_S
         waveform, made = run.singer.waveform(), utc_now()
-        row = {**singing.kept(run.line, run.files, result, waveform), "made": made}
+        row = {**singing.kept(run.line, run.singer.build, run.files, result, waveform), "made": made}
 
         def keep() -> int | None:
             state = store.state

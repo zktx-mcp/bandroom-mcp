@@ -1,6 +1,6 @@
 # Singing: rendering a vocal track with a voicebank
 
-A vocal track is sung only once it is rendered. A render is the whole track, every phrase with its rests silent, made on the person's computer by the singing engine Bandroom brings (OpenUtau) and kept with the track. It is never edited: the track is rendered again whole.
+A vocal track is sung only once it is rendered. A render is the whole track, every phrase with its rests silent, made on the person's computer by Bandroom's singing engine (OpenUtau) and kept with the track. It is never edited: the track is rendered again whole.
 
 ## When a render is made
 
@@ -23,7 +23,17 @@ A voicebank, vocoder, pronunciation data or lexicon file replaced later leaves t
 - **Classic UTAU** (`type` `"utau"`): sung from its recordings, with no vocoder. A sound it has no recording of in the `voice_color` is sung with another recording of it, and `given.remarks` names it.
 - **DiffSinger** (`type` `"diffsinger"`): sung by its models with the `vocoder` the track names, and refused without one. It may be another than the voicebank's own; `get_voices` says in `matching_vocoders` which ones the engine takes with it.
 
-A voicebank's files are never changed. The engine sings on systems this installation has it for; when `get_voices` gives `engine` null, nothing can be rendered on this computer: say so.
+A voicebank's files are never changed.
+
+## Whether the singing engine is ready
+
+The singing engine is a program of its own. When this computer has none, Bandroom's MCP server downloads it once, in the background, as it starts; nothing else fetches it, and no other download is tried until the server starts again. An engine folder that is there but incomplete, or closed to this user, is told as not ready and left as it is: what happens to it is the person's decision. `get_voices` gives `engine_ready` and, when it is false, `engine_unavailable` (a `message` saying why and a `hint` saying what to do); the studio page says the same above the arrangement. `engine` names which engine it is, ready or not, and what `get_voices` tells of methods and expression is known either way.
+
+While it is not ready only a new render waits: `sing` refuses with `SINGING_ENGINE_NOT_READY` and keeps no request, and **Sing** and **Render and play** are off. Composing, fitting and choosing voices go on, and a render already kept plays, is heard in `listen` and goes into the WAV file as ever. Tell the person the message and its hint; do not keep asking.
+
+A vocal track that is switched on and has no render is treated as it is with a ready engine: Play asks, `export_wav` writes no file (`VOCALS_NOT_RENDERED`), and `listen` leaves the track out and names it. Until the engine is ready the way on is the person's mute, or waiting.
+
+Readiness and mutes are apart. A new vocal track starts muted, and after that a mute changes only when the person changes it. An engine that is missing, or becomes ready, mutes and unmutes nothing and changes no voice or render.
 
 ## How words are said
 
@@ -51,7 +61,7 @@ Pitch is the voicebank's prediction when it has a pitch model (`dspitch`), or el
 
 ## Asking with `sing`
 
-`sing(track)` checks the song first and refuses (`CANNOT_SING`) a track with no current fit or voice, or with a sung word that has neither a language nor a hint, asking nothing. Otherwise it asks an open studio page of this project: one takes it within 20 seconds (`SING_NOT_CLAIMED` when none does: start the studio as the project's `AGENTS.md` says, open it in the app's embedded browser, keep it open and ask again), and the studio renders the track as it was when you asked. Check `request.state` in the answer. `claimed` means a page took the request; the track may still be rendering, so read it again later. For `finished`, read `request.outcome.outcome`: `kept`, `confirmation_needed` (changed files, only the person can confirm with **Sing**), `failed` with a message or `refused` with an `error`. You may ask for a vocal track you own (`NOT_OWNER` on one the person locked); the guide's owner, lock and mute do not matter. No audio comes back.
+`sing(track)` checks the song first and refuses (`CANNOT_SING`) a track with no current fit or voice, or with a sung word that has neither a language nor a hint, asking nothing. It refuses in the same way (`SINGING_ENGINE_NOT_READY`) while the singing engine is not ready, and says why. Otherwise it asks an open studio page of this project: one takes it within 20 seconds (`SING_NOT_CLAIMED` when none does: start the studio as the project's `AGENTS.md` says, open it in the app's embedded browser, keep it open and ask again), and the studio renders the track as it was when you asked. Check `request.state` in the answer. `claimed` means a page took the request; the track may still be rendering, so read it again later. For `finished`, read `request.outcome.outcome`: `kept`, `confirmation_needed` (changed files, only the person can confirm with **Sing**), `failed` with a message or `refused` with an `error`. You may ask for a vocal track you own (`NOT_OWNER` on one the person locked); the guide's owner, lock and mute do not matter. No audio comes back.
 
 What the voicebank and the engine can do is found only as the track is rendered. A `failed` outcome's message says what was missing or could not be sung, and names the syllables with their places when it knows them. When it is something the engine or the files do not offer, tell the person what is missing. Expression the voice, its vocoder or the engine is known not to take is refused before anything is sung, naming the notes, the controls and why (a value that changes nothing never is; sounds written on a note in the middle of a word are, naming the note the word begins on); the render kept stays. Change it or take it away with `write_expression` when that is within what the person asked, tell them what this voice cannot do, and ask again. Two are not about the song's words or files: `SUNG_LINE_CHANGED` (the track changed after you asked, so what you asked for was not kept: read it and ask again) and `RENDER_RUNNING` (the studio was rendering another track: ask again when that is done).
 

@@ -42,6 +42,7 @@ from bandroom.core.inputs import track_named
 from bandroom.core.rules import require_sings
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
 from bandroom.engine import ask_sing, held as engine_held, observe_resources, render_evidence, sing_step, sing_steps, work_read
+from bandroom.engine import vocal
 from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
@@ -703,21 +704,23 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "(expression: taken, not_taken and not_known, with why). A DiffSinger one also gives whether its acoustic model file is there (acoustic) and the languages its files name, each list by "
         "where it is written: language_ids (its language table) and dictionaries, with num_lang, use_lang_id and the vocoder its config names "
         "(vocoder_name) as written; its own vocoder (bundled_vocoder); and matching_vocoders, those the engine takes its output to and whose models are there. "
-        "A setting a config leaves out holds the engine's own value and is named in settings_defaulted; without the engine it is not known and matches nothing. "
+        "A setting a config leaves out holds the engine's own value and is named in settings_defaulted. "
         "None of this says how well a language is sung. pronunciation_methods: the engine's ways to say a language (set_track's "
         "pronunciation), each for one type of voicebank (voice), with the pronunciation data it reads (data; null for none), which the project supplies "
         "under any name: a file, by the name OpenUtau gives it, or for a Chinese method the folder of csharp-pinyin's dictionaries, dict/mandarin or dict/cantonese, "
-        "needed for lyrics in Chinese characters only; and the dictionary it reads in a DiffSinger voicebank's dsdur folder (dsdict.yaml when that one is not there). engine: null when this installation has none for this computer: "
-        "nothing can be sung on it. problems: what could not be read, and what was not looked into "
+        "needed for lyrics in Chinese characters only; and the dictionary it reads in a DiffSinger voicebank's dsdur folder (dsdict.yaml when that one is not there). "
+        "engine: the singing engine; engine_ready: whether it can sing on this computer now. When this computer has none, Bandroom downloads it in the background as this server starts; until it is ready nothing new can be sung, "
+        "and engine_unavailable says why and what to do. Saved renders need no engine, and it changes no mute: a vocal track switched on without a render still waits for one, or for the person's mute, before Play. problems: what could not be read, and what was not looked into "
         "(a link is never followed). Read get_guide('lyrics')."
     )
     def get_voices() -> dict[str, Any]:
         observed = observe_resources(ws, store, calls.deadline())
         found, engine = voices_view(observed), observed["engine"]  # what the project holds is told without an engine too
+        ready = vocal.readiness()
         if engine is None:
-            return {**found, "engine": None}
+            return {**found, "engine": None, **ready}
         methods = [{"method": m["name"], "voice": m["voice"], "language": m["language"], "data": m["pack"], "dictionary": m["dictionary"]} for m in engine["methods"]]
-        return {**found, "engine": singing.ENGINE, "pronunciation_methods": methods}
+        return {**found, "engine": engine["build"], **ready, "pronunciation_methods": methods}
 
     @tool(
         "Add a tag",
@@ -941,7 +944,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "editing or listening never renders. Each request renders again, the same words included, and the new render "
         "takes the place of the one the track kept. You may ask for a vocal track you own; the instrument track it follows is only read (its owner, "
         "lock and mute do not matter). The song is checked first: a track with no current fit or voice, or a sung word with neither a language nor a "
-        "hint, is refused (CANNOT_SING), and nothing is asked. What the voicebank and the singing engine can do is found as it is rendered: words they "
+        "hint, is refused (CANNOT_SING), and nothing is asked. Nothing is asked either while the singing engine is not ready on this computer (SINGING_ENGINE_NOT_READY says why and what to do). What the voicebank and the singing engine can do is found as it is rendered: words they "
         "cannot say, a note too short for its sounds, a DiffSinger voice with no vocoder named, a missing file, dictionary, method or color, or expression written for a note "
         "it sings that the voice does not take fail the request, its outcome's message says which, and the render the track keeps stays. "
         "A request to render asks for no change of the song. "
@@ -965,6 +968,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             name, found = require_sings(state, agent, track if target is None else track_named(state, target))
             target = found["id"]
             line = singing.line(state, name)  # what the song cannot have sung is refused before it is asked
+            why = vocal.unready()  # and what no page could render now, which no page is asked for
+            if why is not None:
+                raise BandroomError(why.code, why.message, where=why.where, hint=f"Nothing was asked. {why.hint}")
             number = ask_sing(ws, store, deadline, state["revision"], {"track": line.track, "input": line.input, "agent": agent, "made": utc_now()})
             if number is not None:
                 break

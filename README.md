@@ -10,7 +10,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 1. Check your setup
 
-- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Connect to the internet for installation and the instrument download in each new project.
+- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Connect to the internet for installation, the singing engine downloaded when Bandroom first starts, and the instrument download in each new project.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
 ### 2. Install one plugin
@@ -34,6 +34,8 @@ codex plugin add bandroom@bandroom-mcp
 ```
 
 The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Install once per account and skip manual server registration.
+
+When the server first starts, it also downloads the singing engine for your computer from this project's GitHub release, in the background, and keeps it in your user cache folder. You can compose meanwhile. If the download fails, only new vocal renders wait: start a new session to try again. Studio shows whether the engine is ready once the song has a vocal track.
 
 ### 3. Open a folder for your song
 
@@ -75,6 +77,6 @@ Instead of a plugin, register **one** local stdio MCP server named `bandroom` fo
 
 [Composing guide](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/index.md) · [MCP tools](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/tools.md) · [Glossary](https://github.com/zktx-mcp/bandroom-mcp/blob/main/bandroom/guide/composing/words.md) · [Commands](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#commands) · [Development](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/development.md)
 
-Bandroom's own code is under the [MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE). The package also brings third-party parts under their own terms. Among them is the singing engine's library worldline, under GPL-2.0-or-later, and other code under the LGPL and MPL. [Their source for version 0.0.4](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.4/bandroom-mcp-0.0.4-source.tar.gz) is free to download.
+Bandroom's own code is under the [MIT license](https://github.com/zktx-mcp/bandroom-mcp/blob/main/LICENSE). The package and the singing engine it downloads also bring third-party parts under their own terms. Among them is the engine's library worldline, under GPL-2.0-or-later, and other code under the LGPL and MPL. [The source of the engine, OpenUtau 0.1.576 build 1,](https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz) is free to download.
 
 [Source and rebuilding](https://github.com/zktx-mcp/bandroom-mcp/blob/main/SOURCE-AVAILABILITY.md) · [Third-party notices](https://github.com/zktx-mcp/bandroom-mcp/blob/main/THIRD_PARTY_NOTICES.txt) · [License texts](https://github.com/zktx-mcp/bandroom-mcp/tree/main/LICENSES)

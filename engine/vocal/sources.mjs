@@ -34,9 +34,3 @@ function isTop(path) {
  * dictionary, which a project brings itself.
  */
 export const withoutWords = (table) => table.split(/^entries:/m, 1)[0];
-
-/** The source that goes with a release: the name of its folder, of the file that holds it, and that file's public address. */
-export function companion(name, version) {
-  const folder = `${name}-${version}-source`, file = `${folder}.tar.gz`;
-  return { folder, file, url: `https://github.com/zktx-mcp/bandroom-mcp/releases/download/v${version}/${file}` };
-}

@@ -3,8 +3,8 @@
 ``bandroom-mcp init`` downloads the default soundfont, MuseScore_General (MIT), and its license file from MuseScore's
 distribution server straight into the new project's ``Resources/``. Each file must match a fixed size and SHA-256
 hash, or it is not kept, and none is put over a file already there. ``bandroom-mcp connect`` downloads them again when the
-folder has no default soundfont, and the license alone when that very soundfont is there without it. These are the
-only times Bandroom connects to the internet.
+folder has no default soundfont, and the license alone when that very soundfont is there without it. Besides these,
+Bandroom connects to the internet only for its singing engine, as the MCP server starts (``src/engine.mts``).
 
 The person may replace the soundfont or add others there, also in folders of their own
 (``Resources/piano/Salamander.sf2``), beside the voicebanks and vocoders. A track may play a sound from any of them; a

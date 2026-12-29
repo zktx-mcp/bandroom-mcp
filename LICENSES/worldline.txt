@@ -1,11 +1,11 @@
 worldline, the native library of OpenUtau 0.1.576
 =================================================
 
-Files in the package bandroom-mcp:
+Files in the archives of Bandroom's singing engine, one in each:
 
-  engine/vocal/dist/osx-arm64/libworldline.dylib
-  engine/vocal/dist/win-x64/worldline.dll
-  engine/vocal/dist/linux-x64/libworldline.so
+  osx-arm64: libworldline.dylib
+  win-x64:   worldline.dll
+  linux-x64: libworldline.so
 
 Each is one library compiled from OpenUtau's own C++ source and the sources
 below. One of them, spline, is under the GNU General Public License, version 2
@@ -60,13 +60,13 @@ three files are the ones OpenUtau keeps in runtimes/ at the commit above.
 Source: the complete corresponding source of the three files, with the patches
 and the build files, is free to download at
 
-  https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.4/bandroom-mcp-0.0.4-source.tar.gz
+  https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz
 
-The package is downloaded from npm and the source from GitHub. For that, Bandroom
-conveys the library by version 3 of the license, whose section 6(d) lets the
-source be on another server, with this notice beside the library saying where.
-What you may do with the library stays as above, under version 2 or any later
-version.
+The library and its source are downloaded from the same GitHub release, both
+free of charge. For that, Bandroom conveys the library by version 3 of the
+license, section 6(d), with this notice beside the library saying where the
+source is. What you may do with the library stays as above, under version 2 or
+any later version.
 
-SOURCE-AVAILABILITY.md, at the top of the package, says what it holds and how to
-build the library from it.
+SOURCE-AVAILABILITY.md, beside LICENSES/ here and in the package bandroom-mcp,
+says what the download holds and how to build the library from it.

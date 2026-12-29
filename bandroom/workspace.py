@@ -18,7 +18,8 @@
   AGENTS.md          project instructions for the assistant
 ```
 
-Everything about a song lives in its folder. Bandroom keeps no settings or data anywhere else on the computer. The
+Everything about a song lives in its folder. Bandroom keeps no settings or song data anywhere else on the computer: what
+an installed Bandroom keeps in the person's cache folder is its singing engine alone (``src/engine.mts``). The
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
 active work is backed up, restored or replaced, and is not the project of a copy of the folder. Bandroom's own entries
 there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to

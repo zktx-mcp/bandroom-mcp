@@ -80,6 +80,7 @@ from bandroom.core.views import expression_now, timeline
 from bandroom.core import tagging
 from bandroom.core.tool_input import check_argument_names
 from bandroom.engine import TIMEOUT_S, Performance, held, keep_mutes, performance, render_evidence, render_samples, sing_step, sing_steps, work_look, work_read
+from bandroom.engine import vocal
 from bandroom.core import singing
 from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
@@ -438,7 +439,8 @@ class Handling:
         that is, for the person to see (``active_work``: its id, when it was put in place and where it came from, with
         the project folder's name), and the numbered backups beside it (``backups``: each one's number and file name,
         from one listing of ``Work/``, as ``get_backups`` lists them but for when each was saved; or why they could not
-        be listed)."""
+        be listed); and whether the singing engine is ready on this computer, or why not (``engine_ready``,
+        ``engine_unavailable``: ``engine.vocal.readiness``), which changes with nothing of the song."""
         state = self.store.state
         shown = self._project()
         assert self.store.work is not None
@@ -457,7 +459,7 @@ class Handling:
                 work: dict[str, Any] = dict(looked["changes"])
             except BandroomError as exc:  # a replaced folder or work included: nothing of it is read, and the rest is told as it is
                 work = {"unavailable": exc.to_dict()}
-            return {"project": shown, "revision": state["revision"], **played, "work": work, "active_work": active, "backups": backups}
+            return {"project": shown, "revision": state["revision"], **played, "work": work, "active_work": active, "backups": backups, **vocal.readiness()}
 
     def _project(self) -> dict[str, Any]:
         """The project this server reads and the work it read last (``EventStore.shown``). Every answer that belongs to

@@ -268,9 +268,11 @@ def root() -> str:
     return _call("root")
 
 
-def vocal_engine() -> dict[str, str]:
-    """The build of the singing engine for this computer (``engine/vocal/system.mjs``), whether it is there or not: its
-    ``system``, as .NET names it (``osx-arm64``), its ``folder`` and its ``program``."""
+def vocal_engine() -> dict[str, Any]:
+    """The singing engine of this computer as it is now (``src/engine.mts``): its ``system``, as .NET names it
+    (``osx-arm64``), its ``folder`` and its ``program`` (None where there can be none), why it is not ready (``unready``,
+    one word: ``engine.vocal`` says it), None when it is, and what it says of itself (``about``), None when that is not
+    known here."""
     return _call("vocal_engine")
 
 

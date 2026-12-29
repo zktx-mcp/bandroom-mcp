@@ -1,8 +1,9 @@
 """A vocal track rendered whole by the singing engine: what the engine is given, and what is kept of what it gives back.
 
-The engine is OpenUtau (``ENGINE``), run as a process of its own by the open studio's server (``engine/vocal.py``) when
-the person presses Sing (or chooses to render before Play), or when a sing request of an agent the studio claimed asks.
-It says the words, times the sounds, predicts the pitch and makes the voice; Bandroom decides what is sung (the words,
+The engine is OpenUtau, in the build this Bandroom sings with (``build``), run as a process of its own by the open
+studio's server (``engine/vocal.py``) when the person presses Sing (or chooses to render before Play), or when a sing
+request of an agent the studio claimed asks. It says the words, times the sounds, predicts the pitch and
+makes the voice; Bandroom decides what is sung (the words,
 their fit and the notes), with which of the person's files, and what becomes of the result. The render a vocal track
 keeps is the one it plays (``core.vocals``), whatever changes after it; Play and the common audio output an AI listens to
 mix it there, and the MIDI file does not have it.
@@ -49,8 +50,6 @@ from bandroom.export.smf import sending
 from bandroom.export.tempo import TimeMap, time_map
 from bandroom.jsonutil import canonical_json, sha256_hex
 
-# The singing engine this Bandroom brings (engine/vocal/): part of what a render is made with.
-ENGINE = "OpenUtau 0.1.576"
 SAMPLE_BYTES = 4  # a sample as the engine writes it and the work keeps it: float32, little-endian
 
 
@@ -178,14 +177,15 @@ def _chosen(record: dict[str, Any], choice: str) -> Any:
     return record["vocoder" if kind == "vocoder" else "voice"]
 
 
-def known(record: dict[str, Any], files: list[dict[str, str]]) -> dict[str, str]:
-    """What a render of the vocal track ``record`` with ``files`` ({choice, path, sha256} each) is made with, as the work
-    keeps it for the track apart from the render (``engine/work.mjs`` store: each fact in place of the track's fact of
-    that name): the engine, and the files of each choice ({path: SHA-256}) under what the track names for it."""
+def known(record: dict[str, Any], build: str, files: list[dict[str, str]]) -> dict[str, str]:
+    """What a render of the vocal track ``record`` by the engine ``build`` with ``files`` ({choice, path, sha256} each)
+    is made with, as the work keeps it for the track apart from the render (``engine/work.mjs`` store: each fact in
+    place of the track's fact of that name): the engine, and the files of each choice ({path: SHA-256}) under what the
+    track names for it."""
     by_choice: dict[str, dict[str, str]] = {}
     for file in files:
         by_choice.setdefault(file["choice"], {})[file["path"]] = file["sha256"]
-    return {canonical_json(["engine"]): canonical_json(ENGINE),
+    return {canonical_json(["engine"]): canonical_json(build),
             **{canonical_json([choice, _chosen(record, choice)]): canonical_json(held) for choice, held in by_choice.items()}}
 
 
@@ -208,22 +208,22 @@ def changed_from(now: dict[str, str], was: dict[str, str]) -> list[str] | None:
     return told or None
 
 
-def kept(line: Line, files: list[dict[str, str]], result: dict[str, Any], waveform: bytes) -> dict[str, Any]:
-    """The render the work keeps for ``line``, sung with ``files``: the engine's ``result`` (its rate and samples, how it
-    sang and what) and its ``waveform`` (ENGINE_FAILED when that is not the samples it told of). Its ``identity`` is of
-    what it was made from and with; the waveform's own is its SHA-256."""
+def kept(line: Line, build: str, files: list[dict[str, str]], result: dict[str, Any], waveform: bytes) -> dict[str, Any]:
+    """The render the work keeps for ``line``, sung by the engine ``build`` with ``files``: the engine's ``result`` (its
+    rate and samples, how it sang and what) and its ``waveform`` (ENGINE_FAILED when that is not the samples it told of).
+    Its ``identity`` is of what it was made from and with; the waveform's own is its SHA-256."""
     if len(waveform) != result["samples"] * SAMPLE_BYTES or not waveform:
         raise BandroomError("ENGINE_FAILED", f"The singing engine told of {result['samples']} samples and wrote {len(waveform)} bytes",
                             hint="Nothing was kept. Sing again.")
     content, record = line_content(line.record, list(line.phrases), line.times), line.record
     provenance = {
-        "engine": ENGINE, "renderer": result["renderer"], "voice": record["voice"], "vocoder": result["vocoder"],  # null: sung without one
+        "engine": build, "renderer": result["renderer"], "voice": record["voice"], "vocoder": result["vocoder"],  # null: sung without one
         "pronunciation": content["pronunciation"], "lexicons": content["lexicons"], "files": files,
     }
     return {
         "track": line.track, "input": line.input, "identity": sha256_hex([line.input, provenance]),
         "rate": result["rate"], "length": result["samples"], "sha256": hashlib.sha256(waveform).hexdigest(),
-        "provenance": provenance, "known": known(record, files),
+        "provenance": provenance, "known": known(record, build, files),
         "evidence": {**{key: result[key] for key in ("methods", "color", "pitch", "remarks")}, **_as_sung(line, result)},
     }
 

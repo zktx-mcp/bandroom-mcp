@@ -10,6 +10,8 @@ __pycache__/
 /engine/vocal/obj/
 /engine/vocal/pinyin/bin/
 /engine/vocal/pinyin/obj/
+# what the package says of its engine, there only while it is packed (scripts/release-check.mjs)
+/engine/vocal/shipped.json
 /release/
 .venv/
 .pytest_cache/

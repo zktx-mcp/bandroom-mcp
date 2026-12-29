@@ -39,7 +39,7 @@ A vocal track can be made and written before there is any instrument track, and 
 
 - `character`: `"file"` when its `character.txt` is there, else why not: without it the engine does not sing it;
 - `voice_colors`, when it names any (`character_yaml_problem` when its `character.yaml` could not be read), and of a DiffSinger one `voice_colors_without_speaker`, those its `dsconfig.yaml` names no speaker for: OpenUtau sings with its first speaker in their place;
-- `expression`, where the engine is on this computer: the controls of `write_expression` it takes (`taken`), those it does not and why (`not_taken`), and those its files do not tell (`not_known`).
+- `expression`, whether the engine is ready or not (`get_voices` leaves it out only when `engine` is null): the controls of `write_expression` it takes (`taken`), those it does not and why (`not_taken`), and those its files do not tell (`not_known`).
 
 A DiffSinger one also gives:
 
@@ -47,7 +47,7 @@ A DiffSinger one also gives:
 - its languages as its files write them: `language_ids` (the keys of its language table) and `dictionaries`, with `num_lang` and `use_lang_id`. These can differ, and none says whether or how well a language is sung: ask the person;
 - `vocoder_name`, the vocoder its config names (a name, not a folder), and `bundled_vocoder`, its own `dsvocoder` folder when that vocoder's config could be read;
 - `matching_vocoders`: the vocoders whose models are there and which the engine takes this voicebank's output to: sample rate, hop, window, FFT size, mel bins, lowest and highest mel frequency and mel scale equal, and a mel base it takes on both sides (it converts one to the other);
-- `settings_defaulted`: which of those settings its config leaves out, so that the engine's own value holds. A vocoder says the same of its own. Without the engine on this computer such a value is not known, and never matches.
+- `settings_defaulted`: which of those settings its config leaves out, so that the engine's own value holds. A vocoder says the same of its own. When `engine` is null such a value is not known, and never matches.
 
 Bandroom never follows a link and reads nothing outside `Resources/`. `problems` lists what it could not read or look into, by path (`""` is `Resources/` itself): `"link"`, `"unreadable"`, `"invalid"` (not YAML or JSON of the right shape), `"not_file"` (a config's name on a folder). A path a config names, or a track's voice or vocoder, is checked part by part and may also be `"outside"` (absolute, or leaving `Resources/`), `"not_folder"` (a part on the way, or the folder, is not one), `"not_file"` or `"missing"`. Only `"missing"` says that a thing is not there.
 

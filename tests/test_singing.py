@@ -15,18 +15,19 @@ from urllib.parse import urlencode
 
 import pytest
 
-from bandroom import works
+from bandroom import host, works
 from bandroom.core import singing
 from bandroom.core.events import EventStore, utc_now
 from bandroom.core.state import NEW_SONG
 from bandroom.core.vocals import CLAIMED, FINISHED, WITHDRAWN, Work, vocals
 from bandroom.engine import TIMEOUT_S, ask_sing, keep_render, sing_step, sing_steps, work_read
+from bandroom.engine import vocal as vocal_engine
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
 from bandroom.studio import rendering
 from bandroom.studio.server import Studio
 
-from .conftest import finished, post, request
+from .conftest import Session, error, finished, post, request, tool
 from .test_expression import express
 from .test_lyrics import vocal, with_melody, write
 
@@ -142,6 +143,7 @@ class Engine:
     then tells how far it is and what it made: ``samples``, or ``refusal``."""
 
     started: list[Engine] = []
+    build = "OpenUtau 0.1.576 build 1"  # which one it is, as it was when it was started
     classic = "recorded"  # the folder of a Classic voice; any other is a DiffSinger one's
     files: dict[str, bytes] = {}
     samples: bytes = b""
@@ -191,6 +193,7 @@ def engine(monkeypatch: pytest.MonkeyPatch) -> type[Engine]:
                                             "recorded": b"its recordings"})
     monkeypatch.setattr(Engine, "samples", struct.pack("<4f", 0.25, 0.5, -0.5, 0.0))
     monkeypatch.setattr(Engine, "refusal", None)
+    monkeypatch.setattr(Engine, "build", Engine.build)  # put back when a test makes it another
     return Engine
 
 
@@ -352,6 +355,53 @@ def test_other_files_than_the_track_was_rendered_with_wait_for_the_person(studio
     # a file both were rendered with replaced: told, whatever voice the track names now
     engine.files["vocoder/model.onnx"] = b"another vocoder"
     assert sung(studio)["changed_from"] == ["vocoder/model.onnx"]
+    # another build of the engine is told and asked about as files are, and what was confirmed of one is not of the next
+    engine.files["vocoder/model.onnx"] = b"a vocoder"
+    kept = sung(studio)["render"]
+    engine.build = "OpenUtau 0.1.576 build 2"
+    asked = sung(studio)
+    assert asked["changed_from"] == ["the engine (OpenUtau 0.1.576 build 1 before, OpenUtau 0.1.576 build 2 now)"]
+    engine.build = "OpenUtau 0.1.576 build 3"
+    assert sung(studio, confirmed=asked["files"])["outcome"] == "confirmation_needed" and song_vocal(studio)["current"]["id"] == kept
+    engine.build = "OpenUtau 0.1.576 build 2"
+    assert sung(studio, confirmed=asked["files"])["outcome"] == "kept"
+
+
+def test_an_engine_not_ready_keeps_only_a_new_render_waiting(song: Session, studio: Studio, engine: type[Engine], monkeypatch: pytest.MonkeyPatch) -> None:
+    write_lead(studio.store)
+    kept = sung(studio)["render"]
+    project, lead = studio.store.shown, lead_of(studio)
+    here: dict[str, Any] = {"system": "osx-arm64", "folder": None, "program": None, "unready": None, "about": {"build": engine.build}}
+    monkeypatch.setattr(host, "vocal_engine", lambda: here)
+    monkeypatch.setattr(rendering, "Singer", vocal_engine.Singer)  # the real one: it starts nothing that is not ready
+
+    def read(path: str) -> dict[str, Any]:
+        return json.loads(request(studio, "GET", path)[1])
+
+    before = read("/api/song")
+    assert read("/api/status")["engine_ready"] is True and lead in before["muted"]
+    here["unready"] = "network"
+    status = read("/api/status")
+    assert (status["engine_ready"], status["engine_unavailable"]["code"]) == (False, "SINGING_ENGINE_NOT_READY")
+    # neither the person nor an agent has it rendered: no request is kept, and nothing of the song or its work changes
+    refused = error(tool(song, "sing", {"track": "lead"}))
+    assert refused["code"] == press(studio)[1]["error"]["code"] == "SINGING_ENGINE_NOT_READY" and refused["hint"].startswith("Nothing was asked. ")
+    assert read("/api/song") == before
+    # the render kept is given, and a mute stays what the person makes it, whether the engine comes or goes
+    assert read_as_page(studio, "/api/sing/render", render=str(kept))[0] == 200
+    for on in (True, False):
+        assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": not on})[0] == 200
+        for unready in (None, "downloading", "inaccessible"):
+            here["unready"] = unready
+            assert (read("/api/status")["engine_ready"], lead in read("/api/song")["muted"]) == (unready is None, not on)
+    # a request a page took while it was ready ends with why it was not rendered
+    number = ask_sing(studio.ws, studio.store, monotonic() + TIMEOUT_S, studio.store.state["revision"],
+                      {"track": lead, "input": song_vocal(studio)["input"], "agent": "ai.main", "made": utc_now()})
+    assert post(studio, "/api/sing/claim", {"project": project, "request": number})[0] == 200
+    assert press(studio, request=number)[1]["error"]["code"] == "SINGING_ENGINE_NOT_READY"
+    asked = song_vocal(studio)["request"]
+    assert (asked["id"], asked["state"], asked["outcome"]["outcome"], asked["outcome"]["error"]["code"]) == (number, "finished", "failed", "SINGING_ENGINE_NOT_READY")
+    assert song_vocal(studio)["current"]["id"] == kept
 
 
 def test_a_track_changes_between_a_classic_and_a_diffsinger_voice(studio: Studio, engine: type[Engine], monkeypatch: pytest.MonkeyPatch) -> None:

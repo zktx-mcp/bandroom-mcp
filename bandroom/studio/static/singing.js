@@ -61,12 +61,17 @@ const notSingable = () =>
   studio.readiness() ?? (!studio.mutesKnown ? "What the work keeps cannot be read now. The studio reads it again on its next check."
     : singing?.taking ? `Taking sing request ${singing.request}…` : singing ? `Rendering ${singing.name}…` : null);
 
-// Sing as it can be pressed now: for the vocal track shown (``notSingable``); and the choice before Play, while it is open.
+// Why the person cannot have a new render made now, or null: the page cannot (``notSingable``), or the singing engine is
+// not ready (app.js ``studio.engineWhy``). Only what starts one asks this: following a render that goes on and taking a
+// pending request, which the server ends with why it cannot be made, do not, nor do muting and what plays.
+const notRenderable = () => notSingable() ?? studio.engineWhy();
+
+// Sing as it can be pressed now: for the vocal track shown (``notRenderable``); and the choice before Play, while it is open.
 function draw() {
   const shown = studio.lyricsShown;
   singEl.hidden = !shown;
   singEl.textContent = shown ? `Sing ${shown.name}` : "Sing"; // the vocal track it renders, which two on one guide tell apart
-  offer(singEl, notSingable());
+  offer(singEl, notRenderable());
   if (!singing && !told) say("");
   redecide();
 }
@@ -81,7 +86,7 @@ const showing = (target) => JSON.stringify([target.project, target.track, target
 // The person's render of the vocal track `target` names ({project, track: its id, name, input}: the caption's, or a
 // track chosen to render before Play): true once its render is kept; false otherwise (the line says why).
 async function sing(target = studio.lyricsShown) {
-  if (!target || notSingable()) return false;
+  if (!target || notRenderable()) return false;
   singing = { ...target, served: studio.projectsServed(), request: null };
   return render(target);
 }
@@ -248,7 +253,7 @@ export const unready = () => {
 // The dialog as the song read now decides it, for Play asked again as `then`; false when no part is left to decide.
 // While that is not known nothing plays, and an open dialog keeps the parts it shows with only Close offered: switching
 // them off is offered as every mute is (app.js ``muteWhy``, which says why not), rendering them as Sing is
-// (``notSingable``); the next read that says them decides again.
+// (``notRenderable``); the next read that says them decides again.
 function decide(then) {
   const found = unready();
   if (found?.length === 0) return false;
@@ -266,7 +271,11 @@ function decide(then) {
   if (!chosen) return true;
   const blocked = chosen.parts.filter((v) => v.needs.length).map((v) => v.name);
   offer($("render-mute"), muteWhy());
-  offer($("render-play"), blocked.length ? `${blocked.join(", ")} cannot be rendered yet: mute them, or give them what they need` : notSingable());
+  offer($("render-play"), blocked.length ? `${blocked.join(", ")} cannot be rendered yet: mute them, or give them what they need` : notRenderable());
+  // in words here too: the dialog covers the line that says it (app.js ``drawEngine``)
+  const engine = studio.engineWhy();
+  $("render-engine").hidden = !engine;
+  $("render-engine").textContent = engine ?? "";
   return true;
 }
 
@@ -311,9 +320,9 @@ $("render-play").addEventListener("click", async () => {
   try {
     for (const [i, part] of made.parts.entries()) {
       if (made.served !== studio.projectsServed()) return;
-      const now = unready(); // null while not known: nothing renders, and notSingable says why
+      const now = unready(); // null while not known: nothing renders, and notRenderable says why
       if (now && !now.some((v) => v.id === part.id)) continue; // gone, rendered or switched off meanwhile
-      const why = notSingable(); // an agent's request being taken or rendered, or the work not known
+      const why = notRenderable(); // an agent's request being taken or rendered, the work not known, or no singing engine
       if (why) $("render-status").textContent = why;
       // the track as the dialog showed it (its input), and no other
       if (why || !(await sing({ project: studio.song.project, track: part.id, name: part.name, input: part.input, of: `${i + 1} of ${made.parts.length}` }))) {
@@ -344,6 +353,8 @@ singEl.addEventListener("click", () => sing());
 document.addEventListener("lyrics-shown", draw);
 // whether the page can render: the readiness, and whether the work is known
 for (const event of ["readiness", "mutes"]) document.addEventListener(event, () => { draw(); attend(); });
+// whether the singing engine is ready: only what starts a render waits for it
+document.addEventListener("singing-engine", draw);
 document.addEventListener("song", () => { redecide(); attend(); });
 // a preparation to play begins or ends: whether the choice may switch parts off (app.js ``muteWhy``); the choice opened
 // while one was prepared, which Play then stops, offers it once stopped

@@ -491,8 +491,8 @@ def observe_resources(ws: Workspace, store: EventStore, deadline: float, request
     """What the project's ``Resources/`` folder holds for singing, as the Node reader observed it (``resources.mjs``):
     every voicebank and vocoder configuration, with the files each names, and how each ``requested`` folder (a
     lyrics' voice or vocoder) stands, for ``core.resources`` to judge; and, as ``engine``, what the singing engine says of
-    itself (``engine.vocal.about``: what it takes a configuration to hold where a key is left out), None when this
-    installation has none for this computer. Only what is inside the folder is read, and no
+    itself (``engine.vocal.about``: what it takes a configuration to hold where a key is left out), ready to sing or not,
+    None in a source checkout that has none built. Only what is inside the folder is read, and no
     link is followed. It is of the project ``store`` reads: the folder must hold it before the read and again before
     what was read is used (``EventStore.project_here``: PROJECT_REPLACED otherwise, and nothing read is used).
     ENGINE_FAILED when no time is left in the call (``_time_left``) or the read fails (why goes to the log only)."""

@@ -15,13 +15,12 @@ node tests/pyodide.mjs .venv/lib/python3.11/site-packages
 npm run test:node
 ```
 
-The Node tests check the protocol, Studio server and operations that wait on the host in `tests/waiting/`. Both workflows [build the singing engine](#build-the-singing-engine) before testing and use `npm run test:node` to run the two test files sequentially.
-
+The Node tests check the protocol, Studio server and operations that wait on the host in `tests/waiting/`. Both workflows [build the singing engine](#build-the-singing-engine) before testing and use `npm run test:node` to run its test files sequentially.
 `bandroom/export/engine_effects.py` holds what the vendored synthesizer engine takes for each effect type and generator. When that engine changes, write it again with `node scripts/engine-effects.mjs` and check by hand what no message of the engine gives: the names, meanings and units in `bandroom/export/effect_types.py` and the generator tables in `bandroom/core/lookup.py`. The tests fail while the file is of another engine.
 
 ## Build the singing engine
 
-The npm package includes the singing engine for all three targets in [`RELEASED`](../engine/vocal/system.mjs) (`linux-x64`, `osx-arm64` and `win-x64`). CI and Publish build all three on Ubuntu x64. You can also build them locally on a Mac with Apple silicon.
+The npm package holds no singing engine. A GitHub release holds one archive for each target in [`RELEASED`](../engine/vocal/system.mjs) (`linux-x64`, `osx-arm64` and `win-x64`), and an installed Bandroom [downloads its own](#how-an-installed-bandroom-gets-the-engine). CI and Publish build all three on Ubuntu x64. You can also build them locally on a Mac with Apple silicon. A source checkout sings only with what is built in it and downloads nothing.
 
 Use the .NET SDK in [global.json](../engine/vocal/global.json) and clean Git checkouts of OpenUtau 0.1.576 (commit `bc194b6fe4897427a73066390b286e11205fd10f`) and [csharp-pinyin](https://github.com/wolfgitpr/csharp-pinyin) (commit `217de636b0223bb4c60b7f0b9d107d288303fed5`). Run this before testing Sing or checking a release from a source checkout.
 
@@ -33,25 +32,44 @@ With a folder of NuGet packages, the build takes packages from there alone. [Ope
 
 The pronunciation data that OpenUtau and csharp-pinyin embed is left out; a project supplies it. The first build writes `engine/vocal/packages.<system>.lock.json` for each system; commit them, and later builds take those packages only. The license texts that the packages bring go to `licenses/` beside each engine.
 
-To move to a newer OpenUtau, change the commit in [sources.mjs](../engine/vocal/sources.mjs) and the two workflows and the version in `bandroom/core/singing.py`, remove the lock files, build, and check the tests and a render. Check the archives in [source-companion.mjs](../scripts/source-companion.mjs) and the versions in [SOURCE-AVAILABILITY.md](../SOURCE-AVAILABILITY.md), `LICENSES/worldline.txt` and the third-party notices against it too.
+To move to a newer OpenUtau, change the commit in [sources.mjs](../engine/vocal/sources.mjs) and the two workflows, [give the engine a new release](#release-a-new-engine-or-the-same-one-again), remove the lock files, build, and check the tests and a render. Check the archives in [source-companion.mjs](../scripts/source-companion.mjs) and the versions in [SOURCE-AVAILABILITY.md](../SOURCE-AVAILABILITY.md), `LICENSES/worldline.txt` and the third-party notices against it too.
+
+## Pack the engine's archives
+
+```sh
+node scripts/engine-archives.mjs [<OpenUtau checkout> <csharp-pinyin checkout> [<folder of NuGet packages>]]
+```
+
+With the checkouts, the script builds the engines first. Without them it packs the ones already in `engine/vocal/dist/`. Each archive, `build/bandroom-vocal-<OpenUtau version>-<revision>-<system>.zip`, holds the engine and, in `notices/`, the license, the third-party notices, the source availability and the license texts. Git ignores `build/`.
+
+### Release a new engine, or the same one again
+
+[`engine/vocal/release.json`](../engine/vocal/release.json) says which engine Bandroom uses: the OpenUtau version, the revision of Bandroom's build of it, and the GitHub release that holds its files.
+
+- **A new engine.** After a change to `engine/vocal/` or the sources it is built from, write the three values alone: raise the revision (or start again at 1 for another OpenUtau version) and name the release about to be made. Change the source address in the README, `SOURCE-AVAILABILITY.md` and `LICENSES/worldline.txt` with it. That release builds, attaches and publishes the files. Rendering a track again then asks the person to confirm the changed engine.
+- **The same engine again.** After that release is published, add `inputs`, `archives` and `source` to `release.json` from `engine/vocal/shipped.json` in its npm package, as they are there. Leave out `about`: it is what the engine says of itself, in the names its makers wrote, and the release check reads it from the archives. Run `npm run build` before `scripts/engine-archives.mjs` then, which unpacks the archives as an installed Bandroom does. Later releases take the published archives and source by their size and SHA-256 and build no engine. A change to the engine's inputs stops `scripts/engine-archives.mjs` and the release check until the engine gets a new release.
+
+### How an installed Bandroom gets the engine
+
+The release check writes `engine/vocal/shipped.json` into the npm package: what the engine says of itself, and the address, size and SHA-256 of each archive and of the source. A package with that file is an installed one. As its MCP server starts and there is no folder for the engine, [src/engine.mts](../src/engine.mts) downloads this computer's archive in the background into the user's cache folder, checks it and puts the unpacked engine in place whole. Servers started together share one download. A failure is kept until the next server start, which tries once more. A folder that is already there is never replaced or removed, even when it is incomplete or closed to the user: Bandroom says so and what the person can do. Studio, the other commands and `npm install` download nothing.
 
 ## Pack the engine's source
 
-The engine holds libraries under the GPL, LGPL and MPL, whose source goes with every release. [SOURCE-AVAILABILITY.md](../SOURCE-AVAILABILITY.md) says what they are and how to build them. One command packs that source with the same checkouts the engine is built from. It needs `git`, `tar` and `unzip`, on macOS or Linux, and builds nothing:
+The engine holds libraries under the GPL, LGPL and MPL, whose source is in the same GitHub release as the engine. [SOURCE-AVAILABILITY.md](../SOURCE-AVAILABILITY.md) says what they are and how to build them. One command packs that source with the same checkouts the engine is built from. It needs `git`, `tar` and `unzip`, on macOS or Linux, and builds nothing:
 
 ```sh
 node scripts/source-companion.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of archives>]
 ```
 
-It takes Bandroom's own files as Git tracks them, so run it in a Git checkout. It downloads the other archives, or reads them from the folder, under the names the script gives. Each one has to match its SHA-256. From these archives it leaves out folders named `test` or `tests` and any `.wav`, `.exe` and `.dll` file, as no build of the engine uses them. The result is `build/bandroom-mcp-<version>-source.tar.gz`, which Git ignores.
+It takes Bandroom's own files as Git tracks them, so run it in a Git checkout. It downloads the other archives, or reads them from the folder, under the names the script gives. Each one has to match its SHA-256. From these archives it leaves out folders named `test` or `tests` and any `.wav`, `.exe` and `.dll` file, as no build of the engine uses them. The result is `build/bandroom-vocal-<OpenUtau version>-<revision>-source.tar.gz`. Once `release.json` pins the engine it packs nothing: the source published with the engine stays its source.
 
 ## Check a release
 
-Run `npm run release:check` after building Bandroom and the singing engine for every system in `RELEASED`. The check requires the address of this version's source in the README, `SOURCE-AVAILABILITY.md` and `LICENSES/worldline.txt`, and every text in `LICENSES/` that the third-party notices or `LICENSES/worldline.txt` name. Missing lock files or package license texts (the package's own or `LICENSES/<package>.txt`) block a release and produce warnings elsewhere.
+Run `npm run release:check` after building Bandroom and [packing the engine's archives](#pack-the-engines-archives) for every system in `RELEASED`. The check unpacks each archive as an installed Bandroom does and requires what it needs to run, with its notices. It requires the address of the engine's source in the README, `SOURCE-AVAILABILITY.md` and `LICENSES/worldline.txt`, and every text in `LICENSES/` that the third-party notices or `LICENSES/worldline.txt` name. Missing lock files or package license texts (the package's own or `LICENSES/<package>.txt`) block a release and produce warnings elsewhere.
 
 [The release check](../scripts/release-check.mjs) compares the version in `package.json` with `server.json`, both plugins, the plugin launcher, the README's npx command and `bandroom/__init__.py`. For a GitHub release it checks the tag and prerelease flag too. It packs the built package into `release/` alongside `server.json`.
 
-[CI](../.github/workflows/ci.yml) runs the checks on branch pushes and pull requests. Pushing a tag does not start CI. Publishing a GitHub release starts the [publish workflow](../.github/workflows/publish.yml). It attaches the engine's source to that release, unless the release already has the file, and never replaces one. It then downloads the file from its public address and stops if its contents differ from the source it packed. Only after that does it publish the checked package to npm, using Trusted Publishing with GitHub OIDC. For a stable release, once npm serves the version, the workflow registers the matching `server.json` in the MCP Registry.
+[CI](../.github/workflows/ci.yml) runs the checks on branch pushes and pull requests. Pushing a tag does not start CI. Publishing a GitHub release starts the [publish workflow](../.github/workflows/publish.yml). It attaches a new engine's archives and source to that release, unless the release already has a file by that name, and never replaces one. It then downloads every engine file the package names from its public address, a pinned engine's too, and stops if the size or SHA-256 differs. After such a stop, re-run only the failed jobs: running all of them builds the engine again, and its files need not come out byte for byte the same. Only after the check does it publish the checked package to npm, using Trusted Publishing with GitHub OIDC. For a stable release, once npm serves the version, the workflow registers the matching `server.json` in the MCP Registry.
 
 ## Licenses and engine sources
 

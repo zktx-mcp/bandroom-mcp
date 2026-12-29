@@ -97,7 +97,7 @@ async def sung_line(session, mix, *, name="lead", track="Guide", voice=SUNG_BY["
     files = [{"choice": "voice", "path": f"{voice}/acoustic.onnx", "sha256": "7" * 64}, {"choice": "vocoder", "path": f"{vocoder}/model.onnx", "sha256": "8" * 64}]
     result = {"rate": LINE_RATE, "samples": count, "renderer": "DIFFSINGER", "vocoder": vocoder, "methods": {}, "color": "", "pitch": "notes",
               "remarks": [], "phrases": [], "expression": None}  # as the engine tells of a render (engine/vocal/Singing.cs)
-    row = singing.kept(singing.line(store.state, name), files, result, waveform)
+    row = singing.kept(singing.line(store.state, name), "OpenUtau 0.1.576 build 1", files, result, waveform)
     kept = keep_render(session["ws"], store, monotonic() + 60, store.state["revision"], {**row, "made": "2026-12-01T00:00:00.000Z"}, waveform)
     assert kept is not None
     return {**row, "id": kept}, list(struct.unpack(f"<{count}f", waveform))

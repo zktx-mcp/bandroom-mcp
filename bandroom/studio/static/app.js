@@ -343,9 +343,30 @@ function announce() {
   retireSelecting(); // a box being drawn that can no longer be sent goes
   pointHere(); // whether a press may select
   $("live").title = why ?? "The studio checks for changes every second";
+  drawEngine();
   if (why === announced) return;
   announced = why;
   document.dispatchEvent(new CustomEvent("readiness"));
+}
+
+// --- the singing engine ----------------------------------------------------------
+// Whether this computer's singing engine is ready, as the newest status says it: a fact apart from the song, its mutes
+// and ``studio.readiness``, and one that only a new render asks (singing.js). Null when it is, else why not and what to
+// do. It is said above the arrangement, ready or not, in both views, while the song has a vocal track; a
+// "singing-engine" event tells a change of it, which can come with no change of the song.
+let engine = { engine_ready: true };
+studio.engineWhy = () => (engine.engine_ready ? null : `${engine.engine_unavailable.message}. ${engine.engine_unavailable.hint}`);
+let engineTold = null;
+function drawEngine() {
+  const el = $("singing-engine");
+  const why = studio.engineWhy();
+  const text = why ?? "Singing engine: ready";
+  el.hidden = !checked || !studio.song?.vocals?.length; // not known while the status cannot be checked
+  el.classList.toggle("not-ready", !!why);
+  if (el.textContent !== text) el.textContent = text; // it is read aloud as it changes, and not each second
+  if (why === engineTold) return;
+  engineTold = why;
+  document.dispatchEvent(new CustomEvent("singing-engine"));
 }
 
 // The song's MIDI file, of its project: a link only while it can be downloaded (an address and a file name), none else.
@@ -403,11 +424,12 @@ async function poll() {
   const asked = ++statusAsked;
   let statusRead = false;
   try {
-    const { project, revision, performance, unavailable, work, active_work, backups } = await api("/api/status");
+    const { project, revision, performance, unavailable, work, active_work, backups, engine_ready, engine_unavailable } = await api("/api/status");
     statusRead = true;
     if (asked > decided) {
       decided = asked;
       checked = true; // the status is read, whatever its song's read does below (``studio.readiness``)
+      engine = { engine_ready, engine_unavailable }; // drawn as the project served is announced
     }
     serving(project); // announces
     showWork(project, active_work, backups); // beside the title once the song shown is of that work

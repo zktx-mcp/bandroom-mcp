@@ -318,6 +318,8 @@ body.mutes-unknown .mute .unknown { display: inline; }
 .sounds-font:disabled { opacity: .5; cursor: default; }
 .sounds-status:not(:empty), .rmidi-result, .wav-status { padding: 6px 14px; overflow-wrap: anywhere; }
 .rmidi-result { overflow: auto; white-space: pre-line; max-height: 20vh; background: var(--panel); }
+.singing-engine { padding: 4px 14px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.singing-engine.not-ready { color: var(--tag); }
 .sounds-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
 .head .lock {
   position: absolute;

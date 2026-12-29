@@ -1,22 +1,28 @@
-// Packs the source that goes with a release: what SOURCE-AVAILABILITY.md says the singing engine's libraries under the
-// GPL, LGPL and MPL are owed, and all that is needed to build the engine again. publish.yml attaches it to the GitHub
-// release before the package goes to npm:
+// Packs the source that goes with a new singing engine: what SOURCE-AVAILABILITY.md says its libraries under the GPL,
+// LGPL and MPL are owed, and all that is needed to build the engine again. publish.yml attaches it to the GitHub release
+// with the engine's archives, before the package goes to npm. An engine released before keeps the source it was released
+// with (engine/vocal/release.json pins it), and nothing is packed:
 //
 //   node scripts/source-companion.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of archives>]
 //
 // The checkouts are the ones engine/vocal/build.mjs takes, and Bandroom's own files are the ones Git tracks here. With a
 // folder, the archives below are read from it by their names there and nothing is downloaded. Either way each is held to
-// its SHA-256. The result is build/<package>-<version>-source.tar.gz. It takes git, tar and unzip; nothing is built.
+// its SHA-256. The result is build/bandroom-vocal-<engine>-source.tar.gz. It takes git, tar and unzip; nothing is built.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPENUTAU, PINYIN, checkout, companion, tracked, withoutWords } from "../engine/vocal/sources.mjs";
+import { PINNED, SOURCE } from "../engine/vocal/release.mjs";
+import { OPENUTAU, PINYIN, checkout, tracked, withoutWords } from "../engine/vocal/sources.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [openutau, pinyin, given] = process.argv.slice(2);
+if (PINNED) {
+  console.log(`source companion: the engine keeps the source it was released with, ${SOURCE.url}`);
+  process.exit();
+}
 if (!openutau || !pinyin) throw new Error("Usage: node scripts/source-companion.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of archives>]");
 
 // Where each archive goes: its name in a given folder, its address and its SHA-256. Those in native/ are what
@@ -43,7 +49,6 @@ const PATCHES = {
   "module_dot_bazel.patch": "64b550b340816bbfdf5460f1d3cd381e0ece46c59df761b4ea6db3d4de4f78c8",
 };
 
-const { name, version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const source = checkout("OpenUtau", openutau, OPENUTAU);
 const characters = checkout("csharp-pinyin", pinyin, PINYIN);
 const wanted = [...readFileSync(join(source, "cpp", "WORKSPACE.bazel"), "utf8").matchAll(/urls = \["([^"]+)"\]/g)].map(([, url]) => url);
@@ -52,8 +57,7 @@ if (!wanted.length || lacking.length) throw new Error(`OpenUtau's cpp/WORKSPACE.
 
 const scratch = mkdtempSync(join(tmpdir(), "bandroom-source-"));
 try {
-  const { folder: named, file: archive, url: address } = companion(name, version);
-  const top = join(scratch, named);
+  const top = join(scratch, SOURCE.folder);
   const put = (to, bytes) => {
     mkdirSync(dirname(join(top, to)), { recursive: true });
     writeFileSync(join(top, to), bytes);
@@ -94,12 +98,11 @@ try {
   }
   for (const [file, sha256] of Object.entries(PATCHES)) put(join("native", "xxhash-patches", file), await fetched(file, `${registry}/${file}`, sha256));
 
-  const asset = join("build", archive);
+  const asset = join("build", SOURCE.file);
   mkdirSync(join(ROOT, "build"), { recursive: true });
   // COPYFILE_DISABLE: a Mac's tar would add its own files of the attributes it keeps.
   execFileSync("tar", ["-czf", join(ROOT, asset), "-C", scratch, basename(top)], { env: { ...process.env, COPYFILE_DISABLE: "1" }, stdio: "inherit" });
   console.log(`source companion: ${asset}, ${statSync(join(ROOT, asset)).size} bytes, SHA-256 ${hash(readFileSync(join(ROOT, asset)))}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `asset=${asset}\nurl=${address}\n`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

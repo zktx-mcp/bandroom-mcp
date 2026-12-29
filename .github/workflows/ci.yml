@@ -44,8 +44,8 @@ jobs:
           global-json-file: engine/vocal/global.json
       - run: npm ci
       - run: npm run build
-      - name: Build the singing engine
-        run: node engine/vocal/build.mjs openutau csharp-pinyin
+      - name: Prepare the singing engine and its archives # built here, or the released ones engine/vocal/release.json pins
+        run: node scripts/engine-archives.mjs openutau csharp-pinyin
       - name: Python tests
         run: |
           python3 -m venv .venv

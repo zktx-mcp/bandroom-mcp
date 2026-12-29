@@ -1,16 +1,16 @@
 # Source of the singing engine and its libraries
 
-For bandroom-mcp 0.0.4, download the source here, free of charge and without an account:
+For Bandroom's singing engine, OpenUtau 0.1.576 build 1, download the source here, free of charge and without an account:
 
-<https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.4/bandroom-mcp-0.0.4-source.tar.gz>
+<https://github.com/zktx-mcp/bandroom-mcp/releases/download/v0.0.5/bandroom-vocal-0.1.576-1-source.tar.gz>
 
-It belongs to this version of the npm package and is attached to the [same version's GitHub release](https://github.com/zktx-mcp/bandroom-mcp/releases/tag/v0.0.4).
+It is attached to the [GitHub release that holds the engine itself](https://github.com/zktx-mcp/bandroom-mcp/releases/tag/v0.0.5), one archive for each system: `bandroom-vocal-0.1.576-1-<system>.zip`. bandroom-mcp downloads the engine from there, and later versions of the package that name the same engine use the same archives and the same source.
 
 ## Which terms apply
 
-Bandroom's own code is under the MIT License (`LICENSE`). That license does not cover everything in the npm package. The parts below, and the others in `THIRD_PARTY_NOTICES.txt`, keep their own terms.
+Bandroom's own code is under the MIT License (`LICENSE`). That license does not cover everything in the npm package and the engine. The parts below, and the others in `THIRD_PARTY_NOTICES.txt`, keep their own terms. Each engine archive brings this file, the notices and the license texts in `notices/`.
 
-| Part of `engine/vocal/dist/<system>/` | Terms | Text in `LICENSES/` |
+| Part of the engine | Terms | Text in `LICENSES/` |
 |---|---|---|
 | OpenUtau's native library worldline (`libworldline.dylib`, `worldline.dll`, `libworldline.so`) | GPL-2.0-or-later as a whole, because it is compiled with spline | `worldline.txt`, `spline.txt` (GPL version 2), `GPL-3.0.txt` |
 | Three files compiled into `OpenUtau.Core.dll` that are partly based on the VOICEVOX engine: `VoicevoxConfig.cs`, `VoicevoxUtils.cs` and `VoicevoxRenderer.cs` in `openutau/OpenUtau.Core/Voicevox/` of the download | LGPL version 3 | `VOICEVOX-LGPL.txt`, `GPL-3.0.txt` |
@@ -19,13 +19,13 @@ Bandroom's own code is under the MIT License (`LICENSE`). That license does not 
 | The .NET library of NaCl.Net 0.1.13 | MPL-2.0 | `NaCl.Net.txt` |
 | The .NET library of UTF.Unknown 2.5.1 | MPL 1.1, one of the licenses it offers | `UTF.Unknown.txt` |
 
-Each source file keeps the notices it carries. npm holds the package and GitHub holds this source, which version 3 of the GPL allows in section 6(d). `LICENSES/worldline.txt` says what that means for worldline, which stays under GPL-2.0-or-later.
+Each source file keeps the notices it carries. The same GitHub release holds the engine and this source, which version 3 of the GPL allows in section 6(d). `LICENSES/worldline.txt` says what that means for worldline, which stays under GPL-2.0-or-later.
 
 ## What the download holds
 
 | Folder | Source |
 |---|---|
-| `bandroom-mcp/` | Bandroom at this version, with its caller of OpenUtau in `engine/vocal/`, the build's lock files and the texts in `LICENSES/`. The texts that NuGet packages bring themselves are in `licenses/` beside each engine of the npm package, where `engine/vocal/build.mjs` puts them |
+| `bandroom-mcp/` | Bandroom at the release the engine is from, with its caller of OpenUtau in `engine/vocal/`, the build's lock files and the texts in `LICENSES/`. The texts that NuGet packages bring themselves are in `licenses/` in each engine's archive, where `engine/vocal/build.mjs` puts them |
 | `openutau/` | OpenUtau 0.1.576, commit `bc194b6fe4897427a73066390b286e11205fd10f`: the two projects the engine is built with, and worldline's source, patches and build files in `cpp/` |
 | `csharp-pinyin/` | csharp-pinyin, commit `217de636b0223bb4c60b7f0b9d107d288303fed5` |
 | `native/` | What worldline is compiled from besides OpenUtau's own source: spline, WORLD, libpyin, libgvps, libnpy, miniaudio and xxHash, before OpenUtau's patches. `xxhash-patches/` holds the Bazel Central Registry's build files for xxHash |
@@ -37,7 +37,7 @@ AsyncIO 0.1.69 is held at commit `0b0cf4c65b049b2e483b172e530f4db970db25e4`, whi
 
 ## Build worldline
 
-The three libraries in the package are the ones OpenUtau keeps in `runtimes/` at the commit above. Bandroom copies them unchanged. A build of your own has the same source, but it is not promised to match them byte for byte.
+The libraries in the three engines are the ones OpenUtau keeps in `runtimes/` at the commit above. Bandroom copies them unchanged. A build of your own has the same source, but it is not promised to match them byte for byte.
 
 You need [Bazelisk](https://github.com/bazelbuild/bazelisk) and a C++ compiler: Xcode's command-line tools on macOS, Visual Studio's on Windows or GCC on Linux. `openutau/cpp/.bazelversion` names the Bazel that Bazelisk takes. In `openutau/cpp`, run:
 
@@ -82,9 +82,9 @@ Bazel also fetches Abseil and GoogleTest, at the versions `MODULE.bazel` names. 
 
 ## Use a library you changed
 
-Worldline, NetMQ, AsyncIO, NaCl.Net and UTF.Unknown are each a file of their own in the engine's folder, `engine/vocal/dist/<system>/` of the installed package. Close Bandroom, keep a copy of the original file and put yours in its place under the same name.
+Worldline, NetMQ, AsyncIO, NaCl.Net and UTF.Unknown are each a file of their own in the engine's folder. An installed Bandroom keeps it in your user cache folder, as `bandroom-mcp/bandroom-vocal-0.1.576-1-<system>-<start of the archive's SHA-256>/`: in `~/Library/Caches` on a Mac, `%LOCALAPPDATA%` on Windows, and `$XDG_CACHE_HOME` or `~/.cache` on Linux. A source checkout has it in `engine/vocal/dist/<system>/`. Close Bandroom, keep a copy of the original file and put yours in its place under the same name. Bandroom checks the archive it downloads, not the files unpacked from it, so it runs with your library and does not put the original back.
 
-Build a .NET library, NetMQ for example, from its folder in `libraries/` with the .NET SDK. It has to keep the assembly name and version and the interface that OpenUtau was compiled with. For AsyncIO, first change 0.1.42.0 to 0.1.69.0 in the project file and in `Properties/AssemblyInfo.cs` of its `Source/AsyncIO/`. If you change the name, the version or the interface, build the engine again with your library. A library you build is not promised to match the one in the package byte for byte.
+Build a .NET library, NetMQ for example, from its folder in `libraries/` with the .NET SDK. It has to keep the assembly name and version and the interface that OpenUtau was compiled with. For AsyncIO, first change 0.1.42.0 to 0.1.69.0 in the project file and in `Properties/AssemblyInfo.cs` of its `Source/AsyncIO/`. If you change the name, the version or the interface, build the engine again with your library. A library you build is not promised to match the one in the engine byte for byte.
 
 The parts based on the VOICEVOX engine are not a file of their own. They are inside `OpenUtau.Core.dll`. Change them in `openutau/OpenUtau.Core/Voicevox/` and build the whole engine as below, then use its `OpenUtau.Core.dll` in the same way.
 
@@ -92,7 +92,7 @@ Nothing in Bandroom's terms forbids changing these libraries and parts for your 
 
 ## Build the whole engine
 
-`bandroom-mcp/docs/development.md` describes the release build from Git checkouts. To rebuild from this source archive on Ubuntu x64 or a Mac with Apple silicon, use the SDK in `bandroom-mcp/engine/vocal/global.json`. Copy each target's worldline library from the npm package or your own build to the path below, creating the directories first.
+`bandroom-mcp/docs/development.md` describes the release build from Git checkouts. To rebuild from this source archive on Ubuntu x64 or a Mac with Apple silicon, use the SDK in `bandroom-mcp/engine/vocal/global.json`. Copy each target's worldline library from the engine's archive or your own build to the path below, creating the directories first.
 
 | Target | Path within the extracted source |
 |---|---|
@@ -114,9 +114,17 @@ dotnet publish Bandroom.Vocal.csproj --configuration Release --output "dist/$tar
   -p:DebugType=none -p:RestoreLockedMode=true
 home_dir="$(mktemp -d "$TOP/home.XXXXXX")"
 env -i HOME="$home_dir" TMPDIR="$home_dir" TEMP="$home_dir" TMP="$home_dir" DOTNET_EnableDiagnostics=0 \
-  "dist/$host/Bandroom.Vocal" about "$home_dir" > "dist/$host/engine.json"
+  "dist/$host/Bandroom.Vocal" about "$home_dir" > "$home_dir/about.json"
+node --input-type=module --eval '
+import { readFileSync, writeFileSync } from "node:fs";
+import { BUILD } from "./release.mjs";
+const [from, to] = process.argv.slice(1);
+writeFileSync(to, `${JSON.stringify({ build: BUILD, ...JSON.parse(readFileSync(from, "utf8")) })}\n`);
+' "$home_dir/about.json" "dist/$host/engine.json"
 ```
+
+The last command adds which build it is, by its name in `release.json`, and needs Node.js as Bandroom does.
 
 For each other target, set `target` to its name in the table and repeat only the `dotnet publish` command in the same shell. Compare `OpenUtau.Core.dll`, `OpenUtau.Plugin.Builtin.dll` and `Pinyin.dll` in `dist/$target/` with their counterparts in `dist/$host/`. Only if all three match byte for byte, copy `dist/$host/engine.json` into `dist/$target/`.
 
-The .NET packages come from nuget.org at the versions in `packages.<system>.lock.json`. The npm package lists the dependencies in `licenses/packages.json` beside each engine.
+The .NET packages come from nuget.org at the versions in `packages.<system>.lock.json`. Each engine's archive lists its dependencies in `licenses/packages.json`.

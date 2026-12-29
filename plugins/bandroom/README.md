@@ -11,7 +11,7 @@ claude plugin marketplace add zktx-mcp/bandroom-mcp
 claude plugin install bandroom@bandroom-mcp --scope user
 ```
 
-The plugin starts a local MCP server through `npx`, which downloads Bandroom from npm if needed. Skip manual server registration. See the [installation guide](https://github.com/zktx-mcp/bandroom-mcp#2-install-one-plugin) for other installation options.
+The plugin starts a local MCP server through `npx`, which downloads Bandroom from npm if needed. When the server first starts, it also downloads the singing engine for your computer from Bandroom's GitHub release, in the background, and keeps it in your user cache folder. Skip manual server registration. See the [installation guide](https://github.com/zktx-mcp/bandroom-mcp#2-install-one-plugin) for other installation options.
 
 ## Start a song
 

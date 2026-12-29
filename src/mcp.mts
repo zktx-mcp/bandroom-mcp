@@ -91,8 +91,8 @@ class StdioTransport implements Transport {
 }
 
 /** Serve the tools bandroom.server set up (``settings``: the server's name, version and instructions) until the client
- * closes standard input. */
-export async function serveMcp(pyodide: PyodideInterface, settings: Record<string, unknown>): Promise<void> {
+ * closes standard input, and tell ``closed`` then. It returns once it serves. */
+export async function serveMcp(pyodide: PyodideInterface, settings: Record<string, unknown>, closed: () => void): Promise<void> {
   const server = new Server(
     { name: settings.name as string, version: settings.version as string },
     {
@@ -118,5 +118,6 @@ export async function serveMcp(pyodide: PyodideInterface, settings: Record<strin
   transport.onerror = (error) => {
     process.stderr.write(`mcp: ${error.message}\n`);
   };
+  server.onclose = closed;
   await server.connect(transport);
 }

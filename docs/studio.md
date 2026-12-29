@@ -13,7 +13,7 @@
 
 ### Instrument files
 
-Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. These downloads are Bandroom's only runtime internet access.
+Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
 
 You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track. If a selected file is missing, unreadable or replaced, restore it, choose a sound again or mute that track to hear the rest. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
 
@@ -43,7 +43,15 @@ Ask the assistant for what you want to hear: "follow how the guide swells", "sli
 
 The [lyrics guide](../bandroom/guide/composing/lyrics.md#voicebanks-and-vocoders) explains which folders Bandroom recognizes and how it compares a DiffSinger voicebank with a vocoder. A listed language doesn't guarantee the voice can pronounce every word. See [How words are said](../bandroom/guide/composing/singing.md#how-words-are-said) and [What sings a track](../bandroom/guide/composing/singing.md#what-sings-a-track).
 
-The singing engine, OpenUtau, runs locally and sings Classic UTAU and DiffSinger voicebanks that include a `character.txt`. The package brings a build of it for Macs with Apple silicon, Windows x64 and Linux x64. Some languages, and Chinese lyrics written in characters, need pronunciation data that Bandroom doesn't supply. The assistant can name it from `get_voices`. If Studio reports `CANNOT_SING`, check the named words or files with the assistant before trying again.
+Some languages, and Chinese lyrics written in characters, need pronunciation data that Bandroom doesn't supply. The assistant can name it from `get_voices`. If Studio reports `CANNOT_SING`, check the named words or files with the assistant before trying again.
+
+### The singing engine
+
+The singing engine, OpenUtau, runs locally and sings Classic UTAU and DiffSinger voicebanks that include a `character.txt`. There is a build of it for Macs with Apple silicon, Windows x64 and Linux x64. The first time Bandroom's MCP server starts without it, it downloads the build for your computer from Bandroom's GitHub release, whether you use singing or not, and checks its size and hash before unpacking it. Every project of your account then shares it, and it works offline. It is kept in the `bandroom-mcp` folder of your user cache folder: `~/Library/Caches` on a Mac, `%LOCALAPPDATA%` on Windows, `$XDG_CACHE_HOME` or `~/.cache` on Linux. Delete that folder while Bandroom is closed to free the space; the next start downloads the engine again.
+
+With a vocal track in the song, Studio says above the arrangement whether the engine is ready, and why not. While it isn't, **Sing** and **Render and play** are off. You can still compose, change mutes and use the recordings already made. A vocal that is unmuted but has no recording still holds up Play and **Download WAV** until you mute it or can render it, and AI listening leaves it out. The engine never changes a mute, whether it is missing or becomes ready.
+
+A failed download is not repeated while the server runs. Follow the reason shown, then open a new session or restart the app to try again. If the engine's folder is there but incomplete, or your account may not read it or run the program, Studio names the folder and Bandroom leaves it as it is, including any library you replaced in it. Put the file or the permission back, or move the folder elsewhere and restart to download the engine again.
 
 ## Export your song
 

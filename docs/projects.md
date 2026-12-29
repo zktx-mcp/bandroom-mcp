@@ -34,7 +34,7 @@ There is no song undo. See [History and backups](../bandroom/guide/composing/his
 
 ## Update Bandroom
 
-Finish any edit, vocal render or export in progress. Updates replace the program and leave your project folders intact.
+Finish any edit, vocal render or export in progress. Updates replace the program and leave your project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. A song saved in an older work format does not open in the new version: see `WORK_OLDER` in [Troubleshooting](#troubleshooting).
 
 1. Update the installation your app uses. Ask your local assistant to run the relevant commands, or run them yourself in Terminal. Use the same Mac account you used for installation and review any permission prompts. If you installed from a local copy of the repository, update that copy first.
    - **Claude Desktop (Code tab)** — Use the Claude Code CLI to run `claude plugin update bandroom@bandroom-mcp`.
@@ -52,7 +52,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 
 | Command | Purpose |
 |---|---|
-| `bandroom-mcp` | Start the MCP server over stdio. |
+| `bandroom-mcp` | Start the MCP server over stdio. When this account has no copy of the singing engine this version uses, the server downloads it in the background. No other command does. See [The singing engine](studio.md#the-singing-engine). |
 | `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create the project. For example, `bandroom-mcp init --title "My Song" --key Am --bpm 96` starts a song in A minor. |
 | `bandroom-mcp connect` | Retry the default soundfont download if there is no default soundfont. Fetch the designated soundfont's missing license when that soundfont is present. |
 | `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. The active work and numbered backups in `Work/` are never overwritten. |
@@ -68,6 +68,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `Work/`. See [Move or copy a project](#move-or-copy-a-project). |
 | `NON_ASCII_PATH` | Move or rename the folder so the full path uses ASCII characters, then reopen it. |
 | `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to run `bandroom-mcp connect` or put a readable `.sf2` or `.sf3` directly in `Resources/`. Choose the affected tracks' sounds again. |
+| `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. If the download failed, open a new session or restart the app to try again. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
 | `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. If only a backup is newer, only that restore is blocked. |
 | `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Open the song with the version it was made with, or start a new project for this one. |
 

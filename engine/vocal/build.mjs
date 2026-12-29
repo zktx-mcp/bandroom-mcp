@@ -1,6 +1,7 @@
-// Builds the singing engine that ships with Bandroom for every system a release is for (RELEASED in system.mjs), each
-// into dist/<system>/, from this folder's caller and unmodified Git checkouts of OpenUtau 0.1.576 and of csharp-pinyin,
-// the library its Chinese methods read characters with. Run when a release is made, never by an install:
+// Builds the singing engine Bandroom sings with for every system a release is for (RELEASED in system.mjs), each into
+// dist/<system>/, from this folder's caller and unmodified Git checkouts of OpenUtau 0.1.576 and of csharp-pinyin, the
+// library its Chinese methods read characters with. A source checkout sings with what is built there; a release packs it
+// (scripts/engine-archives.mjs). Never run by an install:
 //
 //   node engine/vocal/build.mjs <OpenUtau checkout> <csharp-pinyin checkout> [<folder of NuGet packages>]
 //
@@ -8,8 +9,8 @@
 // `dotnet`; global.json names the SDK. packages.<system>.lock.json holds the packages of a system: a build is held to it
 // once it is there, and writes it when it is not.
 //
-// Only the build host's engine runs. Its "about" output (engine.json) applies to another target only when the
-// OpenUtau and Pinyin assemblies match byte for byte.
+// Only the build host's engine runs. Its "about" output, with which build it is (`build`, release.mjs), is engine.json,
+// and applies to another target only when the OpenUtau and Pinyin assemblies match byte for byte.
 //
 // Beside each engine go licenses/, the terms each package brings, with packages.json naming the packages, what was found
 // for each, and whether a lock file held them. The release check (scripts/release-check.mjs) reads all of it.
@@ -18,6 +19,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUILD } from "./release.mjs";
 import { OPENUTAU, PINYIN, checkout, withoutWords } from "./sources.mjs";
 import { PROGRAM, RELEASED, SYSTEM } from "./system.mjs";
 
@@ -38,9 +40,10 @@ try {
   // OpenUtau writes where it starts from: it is given an empty folder.
   const home = join(scratch, "home");
   mkdirSync(home);
-  const about = execFileSync(join(folder(SYSTEM), PROGRAM), ["about", home], {
-    env: { HOME: home, TMPDIR: home, TEMP: home, TMP: home, DOTNET_EnableDiagnostics: "0" },
+  const told = execFileSync(join(folder(SYSTEM), PROGRAM), ["about", home], {
+    env: { HOME: home, TMPDIR: home, TEMP: home, TMP: home, DOTNET_EnableDiagnostics: "0" }, encoding: "utf8",
   });
+  const about = `${JSON.stringify({ build: BUILD, ...JSON.parse(told) })}\n`;
   writeFileSync(join(folder(SYSTEM), "engine.json"), about);
   for (const system of RELEASED.filter((one) => one !== SYSTEM)) {
     publish(system, tables);

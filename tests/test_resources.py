@@ -14,7 +14,6 @@ from bandroom import host
 from bandroom.core import views
 from bandroom.core.events import EventStore
 from bandroom.core.resources import SETTINGS
-from bandroom.core.singing import ENGINE
 from bandroom.core.state import VOCAL_SETTINGS
 from bandroom.engine import vocal
 
@@ -29,6 +28,7 @@ ALIKE = {"sample_rate": 44100, "hop_size": 512, "win_size": 2048, "fft_size": 20
 # where there is one (test/boundaries.test.mjs, get_voices).
 HELD = {**ALIKE, "mel_base": "10"}
 ABOUT = {
+    "build": "OpenUtau 0.1.576 build 1",
     "methods": [
         {"name": "Some Korean Method", "voice": "diffsinger", "language": "KO", "author": "someone", "pack": "some-pack.zip", "dictionary": "dsdict-ko.yaml"},
         {"name": "Some Japanese Method", "voice": "utau", "language": "JA", "author": "someone", "pack": None, "dictionary": None},
@@ -112,14 +112,25 @@ def test_a_project_with_voicebanks_and_no_soundfont_lists_its_voicebanks(banks: 
 
 
 def test_get_voices_tells_the_engines_pronunciation_methods_and_what_the_project_holds_without_an_engine(banks: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    unready = None
+    monkeypatch.setattr(host, "vocal_engine", lambda: {"system": "osx-arm64", "folder": "/cache/an-engine", "program": None, "unready": unready, "about": ABOUT})
     listed = payload(tool(banks, "get_voices"))
-    assert listed["engine"] == ENGINE
+    assert (listed["engine"], listed["engine_ready"], "engine_unavailable" in listed) == (ABOUT["build"], True, False)
     assert listed["pronunciation_methods"] == [
         {"method": "Some Korean Method", "voice": "diffsinger", "language": "KO", "data": "some-pack.zip", "dictionary": "dsdict-ko.yaml"},
         {"method": "Some Japanese Method", "voice": "utau", "language": "JA", "data": None, "dictionary": None}]
-    monkeypatch.setattr(vocal, "about", lambda: None)  # none for this computer
+    # not ready, everything it says of itself is told all the same, with why and what to do
+    for unready in ("downloading", "not_downloaded", "network", "mismatch", "storage", "incomplete", "inaccessible", "unsupported"):
+        waiting = payload(tool(banks, "get_voices"))
+        why = waiting.pop("engine_unavailable")
+        assert (why["code"], waiting) == ("SINGING_ENGINE_NOT_READY", {**listed, "engine_ready": False}), unready
+        assert why["message"].startswith("The singing engine is not ready: ") and why["hint"], unready
+        # an engine folder that is there and cannot sing is named, for the person to see to
+        assert ("/cache/an-engine" in why["message"]) == (unready in ("incomplete", "inaccessible")), unready
+    monkeypatch.setattr(vocal, "about", lambda: None)  # a source checkout with none built
+    unready = "not_built"
     without = payload(tool(banks, "get_voices"))
-    assert without["engine"] is None and "pronunciation_methods" not in without
+    assert without["engine"] is None and without["engine_ready"] is False and "pronunciation_methods" not in without
     assert without["voices"] == listed["voices"]  # each writes all its settings, so nothing of them hangs on the engine
 
 

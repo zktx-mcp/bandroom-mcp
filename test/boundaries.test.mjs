@@ -27,6 +27,7 @@ import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { call, callAsync, onSessionNews } from "../dist/host.mjs";
 import { PROGRAM, SYSTEM } from "../engine/vocal/system.mjs";
 import { testPython } from "../tests/python.mjs";
+import { installedAndReady } from "./installed.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAIN = path.join(ROOT, "dist", "main.mjs");
@@ -86,9 +87,14 @@ after(async () => {
   if (folder) await fs.rm(folder, { recursive: true, force: true });
 });
 
+/** The command for what needs a singing engine that is ready: this checkout's when its engine is built, else an installed
+ * copy of it with a stand-in that refuses the voice as the real one does (installed.mjs), made once. */
+let ready;
+const singing = () => (ready ??= ENGINE ? Promise.resolve(MAIN) : installedAndReady(folder, env));
+
 /** An MCP client of the server an AI app starts in the folder ``cwd``: the command, with no arguments, there. */
-async function connected(cwd = song) {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [MAIN], env, cwd, stderr: "pipe" });
+async function connected(cwd = song, main = MAIN) {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [main], env, cwd, stderr: "pipe" });
   const client = new Client({ name: "bandroom-test", version: "0" });
   await client.connect(transport);
   return client;
@@ -244,9 +250,9 @@ function freePort() {
 
 /** The project's studio, started with the built command in its folder (``args``: a free port unless given): its
  * process and the address it opened. */
-async function openStudio(args = undefined) {
+async function openStudio(args = undefined, main = MAIN) {
   const given = args ?? ["--port", String(await freePort())];
-  const studio = spawn(process.execPath, [MAIN, "studio", ...given], { env, cwd: song, stdio: ["ignore", "pipe", "pipe"] });
+  const studio = spawn(process.execPath, [main, "studio", ...given], { env, cwd: song, stdio: ["ignore", "pipe", "pipe"] });
   const url = await new Promise((resolve, reject) => {
     let out = "";
     studio.stdout.on("data", (data) => {
@@ -434,10 +440,11 @@ test("get_voices tells the ways of the built singing engine to say a language, f
 });
 
 test("sing over MCP waits for a studio page to claim its request, and answers how its render ended", async () => {
-  // Resources/ has no voicebank: the singing engine refuses the voice, and where it was not built there is none to start.
-  // Either ends the render the page asks for, and answers the agent
-  const client = await connected();
-  const { studio, url } = await openStudio();
+  // Resources/ has no voicebank: the singing engine refuses the voice, which ends the render the page asks for, and
+  // answers the agent
+  const main = await singing();
+  const client = await connected(song, main);
+  const { studio, url } = await openStudio(undefined, main);
   try {
     const { melody } = told(await client.callTool({ name: "get_state", arguments: { detail: "melody", track: "Piano" } }));
     told(await client.callTool({ name: "create_track", arguments: { track: "lead", kind: "vocal", voice: "singer", vocoder: "vocoder" } }));
@@ -466,12 +473,11 @@ test("sing over MCP waits for a studio page to claim its request, and answers ho
     const started = await post("/api/sing", { track: claimed.track, input: claimed.input, request: request.id });
     const answered = told(await asking);
     assert.deepEqual([answered.request.id, answered.request.state, answered.request.outcome.outcome], [request.id, "finished", "failed"], JSON.stringify(answered));
-    assert.deepEqual([answered.request.outcome.error.code, started.status], ENGINE ? ["CANNOT_SING", 200] : ["ENGINE_FAILED", 400], JSON.stringify(answered));
-    if (ENGINE) { // it read the job and looked for the voice; the studio tells the page the same
-      assert.match(answered.request.outcome.message, /character\.txt/);
-      const { run } = await (await fetch(new URL(`/api/sing?project=${encodeURIComponent(JSON.stringify(read.project))}`, url))).json();
-      assert.deepEqual([run.id, run.request, run.outcome], [started.data.run.id, request.id, "failed"]);
-    }
+    // it read the job and looked for the voice; the studio tells the page the same
+    assert.deepEqual([answered.request.outcome.error.code, started.status], ["CANNOT_SING", 200], JSON.stringify(answered));
+    assert.match(answered.request.outcome.message, /character\.txt/);
+    const { run } = await (await fetch(new URL(`/api/sing?project=${encodeURIComponent(JSON.stringify(read.project))}`, url))).json();
+    assert.deepEqual([run.id, run.request, run.outcome], [started.data.run.id, request.id, "failed"]);
     // nothing is kept in the project's cache of a render that ended
     assert.deepEqual((await fs.readdir(path.join(song, ".bandroom", "cache"))).filter((name) => name.startsWith("singing-")), []);
   } finally {
@@ -484,7 +490,8 @@ test("a queued edit is made on the work its caller had read as it was queued, wh
   // the song with its vocal track ready to sing (above), in a folder of its own: its work is replaced here
   const copy = path.join(folder, "replaced");
   await fs.cp(song, copy, { recursive: true });
-  const [client, other] = await Promise.all([connected(copy), connected(copy)]);
+  const main = await singing(); // for sing to wait, and not to be refused at once
+  const [client, other] = await Promise.all([connected(copy, main), connected(copy, main)]);
   try {
     const edit = { name: "set_song_info", arguments: { title: "Decided before" } }; // valid in every work
     const refused = (result) => assert.equal(result.isError && JSON.parse(result.content[0].text).code, "WORK_REPLACED", result.content[0].text);

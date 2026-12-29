@@ -12,7 +12,7 @@ one note at a time, so a key is of one note it sings or of none. What is written
 (it was moved, rewritten or left out of the fit, or the fit follows another guide) is kept and told (``directed``),
 never applied to another note, and never keeps the rest from being sung.
 
-What it holds for a note, by the control's name, each in the engine's own unit and range (OpenUtau's: ``singing.ENGINE``):
+What it holds for a note, by the control's name, each in the engine's own unit and range (OpenUtau's):
 
 - lines over the note (``CURVES``): one value for all of it, or points [ticks from the note's start, value], straight
   between them, the first held before it and the last after it. Where a line is cut, as one over a passage is at each

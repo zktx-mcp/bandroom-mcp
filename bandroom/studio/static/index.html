@@ -44,6 +44,7 @@
   <div id="error" class="error" hidden></div>
   <div id="rmidi-result" class="rmidi-result" role="status" hidden></div>
   <div id="wav-status" class="wav-status" role="status" hidden></div>
+  <div id="singing-engine" class="singing-engine" role="status" title="Making a new vocal render needs the singing engine. The renders already kept do not, and the engine changes no mute. A vocal track switched on without a render has to be muted or rendered before Play or Download WAV." hidden></div>
 
   <div id="lyrics" class="lyrics" hidden>
     <select id="lyrics-source" class="lyrics-source" title="What the caption shows: a vocal track's lyrics, a track's note lyrics, or lyrics not fitted to a melody now"></select>
@@ -115,6 +116,7 @@
       them whole and play once all are rendered. Close leaves everything as it is.
     </p>
     <div id="render-parts" class="choice-list"></div>
+    <div id="render-engine" class="singing-engine not-ready" role="status" hidden></div>
     <div id="render-status" class="sounds-status" role="status"></div>
     <div class="sounds-foot">
       <button id="render-close" type="button">Close</button>

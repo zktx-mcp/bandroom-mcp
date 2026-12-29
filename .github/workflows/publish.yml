@@ -1,10 +1,11 @@
 # Publishing a GitHub release publishes Bandroom: the package is built, tested and checked once (npm run
-# release:check), the source its GPL, LGPL and MPL parts are owed is attached to the release and compared from its public
-# address (scripts/source-companion.mjs packs it), then that very tarball goes to npm, and for a release that is not a
-# prerelease, the checked server.json to the MCP Registry once npm serves the version. npm takes a version once and
-# scans it before serving it, so attaching, publishing, waiting and registering are jobs of their own: "Re-run failed
-# jobs" goes on from the one that failed, and a version npm took is not published again. npm Trusted Publishing uses
-# this workflow's GitHub OIDC identity.
+# release:check), a new singing engine's archives and the source its GPL, LGPL and MPL parts are owed are attached to the
+# release (scripts/engine-archives.mjs and source-companion.mjs make them; an engine released before is taken from its
+# own release), every file the package names is compared from its public address, then that very tarball goes to npm, and
+# for a release that is not a prerelease, the checked server.json to the MCP Registry once npm serves the version. npm
+# takes a version once and scans it before serving it, so attaching, publishing, waiting and registering are jobs of
+# their own: "Re-run failed jobs" goes on from the one that failed, and a version npm took is not published again. npm
+# Trusted Publishing uses this workflow's GitHub OIDC identity.
 
 name: Publish
 
@@ -53,8 +54,10 @@ jobs:
           global-json-file: engine/vocal/global.json
       - run: npm ci
       - run: npm run build
-      - name: Build the singing engine # of every system the package holds it for
-        run: node engine/vocal/build.mjs openutau csharp-pinyin
+      - name: Pack the source of an engine built here # from the checkouts as they are, before a build works in them
+        run: node scripts/source-companion.mjs openutau csharp-pinyin
+      - name: Prepare the singing engine and its archives # built here, or the released ones engine/vocal/release.json pins
+        run: node scripts/engine-archives.mjs openutau csharp-pinyin
       - name: Test the build
         run: npm run test:node
       - name: Check the release and pack it
@@ -66,69 +69,67 @@ jobs:
           name: release
           path: release/
           if-no-files-found: error
+      - name: Keep the engine's archives and source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine
+          path: build/bandroom-vocal-*
+          if-no-files-found: error
+          compression-level: 0
 
-  source:
-    name: Attach the engine's source to the release
+  engine:
+    name: Attach a new singing engine to the release, and check the one the package names
     needs: check
     runs-on: ubuntu-latest
     permissions:
-      contents: write # to attach a file to the release; no other job can write to the repository
+      contents: write # to attach files to the release; no other job can write to the repository
     steps:
-      - name: Check out the release
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Get the checked package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          persist-credentials: false
-      - name: Check out OpenUtau 0.1.576
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+          name: release
+          path: release
+      - name: Get the engine's archives and source
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          repository: stakira/OpenUtau
-          ref: bc194b6fe4897427a73066390b286e11205fd10f
-          path: openutau
-          persist-credentials: false
-      - name: Check out csharp-pinyin
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: wolfgitpr/csharp-pinyin
-          ref: 217de636b0223bb4c60b7f0b9d107d288303fed5
-          path: csharp-pinyin
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22.14.0
-      - name: Pack the source
-        id: source
-        run: node scripts/source-companion.mjs openutau csharp-pinyin
-      # A file of that name the release has already is never replaced: the next step decides whether it is the source.
-      - name: Attach it, if the release has no file of its name
+          name: engine
+          path: engine
+      - name: Read what the package names of its engine
+        env:
+          TARBALL: release/${{ needs.check.outputs.tarball }}
+        run: tar -xzOf "$TARBALL" package/engine/vocal/shipped.json > shipped.json
+      # An engine released before stays where it is. A file the release has already by its name is never replaced: the next
+      # step decides whether it is the one the package names.
+      - name: Attach a new engine's files the release does not have
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-          ASSET: ${{ steps.source.outputs.asset }}
         run: |
-          attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-          if ! grep -Fxq "$(basename "$ASSET")" <<< "$attached"; then
-            gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY"
+          if [ "$(jq -r .release shipped.json)" != "$TAG" ]; then
+            echo "The engine is the one of $(jq -r .release shipped.json): nothing to attach"
+            exit 0
           fi
-      # From the address the package names, as anyone gets it, whoever attached it and when. The files are compared, and not
-      # the archives, which hold the time they were made.
-      - name: Check that the public address gives this very source
-        env:
-          ASSET: ${{ steps.source.outputs.asset }}
-          URL: ${{ steps.source.outputs.url }}
+          attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for file in engine/*; do
+            if ! grep -Fxq "$(basename "$file")" <<< "$attached"; then
+              gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+      # From the addresses the package names, as anyone gets them, whoever attached the files and when.
+      - name: Check that the public addresses give the very files the package names
         run: |
-          curl --fail --location --retry 10 --retry-delay 15 --retry-all-errors --output public.tar.gz "$URL"
-          mkdir -p compared/packed compared/public
-          tar -xzf "$ASSET" -C compared/packed
-          tar -xzf public.tar.gz -C compared/public
-          diff -r --no-dereference compared/packed compared/public || {
-            echo "::error::$URL is not the source of this release (the differences are in this step's log), and nothing is published. See where that file came from; once the release no longer has it, re-run the failed jobs."
-            exit 1
-          }
+          jq -r '(.archives[], .source) | [.url, .size, .sha256] | @tsv' shipped.json > named.tsv
+          while IFS=$'\t' read -r url size sha256; do
+            curl --fail --location --retry 10 --retry-delay 15 --retry-all-errors --output public "$url"
+            if [ "$(stat -c %s public)" != "$size" ] || ! echo "$sha256  public" | sha256sum --check --status; then
+              echo "::error::$url is not the file this package names, and nothing is published. See where that file came from. The files of a new engine are kept with this run: once the release no longer has the other one, re-run the failed jobs, and not all of them, which would build the engine again."
+              exit 1
+            fi
+          done < named.tsv
 
   npm:
     name: Publish the package to npm
-    needs: [check, source]
+    needs: [check, engine]
     runs-on: ubuntu-latest
     permissions:
       contents: read
