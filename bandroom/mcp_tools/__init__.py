@@ -354,6 +354,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Edit shared sections, the order of occurrences, or settings for an occurrence. "
         "sections: rows with name and optional bars, written_bars, copy_of, time_sig, time_sig_changes, bpm, key, chords or unset. "
         "occurrences: the whole playing order, with section and id (null inserts a visit). "
+        "Before replacing a visit or writing out a repeat, check all affected vocals in get_state detail='lyrics' (see directions). "
+        "A new visit can leave expression behind even with a current fit. expression.not_sung counts all entries now kept but unsung. "
         "occurrence_settings: rows with occurrence ({id} or {last: section}), transpose, repeat_bars, appended_bars, tempo_map, key_changes or unset. "
         "A length is written and played apart: bars (or a repeat's count) is how much plays, written_bars (written_count) how much is written; "
         "lowering only what plays keeps the tempo, key and curves of what still plays. "

@@ -390,13 +390,18 @@ def lyrics_written(state: dict[str, Any], name: str) -> dict[str, Any]:
     return {**_lyrics_row(found), **counts, **({"expression": held} if held else {})}
 
 
-def stale_lyrics(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
-    """The vocal tracks a change left stale that were sung before it: their guide's melody changed, or the guide is
-    gone."""
-    if not any("fit" in record for _, record in vocal_tracks(after)):
-        return []
-    sung_before = {lyrics.name for lyrics in fitted(before, sending(before)) if lyrics.state == CURRENT}
-    return [lyrics.name for lyrics in fitted(after, sending(after)) if lyrics.name in sung_before and lyrics.state == STALE]
+def vocal_changes(before: dict[str, Any], after: dict[str, Any], *, structure: bool) -> tuple[list[str], dict[str, int]]:
+    """Newly stale fits and, after a structure write, all notes with expression kept but not sung, by vocal track.
+    A new occurrence can keep the melody and fit while leaving the old occurrence's expression behind."""
+    if not any("fit" in record or (structure and "expression" in record) for _, record in vocal_tracks(after)):
+        return [], {}
+    now = fitted(after, sending(after))
+    stale = [lyrics.name for lyrics in now if lyrics.state == STALE]
+    if stale:
+        sung_before = {lyrics.name for lyrics in fitted(before, sending(before)) if lyrics.state == CURRENT}
+        stale = [name for name in stale if name in sung_before]
+    unsung = {lyrics.name: len(kept) for lyrics in now if structure and (kept := directed(lyrics)[1])}
+    return stale, unsung
 
 
 def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str]], dict[str, Any]] | None = None,

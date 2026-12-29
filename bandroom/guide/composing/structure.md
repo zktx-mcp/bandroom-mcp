@@ -14,6 +14,12 @@ Use `set_structure` to edit sections and the order in which they play.
 - For different writing in one occurrence, create an independent section with `copy_of`. It starts with the copied section's grid, chords and clips, including material kept but not played. If a section leaves the order, its first entering copy takes its identity, settings and tags (a rename). In that call a row for the leaving section may only send it as read; a change to it is refused (`BAD_SECTION`) and nothing is recorded, so write the change on the copy. To change only the spelling, give the new spelling with `copy_of` naming the same section. A copy beside a source that stays takes no occurrence setting: see "Only this occurrence" in `directions`.
 - Use `time_sig` for the first bar and `time_sig_changes` (rows with `bar` and `time_sig`) from section bar 2. The grid moves and repeats with the section. A new section starts with its supplied signature, the copy source's signature, or the song's starting signature. Section `bpm` and `key` override the song's values at each entry.
 
+## Vocal expression across occurrences
+
+Before replacing an occurrence, inserting it again with a new ID or writing a repeat out as separate bars, follow the vocal checks in "Only this occurrence" in `directions`. An unchanged melody can keep its fit while the new notes have none of the original expression.
+
+When expression is kept for notes no longer sung, `set_structure` returns `expression.not_sung`. Its `count` includes **all** such entries after the edit, including earlier ones. `by_track` gives counts by vocal track when space allows. Follow `read_more` to `get_state(detail="lyrics", track=...)` for each vocal. A stale or missing fit leaves every entry on that track unsung. When the fit is current again, matching notes use their expression again (see `expression`).
+
 ## Occurrence settings
 
 Each row in `occurrence_settings` uses an `occurrence` selector of `{id}` or `{last: section}`. A setting on an id follows that id. A `last` setting follows the final occurrence of the section, including an insertion in the same call. Each setting on the id takes precedence over the corresponding `last` setting.

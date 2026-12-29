@@ -1,6 +1,6 @@
 // The release check (npm run release:check; .github/workflows/publish.yml runs it before anything is published, and
 // ci.yml on branch pushes and pull requests): package.json's version is the one every other place names (server.json, the
-// plugins, the README, Bandroom's Python), and, run for a GitHub release, that release agrees with it: its tag and
+// lockfile, plugins, README and Bandroom's Python), and, run for a GitHub release, that release agrees with it: its tag and
 // whether it is a prerelease, as the release event itself gives them. The singing engine's archives in build/
 // (scripts/engine-archives.mjs) are looked into, and what the package names of them is written. Then the built package is
 // packed once into release/, with server.json beside it: what the release publishes, unchanged. Node's own modules and
@@ -38,6 +38,10 @@ expect(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version), `package.json: ${versi
 expect(pkg.bin?.["bandroom-mcp"] === "dist/main.mjs", "package.json: bin bandroom-mcp is not dist/main.mjs");
 expect(pkg.type === "module", "package.json: type is not module");
 expect(pkg.publishConfig?.access === "public", "package.json: publishConfig.access is not public");
+
+const lock = json("package-lock.json");
+expect(lock.version === version, `package-lock.json: expected version ${version} at the top level`);
+expect(lock.packages?.[""]?.version === version, `package-lock.json: expected version ${version} for the root package`);
 
 const server = json("server.json");
 const [entry, ...more] = server.packages ?? [];

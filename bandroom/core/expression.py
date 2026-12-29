@@ -180,7 +180,7 @@ def standing(lyrics: Fitted, decided: Sending, names: dict[int, str]) -> dict[st
 def _words(place: dict[str, Any]) -> str:
     guide = place["guide"] or "a track that is gone"
     if place["section"] is None:
-        return f"{place['pitch']} of {guide}, in a section that is gone"
+        return f"{place['pitch']} of {guide}, in an occurrence outside the current order"
     return f"{place['pitch']} at {place['at']} of {place['section']} (occurrence {place['occurrence']}, pass {place['pass']}), {guide}"
 
 

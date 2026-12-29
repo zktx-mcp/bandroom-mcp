@@ -1,8 +1,29 @@
 # Bandroom
 
-**Make music with AI.** Describe a melody, ask for an arrangement, then listen and mark the bars you want to change. You and your assistant work on the same song in a folder on your Mac. Your assistant edits it through a local Model Context Protocol (MCP) server. Open Bandroom Studio inside your app to hear and mix the song.
+**Make music with AI. Stay in creative control.**
+
+Write melodies and lyrics, arrange instruments and shape how a vocal is sung. You and your assistant work on the same song in a folder on your Mac. Your assistant edits it through a local Model Context Protocol (MCP) server. Open Bandroom Studio inside your AI app to listen, mark a passage and hear your changes.
+
+[Get started with four bars of piano](#getting-started)
 
 ![Bandroom Studio playing Daybreak with highlighted lyrics, five tracks, a vocal waveform and the piano roll](https://raw.githubusercontent.com/zktx-mcp/bandroom-mcp/main/docs/images/bandroom-studio.jpg)
+
+## What can you create?
+
+- “Keep my piano melody exactly as it is. Add a walking bass and soft jazz drums.”
+- “Let the strings build from a whisper in bar 17 to a dramatic swell in bar 24.”
+- “In the final chorus, add a second voice singing a third above the melody.”
+- “Listen to the chorus. Is the piano drowning out the lead vocal?”
+- “Save the mix as WAV and the instrumental arrangement as MIDI.”
+
+To render vocals, bring your own voicebank and any required vocoder and pronunciation files. Your assistant can hear the mix only if your app passes it the audio and the model supports listening.
+
+## You stay in control
+
+- **Choose what to delegate.** Lock a track to protect its contents from AI edits. Arrangement changes can still affect how it plays.
+- **Point to the music.** Shift+drag across bars and tracks, then leave a memo there or tell your assistant what to change.
+- **Compare ideas.** Put alternate parts, voices or performances on separate tracks and switch between them with the mute buttons.
+- **Take the song with you.** WAV keeps the mix with recorded vocals. Open the MIDI file in your favorite digital audio workstation (DAW) to keep arranging the instruments.
 
 ## Getting Started
 
@@ -10,7 +31,8 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 
 ### 1. Check your setup
 
-- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Connect to the internet for installation, the singing engine downloaded when Bandroom first starts, and the instrument download in each new project.
+- Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, the singing engine and the instrument download in each new project.
+- Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Backups keep the same format as the song.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
 ### 2. Install one plugin
@@ -35,7 +57,7 @@ codex plugin add bandroom@bandroom-mcp
 
 The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Install once per account and skip manual server registration.
 
-When the server first starts, it also downloads the singing engine for your computer from this project's GitHub release, in the background, and keeps it in your user cache folder. You can compose meanwhile. If the download fails, only new vocal renders wait: start a new session to try again. Studio shows whether the engine is ready once the song has a vocal track.
+On supported systems, the server downloads a missing singing engine in the background from this project's GitHub release when it starts. On Apple silicon the engine alone is about 52 MB to download and 147 MB unpacked in your user cache. You can compose meanwhile. If the download fails, start a new session to try again. Only new vocal renders require the engine. Studio shows whether it is ready once the song has a vocal track.
 
 ### 3. Open a folder for your song
 
@@ -71,7 +93,7 @@ To try a change, **Shift+click** the last bar in the piano lane. Tell the assist
 
 ## Other ways to install
 
-Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.4` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
+Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account. Set it to run `npx -y bandroom-mcp@0.0.5` or install with `npm install --global bandroom-mcp` and set it to run `bandroom-mcp` without arguments.
 
 ## Reference
 

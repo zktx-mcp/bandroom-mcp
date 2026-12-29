@@ -77,4 +77,3 @@ async function had(pinned) {
   if (got.size !== pinned.size || got.sha256 !== pinned.sha256) throw new Error(`${pinned.url} is not the file engine/vocal/release.json pins`);
   return path;
 }
-

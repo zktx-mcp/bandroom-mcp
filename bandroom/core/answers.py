@@ -5,8 +5,8 @@ the event's type, the state before and after it, the payload recorded, and which
 rules decided it from what was given): what it changed, what it leaves kept but not
 played (after a change to the structure, all of it; after another write, what it newly keeps and what is kept in the
 lists and clips it wrote), what it brought back, the lyrics it left stale and the tracks it left bending past their
-bend range. The answer
-has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
+bend range. A structure write also counts the notes each vocal keeps expression for but does not sing.
+The answer has a bound on its size, ``ANSWER_BYTES``: where those lists would take it past that, each is given by whose its things
 are (the song's, each track's; the stale lyrics, those tracks and the notes not sung that expression is kept for by how many), with how many and where to read them, and nothing is cut. Why a write changed nothing and where a wrong input
 is are the rules' (``rules.prepare``), from what was submitted.
 """
@@ -25,7 +25,7 @@ from bandroom.core.state import (
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
-    NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, stale_lyrics,
+    NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, occurrence_list, returned_items, song_written, vocal_changes,
 )
 from bandroom.jsonutil import json_text
 
@@ -37,9 +37,11 @@ def write_answer(appended: Appended) -> dict[str, Any]:
     before, after = appended.before, appended.after
     layout = song_layout(after)  # the song as the write left it, laid out once for the whole answer
     out: dict[str, Any] = {"revision": appended.revision, **_CHANGED[appended.type](appended, layout)}
-    stale = stale_lyrics(before, after)
+    stale, by_track = vocal_changes(before, after, structure=appended.type == STRUCTURE_SET)
     if stale:
         out["lyrics_stale"] = stale
+    if by_track:
+        out["expression"] = {"not_sung": {"count": sum(by_track.values()), "by_track": by_track, "read_more": _READ["not_sung"]}}
     earlier = song_layout(before)
     # the tracks that bend wider than the bend range where the bends play: the one the answer describes, as it is, and
     # those the write left so
@@ -66,7 +68,9 @@ def write_answer(appended: Appended) -> dict[str, Any]:
             out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
         if beyond:
             out["tracks_beyond_bend_range"] = {"count": len(beyond), "read_more": _READ["tracks_beyond_bend_range"]}
-        if appended.type in (LYRICS_WRITTEN, EXPRESSION_WRITTEN) and (unsung := out.get("expression", {}).get("not_sung")):
+        if by_track:
+            del out["expression"]["not_sung"]["by_track"]
+        elif appended.type in (LYRICS_WRITTEN, EXPRESSION_WRITTEN) and (unsung := out.get("expression", {}).get("not_sung")):
             out["expression"]["not_sung"] = {"count": len(unsung), "read_more": _READ["not_sung"]}
     return out
 

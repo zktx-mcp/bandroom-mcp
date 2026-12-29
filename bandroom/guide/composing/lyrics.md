@@ -70,6 +70,8 @@ The syllables run in the text's order and end at its end. List notes in the orde
 
 A fit holds while the melody it was made on is the guide's: the same notes in the same order, at the same ticks, lengths and pitches. An edit that changes those makes it `stale` (notes added, removed, moved, lengthened or repitched, a transposition, a section moved, repeated or left out where the guide plays, the guide deleted); one that leaves them keeps it (velocity, automation, a note lyric, an order that plays the same notes at the same ticks). An edit reports vocal tracks newly stale in `lyrics_stale` (a `count` when the answer has much else to list). A stale fit keeps all it holds, but until you write it again its words are not sent or shown in time and the track cannot be rendered; its kept audio still plays. A rename or tempo change keeps the fit. An instrument track made again under the same name is another track. Writing the melody back as it was makes the fit current again.
 
+Even with a current fit, a new occurrence ID or a different repeat pass can leave vocal expression behind. Check `expression.not_sung` in lyrics detail and see "Only this occurrence" in `directions` before changing the order or writing out a repeat.
+
 A write with a `melody` that is not the guide's now is refused (`BAD_LYRICS`, `where` is `fit.melody`): read it again.
 
 ## Reading lyrics

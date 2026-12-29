@@ -59,7 +59,14 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
             where="at_revision",
             hint="Leave it out to export the latest state.",
         )
-    built = export_bytes(store.state_at(at_revision))
+        # A restore or new draft can put a different work at the same revision between these two reads.
+        checked = store.work
+        assert checked is not None
+        with store.expecting(checked.id):
+            state = store.state_at(at_revision)
+    else:
+        state = store.state
+    built = export_bytes(state)
     work = store.work  # the work that state was read from
     assert work is not None
     if out is None:

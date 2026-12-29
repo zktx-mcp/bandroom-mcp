@@ -34,7 +34,9 @@ There is no song undo. See [History and backups](../bandroom/guide/composing/his
 
 ## Update Bandroom
 
-Finish any edit, vocal render or export in progress. Updates replace the program and leave your project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. A song saved in an older work format does not open in the new version: see `WORK_OLDER` in [Troubleshooting](#troubleshooting).
+**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Bandroom opens only work files and backups in its own format. A backup preserves the format and cannot convert a song. If the format changes, use the version that made the song to keep working on it. Use a separate project folder for new work with the new version. Keep one server registration in your app.
+
+Updates leave project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
 
 1. Update the installation your app uses. Ask your local assistant to run the relevant commands, or run them yourself in Terminal. Use the same Mac account you used for installation and review any permission prompts. If you installed from a local copy of the repository, update that copy first.
    - **Claude Desktop (Code tab)** — Use the Claude Code CLI to run `claude plugin update bandroom@bandroom-mcp`.

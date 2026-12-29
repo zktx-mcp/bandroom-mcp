@@ -68,13 +68,15 @@ def test_what_is_written_stays_with_the_note_it_was_written_for(song: Session) -
     express(store, {"notes": 7, "dyn": -60}, {"notes": [2, 3], "brec": 30})
     assert held(store) == {2: {"brec": 30}, 3: {"brec": 30}, 7: {"dyn": -60}}  # the second time apart from the first
     # one time of the section transposed: the fit is written again, the expression is not
-    payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 2}]}))
+    stale = payload(tool(song, "set_structure", {"occurrence_settings": [{"occurrence": {"last": "A"}, "transpose": 2}]}))
+    assert stale["lyrics_stale"] == ["lead"] and stale["expression"]["not_sung"]["by_track"] == {"lead": 3}
     assert "notes" not in read(store) and len(read(store)["not_sung"]) == 3  # no note is sung while the fit is stale
     write(store, "lead", EVERY, language="en")
     assert held(store) == {2: {"brec": 30}, 3: {"brec": 30}, 7: {"dyn": -60}}
     # the two times change places, and the notes sung are the same ones, so the fit stands: each has its own still
     first, between, last = (occurrence.id for occurrence in sending(store.state).layout.occurrences)
-    payload(tool(song, "set_structure", {"occurrences": [{"section": "A", "id": last}, {"section": "B", "id": between}, {"section": "A", "id": first}]}))
+    moved = payload(tool(song, "set_structure", {"occurrences": [{"section": "A", "id": last}, {"section": "B", "id": between}, {"section": "A", "id": first}]}))
+    assert "expression" not in moved
     assert views.lyrics_view(store.state, "lead")["state"] == "current"
     assert held(store) == {2: {"dyn": -60}, 7: {"brec": 30}, 8: {"brec": 30}}
 
@@ -102,6 +104,39 @@ def test_what_is_written_stays_with_the_note_it_was_written_for(song: Session) -
     assert [entry["guide"] for entry in read(store)["not_sung"]] == [None, None]
     store.append("ai.main", "expression_written", {"track": "lead", "notes": [{"not_sung": "all", "clear": True}]})
     assert read(store) == {} and "expression" not in store.state["tracks"]["lead"]
+
+
+def test_a_copy_replacing_one_occurrence_keeps_its_expression_apart_even_with_a_current_fit(song: Session) -> None:
+    store = song["store"]
+    sung(store)
+    express(store, {"notes": 2, "dyn": -20}, {"notes": 7, "dyn": -60})
+    store.append("human", "track_updated", {"track": "lead", "owner": "human"})
+    lead = store.state["tracks"]["lead"]
+    order = payload(tool(song, "get_state"))["occurrences"]
+    answer = payload(tool(song, "set_structure", {"sections": [{"name": "C", "copy_of": "A"}],
+                                                 "occurrences": order[:2] + [{"section": "C", "id": None}]}))
+    summary = answer["expression"]["not_sung"]
+    assert summary["count"] == 1 and summary["by_track"] == {"lead": 1} and "lyrics" in summary["read_more"]
+    assert "lyrics_stale" not in answer and store.state["tracks"]["lead"] == lead
+    lyrics = payload(tool(song, "get_state", {"detail": "lyrics", "track": "lead"}))
+    assert lyrics["state"] == "current" and held(store) == {2: {"dyn": -20}}
+    kept, = lyrics["expression"]["not_sung"]
+    assert kept["key"][1] == order[2]["id"] and kept["set"] == {"dyn": -60} and kept["occurrence"] is None
+    job = singing.job(singing.line(store.state, "lead"))
+    assert [s["expression"] for p in job["phrases"] for s in p if "expression" in s] == [[{"dyn": -20}]]
+
+
+def test_structure_counts_kept_expression_without_a_fit_even_in_a_short_answer(song: Session) -> None:
+    store = song["store"]
+    sung(store)
+    express(store, {"notes": [2, 7], "dyn": -40})
+    write(store, "lead", text=None)
+    payload(tool(song, "set_structure", {"sections": [{"name": "B", "bars": 85}]}))
+    payload(tool(song, "set_song_info", {"markers": [{"bar": i, "text": f"mark {i}"} for i in range(6, 86)]}))
+    reply = tool(song, "set_structure", {"sections": [{"name": "B", "bars": 1}]})
+    summary = payload(reply)["expression"]["not_sung"]
+    assert summary["count"] == 2 and "by_track" not in summary and "lyrics" in summary["read_more"]
+    assert len(reply["content"][0]["text"].encode()) <= 2048
 
 
 def test_a_note_the_songs_end_cuts_short_keeps_all_that_is_written_for_it(song: Session) -> None:

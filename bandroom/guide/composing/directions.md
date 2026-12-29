@@ -30,7 +30,11 @@ The tables below give the usual musical terms and a few plain ways of saying the
 
 ## Only this occurrence
 
-One pass of a repeat is not an occurrence: for one pass, write the repeat out as bars of its own. For one occurrence of a section that stays in the song, give it its own section with `copy_of` in one `set_structure` call (see `structure`):
+**Check vocals before changing the arrangement.** Even a change for the drums can affect a vocal on another track. Replacing an occurrence gives the copy a new ID. Writing out a repeat can change the pass or position of a note. The next render leaves out expression kept for the old notes, even if the melody and fit stay the same.
+
+Use `get_state` with `detail="song"` to find the vocals and guides. Check each affected vocal's `detail="lyrics"` and its guide's `detail="melody"`, including for unselected, muted or locked tracks. Match the notes with expression to the occurrences and passes you're changing. Explain what would stop applying. If that effect is unclear or outside the person's instructions, ask before changing anything. A lock still prevents you from writing that vocal or asking it to sing. Only the person can unlock it.
+
+For a single pass, write the repeat out as bars of its own. For one occurrence of a section that stays in the song, give it its own section with `copy_of` in one `set_structure` call (see `structure`):
 
 1. Read the summary's `occurrences` and the source's `occurrence_settings` (`detail="section"`). For each field (`transpose`, `repeat_bars`, `appended_bars`, `tempo_map`, `key_changes`) the visit used its own `id` row if that row has the field, otherwise the source's `last` row if the visit was the source's last.
 2. Check those values before any edit. The copy takes no occurrence setting, and its new row accepts only what a new write accepts: a repeat inside the copy's written bars, tempo and key marks where it plays. A value kept outside them (a repeat past the written bars, a mark in `not_played`) is refused (`BAD_SECTION`, `BAD_TEMPO`, `BAD_KEY`), yet can still shape what plays, as a ramp toward a kept mark does. If one is there, tell the person what the copy would lose before changing anything.
@@ -38,7 +42,7 @@ One pass of a repeat is not an occurrence: for one pass, write the repeat out as
 4. Replacing an earlier visit, leave the source's `last` row as it is: it still belongs to the visit after.
 5. Replacing the last visit, the source's `last` fields now reach its new last visit, except a field that visit's own `id` row has. `unset` them on the source's `last` row unless the person wants them there. `unset` takes a whole field, kept entries included, so ask the person first about a field that keeps one.
 
-Then read `get_selection` again: the selected bars may hold other music now. Compare both visits' tempo, key and held values in `detail="performed"` with what you read before. It lists no notes, so ask the person to listen before you change the copy's clip.
+After either change, read `get_selection` again. The selected bars may hold other music now. Compare the visits' tempo, key and held values in `detail="performed"` with what you read before. Recheck each affected vocal's fit, sung notes and `expression.not_sung` in lyrics detail. A saved recording still plays as before, so listening alone cannot check the next render. Tell the person what changed and ask them to listen before changing the copy's clip.
 
 ## Loudness
 

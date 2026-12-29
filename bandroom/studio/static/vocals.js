@@ -136,6 +136,7 @@ studio.vocalHead = (el, v, project) => {
   info.onclick = (e) => {
     e.stopPropagation(); // its own action: the track is not focused or picked by it
     showGiven(project, v);
+    givenDialog.showModal();
   };
   detail.prepend(info);
   el.title = [
@@ -151,28 +152,29 @@ studio.vocalHead = (el, v, project) => {
   ].filter(Boolean).join("\n");
 };
 
-// What a vocal track is sung with (``/api/sing/given``, the same as an AI's lyrics read gives it), read only when the
-// person asks on the track's head, never with a song read: the expression written for it now, what is kept for notes it
+// What a vocal track is sung with (``/api/sing/given``, the same as an AI's lyrics read gives it), read only while
+// the person has its details open: the expression written for it now, what is kept for notes it
 // does not sing, and of the render it plays, when it keeps one (core.vocals ``told_given``), its voice and any vocoder, how its words
 // were said, whether its pitch was predicted, the engine's remarks, the expression it was sung with beside the lines of the
 // engine's score for it, and each phrase's phonemes with the note of their word, their times on the song, their pitch and
 // what the engine settled for each. What the engine's score had, not what is heard.
 const givenDialog = $("given-dialog");
-let givenAsked = 0; // the newest ask: an answer to an older one, or of a project no longer served, says nothing
+let givenAsked; // the newest request, including the revision and render the page showed when it asked
 async function showGiven(project, v) {
-  const asked = ++givenAsked;
-  $("given-title").textContent = renderTitle(v.track, v.current?.id);
+  const asked = { track: v.id, revision: studio.song.revision, render: v.current?.id, line: v.line };
+  givenAsked = asked;
+  const current = () => givenDialog.open && asked === givenAsked;
+  $("given-title").textContent = v.track;
   $("given-text").replaceChildren();
   $("given-status").textContent = "Reading…";
-  if (!givenDialog.open) givenDialog.showModal();
   let told;
   try {
     told = await api(`/api/sing/given?${projectQuery(project)}&track=${v.id}`);
   } catch (err) {
-    if (asked === givenAsked) $("given-status").textContent = `${err?.code ?? "FAILED"}: ${err?.message ?? err}`;
+    if (current()) $("given-status").textContent = `${err?.code ?? "FAILED"}: ${err?.message ?? err}`;
     return;
   }
-  if (asked !== givenAsked) return;
+  if (!current()) return;
   $("given-title").textContent = renderTitle(told.name, told.render);
   $("given-status").textContent = told.given ? sungFrom(told.given)
     : told.given_unavailable ? `What it was sung from cannot be read now: ${told.given_unavailable.message}` : "It keeps no render.";
@@ -180,7 +182,7 @@ async function showGiven(project, v) {
   $("given-text").replaceChildren(...[
     ...under("Expression written now, for its next render", notes?.map(([number, at, set]) => `Note ${number} (${at}): ${inWords(set)}`)),
     ...under("Expression kept for notes it does not sing now", notSung?.map(({ pitch, at, section, occurrence, pass, set }) =>
-      `${pitch}${section === null ? ", in a section that is gone" : ` at ${at} of ${section} (occurrence ${occurrence}, pass ${pass})`}: ${inWords(set)}`)),
+      `${pitch}${section === null ? ", in an occurrence outside the current order" : ` at ${at} of ${section} (occurrence ${occurrence}, pass ${pass})`}: ${inWords(set)}`)),
     ...(told.given?.remarks ?? []),
     ...under("Expression this render was sung with, and the lines the engine's score had for it ([ticks from the note's start, value], read every 5 ticks)",
       sung?.notes.flatMap(([number, start, set, lines]) => [`Note ${number} (${start.toFixed(3)} s): ${inWords(set)}`,
@@ -205,10 +207,16 @@ function sungFrom({ voice, vocoder, methods, voice_color: color, pitch }) {
   return `What it was sung from, not what is heard. Voice ${voice}${vocoder ? ` with the vocoder ${vocoder}` : ""}`
     + `${color ? `, color ${color}` : ""}; words said by ${[...new Set(Object.values(methods))].join(", ")}; pitch: ${pitch}.`;
 }
-$("given-close").addEventListener("click", () => givenDialog.close());
-document.addEventListener("project", () => {
-  givenAsked++;
-  if (givenDialog.open) givenDialog.close();
+const closeGiven = () => givenDialog.close();
+$("given-close").addEventListener("click", closeGiven);
+document.addEventListener("project", closeGiven);
+document.addEventListener("song", () => {
+  if (!givenDialog.open) return; // includes a native close with Escape
+  const v = vocalWithId(givenAsked.track);
+  if (!v) return closeGiven();
+  // A new render can replace the old one without a song edit. A mute or a request alone changes neither.
+  if (studio.song.revision !== givenAsked.revision || v.current?.id !== givenAsked.render || v.line !== givenAsked.line)
+    showGiven(studio.song.project, v);
 });
 
 // A vocal track's lane (app.js ``drawArrange`` calls this as it draws it, at the arrangement's width and song length,

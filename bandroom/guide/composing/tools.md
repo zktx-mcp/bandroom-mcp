@@ -95,7 +95,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 - **No note before a section starts.** The earliest position is `1:1:0`.
 - **A note may run past its section's end** into what follows, written in the clip where it starts. Past the end of the song it is cut when it plays. Section starting values apply even under a ringing note. Portamento control (84) gets no starting value (see `automation`).
 - **Same-pitch notes may overlap**, nest or start together on one track; the file keeps each note as written, from its start to its end.
-- **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. See `structure` and `tempo`.
+- **Occurrences share clips.** Use occurrence settings to vary the performance, or an independent section with `copy_of` to vary the writing. Before replacing an occurrence, check the vocals as described in `directions`. The copy does not inherit vocal expression. See `structure` and `tempo`.
 - **Bends stay within the track's bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`) or an entry gives another where the bend plays (see `channel`).
 - **Drum tracks.** The first plays on MIDI channel 10; each other drum track gets its own channel as a drum part (a Roland GS message). A track cannot change between drums and a pitched instrument.
 - **15 instrument tracks besides the first drum track** can play in MIDI. Vocals use no channels. With more, tracks that play nothing (no notes, no automation) give up their channel but keep texts and system exclusive; if more than 15 still play, the export fails (`TOO_MANY_TRACKS`: see `errors`).

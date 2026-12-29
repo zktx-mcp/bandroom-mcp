@@ -37,7 +37,11 @@ After changing the melody, ask the assistant to refit the words. Press **Sing** 
 
 ### Shape how it is sung
 
-Ask the assistant for what you want to hear: "follow how the guide swells", "slide into the last word", "less vibrato in bar 12". It writes the vocal's level, pitch and voice note by note, and can take what the guide plays as a start. Press **Sing** to hear it. A later change to the guide doesn't change the vocal, so ask again to start over from the guide. **ⓘ** shows the expression written now and, for the kept render, what was written and what the engine was given for each note and sound. Only listening tells what is heard. A voice takes only some controls. When it can't take one you asked for, the render is refused with the reason and the last recording stays. See [Expression](../bandroom/guide/composing/expression.md).
+Ask the assistant for what you want to hear, such as "follow how the guide swells", "slide into the last word" or "less vibrato in bar 12". It writes the vocal's level, pitch and voice note by note, and can take what the guide plays as a start. Press **Sing** to hear it. Later guide edits leave those directions stored on the vocal. Ask again to start over from the guide.
+
+**ⓘ** shows the expression written now and what the engine received for the saved recording. It follows changes while open. Each occurrence and repeat pass has its own directions. Replacing a chorus with a copy or writing out a repeat can leave directions on the original notes, even on a locked vocal whose words still fit. Check the entries kept for notes the vocal no longer sings. Your recording stays the same, but the next render omits those directions.
+
+Only listening tells what is heard. A voice takes only some controls. When it can't take one you asked for, the render is refused with the reason and the last recording stays. See [Expression](../bandroom/guide/composing/expression.md).
 
 ### Check voice files
 
@@ -62,5 +66,13 @@ A failed download is not repeated while the server runs. Follow the reason shown
 | WAV | **Download WAV** or ask for `common.wav`. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
 
 Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into the project. Only **Replace** in the local dialog permits overwriting an existing file. A switch of active work during confirmation stops that export.
+
+Keep your original soundfonts. Other players may interpret pan and effects differently. Check the exported file in the player you intend to use, especially in these cases.
+
+- If RMIDI changes a kit's program number, a drum sound with a fixed key and program-specific tuning may play at a different pitch even when the file passes Bandroom's check.
+- With custom GS messages that send the same instrument choice to both rhythm and melody parts, Bandroom can refuse RMIDI even when another bank would work.
+- Studio's synthesizer ignores linked modulators when loading SF2 files. Their effect can be missing from playback and RMIDI alike.
+
+Ordinary MIDI keeps your instrument numbers. Load the original sounds separately in a player that supports their features. Choose WAV to keep the Studio mix, including any limitations you heard there.
 
 An assistant can request a passage without exporting a file. Bandroom keeps no copy of the audio it returns. [AI listening](../bandroom/guide/composing/listening.md) explains what the app receives, which parts are included and why delivery alone cannot establish what the assistant heard.

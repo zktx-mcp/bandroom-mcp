@@ -7,6 +7,7 @@ from bandroom import db, host, soundfont, works
 from bandroom.cli import main
 from bandroom.core.events import EventStore
 from bandroom.core.project import GUIDE_BEGIN
+from bandroom.core.state import NEW_SONG
 from bandroom.dsl import compile_notes
 from bandroom.server import create_server
 from bandroom.workspace import project_in
@@ -51,6 +52,25 @@ def test_init_and_export(tmp_path, cd, capsys):
 
     assert run(["export", "--at-revision", "3"]) == 0
     assert (root / "exports" / "at-000003.mid").is_file()
+
+
+@pytest.mark.parametrize("revision", [2, 6])
+def test_export_checks_and_reads_the_revision_of_one_work(song, revision, monkeypatch, cd, capsys):
+    """Another draft takes the place of the work just checked. Even a revision both have belongs to that work."""
+    ws = song["ws"]
+    cd(ws.root)
+    latest = EventStore.latest_revision
+
+    def switch_after_read(store):
+        result = latest(store)
+        monkeypatch.setattr(EventStore, "latest_revision", latest)
+        works.new_work(ws, {"title": "Another", **NEW_SONG, "main_app": "mcp-client"})
+        return result
+
+    monkeypatch.setattr(EventStore, "latest_revision", switch_after_read)
+    assert run(["export", "--at-revision", str(revision)]) == 1
+    assert "WORK_REPLACED" in capsys.readouterr().err
+    assert not list(_file(ws.exports_dir).iterdir())
 
 
 def test_export_warns_when_a_clip_compiles_differently_than_when_it_was_written(project, monkeypatch, cd, capsys):
