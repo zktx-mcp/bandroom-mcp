@@ -1,6 +1,6 @@
 {
   "name": "bandroom-mcp",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "A local MCP studio where your AI app writes songs with you, exported as MIDI or WAV.",
   "license": "MIT",
   "mcpName": "io.github.zktx-mcp/bandroom-mcp",

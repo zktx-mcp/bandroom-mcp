@@ -101,7 +101,7 @@ Ready to add another instrument? Ask, “Add a simple bass line that follows the
 
 Instead of a plugin, register **one** local stdio MCP server named `bandroom` for your account in your app's MCP settings. Both choices need Node.js and npm from [Check your setup](#1-check-your-setup).
 
-- **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.6`
+- **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.7`
 - **An installed command:** run `npm install --global bandroom-mcp`, then register `bandroom-mcp` without arguments.
 
 Neither needs the plugin commands above. Then continue from [Open a folder for your song](#3-open-a-folder-for-your-song). You get the same tools, composing guide and Studio. Only the plugin adds the [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills).

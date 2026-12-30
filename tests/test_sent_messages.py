@@ -167,7 +167,7 @@ def test_the_conductor_track_reads_back_too(two) -> None:
 
 
 def test_what_is_read_is_what_the_file_has(two) -> None:
-    payload(tool(two, "set_track", {"track": "Lead", "texts": [{**B1, "text": "숨 "}], "system_exclusive": [{**B1, "data": [65, 16, 66, 18, 64, 0, 127, 0, 65]}],
+    payload(tool(two, "set_track", {"track": "Lead", "texts": [{**B1, "text": "café "}], "system_exclusive": [{**B1, "data": [65, 16, 66, 18, 64, 0, 127, 0, 65]}],
                                     "sequencer_specific": [{**B1, "data": [0, 0, 65, 200]}], "channel_messages": [{**B1, "beat": 3, "pitch_bend": -300}]}))
     payload(tool(two, "set_track", {"track": "Bass", "port": 2, "channel": 5, "mode_messages": [{**B1, "message": "all_notes_off", "port": 1}, {**B1, "beat": 2, "message": "all_notes_off"}]}))
     midi = exported(two)

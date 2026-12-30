@@ -34,7 +34,7 @@ There is no song undo. See [History and backups](../bandroom/guide/composing/his
 
 ## Update Bandroom
 
-**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Bandroom opens only work files and backups in its own format. A backup preserves the format and cannot convert a song. If the format changes, use the version that made the song to keep working on it. Use a separate project folder for new work with the new version. Keep one server registration in your app.
+**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). This version opens work files and backups in format 8. Other formats are incompatible. A backup preserves the format and cannot convert a song. If the format changes, use the version that made the song to keep working on it. Use a separate project folder for new work with the new version. Keep one server registration in your app.
 
 Updates leave project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
 
