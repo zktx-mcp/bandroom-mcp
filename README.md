@@ -55,7 +55,7 @@ codex plugin marketplace add zktx-mcp/bandroom-mcp
 codex plugin add bandroom@bandroom-mcp
 ```
 
-The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. It also gives your assistant [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills) for instruments, vocals and the mix. Install once per account and skip manual server registration.
+The plugin starts Bandroom through `npx`, which downloads the package from npm if needed. Its [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills) point your assistant to the manuals in your project. Install once per account and skip manual server registration.
 
 On supported systems, the server downloads a missing singing engine in the background from this project's GitHub release when it starts. On Apple silicon the engine alone is about 52 MB to download and 147 MB unpacked in your user cache. You can compose meanwhile. If the download fails, start a new session to try again. Only new vocal renders require the engine. Studio shows whether it is ready once the song has a vocal track.
 
@@ -95,6 +95,7 @@ Ready to add another instrument? Ask, “Add a simple bass line that follows the
 
 - [Work in Studio](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md) to choose sounds, mark passages and balance the mix. **Download WAV** saves the mix with any unmuted rendered vocals. MIDI and RMIDI carry lyric events without recorded voices.
 - [Add singing](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/studio.md#add-singing) with your own Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any needed pronunciation files. You can write lyrics without them.
+- **Reuse a sound.** Ask your assistant to save a piano sound and its volume as a project preset, then apply it to another song in this folder. You can also ask it to keep your mixing method as a personal skill. Both use your app’s file permissions.
 - [Manage projects and updates](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md) or [troubleshoot a project](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#troubleshooting).
 
 ## Other ways to install
@@ -104,7 +105,7 @@ Instead of a plugin, register **one** local stdio MCP server named `bandroom` fo
 - **Without installing Bandroom first:** `npx -y bandroom-mcp@0.0.7`
 - **An installed command:** run `npm install --global bandroom-mcp`, then register `bandroom-mcp` without arguments.
 
-Neither needs the plugin commands above. Then continue from [Open a folder for your song](#3-open-a-folder-for-your-song). You get the same tools, composing guide and Studio. Only the plugin adds the [composing skills](https://github.com/zktx-mcp/bandroom-mcp/tree/main/plugins/bandroom/skills).
+Neither needs the plugin commands above. Then continue from [Open a folder for your song](#3-open-a-folder-for-your-song). You get the same tools, composing guide, project manuals and Studio.
 
 ## Reference
 

@@ -160,8 +160,8 @@ def read_bytes(path: Any, *, nofollow: bool = False) -> bytes:
     return _call("read", {"path": _text(path), "nofollow": nofollow})
 
 
-def read_text(path: Any) -> str:
-    return read_bytes(path).decode("utf-8")
+def read_text(path: Any, *, nofollow: bool = False) -> str:
+    return read_bytes(path, nofollow=nofollow).decode("utf-8")
 
 
 def read_range(path: Any, offset: int, size: int) -> bytes:

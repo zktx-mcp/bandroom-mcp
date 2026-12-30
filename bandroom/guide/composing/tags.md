@@ -13,7 +13,7 @@ Tags and memos are about the song, not in it. They are not in the MIDI file, and
 - `text` is the first memo, and is optional: a tag given only a name has no memos yet (as when the person saves only a title in the studio), and its memos come with `write_memo`. Given, it is not blank and may have line breaks.
 - `status` belongs to the first memo: give it only with `text`.
 
-When the person says "remember this" or gives a direction meant to last, write it as a tag and tell them in one line that you did.
+When the person gives a lasting direction for this song, write it as a tag and tell them. A request to save a reusable method or project preset alone authorizes no song edit. See the guide overview.
 
 ## Where a tag is
 

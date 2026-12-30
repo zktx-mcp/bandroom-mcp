@@ -168,6 +168,12 @@ expect(packed.name === name && packed.version === version, `the package packed i
 for (const file of ["package.json", "dist/main.mjs", "bandroom/__init__.py", "bandroom/guide/project.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "SOURCE-AVAILABILITY.md"]) {
   expect(files.has(file), `the package lacks ${file}`);
 }
+for (const entry of fs.readdirSync(path.join(ROOT, "bandroom/guide/skills"), { withFileTypes: true })) {
+  if (entry.isDirectory() && !entry.name.startsWith(".")) {
+    const file = `bandroom/guide/skills/${entry.name}/SKILL.md`;
+    expect(files.has(file), `the package lacks ${file}`);
+  }
+}
 for (const folder of ["LICENSES/", "vendor/python/", "bandroom/studio/static/vendor/"]) {
   expect([...files].some((file) => file.startsWith(folder)), `the package holds nothing in ${folder}`);
 }

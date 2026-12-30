@@ -10,7 +10,6 @@ from pathlib import Path
 
 import bandroom
 from bandroom import mcp_tools
-from bandroom.core.project import guide_text
 from bandroom.dsl.automation import MIX_CONTROLLERS
 from bandroom.midi import numbers
 from bandroom.core.lookup import BLOCKS, block_guide
@@ -120,11 +119,12 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
     known |= {server["command"] for server in launchers.values()}
     texts = {
         "the server instructions": server_of(song).instructions,
-        "AGENTS.md": guide_text(),
+        "AGENTS.md": (root / "bandroom/guide/project.md").read_text(encoding="utf-8"),
         **{name: (root / name).read_text(encoding="utf-8") for name in ("README.md", "docs/projects.md", "docs/studio.md")},
         **{f"the guide's {topic}": guide(topic)["text"] for topic in ["index", *guide_topics()]},
         **{f"{t['name']}'s description": t.get("description") or "" for t in tools},
-        **{f"the skill {path.parent.name}": path.read_text(encoding="utf-8") for path in (root / "plugins" / "bandroom" / "skills").glob("*/SKILL.md")},
+        **{str(path.relative_to(root)): path.read_text(encoding="utf-8")
+           for tree in ("plugins/bandroom/skills", "bandroom/guide/skills") for path in (root / tree).glob("*/SKILL.md")},
     }
     topics = {(where, topic) for where, text in texts.items() for topic in re.findall(r"`get_guide\(['\"](\w+)['\"]\)`", text)}
     assert {(where, topic) for where, topic in topics if topic not in guide_topics()} == set()

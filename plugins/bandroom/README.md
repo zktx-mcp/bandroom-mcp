@@ -28,7 +28,7 @@ A new project tries to download the default soundfont and its license. If either
 
 ## Shape the music
 
-The plugin also gives your assistant three composing skills. Describe what you want to hear, and it can use the one that fits.
+The plugin points your assistant to the manuals your project uses. A direct npm connection follows those same manuals. You can keep a personal method or reuse settings across songs with [project presets](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#skills-and-project-presets).
 
 - [Play the instruments](skills/play-instruments/SKILL.md): “The strings sound stiff. Let them breathe with the melody.”
 - [Shape the vocals](skills/shape-vocals/SKILL.md): “Sing the verse like a quiet ballad and add a harmony to the last chorus.”

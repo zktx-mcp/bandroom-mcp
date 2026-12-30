@@ -32,7 +32,8 @@ from bandroom.core.checks import SHOWN, midi_checks
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import call_deadline, export_project
-from bandroom.core.project import MAIN_APP, guide_path
+from bandroom.core.project import MAIN_APP
+from bandroom.manuals import guide_path, manual as project_manual, overview
 from bandroom.core.selection import load_selection
 from bandroom.core.sounds import matching, sound_list
 from bandroom.core.tool_input import check_argument_names, supplied
@@ -946,16 +947,34 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Read the composing guide",
         "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
         "notes sound played rather than mechanical. Without topic: the overview and the list of topics. "
-        "Read it before writing or changing music. "
+        "Read it at startup for project manuals and before writing music. With manual alone, preview the installed proposal and get its offer ID "
+        "for update_manual. Read the active manual at its project path through the host. "
         "block, in place of topic: every setting of one block of the synthesizer, with the values it takes and the systems it runs in: "
         f"{', '.join(BLOCKS)}. type, with a block that lists types: that type's parameters, with their defaults, what they do and what their numbers stand for (scale)."
     )
-    def get_guide(topic: str | None = None, block: str | None = None, type: str | None = None) -> dict[str, Any]:
+    def get_guide(topic: str | None = None, block: str | None = None, type: str | None = None, manual: str | None = None) -> dict[str, Any]:
+        if manual is not None:
+            require(topic is None and block is None and type is None, "BAD_ARGUMENT", "Give manual alone", where="manual")
+            return project_manual(ws, manual)
         if block is None:
             require(type is None, "BAD_ARGUMENT", "type is one of a block's types: give block too", where="type", hint=f"Blocks with types: {', '.join(TYPED_BLOCKS)}.")
-            return guide(topic)
+            page = guide(topic)
+            if page["topic"] == GUIDE_INDEX:
+                page.update(overview(ws))
+            return page
         require(topic is None, "BAD_ARGUMENT", "Give a topic or a block, not both", where="topic")
         return block_guide(block, type)
+
+    @tool(
+        "Record a project manual choice",
+        "Main agent only. Give manual and offer from get_guide(manual=...). Explain the proposal and any local edits or deletion first. "
+        "Use decision='adopt' only with the person's approval to install that text, including explicit consent to replace or restore a local copy. "
+        "Use decision='defer' for their refusal. No answer means no call. The project guide ('project') is a separate choice. "
+        "Affects all works' guidance without editing a song, personal skills or presets."
+    )
+    def update_manual(manual: str, offer: str, decision: Literal["adopt", "defer"]) -> dict[str, Any]:
+        _main_only(caller(), "update a project manual")
+        return project_manual(ws, manual, offer=offer, decision=decision)
 
     @tool(
         "Save a MIDI file",
@@ -1210,7 +1229,7 @@ def guide(topic: str | None) -> dict[str, Any]:
 
 
 def _main_only(agent: str, action: str) -> None:
-    """Only the main agent manages works and save points (NOT_MAIN, as the write rules refuse a change
+    """Only the main agent manages works, save points and project settings (NOT_MAIN, as the write rules refuse a change
     that is the main agent's): known by its id (``workspace.MAIN_AGENT_ID``), since there may be no work to read its
     role from."""
     require(agent == MAIN_AGENT_ID, "NOT_MAIN", f"{agent} may not {action}", hint="Ask the main agent to do this.")
@@ -1485,7 +1504,7 @@ class _Tool:
 
 # Opening and creating work with no active song must remain possible. Only active-work writes
 # depend on the work the client last read when the call was queued.
-PROJECT_WRITES = frozenset({"set_soundfont", "open_work", "create_work"})
+PROJECT_WRITES = frozenset({"update_manual", "set_soundfont", "open_work", "create_work"})
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "export_midi", "export_wav", "sing",

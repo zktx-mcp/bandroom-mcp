@@ -22,8 +22,20 @@ Finish any edits, renders and exports first. Move or copy **the whole folder**, 
 | `resources/` | Shared instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep these originals with the project. |
 | `references/` | Reference material you bring in. Bandroom leaves it alone. MIDI, RMIDI and audio files cannot be imported as songs or tracks. |
 | `.bandroom/` | Hidden project data, including bar selections, notices of edits and which soundfonts you said are General MIDI. Keep this folder intact. |
-| `AGENTS.md` | Guidance for your assistant. The `connect` command does not refresh it. |
+| `AGENTS.md` | Project instructions. You can update the marked Bandroom section separately. |
+| `skills/system/` | Shared Bandroom usage manuals supplied at setup. |
+| `skills/user/` | Personal methods you keep for this project. |
+| `presets.json` | Optional named settings shared by the project's works. |
 | `exports/` | Export destinations. See [Export your song](studio.md#export-your-song). |
+
+### Skills and project presets
+
+The plugin and direct npm connection both use this project's system skills. Your assistant reads the relevant manual and follows your instructions. It may need permission to read project files. A project skill need not appear in an app menu.
+
+- **Keep a method.** “Save my way of comparing voices as a user skill.” A method lives in `skills/user/<name>/SKILL.md`. Name it when you want to use it. For example, “Use my voice comparison method on this chorus.”
+- **Keep settings.** “Save the sound and volume of Keys as Soft Piano.” Then, in another song, “Apply Soft Piano to Intro Keys.” Your assistant manages project presets through your app's file tools, creating `presets.json` on the first save. It uses Bandroom tools to edit the song. Changing a preset later leaves both songs alone.
+
+If access is missing, the assistant should explain what it could do and what remains. Your method and preset files belong to this project. Include them when copying it.
 
 ### Keep a draft
 
@@ -48,6 +60,8 @@ Updates leave project folders intact. When the new version uses another singing 
    - **Installed command** — Run `npm install --global bandroom-mcp` again.
 2. Restart your app or its Bandroom MCP server. Ask the assistant to stop the old Studio server and start a new one. The old page still uses the earlier installation.
 3. Open the project folder in a local desktop session and ask the assistant to check `--version` using the command line from the restarted server. A global command on your PATH can point to a different installation. Check the song in the new Studio page.
+
+**Choose manual updates separately.** Your assistant compares the installed manuals with the project's copies and explains available changes. Choose which to adopt, including the Bandroom section of `AGENTS.md` separately. Your edits or deletions stay unless you explicitly ask to replace or restore them. A refusal applies to that offer across works and conversations. You can ask to revisit it. With no answer your files stay as they are. Updating manuals leaves your own guidance, personal skills, presets and songs intact. The `connect` command only retries soundfont setup.
 
 For a first installation from a local copy, follow [Getting Started](../README.md#getting-started) and replace the repository name in the marketplace command with the path to your copy. Use just one marketplace.
 

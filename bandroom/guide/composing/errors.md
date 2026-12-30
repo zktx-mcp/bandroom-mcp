@@ -6,6 +6,9 @@ Errors include `code`, `message`, `where` and `hint`; `affected` can name sectio
 
 | Code | Means | Do |
 |---|---|---|
+| `MANUAL_CHANGED` | The offer does not match this manual and the compared texts. No choice was applied. | Read the proposal and project text again. Confirm any changed scope before acting. |
+| `MANUAL_FAILED` | A manual, the project's decision record or its folder could not be read or written. The message says which operation failed. | Leave unreadable data intact. Report what happened and check `get_guide()` before retrying. If installation succeeded but recording failed, follow the overview. Other guide topics still work. |
+| `GUIDE_MARKERS`, `GUIDE_NOT_A_FILE` | The project guide has ambiguous marker lines or is not a plain file. | Ask the person to check `AGENTS.md`. Leave the file alone. Never rerun init in an existing project. |
 | `NOT_MAIN` | The action requires the main agent, including creating, opening and copying works and marking points. | See `tools` and `history`. |
 | `NOT_OWNER` | The person locked the track (its owner is `human`). | Tell the person what you would change, or ask them to unlock it in the studio. |
 | `NO_STRUCTURE` | The song has no structure yet. | `set_structure` writes it. |

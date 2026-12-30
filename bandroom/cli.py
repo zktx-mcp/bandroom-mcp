@@ -95,6 +95,8 @@ async def _init(args: argparse.Namespace) -> int:
 
     result = await create_project(host.cwd(), title=args.title, key=args.key, bpm=json_number(args.bpm), time_sig=args.time_sig)
     print(f"Created Bandroom project in {result.workspace.root}")
+    for warning in result.manual_warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     _report_soundfonts(result.workspace, result.soundfonts, "warning")
     print(result.listening)
     print('Next: with this folder open in the AI app, ask for what you want, such as "Write a gentle piano accompaniment."')

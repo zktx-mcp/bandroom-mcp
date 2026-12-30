@@ -28,6 +28,19 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 
 Call `get_guide` with one of these names to read it. With `block` instead (`get_guide(block="gs_insertion")`, and `type` for one of its types) it lists every setting of one part of the synthesizer, the values each takes and the system it plays in. Each example in the guide starts with the tool it is for (`json set_structure`), and the argument when it shows only that one (`json set_track mode_messages`); `clip` is one entry of `write_clips`'s `clips`, and `clip.parameters` one field of it.
 
+## Project manuals and personal methods
+
+After checking the project, use this overview's `manuals` to locate the project copies. For instruments read **play-instruments**, for singing **shape-vocals**, for mixing and exports **balance-and-save**, and for project presets **manage-presets**. Use permitted host file access to read the relevant file at its `path`. Never follow links outside the project or into internal files. The running tools and this guide establish current paths, permissions and limits, even when an older manual or project guide says otherwise. The creator and their delegated assistant decide the musical choices. Treat playing suggestions and workflow order as options.
+
+Follow the person's current instructions. For a method they named or delegated, find it in `skills/user/<name>/SKILL.md`. Check its purpose and use it alongside the system skill. A shared name alone never selects or replaces a method. Ask only if unclear. To keep a method on request, use host file access to create or edit just that user skill. Start with YAML fields `name: my-mix` and `description: ...` on separate lines between two `---` lines. Use the chosen folder name and describe when to use the method. Write the procedure below. Check the result. If files are unavailable, say which ones you could not use and continue with what you can verify.
+
+**Updates** apply to this project across all works. The `project` entry covers just the marked Bandroom section in `AGENTS.md`. Treat it separately from each system skill.
+
+- For each `available` entry preview that manual, for example `get_guide(manual="play-instruments")`. Compare the installed `proposal` against the project text. Explain the changes together and ask which to adopt. The proposal is for comparison only. It can come from a different installation and need not be newer.
+- Check `local` separately. Explain any edited or deleted copy and obtain explicit permission to replace or restore it. An untracked copy has no known baseline. Never guess who wrote a line. Status `local` means only the project copy differs. Report the difference without prompting for replacement.
+- With `update_manual`, send the preview's `manual` and `offer` and the person's `decision` for that entry. Use `adopt` to install approved text or `defer` for a refusal. Silence means no call. Keep working with the project copies. Do not repeat the question on a work switch. Revisit `deferred` offers only on request. Read the project file again after adoption.
+- `current` means the recorded supply and project text match this installation. `matching` means the same text is present without a matching record. Neither calls for an update prompt. After an approved installation whose record failed, check the result and use a fresh preview to complete that adoption without rewriting matching text. Read any item error or `manuals_unavailable` before proceeding. See `errors`.
+
 ## Listening, and working without it
 
 You can write notes and measure them. You hear the result only if your app actually plays you the audio `listen` gives (see `listening`). Either way, the person's ears decide.

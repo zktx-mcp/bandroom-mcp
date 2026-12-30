@@ -28,7 +28,7 @@ INSTRUCTIONS = (
     "what a song can express, and how to make notes sound played rather than mechanical. "
     "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the studio. "
     "`listen` gives the audio of song bars; say you heard it only if you actually did. "
-    "Every change is recorded and listed by `get_history`; the song is changed only by new writes. Errors say where the problem is and, when there is a next step, give it as a `hint`."
+    "Every song edit is recorded and listed by `get_history`; the song is changed only by new writes. Errors say where the problem is and, when there is a next step, give it as a `hint`."
 )
 
 _served: BandroomServer | None = None  # the tools this process serves, once ``start`` set them up
@@ -39,8 +39,8 @@ def instructions(ws: Workspace) -> str:
     folder it acts on and that no other is searched or copied from unasked, how the person's asking to use Bandroom
     there opens the project or makes one (only in the folder the person opened, whatever else is in it), that the song
     is read and changed only with the tools, also when one fails, what to do when an error is not resolved and what a
-    check of a problem shows, that the project's instructions (``AGENTS.md``, which a new project's init writes during
-    the session) are read once the song is open, and how to run Bandroom's commands there with this installation
+    check of a problem shows, that the project's instructions and guide overview are read once
+    the project is identified, and how to run Bandroom's commands there with this installation
     (``workspace.command``), the studio opened as those instructions say."""
     return (
         f"{INSTRUCTIONS} Bandroom works only in the folder it was started in, {ws.root}, never in another. Do not look in "
@@ -57,8 +57,9 @@ def instructions(ws: Workspace) -> str:
         "read or edit the files in work/ or .bandroom/ in its place. Follow an error's hint within what the person asked "
         "of you; if neither the hint nor `doctor` resolves it, stop that task and tell the person what is needed. When "
         "you check a problem, report only the facts it needs: never show a whole settings file, a token or any other "
-        "credential. Once `join` opens the song, read AGENTS.md in that folder, the "
-        "project's instructions (init writes them, so the app may not have loaded them), and follow them. Run Bandroom's "
+        "credential. At the start, once you have identified the project, read its AGENTS.md and call `get_guide()` "
+        "for current limits, project manual paths and any update choices, even if AGENTS.md is missing or older. "
+        "Use the project copies with the person's chosen methods. Run Bandroom's "
         "other commands in that folder the same way, with `connect`, `doctor`, `studio` or `--version` in place of `init`: "
         "that command line runs the installation this server runs, which a `bandroom-mcp` on PATH may not be. `studio` "
         "keeps running, so start it in the background, then open the address it prints in the app's embedded browser as "

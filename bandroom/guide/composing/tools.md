@@ -9,7 +9,8 @@ Read `words` first if a term here is new to you.
 | `join` | Read your agent id, role, song summary and active file and opening ID first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | Tracks and bars marked with Shift. See `directions`. |
-| `get_guide` | This guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
+| `get_guide` | The overview with project manual status, an installed proposal by `manual`, this guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
+| `update_manual` | Record the person's `decision` on one `manual` with its `offer` from `get_guide`. See the guide overview. |
 | `set_structure` | Edit the sections and their order, and copy sections or some of their bars. See `structure`. |
 | `set_song_info` | Change the title, the starting tempo, key and time signature, what the song sends to the whole synthesizer, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's effects: reverb, chorus, delay and equalizer (see `mix`), and the insertion and XG effects (see `effects`). |
@@ -32,7 +33,7 @@ Read `words` first if a term here is new to you.
 | `get_works`, `get_save_points` | List work files or inspect one work’s save points without switching. |
 | `create_work`, `open_work`, `save_point`, `copy_work` | Main agent on request only. Create a song, switch works, mark a moment or copy the active work in full or from a point. See `history`. |
 
-A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `work/`.
+A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep song changes inside the tools. Never edit `.bandroom/` or `work/`.
 
 **Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 

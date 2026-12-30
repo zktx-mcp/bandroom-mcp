@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from bandroom import host, works
+from bandroom import host, manuals, works
 from bandroom.core.state import NEW_SONG
 from bandroom.errors import BandroomError
 from bandroom.listening import NOTICE
@@ -16,12 +16,10 @@ from bandroom.workspace import (
     WORK_DIR,
     Workspace,
     COMMAND,
-    atomic_write_text,
+    gate,
     resolved,
 )
 
-GUIDE_BEGIN = "<!-- bandroom:begin -->"
-GUIDE_END = "<!-- bandroom:end -->"
 MAIN_APP = "mcp-client"  # the app a new song's main agent is registered with (``works.first_events``)
 
 
@@ -29,6 +27,7 @@ MAIN_APP = "mcp-client"  # the app a new song's main agent is registered with (`
 class InitResult:
     workspace: Workspace
     soundfonts: Installed = Installed()  # what the download of the default soundfont did, once the song was made
+    manual_warnings: tuple[str, ...] = ()
     listening: str = NOTICE  # where the audio an AI asks for goes, for the person
 
 
@@ -55,7 +54,7 @@ async def create_project(
 ) -> InitResult:
     """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``work/``,
     ``references/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
-    and, last, the active work with a new song in ``work/`` (``works.new_work``); then the default soundfont is
+    the system skills and the active work with a new song in ``work/`` (``works.new_work``); then the default soundfont is
     downloaded into ``resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
     there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
     (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an
@@ -69,7 +68,7 @@ async def create_project(
         raise _exists(ws, text)
     song = {"title": title or ws.root.name, "key": key, "bpm": bpm, "time_sig": time_sig, "main_app": main_app}
     works.check_song(song)
-    guide = guide_written(ws)
+    guide = manuals.project_guide(ws)
     _check_exports(ws)
     host.make_dir(ws.root, parents=True)
     try:
@@ -82,9 +81,11 @@ async def create_project(
     ws = ws.found()
     host.make_dir(ws.cache_dir, parents=True)
     host.make_dir(ws.exports_dir, parents=True)
-    atomic_write_text(ws.agent_guide, guide)
-    works.new_work(ws, works.FIRST_FILE, song)
-    return InitResult(ws, await install_default(ws))
+    with gate(ws):
+        guide.install()
+        warnings = manuals.supply(ws, guide)
+        works.new_work(ws, works.FIRST_FILE, song)
+    return InitResult(ws, await install_default(ws), tuple(warnings))
 
 
 def _check_exports(ws: Workspace) -> None:
@@ -102,49 +103,3 @@ def _check_exports(ws: Workspace) -> None:
             hint=f"Bandroom needs the name {name} in this folder for the files it exports. Ask the person to move what is there away or to give it "
                  f"another name, then run {COMMAND} init again. Nothing was changed, and no song was created.",
         )
-
-
-def guide_path(*parts: str) -> PurePosixPath:
-    """A file or folder of the guide Bandroom ships (``bandroom/guide``), on this computer's disk."""
-    return PurePosixPath(host.root()).joinpath("bandroom", "guide", *parts)
-
-
-def guide_text() -> str:
-    return host.read_text(guide_path("project.md"))
-
-
-def guide_written(ws: Workspace) -> str:
-    """``AGENTS.md`` with the Bandroom section in it, as ``create_project`` writes it: the section alone when there is no
-    file, added at the end of one that has no marker line, or put in place of the section in one that marks it: one
-    GUIDE_BEGIN line, then one GUIDE_END line, as the section is written (a line that is the marker alone, white space
-    after it aside). A marker mentioned within other text marks nothing and stays as it is. Marker lines otherwise (one
-    alone, either twice, the end first) do not show where the section is, so GUIDE_MARKERS refuses them and the file
-    stays as it is: what lies between them may be the person's own text, and a section added at the end would be cut
-    out with it by the next init. Only a plain file of the folder is written: anything else by that name, a link to a
-    file elsewhere included, is refused (GUIDE_NOT_A_FILE) and left as it is, what it leads to unread."""
-    section = f"{GUIDE_BEGIN}\n{guide_text().strip()}\n{GUIDE_END}\n"
-    found = host.lstat(ws.agent_guide)
-    if found is None:
-        return section
-    if found.kind != "file":
-        raise BandroomError(
-            "GUIDE_NOT_A_FILE", f"{ws.agent_guide.name} here is " + ("a link to another place" if found.kind == "link" else "not a plain file"),
-            where=str(ws.agent_guide),
-            hint=f"Bandroom writes its section only into a plain {ws.agent_guide.name} file in this folder. Ask the person to put "
-                 f"one in its place, or to move it away, then run {COMMAND} init again. Nothing was changed, and no song was created.",
-        )
-    text = host.read_text(ws.agent_guide)
-    lines = text.split("\n")
-    begins = [n for n, line in enumerate(lines) if line.rstrip() == GUIDE_BEGIN]
-    ends = [n for n, line in enumerate(lines) if line.rstrip() == GUIDE_END]
-    if not begins and not ends:
-        return text.rstrip("\n") + "\n\n" + section
-    if len(begins) == len(ends) == 1 and begins[0] < ends[0]:
-        return "\n".join([*lines[:begins[0]], section.rstrip("\n"), *lines[ends[0] + 1:]])
-    raise BandroomError(
-        "GUIDE_MARKERS", f"{ws.agent_guide.name} does not mark one Bandroom section: {len(begins)} {GUIDE_BEGIN} lines and "
-        f"{len(ends)} {GUIDE_END} lines" + (", the end first" if len(begins) == len(ends) == 1 else ""),
-        where=str(ws.agent_guide),
-        hint=f"Leave one {GUIDE_BEGIN} line before one {GUIDE_END} line around the Bandroom section, or remove both to have the "
-             f"section added at the end, then run {COMMAND} init again. The file was not changed, and no song was created.",
-    )

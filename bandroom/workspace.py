@@ -4,6 +4,7 @@
 <project>/
   .bandroom/
     active.json      the chosen work filename and its opening
+    manuals.json     supplied text and deferred changes, by content hash
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
     cache/           the selection made in the studio, what each agent last saw, and the singing engine's folder while it sings
@@ -14,6 +15,10 @@
   work/
     *.bandroom       one independent work per file (bandroom/works.py)
   exports/           requested MIDI and WAV exports by work, past MIDI under at-NNNNNN/
+  skills/
+    system/          project copies of the installed manuals
+    user/            the person's own methods, managed through the host
+  presets.json       optional project presets, managed through the host
   AGENTS.md          project instructions for the assistant
 ```
 
@@ -76,6 +81,14 @@ class Workspace:
     @property
     def gate_path(self) -> PurePosixPath:
         return self.dot / "gate.db"
+
+    @property
+    def manuals_path(self) -> PurePosixPath:
+        return self.dot / "manuals.json"
+
+    @property
+    def system_skills(self) -> PurePosixPath:
+        return self.root / "skills" / "system"
 
     @property
     def soundfonts_path(self) -> PurePosixPath:

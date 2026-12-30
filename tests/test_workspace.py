@@ -7,7 +7,8 @@ import pytest
 from bandroom import host, soundfont, works
 from bandroom.core.events import EventStore
 from bandroom.core.exports import export_project
-from bandroom.core.project import GUIDE_BEGIN, GUIDE_END, create_project, guide_written
+from bandroom.core.project import create_project
+from bandroom.manuals import GUIDE_BEGIN, GUIDE_END, project_guide
 from bandroom.errors import BandroomError
 from bandroom.workspace import MAIN_AGENT_ID, Workspace, command, project_in
 
@@ -48,7 +49,7 @@ def test_a_project_and_the_folders_that_hold_it_may_be_named_in_any_script(tmp_p
     assert project_in(tmp_path / "きょく" / "うた") == ws
     assert EventStore.open(ws).state["song"]["title"] == "うた"  # the folder's name, as for any folder
     # the project's own names are the same in every project, and it still ends at its folder
-    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "exports", "references", "resources", "work"]
+    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "exports", "references", "resources", "skills", "work"]
     assert ws.contains(ws.exports_dir / "ピアノ.mid") and not ws.contains(tmp_path / "きょく" / "ピアノ.mid")
 
 
@@ -66,7 +67,8 @@ def test_init_leaves_the_person_s_mcp_json_and_keeps_existing_guidance(tmp_path)
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert guide.startswith(notes)
     assert guide.splitlines().count(GUIDE_BEGIN) == 1 and guide.splitlines().count(GUIDE_END) == 1
-    assert guide_written(Workspace(root)) == guide  # what the next init writes: the section it added is replaced, the notes stay
+    item = project_guide(Workspace(root))
+    assert item.before + item.supplied + item.after == guide
 
 
 def test_init_replaces_an_earlier_bandroom_section_and_keeps_the_rest(tmp_path):

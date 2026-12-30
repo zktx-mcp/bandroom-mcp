@@ -118,7 +118,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
       "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "open_work",
-      "patch_midi", "set_soundfont",
+      "patch_midi", "set_soundfont", "update_manual",
     ];
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());
     for (const { name, title, annotations } of tools) {
@@ -161,6 +161,19 @@ test("a server started in a folder with no project says how to make one there, t
     const joined = told(await client.callTool({ name: "join" })); // the same server, now in that project
     assert.equal(joined.agent_id, "ai.main");
     assert.equal(joined.song.title, "Fresh Song");
+    const { manuals } = told(await client.callTool({ name: "get_guide" }));
+    assert.deepEqual(Object.keys(manuals).sort(), ["balance-and-save", "manage-presets", "play-instruments", "project", "shape-vocals"]);
+    for (const [name, item] of Object.entries(manuals)) {
+      assert.equal(item.status, "current");
+      if (name === "project") continue;
+      const body = await fs.readFile(path.join(fresh, item.path), "utf8");
+      assert.equal(body, await fs.readFile(path.join(ROOT, "bandroom/guide/skills", name, "SKILL.md"), "utf8"));
+      if (name !== "manage-presets") {
+        const pointer = await fs.readFile(path.join(ROOT, "plugins/bandroom/skills", name, "SKILL.md"), "utf8");
+        assert.ok(pointer.includes(item.path), name);
+      }
+    }
+    assert.equal(existsSync(path.join(fresh, "presets.json")), false);
   } finally {
     await client.close();
   }

@@ -6,7 +6,7 @@ import pytest
 from bandroom import db, host, soundfont, works
 from bandroom.cli import main
 from bandroom.core.events import EventStore
-from bandroom.core.project import GUIDE_BEGIN
+from bandroom.manuals import GUIDE_BEGIN
 from bandroom.core.state import NEW_SONG
 from bandroom.dsl import compile_notes
 from bandroom.server import create_server
