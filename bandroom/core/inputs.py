@@ -121,6 +121,19 @@ def in_song(total_bars: int, from_bar: Any, to_bar: Any) -> bool:
     return is_whole(from_bar, 1) and is_whole(to_bar, from_bar, total_bars)
 
 
+def bar_range(bars: Any, total: int, *, where: str = "bars") -> tuple[int, int]:
+    """Song bars given as "9" or "9-12": the first and last, within the song."""
+    first, _, last = str(bars).partition("-")
+    try:
+        first_bar, last_bar = int(first), int(last or first)
+    except ValueError:
+        first_bar = last_bar = 0
+    if not (isinstance(bars, (str, int)) and in_song(total, first_bar, last_bar)):
+        raise BandroomError("BAD_ARGUMENT", f"bars must be a song bar or two joined by '-', from 1 to {total}", where=where,
+                            hint=f"For example bars='1' or bars='1-{min(total, 4)}'." if total else "The song has no bars yet.")
+    return first_bar, last_bar
+
+
 def song_bars(total_bars: int, from_bar: Any, to_bar: Any, *, code: str) -> None:
     """A stretch of bars counted over the whole song (``in_song``), or ``code``."""
     require(

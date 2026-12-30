@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.automation import Curve, curve_identity, parse_curves
+from bandroom.dsl.automation import Curve, curve_identity, curve_shape, parse_curves
 from bandroom.dsl.clip_fields import CURVES, clip_curves, point_at, point_position
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
@@ -106,6 +106,32 @@ def part_at(clip: dict[str, Any], place: Place) -> Any:
 def curve_at(clip: dict[str, Any], place: Place) -> dict[str, Any]:
     """The curve a point at ``place`` is on."""
     return clip[place.field][place.index]
+
+
+def shaped(point: Any, shape: Any) -> Any:
+    """A curve's point, saying its shape itself where it left that to its curve (``shape``)."""
+    if isinstance(point, dict):
+        return point if point.get("shape") is not None else {**point, "shape": shape}
+    position, value, own, *order = [*point, None][: max(3, len(point))]
+    return [position, value, shape if own is None else own, *order]
+
+
+def join_points(clip: dict[str, Any], field: str, source: dict[str, Any], points: list[Any], *, where: str) -> int:
+    """Put ``points``, each written as the curve ``source`` holds it, after the points of the clip's curve of the same
+    thing on the same port and channel (``curve_identity``), each moving on by the shape it had; or into a curve of its
+    own after the others, like ``source``. The clip gets new lists; the ones it had stay as they are. Gives the curve's
+    index in the field."""
+    identity = curve_identity(field, source, where=where)
+    curves = list(clip.get(field) or [])
+    at = next((i for i, curve in enumerate(curves) if curve_identity(field, curve, where=where) == identity), None)
+    clip[field] = curves
+    if at is None:
+        curves.append({**source, "points": list(points)})
+        return len(curves) - 1
+    shape = curve_shape(source)
+    same = shape == curve_shape(curves[at])
+    curves[at] = {**curves[at], "points": [*curves[at]["points"], *(point if same else shaped(point, shape) for point in points)]}
+    return at
 
 
 def part_of(clip: dict[str, Any], place: Place) -> tuple[Any, ...]:

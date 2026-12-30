@@ -13,6 +13,8 @@
 // - what the engine holds before the first group, and after each group is delivered (the song's last group, its End of
 //   Track, included).
 //
+// The MIDI check (held.mjs check, below) reads the notes and controllers of the same run in place of the held state, and
+// the keys a soundfont's sounds have (held.mjs keys) are read of the loaded file alone.
 // The RMIDI check uses this same clock and selection record with the framed exchange in rmidi.mjs. The common audio
 // output (held.mjs audio, audio.mjs) runs the studio's own song processor on the engine file loaded here, with sound.
 // Held input on stdin: one line of JSON {"rate", "schedule": the schedule as the dispatcher takes it (its messages, what
@@ -167,7 +169,7 @@ async function run(job, banks, observer) {
   synth.onNoteTransition = (t) => {
     lacking.take(t);
     if (t.kind === "select") observer.selected(selection(t, delivering, job, lacking.parts.get(t.part)), synth, t.selection.preset);
-    observer.transition?.(t, delivering, synth);
+    observer.transition?.(t, delivering, synth, lacking);
   };
   for (const bank of banks) synth.soundBankManager.addSoundBank(bank.source, bank.id, 0, true, bank.role);
   await synth.ready;
@@ -251,6 +253,216 @@ async function readHeld(job, banks) {
   }));
 }
 
+// The MIDI check's run (held.mjs check): the same song on the same clock, reading what the receiver decided about its
+// notes and controllers and holding on to no state of it. The job as a held run's, with "boundaries": the ticks the
+// song's sections start at, in order. Output on stdout: JSON {name: [row, ...]}, every occurrence a row, in no way put
+// together or left out: which of them an answer gives is its reader's (core/checks.py). A row is an object that names
+// messages by their place in the schedule: `by`, the message the receiver was at when it decided; `note`, the note-on it
+// is about; `part`, the part, counted over all of the engine's.
+// - "silent": {note, by, part, received, why, preset, key, velocity, source_key, use}: on that part the note started no
+//   voice of its own sound when `by` had it sound (its own message, or one after which a mono part sounds it again).
+//   received: every part that received the note. why: one of `WHY`, or the receiver's own reason for not accepting it
+//   (accepted_note.ts NoteIgnoreReason). use: the lacking use the note needs, by its number in the schedule. Where zones
+//   were looked up: key and velocity, the ones they were looked up with, after the part's key shift, tuning and velocity
+//   sense; preset, the name of the preset that holds them; source_key, their key there, for a user drum set's.
+// - "ended": {note, by, part, why, layers}: the receiver stopped holding the note, or cut it, at `by`: every note's end is
+//   here, its own note-off's too. Whether that is before the note was written to end is not the receiver's to tell: a
+//   note-off no longer finds a note an earlier message let go. why: the receiver's reason (NoteEndReason, NoteCutReason
+//   or "exclusiveClass"). layers, for an exclusive class: which of the note's layers it took (`LAYERS`).
+// - "reached": {note, by, part}: the controller, pressure or bend message `by` left the part with another value than before
+//   it (its values compared before and after: ``valuesOf``) while it held the note, which was accepted before the section
+//   `by` is in began.
+// - "no_key": {by, part}: a key pressure no note of its key took: none was held, and none started on the part while it stood
+//   (the engine keeps a key's pressure for its next note); part -1 where no part receives it. A pressure of 0 is none.
+// - "entered": {by, part, registered, number, selected, step, changed}: data entry (step: an increment or decrement) while
+//   the part had no parameter selected, or one that a message of another tick or track selected, and every step. The
+//   number as the part holds it when the message comes, 14 bits, null for none; whether it is a registered one; selected: the
+//   messages elsewhere that its two bytes come from; changed: whether the part's values are others after the message.
+// The clock makes no samples, so nothing that depends on a voice still sounding is told: a take-over by legato or
+// Portamento Control, and which voices the polyphony limit took.
+const [CC, KEY_PRESSURE] = ["controllerChange", "polyPressure"];
+const VALUES = new Set([CC, KEY_PRESSURE, "pitchWheel", "channelPressure"]); // the messages that give a part a value
+// Why a note started no voice, where the receiver has no word for it: the sound it needs cannot be played; its preset has
+// no zone for the key and velocity, or only ones whose sample is played as silence (note_on.ts startVoices); its user
+// drum set key is taken from no kit; no part receives its channel (part -1)
+const WHY = { soundfont: "soundfont", zone: "no_zone", sample: "no_sample", source: "no_source", part: "no_part" };
+const LAYERS = { some: "some", all: "all" }; // of a note, what an exclusive class took
+const STEPS = new Set([96, 97]); // data increment and decrement
+const DATA = new Set([6, 38, ...STEPS]), NONREGISTERED = [99, 98], REGISTERED = [101, 100];
+const SELECTORS = new Set([...NONREGISTERED, ...REGISTERED]);
+// Controllers that hold no value of the part: a bank, a parameter or data waiting for the message that uses it, and the
+// key the next note glides from
+const REGISTERS = new Set([0, 32, 84, ...DATA, ...SELECTORS]);
+const NULL_NUMBER = 127 * 128 + 127;
+const heldNote = (note) => note.ended === undefined && note.transferredTo === undefined; // the engine's isHeldNote
+
+// The values a part holds that a controller, pressure or bend message can change: all but its keys' own pressures as one
+// text, and those. Poly or mono is a mode, not a value. Only data entry reaches the drum keys (`entry`).
+function valuesOf(c, entry) {
+  const { polyMode, ...parameters } = c.midiParameters;
+  return {
+    all: json([Array.from(c.midiControllers).filter((_, number) => !REGISTERS.has(number)), parameters, c.customVibrato, c.generators.offsets, c.generators.overrides, entry ? c.drumParams : null]),
+    keys: Array.from(c.polyPressures),
+  };
+}
+
+async function readCheck(job, banks) {
+  const silent = [], ended = [], reached = [], noKey = [], entered = [];
+  const { messages } = job.schedule;
+  const accepted = new Map(); // each note the engine has accepted: the message that did
+  const receivedBy = new Map(); // the parts each note-on was delivered to
+  const layers = new Map(); // the exclusive class of each layer a note started and has not lost
+  const chosen = new Map(); // the message each part's parameter selectors were last set by, by the controller
+  const waiting = new Map(); // the pressure each part's keys have that no note has taken yet
+  let pending = []; // of the message being delivered: what to compare once the parts have acted on it
+  let looked; // the last lookup of a sound's zones: with which key and velocity, and how many it gave
+  let section = -1; // the start of the section being played
+
+  // A message as it reaches its parts, before they act on it
+  function delivered(t, index, synth) {
+    const { tick, origin } = messages[index];
+    while (section + 1 < job.boundaries.length && job.boundaries[section + 1] <= tick) section++;
+    if (t.status === "noteOn" && t.data2 > 0) {
+      receivedBy.set(index, t.parts);
+      if (!t.parts.length) silent.push({ note: index, by: index, part: -1, received: [], why: WHY.part });
+    }
+    if (t.status === KEY_PRESSURE && !t.parts.length) noKey.push({ by: index, part: -1 });
+    if (!VALUES.has(t.status)) return;
+    for (const part of t.parts) {
+      const c = synth.midiChannels[part];
+      if (t.status === KEY_PRESSURE) {
+        const at = `${part}/${t.data1}`;
+        if (waiting.has(at)) noKey.push({ by: waiting.get(at).index, part }); // another value stands before any note took it
+        waiting.delete(at);
+        if (t.data2 > 0 && !c.notes.some((note) => heldNote(note) && note.key === t.data1)) waiting.set(at, { index, part, value: t.data2 });
+      }
+      const over = c.notes.filter((note) => accepted.has(note.id) && heldNote(note) && messages[accepted.get(note.id)].tick < job.boundaries[section]).map(({ id, key }) => ({ id, key }));
+      let entry;
+      if (t.status === CC && SELECTORS.has(t.data1)) chosen.set(`${part}/${t.data1}`, index);
+      else if (t.status === CC && DATA.has(t.data1)) {
+        const registered = c.lastParameterIsRegistered;
+        const pair = registered ? REGISTERED : NONREGISTERED;
+        const bytes = pair.map((number) => c.midiControllers[number] >> 7);
+        const number = bytes[0] * 128 + bytes[1];
+        // a selector the part no longer holds the value of (a reset came since) selected nothing here
+        const from = pair.map((selector, i) => ({ index: chosen.get(`${part}/${selector}`), byte: bytes[i] })).filter(({ index: at, byte }) => at !== undefined && messages[at].data[2] === byte).map(({ index: at }) => at);
+        const selected = from.filter((at) => messages[at].tick !== tick || messages[at].origin !== origin);
+        const step = STEPS.has(t.data1);
+        if (step || number === NULL_NUMBER || selected.length) entry = { by: index, part, registered, number: number === NULL_NUMBER ? null : number, selected, step };
+      }
+      if (over.length || entry) pending.push({ part, over, entry, before: valuesOf(c, !!entry) });
+    }
+  }
+
+  // What the message left other than it was, once its parts have acted on it
+  function acted(synth, index) {
+    for (const { part, over, entry, before } of pending) {
+      const now = valuesOf(synth.midiChannels[part], !!entry);
+      const all = now.all !== before.all;
+      for (const { id, key } of over) if (all || now.keys[key] !== before.keys[key]) reached.push({ note: accepted.get(id), by: index, part });
+      if (entry) entered.push({ ...entry, changed: all });
+    }
+    pending = [];
+  }
+
+  // Why the operation just recorded started no voice of the note's own sound, undefined where it did
+  function voiceless(t, lacking) {
+    if (lacking.notes.get(t.note)?.sounding !== undefined) return WHY.soundfont;
+    if (t.zones.length || t.operation === "transfer") return undefined;
+    if (!t.preset) return WHY.source;
+    return looked.zones ? WHY.sample : WHY.zone;
+  }
+
+  // A note that started no voice of its own sound on a part, with the lookup the receiver made for it, if it made one
+  function realized(t, index, lacking) {
+    layers.set(t.note, t.zones.map((zone) => zone.exclusiveClass));
+    const why = voiceless(t, lacking);
+    if (why !== undefined) {
+      const note = accepted.get(t.note);
+      const { key, velocity } = looked ?? {};
+      silent.push({ note, by: index, part: t.part, received: receivedBy.get(note), why,
+        ...(why === WHY.soundfont ? { use: lacking.notes.get(t.note).sounding } : { preset: t.preset?.name, key, velocity, source_key: t.sourceKey < 0 ? undefined : t.sourceKey }) });
+    }
+    looked = undefined;
+  }
+
+  // A held note the receiver ended, or cut as a whole or in some layers
+  function endedAt(t, index) {
+    const row = { note: accepted.get(t.note), by: index, part: t.part, why: t.reason };
+    if (t.reason === "exclusiveClass") {
+      const had = layers.get(t.note) ?? [], left = had.filter((one) => !t.classes.includes(one));
+      if (left.length === had.length) return; // the class was of no layer that started a voice
+      layers.set(t.note, left);
+      row.layers = left.length ? LAYERS.some : LAYERS.all;
+    }
+    ended.push(row);
+  }
+
+  await run(job, banks, {
+    selected: () => {},
+    start: (synth) => {
+      // The lookup itself, unchanged: only what it was asked and how many zones it gave is noted, for the operation that asked
+      const lookup = synth.getVoicesForPreset;
+      synth.getVoicesForPreset = function (preset, key, velocity) {
+        const found = lookup.call(this, preset, key, velocity);
+        looked = { key, velocity, zones: found.length };
+        return found;
+      };
+    },
+    transition: (t, index, synth, lacking) => {
+      if (index < 0) return;
+      if (t.kind === "deliver") delivered(t, index, synth);
+      else if (t.kind === "accept") {
+        accepted.set(t.note, index);
+        const at = `${t.part}/${t.key}`;
+        const { value } = waiting.get(at) ?? {};
+        if (value === synth.midiChannels[t.part].polyPressures[t.key]) waiting.delete(at); // the note takes the pressure its key has
+      } else if (t.kind === "ignore") {
+        const use = t.reason === "noPreset" ? lacking.parts.get(t.part) : undefined;
+        silent.push({ note: index, by: index, part: t.part, received: receivedBy.get(index), why: use === undefined ? t.reason : WHY.soundfont, use });
+      } else if (t.kind === "realize") realized(t, index, lacking);
+      else if (t.kind === "end" || t.kind === "cut") endedAt(t, index);
+    },
+    after: (synth, _, index) => acted(synth, index),
+  });
+  for (const { index, part } of waiting.values()) noKey.push({ by: index, part });
+  noKey.sort((a, b) => a.by - b.by);
+  process.stdout.write(JSON.stringify({ silent, ended, reached, no_key: noKey, entered }));
+}
+
+// The keys at which the sounds of one soundfont have a zone (held.mjs keys), by the preset's own lookup with a key and
+// velocity as given. Whether a zone's sample plays is the engine's decision when it starts a voice, which is not asked
+// here; and no song is run, so what a part would make of a note first (key shift, tuning, velocity sense) is no part of it. The job: {"sounds": [[program, bank], ...] as the soundfont lists them (bank 128: a drum kit), "banks": the
+// one soundfont}. Output on stdout: JSON, for each sound, rows [lowest key, highest key, [[lowest velocity, highest velocity],
+// ...]], keys side by side with the same velocities as one; null for a sound the engine has not.
+function readKeys(job, [{ source }]) {
+  const velocities = (preset, key) => {
+    const spans = [];
+    for (let velocity = 1; velocity < 128; velocity++) {
+      if (!preset.getVoiceParameters(key, velocity).length) continue;
+      const last = spans.at(-1);
+      if (last?.[1] === velocity - 1) last[1] = velocity;
+      else spans.push([velocity, velocity]);
+    }
+    return spans;
+  };
+  const told = job.sounds.map(([program, bank]) => {
+    const drums = bank === 128;
+    const preset = source.presets.find((p) => p.program === program && p.isGMGSDrum === drums && (drums || (p.bankMSB === bank && p.bankLSB === 0)));
+    if (!preset) return null;
+    const rows = [];
+    for (let key = 0; key < 128; key++) {
+      const spans = velocities(preset, key);
+      if (!spans.length) continue;
+      const last = rows.at(-1);
+      if (last?.[1] === key - 1 && json(last[2]) === json(spans)) last[1] = key;
+      else rows.push([key, key, spans]);
+    }
+    return rows;
+  });
+  process.stdout.write(JSON.stringify(told));
+}
+
 // The job on stdin (one line of JSON, then each bank's bytes in its order), with each bank's bytes as its own buffer.
 function readJob() {
   const input = readFileSync(0);
@@ -288,5 +500,6 @@ if (process.argv[2] === "rmidi") {
   await commonAudio(job, banks, readVocals(job, input, at));
 } else {
   const { job, banks } = readJob();
-  await readHeld(job, banks.map(({ bytes, ...bank }) => ({ ...bank, source: SoundBankLoader.fromArrayBuffer(bytes) })));
+  const read = { check: readCheck, keys: readKeys }[process.argv[2]] ?? readHeld;
+  await read(job, banks.map(({ bytes, ...bank }) => ({ ...bank, source: SoundBankLoader.fromArrayBuffer(bytes) })));
 }

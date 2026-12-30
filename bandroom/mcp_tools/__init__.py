@@ -28,12 +28,13 @@ from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_typ
 from bandroom import host, works
 from bandroom.core import tagging, tags, views
 from bandroom.core.answers import answer_text, write_answer
+from bandroom.core.checks import SHOWN, midi_checks
 from bandroom.core.events import EventStore
 from bandroom.core import history as song_history
 from bandroom.core.exports import call_deadline, export_project
 from bandroom.core.project import MAIN_APP, guide_path
 from bandroom.core.selection import load_selection
-from bandroom.core.sounds import sound_list
+from bandroom.core.sounds import matching, sound_list
 from bandroom.core.tool_input import check_argument_names, supplied
 from bandroom.core.resources import voices_view
 from bandroom.core import singing
@@ -41,11 +42,12 @@ from bandroom.core.events import utc_now
 from bandroom.core.inputs import track_named
 from bandroom.core.rules import require_sings
 from bandroom.core.vocals import CLAIM_SECONDS, CLAIMED, FINISHED, WITHDRAWN, Work, request_state
-from bandroom.engine import ask_sing, held as engine_held, observe_resources, render_evidence, sing_step, sing_steps, work_read
+from bandroom.engine import ask_sing, checked, held as engine_held, observe_resources, performance, render_evidence, sing_step, sing_steps, sound_keys, work_read
 from bandroom.engine import vocal
-from bandroom.soundfont import request_sounds, soundfont_folder, soundfont_sounds, soundfont_list
+from bandroom.soundfont import request_sounds, set_general_midi, soundfont_digest, soundfont_folder, soundfont_sounds, soundfont_list
 from bandroom.core.tracks import create_track as add_track
 from bandroom.core.tracks import delete_track as remove_track
+from bandroom.core.tracks import patch_midi as patch_items
 from bandroom.core.tracks import set_track as change_track
 from bandroom.core.expression import COLOR as COLOR_MIX, CURVES as EXPRESSION_LINES, LEVELS as EXPRESSION_LEVELS, SOUNDS as EXPRESSION_SOUNDS, TIMING, VIBRATO, Range
 from bandroom.core.guide_expression import reads_held, resolved
@@ -300,8 +302,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "tempo and key, and what the synthesizer holds: the system, which effects it runs and how they are set, and each track's sound and values. The first bar gives every value, "
         "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start. Beside the bars: channels (every port and channel each track sends to, with the synthesizer's part it is), "
         "synthesizer_settings (the ones that hold over the whole song; one an entry changes is among the bars), "
-        "user_drum_keys (where each struck key of a GS user drum set came from, by track) and lacking (sounds whose soundfont cannot be played, and whose notes need them: needed_by, null when the engine could not tell). With track, or conductor=true for the song's own MIDI track: sent, every MIDI and meta event "
-        "that track of the exported file has in those bars, in the file's order, and where it ends (get_guide('performed')). "
+        "user_drum_keys (where each struck key of a GS user drum set came from, by track) and lacking (sounds whose soundfont cannot be played, and whose notes need them: needed_by, null when the engine could not tell). With track, or conductor=true for the song's own MIDI track: written, the items written there, each with the target patch_midi takes, what it holds and where it plays, with the items around those bars "
+        "and those kept but not played (out_of_song); sent, every MIDI and meta event that track of the exported file has in those bars, in the file's order, each with the written item or the setting it comes from, and where it ends; "
+        "and beside, what only Bandroom's synthesizer takes there (get_guide('performed')). "
         "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
         "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
@@ -359,6 +362,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "sections: rows with name and any of new_name, bars, written_bars, copy_of, copy_bars, copy_tracks, time_sig, time_sig_changes, metronome, bpm, key, tempo_map, key_changes, transpose, marker, chords or unset; only what a row gives changes. "
         "order: the whole playing order, section names, each once, new ones included. "
         "copy_of makes the new section from another as it was before the call: its form, chords, marks, clips and what the tracks and the song place there, and the words and expression vocal tracks sing there; "
+        "time_sig_changes is the whole list of the bars that play; a change kept past them stays unless the list gives its bar anew (another time_sig, or null to take that one away). "
         "copy_bars ([5, 8]) takes a range of its bars, copy_tracks only those tracks. From then on the two are edited apart. A copy that would write in a track you may not write is refused whole; copy_tracks can leave it out. What is copied of a vocal track and not sung there is kept and told in warnings. "
         "bars is how much of the section plays, written_bars how much is written; lowering only bars keeps the rest, silent, and the tempo and curves of what still plays. "
         "Vocal tracks are fitted to a whole melody: changing the notes a guide plays, or their order, can leave a fit stale (lyrics_stale) and expression unsung (expression.not_sung counts it). "
@@ -474,7 +478,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Add a track. track: its name, any text but empty and not another track's; a short one such as Piano, Drums or Lead Vocal is easiest to call it by. "
         f"kind: '{INSTRUMENT}' (the default) or '{VOCAL}'. A vocal track sings words (write_lyrics) with a voice in the studio: it takes only mix "
         "and what sings it, voice, voice_color, vocoder, pronunciation and lexicons (as set_track takes them), and starts muted until the person switches it on. "
-        "An instrument track needs instrument: a General MIDI program number (" f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" ") or its exact name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
+        "An instrument track needs instrument: a program number (" f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" ") or, from a General MIDI soundfont such as Bandroom's own, its exact General MIDI name ('Acoustic Grand Piano', 'Electric Bass (finger)', 'Cello'; "
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit (an XG device wants "
         "a drum bank too, such as 127, which can change the kit heard here: get_guide('instruments')). "
@@ -493,7 +497,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "synthesizer: the track's settings of Bandroom's own synthesizer that no MIDI message carries, such as {'key_shift': 12} (get_guide(block='synthesizer')). "
         "program_name, device_name, midi_instrument_name, file_author, track_end: as set_track takes them. "
         "soundfont: play the instrument from this soundfont (its path from get_sounds) instead of the default one; the instrument is then "
-        "that soundfont's sound of that name, or its sound at that General MIDI program. Main agent only.",
+        "that soundfont's sound of that name, or its sound at that program. Main agent only.",
         additive=True,
     )
     def create_track(
@@ -549,6 +553,48 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         return write_answer(store.append(caller(), CLIPS_WRITTEN, {"track": track, "clips": clips}))
+
+    @tool(
+        "Edit parts of the MIDI",
+        "Change, delete or copy written MIDI items where they are, and nothing else: notes, points of a clip's curves, entries of the lists a track or the song places in the sections, and tempo and key marks. "
+        "edits: a list, made as one change, each one of {'change': target, 'set': {fields}}, {'delete': target} or {'copy': target, 'to': {'section': 'B', 'position': '1:1:0'}} ('track' in to for another track). "
+        "A target names one item by where it is written: {'track': 'Piano', 'section': 'A', 'in': 'notes', 'position': '2:1:0', 'pitch': 'C4'}. in is notes, a curve field (controllers, bend, key_bend, pressure, key_pressure, parameters), "
+        "a track's list (instrument_changes, mode_messages, channel_messages, texts, system_exclusive, sequencer_specific, channel_prefixes), or without track a list of the song (markers, cue_points, texts, system_exclusive, "
+        "sequencer_specific, channel_prefixes, tempo_map, key_changes). position is bar:beat:tick in the section. Other fields say more of the item (pitch, controller, nrpn, port, channel); nth (from 1, as stored) picks one of several alike. "
+        "get_state(detail='performed', bars, track) and check_midi give every item's target ready to use, items kept but not played too. "
+        "Without position a target is a range: {'track': 'Piano', 'bars': '9-12'} (song bars) or 'section' with 'from' and 'to' (up to to), of the lists in names, one or a list of them (all when left out); it reaches the written items that play from a place in it, never what is kept but not played, nor a section's own bpm and key. "
+        "Every target is found on the song before the call. set gives only the fields to change, as write_clips, set_track, set_song_info and set_structure take them (a point: position, value, shape, tick_order; a mark: bpm, ramp, key, or a cut ramp's from, to and ticks), null to take one away; "
+        "a field that holds fields (settings, effects) keeps the ones not given ('settings': {} is all of the track's own settings again), one that holds a list is replaced whole. "
+        "A value with a fraction in a parameters curve makes every point of that curve send the data entry LSB. "
+        "To move a range, copy it and delete it in one call. A copy keeps what is at the destination; a note keeps its whole length and a curve's or a tempo's move cut by the range its own shape; copied points join the curve there of the same thing on the same channel, "
+        "whose moves then run through them (joined names those curves), and a value set before the range is not copied. A copy with any part past the song's end is refused. A move between points outside a deleted range still runs through it (passing names it). "
+        "The answer counts the items really changed, deleted and copied. An item named twice, a field the list's items do not have, or a target that names none or several, is refused and nothing is written. "
+        "Whole sections, bars and time signatures are set_structure's; where a track ends is set_track's. Notes and curves: the track's owner; lists: as set_track and set_song_info. Read get_guide('editing')."
+    )
+    def patch_midi(edits: list[dict[str, Any]]) -> dict[str, Any]:
+        return patch_items(store, caller(), edits, sounds=request_sounds(ws))
+
+    @tool(
+        "Check the MIDI",
+        "Find what the song's MIDI does that may not be meant, without listening. Changes nothing. bars: song bars ('9' or '9-12'; default the whole song). track: one instrument track (default all, with the song's own messages). "
+        "Each finding gives its place (at, bar:beat:tick over the song) and the item it comes from as a target patch_midi takes, or the setting that sends it, with the other items it involves. "
+        "From the messages: notes of one key that overlap, notes the song's end cuts, GS messages with a wrong checksum or a part address where no parameter of the SC-8850 starts, resets with something sent before them, and what General MIDI does not take. "
+        "From a run of Bandroom's synthesizer: notes that start no voice, why and on which part; notes ended before they are written to end; values that change while a note from an earlier section is held; "
+        "key pressure no note takes; and data entry with no parameter selected, or for one selected elsewhere, with whether anything changed. "
+        f"Each kind has its count and {SHOWN} findings, from number first on (default 1); next, where there are more, is the first to ask for then. checked and not_checked say which kinds were looked for; limit, what this cannot tell. "
+        "These are facts, not faults: an overlap or a long pedal may be what the music wants, so nothing is changed for you. Read get_guide('editing')."
+    )
+    async def check_midi(track: str | None = None, bars: str | None = None, first: int = 1) -> dict[str, Any]:
+        state = store.state
+        told: dict[str, list[dict[str, Any]]] | BandroomError
+        lacking: tuple[dict[str, Any], ...] = ()
+        try:
+            played = performance(ws, state)
+            lacking = played.lacking
+            told = await checked(ws, played, tuple(section.start_tick for section in song_layout(state).sections), deadline=calls.deadline())
+        except BandroomError as exc:  # no run: what the messages say is still told, and why the rest is not
+            told = exc
+        return midi_checks(state, told, lacking, track=track, bars=bars, first=first)
 
     @tool(
         "Write or clear lyrics",
@@ -623,7 +669,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Edit track settings",
-        "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
+        "Change a track: give only what should change. instrument: as in create_track (a program number, a General MIDI name, a sound's name, "
         "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). "
         f"port (1-{PORTS}), channel (1-{CHANNELS}), setup_channels (the whole list, empty for none) and instrument_at_start: where the track's MIDI goes and what it sets up at its start, as in create_track; "
         "what names no port or channel of its own follows the track's. style: free text on how the track should be played. "
@@ -726,21 +772,40 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Browse soundfonts and sounds",
         "List the soundfonts in the project's Resources/ folder (subfolders too) "
-        "and the sounds one of them offers beyond the " f"{DATA_BYTE_VALUES}" " General MIDI ones: variations of a program "
+        "and the sounds one of them offers, by its own names: one at a program number, variations of it "
         "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which a sound chosen without naming one is taken from, "
         "is the first by name directly in Resources/, listed first and marked default; with soundfonts only in subfolders there is none. "
+        "general_midi on a soundfont: whether the project has it as a General MIDI one (Bandroom's own is, null: not decided, which counts as not). Only in one that is do General MIDI names "
+        f"choose its {DATA_BYTE_VALUES} programs and tracks start with a mix for their General MIDI family; the file itself does not say, so set_soundfont keeps what the person says. "
         "A track keeps the soundfont its sound was taken from, by path and content (its instrument's resource): files added, renamed or put in its "
         "place later never change it. While that file is gone or another one, the track is not played or heard: the person can switch it off to hear "
         "the rest, put the file back, or have its sound chosen again (set_track). "
         "soundfont: which one (its path; default: the default one). "
-        "Without program or search: how many sounds there are, which programs have variations, and the drum kits. program: every sound at that "
-        "program number. search: sounds whose name contains the text. Give a sound's exact name as the instrument in create_track or set_track, "
+        "Without program or search: the sound at each program number, which programs have variations, and the drum kits. program: every sound at that "
+        "program number. search: sounds whose name contains the text. general_midi beside a sound is the General MIDI name of its program, only in a General MIDI soundfont. "
+        "keys=true, with either: the keys at which each of those sounds has a zone (from, to; a kit's by number), "
+        "with velocities where only some have one. A zone names a sample but does not prove that it plays. They are the keys the synthesizer looks up, after the track's transposition, tuning and velocity sense, and do not say how a key sounds; check_midi tells which written notes start nothing. Give a sound's exact name as the instrument in create_track or set_track, "
         "with soundfont when it is not the default one; a drum kit only on a drum track."
     )
-    def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None) -> dict[str, Any]:
+    async def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None, keys: bool = False) -> dict[str, Any]:
+        require(not keys or program is not None or bool(search), "BAD_ARGUMENT", "keys are given for the sounds of a program or a search", where="keys", hint="Give program or search too.")
         folder = soundfont_folder(ws)  # one look at Resources/ for the sounds and the list
         name, listed = soundfont_sounds(ws, soundfont, folder)
-        return {"soundfonts": soundfont_list(ws, folder), "soundfont": name, **sound_list(listed, program=program, search=search)}
+        fonts = soundfont_list(ws, folder)
+        told = await sound_keys(ws, name, soundfont_digest(ws, folder, name), matching(listed, program, search), deadline=calls.deadline()) if keys else None
+        marked = next(font["general_midi"] for font in fonts if font["soundfont"] == name) is True
+        return {"soundfonts": fonts, "soundfont": name, **sound_list(listed, general_midi=marked, program=program, search=search, keys=told)}
+
+    @tool(
+        "Say what a soundfont is",
+        "Keep what the person says of a soundfont in Resources/: whether it is a General MIDI one, whose programs 0-127 are the General MIDI instruments and whose kits have the General MIDI drum keys. "
+        "soundfont: its path (default: the default one). general_midi: true or false. The person decides it and you write it down: the file has nothing that tells, and its sounds' names only suggest it (get_sounds), so show them those and ask. "
+        "It is kept for this project and for that file's content, wherever the file is put. Sounds chosen from then on follow it, by name and in the mix a track starts with; tracks keep the sound, name and mix they have "
+        "until their instrument is chosen again (set_track). Main agent only."
+    )
+    def set_soundfont(general_midi: bool, soundfont: str | None = None) -> dict[str, Any]:
+        _main_only(caller(), "say what a soundfont is")
+        return set_general_midi(ws, soundfont, general_midi)
 
     @tool(
         "List voicebanks and vocoders",
@@ -1403,7 +1468,7 @@ class _Tool:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
         # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
         # an export or backup. All tools stay within Bandroom and the project. Only setup can download sounds.
-        read_only = self.name not in WORK_WRITES
+        read_only = self.name not in WORK_WRITES and self.name != "set_soundfont"  # which keeps something of the project, not of the work
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
             "annotations": {
@@ -1422,7 +1487,7 @@ class _Tool:
 # the caller has read the song anew (``SongRead``). Being told of the replacement, or reading a clip, a tag or any other
 # part of the work there now, is not that.
 WORK_WRITES = frozenset({
-    "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "write_lyrics", "write_expression", "set_track", "delete_track",
+    "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "export_midi", "export_wav", "sing",
     "backup", "restore", "new_draft",
 })

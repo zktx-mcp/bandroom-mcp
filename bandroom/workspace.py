@@ -4,6 +4,7 @@
 <project>/
   .bandroom/
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
+    soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
     cache/           the selection made in the studio, what each agent last saw, and the singing engine's folder while it sings
   Library/          the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
@@ -77,6 +78,10 @@ class Workspace:
     @property
     def gate_path(self) -> PurePosixPath:
         return self.dot / "gate.db"
+
+    @property
+    def soundfonts_path(self) -> PurePosixPath:
+        return self.dot / "soundfonts.json"
 
     @property
     def cache_dir(self) -> PurePosixPath:

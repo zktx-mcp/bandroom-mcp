@@ -61,6 +61,19 @@ TUNING_SETTINGS = {
 }
 TRACK_TUNINGS = tuple(TUNING_SETTINGS)
 TRACK_GROUPS = ("gs", "xg", "synthesizer")
+# What an entry of each of these lists says beside its address and ``tick_order``, but ``system_exclusive``'s
+# (``export.exclusive_entries``): those the song and a track have alike, the song's and a track's. And which of a port and a
+# channel an entry may name.
+PLACED_TAKES = {"sequencer_specific": ("data",), "channel_prefixes": ("channel",)}
+SONG_TAKES = {"markers": ("text",), "cue_points": ("text",), "texts": ("text",), **PLACED_TAKES}
+TRACK_TAKES = {
+    "texts": ("text", "kind"),
+    "instrument_changes": ("instrument", "midi_instrument_name", "program_name"),
+    "mode_messages": ("message", "channels", "on"),
+    "channel_messages": ("controller", "program", "pitch_bend", "value", "program_name"),
+    **PLACED_TAKES,
+}
+PLACED_ROUTES = {**dict.fromkeys(("instrument_changes", "mode_messages", "channel_messages", "system_exclusive"), TRACK_DESTINATION), "channel_prefixes": ("port",)}
 # A track's bend range is one of them: one that gives none sends none, and its channel keeps the range it has there, the
 # synthesizer's own 2 semitones or another track's.
 _TRACK_SETTINGS_HELD = ("bend_range", *TRACK_TUNINGS, *TRACK_GROUPS)
@@ -143,6 +156,7 @@ SONG_INFO_SET, STRUCTURE_SET, EFFECTS_SET = "song_info_set", "structure_set", "e
 TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "track_updated", "track_deleted", "clips_written"
 LYRICS_WRITTEN, EXPRESSION_WRITTEN = "lyrics_written", "expression_written"
 MIX_SET = "mix_set"
+MIDI_PATCHED = "midi_patched"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos).
 ANNOTATION_KEYS = ("tags",)
 # The events that write that part: each tag and memo is deleted and restored by its own event.
@@ -319,6 +333,19 @@ def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any
         hold(track, "mix", merged_settings(track.get("mix", {}), levels))
 
 
+def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """A partial MIDI edit: each clip, list and list of a section's marks it changed, as it is from then on."""
+    _library_entries(state, revision, author, p)
+    for track, by_section in p.get("clips", {}).items():
+        for section, entry in by_section.items():
+            state["clips"].setdefault(track, {})[section] = {**entry, "author": author, "revision": revision}
+    for holder, fields in ((state["song"], p.get("song_positions", {})),
+                           *((state["tracks"][track], fields) for track, fields in p.get("track_positions", {}).items()),
+                           *((state["structure"]["sections"][section], fields) for section, fields in p.get("marks", {}).items())):
+        for field, value in fields.items():
+            hold(holder, field, value)
+
+
 # --- tags and memos: about the song, not in it -------------------------------
 
 
@@ -402,6 +429,7 @@ _HANDLERS = {
     LYRICS_WRITTEN: _lyrics_written,
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
+    MIDI_PATCHED: _midi_patched,
 }
 
 EVENT_TYPES = tuple(_HANDLERS)

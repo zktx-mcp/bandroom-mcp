@@ -105,6 +105,7 @@
      "author": "ai.main",
      "body": {
       "drums": true,
+      "general_midi": true,
       "program": 0
      },
      "description": "",
@@ -118,6 +119,7 @@
     "1": {
      "author": "ai.main",
      "body": {
+      "general_midi": true,
       "program": 4
      },
      "description": "",

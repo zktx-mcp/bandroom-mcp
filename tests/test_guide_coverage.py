@@ -201,6 +201,10 @@ def test_every_example_in_the_guide_is_accepted_by_its_tool(empty, where: str, l
         fit = {"track": "Keys", "melody": melody, "syllables": [[3 * n, [n]] for n in range(1, 9)]}
         payload(tool(empty, "write_lyrics", {"track": "Lead vocal", "text": "la " * 8, "fit": fit}))
         arguments = {**arguments, "track": "Lead vocal", "melody": melody}
+    if tool_name == "patch_midi":  # it is written for what is there: two notes and an expression curve on Keys, in A
+        notes = [NOTE, {**NOTE, "position": "2:1:0"}]
+        swell = [{"controller": "expression", "points": [["1:1:0", 50], ["3:1:0", 90], ["4:1:0", 60]]}]
+        payload(tool(empty, "write_clips", {"track": "Keys", "clips": [{"section": "A", "kind": "notes", "notes": notes, "controllers": swell}]}))
     payload(tool(empty, tool_name, arguments))
 
 

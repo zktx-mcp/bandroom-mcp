@@ -85,6 +85,8 @@ def test_any_tempo_a_midi_file_holds_is_written(empty) -> None:
         ([{"bar": 2, "bpm": 0}], "tempo_map[0].bpm"),
         ([{"bar": 2, "bpm": 60_000_001}], "tempo_map[0].bpm"),  # faster than one microsecond a quarter note
         ([{"bar": 3, "bpm": 80}, {"bar": 3, "bpm": 90}], "tempo_map[1]"),
+        ([{"bar": 3, "bpm": 80, "ticks": 0}], "tempo_map[0].bpm"),  # only an arrival can keep none of its ramp
+        ([{"bar": 9, "bpm": 80, "ramp": True, "ticks": 0}], "tempo_map[0].bar"),  # and with none of it, it is no arrival at the end
 
         ([{"bar": 2, "bpm": 80, "ramp": "slowly"}], "tempo_map[0].ramp"),
         ([{"bar": 2, "bpm": 80, "curve": "ease"}], "curve"),

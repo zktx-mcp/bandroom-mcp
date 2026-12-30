@@ -22,7 +22,7 @@ Finish any edits, renders and exports first. Move or copy **the whole folder**, 
 | `Work/NNN.name.bak` | A numbered backup. You may rename the part between the number and `.bak`. Bandroom leaves subfolders here alone. |
 | `Resources/` | Instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep the original files with the project. A backup records your choices without copying the assets. |
 | `Library/` | Reference material you bring in. Bandroom leaves it alone. MIDI, RMIDI and audio files cannot be imported as songs or tracks. |
-| `.bandroom/` | Hidden project data, including bar selections and notices of edits. Keep this folder intact. |
+| `.bandroom/` | Hidden project data, including bar selections, notices of edits and which soundfonts you said are General MIDI. Keep this folder intact. |
 | `AGENTS.md` | Guidance for your assistant. The `connect` command does not refresh it. |
 | `common.mid`, `common.wav`, `exports/` | Export destinations. See [Export your song](studio.md#export-your-song). |
 

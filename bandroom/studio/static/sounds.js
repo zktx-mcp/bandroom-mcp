@@ -20,8 +20,13 @@ const $ = (id) => document.getElementById(id);
 // a preview are asked for by path and used only when their content is the one the list named (``bankBytes``).
 let picker = null;
 // a soundfont as the synthesizer loads it, by its bank's id (its path and content: "<path>@<sha256>") -> the list
-// read from it, read once: a soundfont replaced under the same path is read again.
+// read from it, read once: a soundfont replaced under the same path is read again, and one the project has since been
+// told is General MIDI, or is not (``general_midi``), too, as its groups are other ones then.
 const soundsOf = new Map();
+const listKept = (listed) => {
+  const kept = listed?.bank_id && soundsOf.get(listed.bank_id);
+  return kept && kept.general_midi === listed.general_midi ? kept : null;
+};
 const pickedTrack = () => picker && studio.isCurrent(picker.project) ? trackWithId(picker.track) : null;
 const dialog = $("sounds-dialog");
 const active = (owner) => picker === owner && dialog.open;
@@ -165,7 +170,7 @@ async function showSoundfont(soundfont) {
   renderUse();
   renderSoundfonts();
   const listed = picker.soundfonts.find((f) => f.soundfont === soundfont);
-  let read = listed?.bank_id && soundsOf.get(listed.bank_id);
+  let read = listKept(listed);
   if (!read) {
     $("sounds-list").textContent = "reading…";
     try {
@@ -176,6 +181,7 @@ async function showSoundfont(soundfont) {
       return;
     }
     soundsOf.set(read.bank_id, read);
+    if (listed) listed.general_midi = read.general_midi; // the newer of the two reads
     if (listed && listed.bank_id !== read.bank_id) {
       // The offer is newer than the folder row. Keep the path, discard obsolete metadata.
       Object.assign(listed, { bank_id: read.bank_id, sha256: read.sha256, name: soundfont,

@@ -2,9 +2,10 @@
 
 A soundfont (SF2, or SF3 with compressed samples) lists its presets in its
 ``phdr`` chunk: a name, a program number, a bank, then an end marker. Bank 128
-holds drum kits; any other bank is a variation of the General MIDI program at
-the same number (bank 0 is the General MIDI sound itself). The bytes come from
-whoever read the file.
+holds drum kits; any other bank is a variation of the sound at the same number
+(bank 0). Nothing in the file says whether those numbers mean the General MIDI
+instruments: that is the person's to say (``soundfont.general_midi``). The bytes
+come from whoever read the file.
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.gm import PROGRAMS
+from bandroom.dsl.parse import pitch_name
 from bandroom.errors import BandroomError
-from bandroom.midi.numbers import DATA_BYTES
+from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 
 SOUNDFONT_SUFFIXES = (".sf2", ".sf3")
 DRUM_BANK = 128  # where a soundfont keeps its drum kits
@@ -27,7 +29,7 @@ PRESET_RECORD = struct.Struct("<20sHHHIII")  # a phdr record: name, program, ban
 class Sound:
     name: str
     program: int
-    bank: int  # 0 for the General MIDI sound, another number for a variation; DRUM_BANK for a drum kit
+    bank: int  # 0 for the program's own sound, another number for a variation; DRUM_BANK for a drum kit
 
     @property
     def drums(self) -> bool:
@@ -91,20 +93,41 @@ def parse_presets(phdr: bytes) -> list[Sound]:
     return sorted(active.values(), key=lambda s: (s.drums, s.program, s.bank, s.name))
 
 
-def sound_list(sounds: list[Sound], *, program: int | None = None, search: str | None = None) -> dict[str, Any]:
-    """What the tools report. Without a filter: how many sounds there are, which programs have variations, and the
-    drum kits (the 128 General MIDI sounds are in the guide). With ``program`` or ``search``: every matching sound."""
+def matching(sounds: list[Sound], program: int | None, search: str | None) -> list[Sound]:
+    """The sounds at ``program`` and with ``search`` in their names, each where it is given."""
+    return [s for s in sounds if (program is None or s.program == program) and (not search or search.lower() in s.name.lower())]
+
+
+Keys = list[list[Any]]  # the keys at which a sound has a zone, one that names a sample, as the engine finds them: rows [lowest, highest, [[velocity, velocity], ...]]
+
+
+def sound_list(sounds: list[Sound], *, general_midi: bool, program: int | None = None, search: str | None = None,
+               keys: list[Keys | None] | None = None) -> dict[str, Any]:
+    """What the tools report, always by the soundfont's own names. Without a filter: the sound at each program number,
+    which programs have variations, and the drum kits. With ``program`` or ``search``: every matching sound
+    (``matching``), and, with ``keys`` (the engine's, one for each of them), the keys at which it has a zone, a kit's by
+    number. The General MIDI name of a program stands beside its sound only for a General MIDI soundfont
+    (``general_midi``): nothing in another one says what its programs are."""
     def row(s: Sound) -> dict[str, Any]:
         if s.drums:
             return {"name": s.name, "program": s.program, "drum_kit": True}
-        return {"name": s.name, "program": s.program, "bank": s.bank, "general_midi": PROGRAMS[s.program]}
+        return {"name": s.name, "program": s.program, "bank": s.bank, **({"general_midi": PROGRAMS[s.program]} if general_midi else {})}
+
+    def ranges(s: Sound, rows: Keys | None) -> list[dict[str, Any]] | None:
+        key = (lambda number: number) if s.drums else pitch_name
+        whole = [[DATA_BYTE_MIN + 1, DATA_BYTE_MAX]]  # every velocity a note has
+        return None if rows is None else [{"from": key(low), "to": key(high), **({} if spans == whole else {"velocities": spans})} for low, high, spans in rows]
 
     if program is not None or search:
-        found = [s for s in sounds if (program is None or s.program == program) and (not search or search.lower() in s.name.lower())]
-        return {"sounds": [row(s) for s in found]}
+        found = matching(sounds, program, search)
+        return {"sounds": [{**row(s), **({} if keys is None else {"keys": ranges(s, keys[i])})} for i, s in enumerate(found)]}
     variations = [s for s in sounds if 0 < s.bank < DRUM_BANK]
+    at_number: dict[int, Sound] = {}  # the sound each program number picks (``core.tracks``): the first there, in bank order
+    for s in sounds:
+        if not s.drums:
+            at_number.setdefault(s.program, s)
     return {
-        "general_midi_sounds": sum(1 for s in sounds if s.bank == 0),
+        "sounds": [row(s) for s in at_number.values()],
         "variations": len(variations),
         "programs_with_variations": sorted({s.program for s in variations}),
         "drum_kits": [{"name": s.name, "program": s.program} for s in sounds if s.drums],

@@ -65,6 +65,7 @@ from bandroom.core.events import utc_now
 from bandroom.core.exports import CALL_SECONDS
 from bandroom.core.held import ALTERNATE, DEFAULT, Bank, Held, KeySource, Selection
 from bandroom.core.resources import voice_type
+from bandroom.core.sounds import Keys, Sound
 from bandroom.core.state import chosen_kit, library_body, track_names_by_id
 from bandroom.core.vocals import Work
 from bandroom.engine import vocal
@@ -358,7 +359,7 @@ async def held(ws: Workspace, state: dict[str, Any], decided: Performance | Band
     if kept is not None:
         return replace(kept, revision=played.revision)  # the same bytes, bindings and sounds that cannot be played
     try:
-        loaded = _load(ws, played)
+        loaded = _load(ws, played.banks)
     except BandroomError as exc:
         return _failed(played, exc, refuses=True)
     result = await _run(played, loaded, deadline)
@@ -379,14 +380,13 @@ def _failed(ran: Performance, why: BandroomError, *, refuses: bool = False) -> H
     return Held(ran.revision, ran.id, ran.banks, unavailable=why.to_dict(), refused=why.to_dict() if refuses else None, lacking=ran.lacking)
 
 
-def _load(ws: Workspace, played: Performance) -> list[tuple[Bank, bytes]]:
+def _load(ws: Workspace, banks: Iterable[Bank], *, again: str = "Read the song again: it is played with the soundfont as it is now.") -> list[tuple[Bank, bytes]]:
+    """The banks with their bytes; ``again``: what to do when one is not the content it names any more."""
     loaded = []
-    for bank in played.banks:
+    for bank in banks:
         _, data, digest = soundfont_bytes(ws, bank.soundfont)
         if digest != bank.sha256:
-            raise BandroomError(
-                "SOUNDFONT_CHANGED", f"Soundfont {bank.soundfont} changed while the studio read it",
-                hint="Read the song again: it is played with the soundfont as it is now.")
+            raise BandroomError("SOUNDFONT_CHANGED", f"Soundfont {bank.soundfont} changed while it was read", hint=again)
         loaded.append((bank, data))
     return loaded
 
@@ -416,7 +416,12 @@ def _launch_failed(what: str, exc: BaseException) -> BandroomError:
 def _header(ran: Performance, loaded: list[tuple[Bank, bytes]], schedule: dict[str, Any] | None = None) -> dict[str, Any]:
     """What an engine child is told of a performance: what it plays (``Performance.played``, or ``schedule``) and the
     banks that follow."""
-    return {"rate": RATE, "schedule": schedule or ran.played(), "banks": [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]}
+    return {"rate": RATE, "schedule": schedule or ran.played(), "banks": _banks(loaded)}
+
+
+def _banks(loaded: list[tuple[Bank, bytes]]) -> list[dict[str, Any]]:
+    """The banks that follow a header, as it names them."""
+    return [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]
 
 
 def _time_left(deadline: float, what: str = "the synthesizer engine") -> float:
@@ -429,27 +434,54 @@ def _time_left(deadline: float, what: str = "the synthesizer engine") -> float:
     return seconds
 
 
-async def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: float | None) -> Held:
-    """The engine run over ``ran``, given the time left before ``deadline`` as it is started (``_time_left``;
-    ``TIMEOUT_S`` without one)."""
-
-    def without(why: BandroomError) -> Held:
-        return _failed(ran, why)
-
+async def _clocked(header: dict[str, Any], loaded: list[tuple[Bank, bytes]], deadline: float | None, *mode: str, of: str = "this song") -> Any:
+    """What a run of the engine without samples (``held.mjs``, in ``mode``) told of ``header`` and the banks after it,
+    given the time left before ``deadline`` as it is started (``_time_left``; ``TIMEOUT_S`` without one); ENGINE_FAILED,
+    naming what it read (``of``), when it could not be started, failed or did not finish."""
+    stdin = b"".join([json_text(header).encode("utf-8"), b"\n", *(data for _, data in loaded)])
+    seconds = TIMEOUT_S if deadline is None else _time_left(deadline)
     try:
-        stdin = b"".join([json_text(_header(ran, loaded)).encode("utf-8"), b"\n", *(data for _, data in loaded)])
-        seconds = TIMEOUT_S if deadline is None else _time_left(deadline)
-    except BandroomError as exc:
-        return without(exc)
-    try:
-        done = await host.run([host.node(), _engine_file("held.mjs")], input=stdin, timeout=seconds)
+        done = await host.run([host.node(), _engine_file("held.mjs"), *mode], input=stdin, timeout=seconds)
     except OSError as exc:
-        return without(_launch_failed("The synthesizer engine", exc))
+        raise _launch_failed("The synthesizer engine", exc) from exc
     if done.timed_out:
-        return without(BandroomError("ENGINE_FAILED", f"The synthesizer engine did not finish the song in the {seconds:.0f} seconds it had"))
+        raise BandroomError("ENGINE_FAILED", f"The synthesizer engine did not finish {of} in the {seconds:.0f} seconds it had")
     if done.status != 0:
-        return without(_engine_failed("The synthesizer engine failed on this song", done))
-    run = json.loads(done.stdout)
+        raise _engine_failed(f"The synthesizer engine failed on {of}", done)
+    return json.loads(done.stdout)
+
+
+_CHECKED: dict[tuple[str, tuple[int, ...]], dict[str, Any]] = {}  # the last check's run, by the performance and the sections' starts
+
+
+async def checked(ws: Workspace, played: Performance, boundaries: tuple[int, ...], *, deadline: float) -> dict[str, Any]:
+    """What the receiver was observed to do with the notes and controllers of ``played`` (``held.mjs`` readCheck: a row for
+    each occurrence, naming schedule messages by their index), with the sections starting at the ticks ``boundaries``. A run of its own,
+    so an ordinary read makes none of it; the last one is kept. SOUNDFONT_CHANGED or ENGINE_FAILED when there is none."""
+    key = (played.id, boundaries)
+    if key not in _CHECKED:
+        loaded = _load(ws, played.banks)
+        told = await _clocked({**_header(played, loaded), "boundaries": list(boundaries)}, loaded, deadline, "check")
+        _CHECKED.clear()
+        _CHECKED[key] = told
+    return _CHECKED[key]
+
+
+async def sound_keys(ws: Workspace, soundfont: str, sha256: str, sounds: list[Sound], *, deadline: float) -> list[Keys | None]:
+    """The keys at which each of ``sounds``, of the soundfont of that path and content, has a zone (``held.mjs`` readKeys),
+    in their order, as the synthesizer looks them up: a part's key shift, tuning and velocity sense come before that, and
+    whether the zone's sample plays after it. SOUNDFONT_CHANGED or ENGINE_FAILED when not told."""
+    loaded = _load(ws, [Bank(soundfont, sha256, DEFAULT)], again="Ask for the sounds again: they are read of the soundfont as it is now.")
+    return await _clocked({"sounds": [[s.program, s.bank] for s in sounds], "banks": _banks(loaded)}, loaded, deadline, "keys", of=f"the keys of {soundfont}")
+
+
+async def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: float | None) -> Held:
+    """The held state of an engine run over ``ran`` (``_clocked``), or why there is none."""
+
+    try:
+        run = await _clocked(_header(ran, loaded), loaded, deadline)
+    except BandroomError as exc:
+        return _failed(ran, exc)
     start = (run["start"]["song"], dict(enumerate(run["start"]["parts"])))
     selections = tuple(Selection(row["index"], row["tick"], row["part"], row["cause"], row["sound"], row["request"], row["system"],
                                  row["binding"], row["test"], row["term"], row["ground"], row["lacking"]) for row in run["selections"])
@@ -487,7 +519,7 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     and loading its banks, plus the seconds it renders, which start at the song's beginning whatever ``start`` is: it
     grows with what is asked, so no song is refused for its length, and only keeps a run that does not end from holding
     its caller for ever. Reaching it says that the run had not ended by then, not why."""
-    loaded = _load(ws, played)
+    loaded = _load(ws, played.banks)
     lines = list(sung)
     header = {**_header(played, loaded), "performance": played.id, "start": start, "end": end,
               "vocals": [{**line, "size": len(data)} for line, data in lines], "mute": mute or {"origins": []}}
@@ -758,7 +790,7 @@ class FileCheck:
 @asynccontextmanager
 async def file_check(ws: Workspace, played: Performance, title: str, deadline: float) -> AsyncIterator[tuple[FileCheck, dict[str, Any]]]:
     """A request owns one clock-only receiver comparison. The deadline covers all candidates together."""
-    loaded = _load(ws, played)
+    loaded = _load(ws, played.banks)
     try:
         child = host.Exchange([host.node(), _engine_file("held.mjs"), "rmidi"])
         try:

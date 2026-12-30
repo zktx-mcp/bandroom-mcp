@@ -60,10 +60,14 @@ def family(program: int) -> int:
 
 
 def instrument_name(body: dict) -> str:
-    """The name to show: the soundfont's name for a variation or another drum kit, else the General MIDI one."""
+    """The name to show: the soundfont's own name for the sound where the instrument keeps one, else the General MIDI
+    name of one chosen from a General MIDI soundfont (``general_midi``). A program number alone names no sound, so one
+    chosen from any other soundfont, or while none could be read, is shown by its number."""
     if body.get("name"):
         return body["name"]
-    return DRUM_KIT if body_drums(body) else PROGRAMS[body["program"]]
+    if body_drums(body):
+        return DRUM_KIT
+    return PROGRAMS[body["program"]] if body.get("general_midi") else f"Program {body['program']}"
 
 
 def letters(text: str, sep: str = "") -> str:
@@ -81,7 +85,7 @@ def slug(text: str) -> str:
 
 
 def gm_item_id(program: int) -> str:
-    """The library id the studio and tools use for a General MIDI program, e.g. 73 -> gm.flute."""
+    """The library id of a General MIDI program chosen from a General MIDI soundfont, e.g. 73 -> gm.flute."""
     return "gm." + slug(PROGRAMS[program])
 
 

@@ -1122,7 +1122,9 @@ function drawRoll() {
     keys.fillRect(0, y, HEAD_W, kh);
     keys.fillStyle = "#2c3038";
     keys.fillRect(0, y + kh - 1, HEAD_W, 1);
-    const label = track.drums ? `${studio.song.drum_names[p] ?? ""} ${pitchName(p)}` : p % 12 === 0 ? pitchName(p) : "";
+    // General MIDI's drum names only on a kit of a soundfont the person says is a General MIDI one: no other says what its keys are
+    const drum = track.general_midi ? studio.song.drum_names[p] ?? "" : "";
+    const label = track.drums ? `${drum} ${pitchName(p)}` : p % 12 === 0 ? pitchName(p) : "";
     if (label) {
       keys.fillStyle = "#aab0bb";
       keys.fillText(label.trim(), 8, y + kh / 2);

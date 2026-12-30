@@ -15,7 +15,11 @@
 
 Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
 
-You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track. If a selected file is missing, unreadable or replaced, restore it or choose a sound again. To hear the rest without it, mute the tracks marked **cannot be played**: tracks that share a channel can need the same sound. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
+You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
+
+A soundfont doesn't say whether it follows General MIDI, the common numbering of 128 instruments. The supplied one does. If yours does too, tell the assistant so. Sounds you choose from it after that are grouped by instrument family, answer to General MIDI names and start with a mix for their family. The drum names beside the keys of such a drum track are General MIDI's: a kit the track changes to later may have other sounds there. Until then Bandroom shows the file's own sound names and starts every pitched sound with the same neutral mix.
+
+If a selected file is missing, unreadable or replaced, restore it or choose a sound again. To hear the rest without it, mute the tracks marked **cannot be played**: tracks that share a channel can need the same sound. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
 
 ## Balance the mix
 

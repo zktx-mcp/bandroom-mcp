@@ -112,11 +112,13 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     const named = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     const reads = [
       "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_backups", "listen",
+      "check_midi",
     ];
     const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "backup"];
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
       "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "restore", "new_draft",
+      "patch_midi", "set_soundfont",
     ];
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());
     for (const { name, title, annotations } of tools) {
@@ -128,7 +130,13 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     }
     assert.deepEqual(named.get_state.inputSchema.properties.detail.default, "summary");
     told(await client.callTool({ name: "set_structure", arguments: { sections: [{ name: "A", bars: 2 }], order: ["A"] } }));
-    told(await client.callTool({ name: "create_track", arguments: { track: "Piano", instrument: "Acoustic Grand Piano" } }));
+    // the file here has the default soundfont's name and another content, and a name makes no General MIDI soundfont: its
+    // General MIDI names choose nothing until the person's word on it is kept
+    const piano = { name: "create_track", arguments: { track: "Piano", instrument: "Acoustic Grand Piano" } };
+    const unsaid = await client.callTool(piano);
+    assert.equal(unsaid.isError && JSON.parse(unsaid.content[0].text).code, "BAD_INSTRUMENT", unsaid.content[0].text);
+    assert.equal(told(await client.callTool({ name: "set_soundfont", arguments: { general_midi: true } })).general_midi, true);
+    told(await client.callTool(piano));
     told(await client.callTool({ name: "write_clips", arguments: { track: "Piano", clips: [{ section: "A", kind: "notes", notes: [{ position: "1:1:0", pitch: "C4", duration: "4n" }] }] } }));
     assert.match(JSON.stringify(told(await client.callTool({ name: "get_state" }))), /"Piano"/);
   } finally {

@@ -134,6 +134,7 @@
     "1": {
      "author": "ai.main",
      "body": {
+      "general_midi": true,
       "program": 0
      },
      "description": "",

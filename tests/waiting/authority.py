@@ -640,7 +640,8 @@ async def check_download_copies_the_preset_assigned_across_banks_and_refuses_aft
         read = await performed(empty, 1)
         assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")]
         unplayed = held(bar_rows(read)[1])  # the part holds what else the track sends it, and no sound
-        assert (unplayed["sound"], unplayed["sound_reason"]["code"], unplayed["volume"]) == (None, "SOUNDFONT_CHANGED", 96)
+        # nobody said Wind.sf2 is a General MIDI soundfont, so its sound at 73 started at no flute's level but at 100
+        assert (unplayed["sound"], unplayed["sound_reason"]["code"], unplayed["volume"]) == (None, "SOUNDFONT_CHANGED", 100)
 
 
 async def check_adding_a_bank_before_the_kit_leaves_the_performance_as_it_was():

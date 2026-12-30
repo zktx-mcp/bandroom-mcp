@@ -42,7 +42,7 @@ from typing import Any, NamedTuple
 import mido
 
 from bandroom.core.destinations import FIRST_PORT, Destination, own_destination, routed, setup_destinations
-from bandroom.core.layout import Layout, clip_label, song_layout
+from bandroom.core.layout import SECTION_MARKS, Layout, clip_label, song_layout
 from bandroom.core.lyrics import FIRST_NOTE, LINE_END, Fitted, sung_on, with_line_ends
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.state import INSTRUMENT_AT_START, TRACK_END, body_drums, instrument_tracks, library_body, require_project, state_hash, written_patch
@@ -51,14 +51,14 @@ from bandroom.dsl.clip_fields import KEY_BEND, written_bends
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, TICK_ORDER, format_position
 from bandroom.export.automation import (
-    AFTER, CARRIED, EFFECT, LYRIC, META, MIX, MIX_SOURCE, OPENING, SEQUENCER_SPECIFIC, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
+    AFTER, CARRIED, EFFECT, LYRIC, META, MIX, MIX_SOURCE, OPENING, SEQUENCER_SPECIFIC, SETTING, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
     file_order, order_key, played_entries, prefix_rows, song_events,
 )
 from bandroom.export.effects import OWN_REVERB, effect_messages
 from bandroom.export.exclusive_entries import entry_messages
 from bandroom.export.messages import KeyBendCall, OwnChoice, Patch, SettingsCall, effect_message, in_file, text_meta
 from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, synthesizer_settings
-from bandroom.export.tempo import key_points, microseconds_per_quarter, signature_points, tempo_points, time_map
+from bandroom.export.tempo import key_events, microseconds_per_quarter, signature_points, tempo_events, time_map
 from bandroom.midi.numbers import CHANNELS
 
 
@@ -114,14 +114,15 @@ class KeyBend:
 class OwnMessage:
     """A message that makes a choice only Bandroom's synthesizer has (``effects.OWN_REVERB``): in a file it would claim
     a value its standard does not have, so the file has none of it and the engine takes it beside the schedule, as a
-    ``KeyBend``: its tick and seconds, the schedule message it goes before, its bytes, and who sends it (a track's id,
-    None for the conductor)."""
+    ``KeyBend``: its tick and seconds, the schedule message it goes before, its bytes, who sends it (a track's id, None
+    for the conductor), and its source, as a ``Scheduled``'s."""
 
     tick: int
     seconds: float
     before: int
     data: bytes
     origin: int | None
+    source: tuple[Any, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,8 @@ class SynthesizerChange:
     """The synthesizer's own settings an entry changes at its place (``synthesizer.py``), which no MIDI message carries:
     beside the schedule, as a ``KeyBend``: its tick and seconds, the schedule message it goes before, the channel whose
     settings they are (None: the song's), the settings by name (None for a track's: it follows the song's), who sets
-    them (a track's id, None for the song), and the channel's port and where that is in the synthesizer."""
+    them (a track's id, None for the song), its source, as a ``Scheduled``'s, and the channel's port and where that is in
+    the synthesizer."""
 
     tick: int
     seconds: float
@@ -137,6 +139,7 @@ class SynthesizerChange:
     channel: int | None
     settings: dict[str, Any]
     origin: int | None
+    source: tuple[Any, ...] | None = None
     port: int = FIRST_PORT
     offset: int = 0
 
@@ -389,9 +392,9 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         if isinstance(message, KeyBendCall):
             beside.append(KeyBend(*at, message.channel, message.key, message.bend, origin, source, *to))  # type: ignore[arg-type]
         elif isinstance(message, OwnChoice):
-            beside.append(OwnMessage(*at, bytes(message.message.bin()), origin))
+            beside.append(OwnMessage(*at, bytes(message.message.bin()), origin, source))
         elif isinstance(message, SettingsCall):
-            beside.append(SynthesizerChange(*at, message.channel, message.settings, origin, *to))
+            beside.append(SynthesizerChange(*at, message.channel, message.settings, origin, source, *to))
         else:
             schedule.append(Scheduled(tick, at[1], bytes(message.bin()), origin, use, source, port, to[1]))
     set_up_before(None)
@@ -446,7 +449,7 @@ def _with_ports(rows: list[Sent], own: int) -> list[Sent]:
             for port in (own if now is None else None, row.port if in_file(row.message) else None):
                 if port not in (None, now):
                     now = port
-                    out.append(Sent(row.key, mido.MetaMessage("midi_port", port=port - 1), port=port))
+                    out.append(Sent(row.key, mido.MetaMessage("midi_port", port=port - 1), None, (SETTING, "port"), port))
         out.append(row)
     return out
 
@@ -504,7 +507,7 @@ def _past_end(decided: Sending, state: dict[str, Any], name: str | None) -> tupl
             break
         if not in_file(row.message) or row.source == MIX_SOURCE:
             continue
-        field_name = row.source[0] if row.source else None
+        field_name = None if _of_a_setting(row.source) else row.source[0]  # type: ignore[index]
         if field_name == CARRIED:
             continue
         if field_name == "curve":
@@ -522,11 +525,17 @@ def _past_end(decided: Sending, state: dict[str, Any], name: str | None) -> tupl
     return written, {kind: list(events.values()) for kind, events in found.items()}
 
 
+def _of_a_setting(source: tuple[Any, ...] | None) -> bool:
+    """Whether a message is no written event of its own: what a setting sends, and the song's tempo and key, which the
+    build makes of the marks and values of its sections (``tempo.Written``)."""
+    return source is None or source[0] in (SETTING, *SECTION_MARKS) or source[0] == "section" and len(source) > 2
+
+
 def _described(row: Sent, layout: Layout) -> str:
     """What an event is, by where it is written."""
-    if row.source is None or row.source == MIX_SOURCE:
+    if row.source == MIX_SOURCE or _of_a_setting(row.source):
         return "one of its settings"
-    field_name, *rest = row.source
+    field_name, *rest = row.source  # type: ignore[misc]
     if field_name == CARRIED:
         return "a bend sent again for a new bend range"
     if field_name in ("note", "curve", "section"):
@@ -594,24 +603,24 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int]) 
         rows.append(Sent(order_key(tick, kind, place, **where), message, None, source))
 
     if "copyright" in song:
-        put(0, META, (0,), text_meta("copyright", song["copyright"]), part=OPENING)
+        put(0, META, (0,), text_meta("copyright", song["copyright"]), (SETTING, "copyright"), part=OPENING)
     if "sequence_number" in song:
-        put(0, META, (1,), mido.MetaMessage("sequence_number", number=song["sequence_number"]), part=OPENING)
-    put(0, META, (2,), text_meta("track_name", song["title"]), part=OPENING)
+        put(0, META, (1,), mido.MetaMessage("sequence_number", number=song["sequence_number"]), (SETTING, "sequence_number"), part=OPENING)
+    put(0, META, (2,), text_meta("track_name", song["title"]), (SETTING, "title"), part=OPENING)
     if "smpte_offset" in song:
         offset = song["smpte_offset"]
         put(0, META, (3,), mido.MetaMessage(
             "smpte_offset", frame_rate=offset["frame_rate"], hours=offset["hours"], minutes=offset["minutes"],
             seconds=offset["seconds"], frames=offset["frames"], sub_frames=offset["fractional_frames"],
-        ), part=OPENING)
+        ), (SETTING, "smpte_offset"), part=OPENING)
     for tick, signature, click in signature_points(state, layout):
         put(tick, META, (4, 0), mido.MetaMessage(
             "time_signature", numerator=signature.numerator, denominator=signature.denominator,
-            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]))
-    for n, (tick, key) in enumerate(key_points(state, layout)):
-        put(tick, META, (5, n), mido.MetaMessage("key_signature", key=key))
-    for n, (tick, bpm) in enumerate(tempo_points(state, layout)):
-        put(tick, META, (6, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)))
+            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]), (SETTING, "time_sig"))
+    for n, (tick, key, written) in enumerate(key_events(state, layout)):
+        put(tick, META, (5, n), mido.MetaMessage("key_signature", key=key), written or (SETTING, "key"))
+    for n, (tick, bpm, written) in enumerate(tempo_events(state, layout)):
+        put(tick, META, (6, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)), written or (SETTING, "tempo"))
     for section in layout.sections:  # each section's marker, then the song's own
         if marker := section_marker(section.name, section.data):
             put(section.start_tick, META, (7, -1), text_meta("marker", marker), ("section", section.id))
@@ -626,7 +635,7 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int]) 
             effect_message(data) if "effects" in entry else mido.Message("sysex", data=data) for data in entry_messages(entry, parts)]
         rows += [Sent(exclusive_key(at, n, entry), message, None, ("system_exclusive", n), entry.get("port", FIRST_PORT)) for message in messages]
     for n, data in enumerate(effect_messages(state.get("effects"), parts)):
-        rows.append(Sent(order_key(0, EFFECT, (n,)), effect_message(data), port=FIRST_PORT))
+        rows.append(Sent(order_key(0, EFFECT, (n,)), effect_message(data), None, (SETTING, "effects"), FIRST_PORT))
     return _in_order([*prefix_rows(layout, song, FIRST_PORT), *rows])
 
 

@@ -53,13 +53,14 @@ def test_single_channel_messages_go_out_as_written_and_read_back(two) -> None:
     read = sent(two, "3", track="Lead")
     assert (read["track"], read["end"]) == ("Lead", "5:1:0")
     there = {"port": 1, "channel": 1}  # counted from 1, as they are written
+    # and last the row of the written item each comes from: the note, then the entries in the order they are placed
     assert read["messages"] == [
-        ["3:1:0", "program_name", {"name": "Pipes", "port": 1}], ["3:1:0", "control_change", {"control": 0, "value": 1, **there}], ["3:1:0", "program_change", {"program": 19, **there}],
-        ["3:1:0", "control_change", {"control": 101, "value": 0, **there}], ["3:1:0", "control_change", {"control": 100, "value": 0, **there}], ["3:1:0", "control_change", {"control": 6, "value": 12, **there}],
-        ["3:1:0", "note_on", {"note": 60, "velocity": 90, **there}], ["3:2:0", "pitchwheel", {"pitch": -8192, **there}], ["3:2:0", "note_off", {"note": 60, "velocity": 64, **there}],
+        ["3:1:0", "program_name", {"name": "Pipes", "port": 1}, 1], ["3:1:0", "control_change", {"control": 0, "value": 1, **there}, 1], ["3:1:0", "program_change", {"program": 19, **there}, 2],
+        ["3:1:0", "control_change", {"control": 101, "value": 0, **there}, 3], ["3:1:0", "control_change", {"control": 100, "value": 0, **there}, 4], ["3:1:0", "control_change", {"control": 6, "value": 12, **there}, 5],
+        ["3:1:0", "note_on", {"note": 60, "velocity": 90, **there}, 0], ["3:2:0", "pitchwheel", {"pitch": -8192, **there}, 6], ["3:2:0", "note_off", {"note": 60, "velocity": 64, **there}, 0],
     ]  # fmt: skip
     payload(tool(two, "set_track", {"track": "Lead", "unset": ["channel_messages"]}))
-    assert [kind for _, kind, _ in sent(two, "3", track="Lead")["messages"]] == ["note_on", "note_off"]
+    assert [kind for _, kind, *_ in sent(two, "3", track="Lead")["messages"]] == ["note_on", "note_off"]
 
 
 @pytest.mark.parametrize("entry, where", [
@@ -86,7 +87,7 @@ def test_a_bend_that_stands_is_sent_again_in_the_range_data_entry_sets(two) -> N
     payload(tool(two, "set_track", {"track": "Lead", "channel_messages": messages}))
     # two semitones: the whole of the first range, a sixth of the second, before the note that sounds in it
     assert [(t, m.pitch) for t, m in named(exported(two), "Lead") if m.type == "pitchwheel"] == [(0, 8191), (2 * BAR, round(8192 / 6))]
-    assert [kind for _, kind, _ in sent(two, "3", track="Lead")["messages"]][-3:] == ["pitchwheel", "note_on", "note_off"]
+    assert [kind for _, kind, *_ in sent(two, "3", track="Lead")["messages"]][-3:] == ["pitchwheel", "note_on", "note_off"]
 
 
 def test_data_increment_is_written_and_the_build_says_what_it_does_to_the_range(two) -> None:
@@ -106,7 +107,7 @@ def test_data_increment_is_written_and_the_build_says_what_it_does_to_the_range(
 
 def test_tick_order_decides_the_order_at_one_tick(two) -> None:
     def kinds() -> list[str]:
-        return [kind for at, kind, _ in sent(two, "3", track="Lead")["messages"] if at == "3:1:0"]
+        return [kind for at, kind, *_ in sent(two, "3", track="Lead")["messages"] if at == "3:1:0"]
 
     def write(order: dict[str, int]) -> None:
         payload(tool(two, "write_clips", {"track": "Lead", "clips": [{
@@ -162,7 +163,7 @@ def test_the_conductor_track_reads_back_too(two) -> None:
     payload(tool(two, "set_song_info", {"markers": [{**B1, "text": "drop"}]}))
     read = sent(two, "3-4", conductor=True)
     assert read["conductor"] is True
-    assert read["messages"] == [["3:1:0", "marker", {"text": "B"}], ["3:1:0", "marker", {"text": "drop"}], ["5:1:0", "end_of_track", {}]]
+    assert read["messages"] == [["3:1:0", "marker", {"text": "B"}, "marker of section B"], ["3:1:0", "marker", {"text": "drop"}, 0], ["5:1:0", "end_of_track", {}, None]]
 
 
 def test_what_is_read_is_what_the_file_has(two) -> None:
@@ -179,7 +180,7 @@ def test_what_is_read_is_what_the_file_has(two) -> None:
     for index, whose in enumerate(({"conductor": True}, {"track": "Lead"}, {"track": "Bass"})):
         in_file = [told(event, port) for event, port in with_ports(midi.track(index))]
         read = []
-        for _, kind, values in sent(two, "1-4", **whose)["messages"]:
+        for _, kind, values, _ in sent(two, "1-4", **whose)["messages"]:
             port, channel = values.pop("port", None), values.pop("channel", None)
             read.append([kind, values, None if channel is None and kind not in ("sysex", "midi_port") else port, channel])  # a name may say the port it goes with
         assert read == in_file
@@ -200,8 +201,8 @@ def test_a_channel_prefix_is_of_the_port_it_names_or_of_its_own_tracks(two) -> N
     assert at(track(midi, 0), BAR) == [("channel_prefix", 0)] == at(named(midi, "Lead"), BAR)  # each on the port it is on already
     assert at(track(midi, 0), 2 * BAR) == [("midi_port", 1), ("channel_prefix", 2), ("marker",), ("text",)]
     assert at(named(midi, "Lead"), 2 * BAR) == [("midi_port", 2), ("channel_prefix", 4), ("text",), ("midi_port", 0), ("note_on",)]
-    assert ["3:1:0", "channel_prefix", {"channel": 3, "port": 2}] in sent(two, "3", conductor=True)["messages"]
-    assert ["3:1:0", "channel_prefix", {"channel": 5, "port": 3}] in sent(two, "3", track="Lead")["messages"]
+    assert ["3:1:0", "channel_prefix", {"channel": 3, "port": 2}] in [row[:3] for row in sent(two, "3", conductor=True)["messages"]]
+    assert ["3:1:0", "channel_prefix", {"channel": 5, "port": 3}] in [row[:3] for row in sent(two, "3", track="Lead")["messages"]]
     assert payload(tool(two, "get_state", {"detail": "song"}))["channel_prefixes"] == song["channel_prefixes"]
     assert payload(tool(two, "get_state", {"detail": "track", "track": "Lead"}))["channel_prefixes"] == lead["channel_prefixes"]
     refused = error(tool(two, "set_track", {"track": "Lead", "channel_prefixes": [{**B1, "channel": 5, "port": 0}]}))

@@ -238,6 +238,7 @@
     "1": {
      "author": "ai.main",
      "body": {
+      "general_midi": true,
       "program": 52
      },
      "description": "",

@@ -16,7 +16,8 @@ const { BasicPreset, BasicSoundBank, SoundBankLoader, SpessaSynthProcessor } =
   await import(new URL("spessasynth_core/index.js", vendor));
 
 // The engine's own sample bank, its presets named and numbered as `sounds` give them, all on its one instrument, with
-// `generators` sets global values, arrays set local values in zone order. Null removes global generators.
+// `generators` sets global values, arrays set local values in zone order. Null removes global generators. The key range
+// (generator 43: the highest key in the high byte, the lowest in the low one) is a global range.
 function bankFile(sounds, generators = {}) {
   const bank = SoundBankLoader.fromArrayBuffer(BasicSoundBank.getSampleSoundBankFile());
   const global = bank.instruments[0].globalZone;
@@ -24,6 +25,7 @@ function bankFile(sounds, generators = {}) {
   else for (const [type, value] of Object.entries(generators)) {
     if (Array.isArray(value))
       value.forEach((n, i) => bank.instruments[0].zones[i].setGenerator(Number(type), n));
+    else if (Number(type) === 43) global.keyRange = { min: value & 127, max: value >> 8 };
     else global.setGenerator(Number(type), value);
   }
   for (const [index, [name, program, bankNumber]] of sounds.entries()) {

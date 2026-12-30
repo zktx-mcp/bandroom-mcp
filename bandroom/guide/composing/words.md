@@ -19,6 +19,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | layout | The section grids and the performed bars that the order produces. |
 | copy | A new section made from another, or from some of its bars (`copy_of`, `copy_bars`, `copy_tracks`). It takes what is written there and shares nothing afterwards. |
 | address | Where something on the song or a track is placed: `section`, `bar` counted in it, `beat` and `tick`. |
+| item | One written note, curve point, entry placed in a section, or tempo or key mark. `patch_midi` changes, deletes and copies items (see `editing`). |
+| target | What names an item: `track`, `section`, the list it is `in`, its `position` and what tells it from others there. Without a position it names a range. |
 | tick order | `tick_order` puts what a track sends at one tick in order: lower goes first. A note's end has `end_tick_order`. |
 | written bars | How much of a section is written: `written_bars`, the same as `bars` when absent. Tempo and key marks and curves are laid out on it, and `bars` is how much of it plays. |
 | transition | Where a section that plays fewer bars than it has written meets the next one, so a value can jump at the seam. |
@@ -57,7 +59,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | part | What a synthesizer plays a channel's messages with: a sound, its mix and settings. Usually the one of the channel's own number. |
 | mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers, local control. An instrument track’s `mode_messages`. |
 | channel message | One bank select, program change, parameter message or wheel position a track sends exactly as written: its `channel_messages`. |
-| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
+| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): the sound at a program number, a variation (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
+| General MIDI soundfont | A soundfont whose programs 0–127 are the General MIDI instruments. The file does not say so; the person does, and the project keeps it (`set_soundfont`). General MIDI names, families and their mix count only for sounds chosen from one (see `instruments`). |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
 | bank LSB | The second bank select number (CC32) after the bank (CC0), which some devices use to choose a variation. An instrument's `bank_lsb`. |
@@ -82,7 +85,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | role | What an agent may do: `main` for the main agent. See `tools`. |
 | owner | Who besides the person may edit a track’s content. A new track is the main agent's; `human` is a locked track, and unlocking gives it back to the main agent. Rebar can rewrite addresses while keeping performance ticks fixed. |
 | author | Who made a change: an agent id, `human` (the person) or `system` (the main agent's registration when the song was created). A memo's `author` wrote its current text and holds the right to change it. |
-| library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello. |
+| library | The instruments and agents the song has added, each with a version: `gm.cello@1` is version 1 of the General MIDI cello, and a sound of any other soundfont starts with `sound.`. |
 | style | Text about how to play an instrument track. You and the person can read it. It has no effect on the sound. |
 | studio | The local page for playback, Track focus, Mix and editing. |
 | common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns it in its reply only (`listening`). |

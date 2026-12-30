@@ -94,7 +94,7 @@ from bandroom.jsonutil import json_text
 from bandroom.core.sounds import Sound
 from bandroom.core.state import patch_numbers, written_patch
 from bandroom.export.smf import ExportResult, export_bytes, sending
-from bandroom.soundfont import request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
+from bandroom.soundfont import general_midi, request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
 from bandroom.workspace import Workspace, resolved
 from bandroom.listening import song_wav
 from bandroom.studio import DEFAULT_PORT, HOST
@@ -263,7 +263,8 @@ class Handling:
             self._folder()
             # the sounds with the content they were read from, from one read: the picker keeps them by it
             name, sounds, digest = soundfont_offer(self.ws, query.get("soundfont"), soundfont_folder(self.ws))
-            return self._json({**_bank_row(name, digest), "sounds": [_sound_row(s, name, digest) for s in sounds]})
+            marked = general_midi(self.ws, digest)
+            return self._json({**_bank_row(name, digest), "general_midi": marked, "sounds": [_sound_row(s, name, digest, marked is True) for s in sounds]})
         if path == "/api/soundfont":
             self._folder()
             return self._soundfont(query.get("soundfont"))
@@ -660,12 +661,14 @@ def _bank_row(soundfont: str, sha256: str, row: dict[str, Any] | None = None) ->
     return {**(row or {}), "soundfont": soundfont, "sha256": sha256, "bank_id": bank_id(soundfont, sha256)}
 
 
-def _sound_row(s: Sound, soundfont: str, sha256: str) -> dict[str, Any]:
-    """A sound as the sound picker lists it, grouped by its General MIDI family (drum kits by themselves), from
-    ``soundfont`` as read (``sha256``): ``instrument``, the numbers a track change names it by (``Sound.numbers``),
+def _sound_row(s: Sound, soundfont: str, sha256: str, general_midi: bool) -> dict[str, Any]:
+    """A sound as the sound picker lists it, grouped by its General MIDI family where the soundfont is a General MIDI one
+    (``general_midi``) and as one group otherwise (drum kits by themselves), from ``soundfont`` as read (``sha256``):
+    ``instrument``, the numbers a track change names it by (``Sound.numbers``),
     with its ``program`` and ``bank`` as written from them (``written_patch``: a drum kit's bank is 0); ``patch``, the
     numbers the file sends for it (the same written numbers, with their bank LSB), which its preview sends; and
     ``mark``, how the picker knows it as the sound a part plays (``sound_mark``: by its soundfont's path and content)."""
     written = patch_numbers(written_patch(s.numbers))
-    return {"name": s.name, "program": written["program"], "bank": written["bank"], "drums": s.drums, "group": "Drum kits" if s.drums else FAMILIES[family(s.program)],
+    group = "Drum kits" if s.drums else FAMILIES[family(s.program)] if general_midi else "Sounds"
+    return {"name": s.name, "program": written["program"], "bank": written["bank"], "drums": s.drums, "group": group,
             "instrument": s.numbers, "patch": written, "mark": sound_mark(soundfont, sha256, s.name, s.program, s.bank, s.drums)}

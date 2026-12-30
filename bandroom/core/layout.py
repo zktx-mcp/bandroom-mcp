@@ -27,8 +27,9 @@ from bandroom.midi.numbers import DATA_BYTES, PORTAMENTO_CONTROL
 # tools read and write it) and the bar, beat and tick in it. What is written inside a section gives the last three.
 ADDRESS_FIELDS = ("section", "bar", "beat", "tick")
 POSITION_FIELDS = ("bar", "beat", "tick")
-# The lists of marks a section holds at addresses in it.
-SECTION_MARKS = ("tempo_map", "key_changes")
+# The lists of marks a section holds at addresses in it, each with what a mark of it takes.
+MARK_FIELDS = {"tempo_map": (*POSITION_FIELDS, "bpm", "ramp", "from", "to", "ticks"), "key_changes": (*POSITION_FIELDS, "key")}
+SECTION_MARKS = tuple(MARK_FIELDS)
 
 
 class Laid(NamedTuple):
@@ -305,6 +306,12 @@ def place_tick(grid: Grid, bars: int, item: dict[str, Any], *, closing: bool = F
     if closing and is_closing(item, bars):
         return grid.bar_end(bars)
     return address_tick(grid, item["bar"], item) if among(bars, item["bar"]) else None
+
+
+def mark_tick(grid: Grid, bars: int, mark: dict[str, Any]) -> int | None:
+    """Where a tempo or key mark is in a section of ``bars`` bars on ``grid``, as ``place_tick`` gives it. Only a ramp may
+    arrive at the section's end, not one that starts there or keeps none of its ramp (``ticks``)."""
+    return place_tick(grid, bars, mark, closing=mark.get("ramp", False) is True and "ticks" not in mark)
 
 
 def is_closing(item: dict[str, Any], bars: int) -> bool:

@@ -103,8 +103,8 @@ def test_a_soundfont_moved_away_after_the_folder_was_seen_is_refused_as_missing(
 
 
 def test_a_soundfont_row_and_its_content_are_of_one_state_of_the_file(empty, monkeypatch):
-    folder = install(empty)
-    before, after = (folder / DEFAULT).read_bytes(), soundfont_file([*SOUNDS, ("Night Kit", 8, 128)])
+    folder = install(empty, general_midi=False)  # nobody said anything of a soundfont, so the listing itself reads no content
+    before, after =(folder / DEFAULT).read_bytes(), soundfont_file([*SOUNDS, ("Night Kit", 8, 128)])
     listing = studio_server.soundfont_list
 
     def listed_then_replaced(ws, seen):

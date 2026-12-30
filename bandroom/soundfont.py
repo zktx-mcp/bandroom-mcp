@@ -34,7 +34,7 @@ from bandroom import host
 from bandroom.core.sounds import SOUNDFONT_SUFFIXES, Sound, is_soundfont_name, is_visible_path, parse_presets, soundfont_text
 from bandroom.errors import BandroomError
 from bandroom.host import HostError, NetworkError
-from bandroom.workspace import RESOURCES_DIR, Workspace, command, drop, put_new
+from bandroom.workspace import RESOURCES_DIR, Workspace, command, drop, gate, put_new, read_json, write_json
 
 T = TypeVar("T")
 
@@ -154,17 +154,48 @@ def soundfont_folder(ws: Workspace) -> Folder:
     return replace(seen, listed=tuple(sorted([*found, *(p for p in seen.unlisted if p != root)], key=place)))
 
 
-def request_sounds(ws: Workspace) -> Callable[[str | None], tuple[str, list[Sound], str]]:
+def request_sounds(ws: Workspace) -> Callable[[str | None], tuple[str, list[Sound], str, bool]]:
     """What a write reads of the soundfonts, for one request (``core.tracks.Soundfonts``): a soundfont's path, its
-    sounds (the default one without a name, ``soundfont_sounds``) and the SHA-256 of the content they were read from
-    (``soundfont_digest``), all from one look at the folder, taken when first needed, and each file read once."""
+    sounds (the default one without a name, ``soundfont_sounds``), the SHA-256 of the content they were read from
+    (``soundfont_digest``) and whether that is a General MIDI soundfont (``general_midi``), all from one look at the
+    folder, taken when first needed, and each file read once."""
     seen = cache(lambda: soundfont_folder(ws))
 
-    def sounds(soundfont: str | None = None) -> tuple[str, list[Sound], str]:
+    def sounds(soundfont: str | None = None) -> tuple[str, list[Sound], str, bool]:
         name, listed = soundfont_sounds(ws, soundfont, seen())
-        return name, listed, soundfont_digest(ws, seen(), name)
+        digest = soundfont_digest(ws, seen(), name)
+        return name, listed, digest, general_midi(ws, digest) is True
 
     return sounds
+
+
+# --- which soundfonts are General MIDI --------------------------------------------
+# A soundfont's file has no place that says whether its programs are the General MIDI instruments. The person says it, for
+# a soundfont's content (its SHA-256) in this project; Bandroom's own default one is General MIDI until they say
+# otherwise, and any other is undecided until they do, which counts as not General MIDI. Its place in the folder, being the
+# default and the numbers in it decide nothing. What a sound was chosen under stays with it (its body's ``general_midi``,
+# ``core.tracks``): what is said later is for later choices.
+
+
+def _said(ws: Workspace) -> dict[str, bool]:
+    """What the person said, by content."""
+    return {} if host.lstat(ws.soundfonts_path) is None else read_json(ws.soundfonts_path)["general_midi"]
+
+
+def general_midi(ws: Workspace, sha256: str, said: dict[str, bool] | None = None) -> bool | None:
+    """Whether the soundfont of that content is a General MIDI one; None while undecided."""
+    return (_said(ws) if said is None else said).get(sha256, True if sha256 == DEFAULT[0].sha256 else None)
+
+
+def set_general_midi(ws: Workspace, soundfont: str | None, is_general_midi: bool) -> dict[str, object]:
+    """Keep what the person says of a soundfont (the default one unless named): of the content it has now, wherever that
+    file is put."""
+    folder = soundfont_folder(ws)
+    name, _ = soundfont_sounds(ws, soundfont, folder)
+    digest = soundfont_digest(ws, folder, name)
+    with gate(ws):
+        write_json(ws.soundfonts_path, {"general_midi": {**_said(ws), digest: is_general_midi}})
+    return {"soundfont": name, "sha256": digest, "general_midi": is_general_midi}
 
 
 def _seen(ws: Workspace, folder: Folder | None) -> Folder:
@@ -667,12 +698,25 @@ def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str
     (SOUNDFONT_CHANGED). A visible folder in it that could not be listed (``Folder.unlisted``) is a row of its own that
     says so, in its place (``Folder.listed``), and the soundfonts found elsewhere are listed as ever; when
     ``Resources/`` itself could not be listed nothing in it is known, so the list is refused with why, not given as
-    empty."""
+    empty. Each that reads says whether it is a General MIDI one as the project has it now (``general_midi``: null while
+    undecided)."""
     seen = _seen(ws, folder)
     if (why := seen.unlisted.get(ws.resources_dir)) is not None:
         raise why
-    return [_unlisted_row(ws, path, failure) if (failure := seen.unlisted.get(path)) is not None else soundfont_row(ws, seen, soundfont_name(ws, path))
-            for path in seen.listed]
+    said = _said(ws)
+
+    def row(path: PurePosixPath) -> dict[str, object]:
+        if (failure := seen.unlisted.get(path)) is not None:
+            return _unlisted_row(ws, path, failure)
+        name = soundfont_name(ws, path)
+        found = soundfont_row(ws, seen, name)
+        if "error" in found:
+            return found
+        # nothing said, and not the size of Bandroom's own: undecided, without reading a large file whole to know it
+        known = bool(said) or found["size"] == DEFAULT[0].size
+        return {**found, "general_midi": general_midi(ws, soundfont_digest(ws, seen, name), said) if known else None}
+
+    return [row(path) for path in seen.listed]
 
 
 def _unlisted_row(ws: Workspace, path: PurePosixPath, why: BandroomError) -> dict[str, object]:

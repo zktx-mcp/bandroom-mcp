@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from bandroom.core.events import EventStore
@@ -12,7 +12,7 @@ from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
 from bandroom.core.inputs import track_named, track_of
 from bandroom.core.rules import check_patch
 from bandroom.core.state import (
-    MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, patch_numbers, split_ref, written_patch,
+    MIDI_PATCHED, MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, patch_numbers, split_ref, written_patch,
 )
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
@@ -55,11 +55,32 @@ def _program(given: InstrumentText) -> int:
     return given.program
 
 
-# What a soundfont offers: given None, the default soundfont's path, sounds and content (SHA-256); given a path inside
-# Resources/, that soundfont's. It raises NO_SOUNDFONT when there is no default, SOUNDFONT_MISSING for a path that is
-# not one (also one gone since the folder was seen), SOUNDFONT_CHANGED for a file that changed while it was read, and
-# BAD_SOUNDFONT for a file that is not a soundfont or cannot be read on this computer.
-Soundfonts = Callable[[str | None], tuple[str, list[Sound], str]]
+# What a soundfont offers: given None, the default soundfont's path, sounds, content (SHA-256) and whether it is a General
+# MIDI one (``soundfont.general_midi``); given a path inside Resources/, that soundfont's. It raises NO_SOUNDFONT when
+# there is no default, SOUNDFONT_MISSING for a path that is not one (also one gone since the folder was seen),
+# SOUNDFONT_CHANGED for a file that changed while it was read, and BAD_SOUNDFONT for a file that is not a soundfont or
+# cannot be read on this computer.
+Soundfonts = Callable[[str | None], tuple[str, list[Sound], str, bool]]
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the soundfont an instrument is chosen from offers, from one read: its path, its sounds, its content and
+    whether it is a General MIDI one. With none to choose from, the path is none and it offers nothing; ``lost``: why one
+    that is there could not be read."""
+
+    soundfont: str | None = None
+    listed: list[Sound] = field(default_factory=list)
+    sha256: str | None = None
+    general_midi: bool = False
+    lost: BandroomError | None = None
+
+    @property
+    def names(self) -> bool:
+        """Whether a General MIDI name names a program here: in a General MIDI soundfont, and while none is there or read,
+        as the program number it stands for. In any other the numbers mean what its own sounds are."""
+        return self.general_midi or self.soundfont is None
+
 
 DRUM_KIT_ID = "gm.drum_kit"
 _DRUM_WORDS = {"drums", "drum", "drumkit", "drum kit", "drum_kit", "percussion"}
@@ -77,12 +98,14 @@ def _instrument_item(
     id and body of the sound, which the rules pin to the version of that id with that body, adding one when there is
     none (``rules._with_library``).
 
-    An instrument is a General MIDI program (number or name), the standard drum kit ("drums"), or a sound the
-    default soundfont names: a variation of a program (kept with its bank) or another drum kit. With ``soundfont``
-    (a path inside Resources/ other than the default one) it is that soundfont's sound of that name, or its sound
-    at that General MIDI program, and the instrument keeps the soundfont's path. It may also be given by its numbers:
-    ``{"program", "bank", "bank_lsb", "drums"}``; numbers at which the soundfont has a sound, with bank LSB 0, are
-    that sound, and any other numbers are kept as they are, for a synthesizer that has a sound there.
+    An instrument is a program (its number, or its General MIDI name in a General MIDI soundfont), the standard drum kit
+    ("drums"), or a sound the default soundfont names: a variation of a program (kept with its bank) or another drum
+    kit. With ``soundfont`` (a path inside Resources/ other than the default one) it is that soundfont's sound of that
+    name, or its sound at that program, and the instrument keeps the soundfont's path. It may also be given by its
+    numbers: ``{"program", "bank", "bank_lsb", "drums"}``; numbers at which the soundfont has a sound, with bank LSB 0,
+    are that sound, and any other numbers are kept as they are, for a synthesizer that has a sound there. A choice from
+    a General MIDI soundfont keeps that it was (``general_midi``): its General MIDI name and mix are taken by that, not
+    by its program number.
 
     A new choice keeps the soundfont it is played from (``resource``: its path and SHA-256), the default one too, so
     the song plays that one whatever the folder holds later (``engine.performance``). A choice made while no soundfont
@@ -100,15 +123,14 @@ def _instrument_item(
     if soundfont is not None and not isinstance(soundfont, str):  # compared and looked up as a path below
         raise BandroomError("BAD_ARGUMENT", f"A soundfont is a path inside Resources/, got {soundfont!r}", where="soundfont",
                             hint="get_sounds() lists the project's soundfonts by path, such as 'piano/Grand.sf2'.")
-    default, listed, lost, played = _default_sounds(sounds)
-    other = soundfont if soundfont is not None and soundfont != default else None
+    offer = _default_sounds(sounds)
+    other = soundfont if soundfont is not None and soundfont != offer.soundfont else None
     if other is not None:
         # the soundfont named is read first: one that is not there is what the call is told, whatever the instrument
-        listed, played = _other_sounds(sounds, other)
-        lost = None
-    if offered is not None and played != offered:
+        offer = _other_sounds(sounds, other)
+    if offered is not None and offer.sha256 != offered:
         raise BandroomError(
-            "SOUNDFONT_CHANGED", f"Resources/{other or default or ''} is not the file the sound was offered from: it changed since the list was read",
+            "SOUNDFONT_CHANGED", f"Resources/{offer.soundfont or ''} is not the file the sound was offered from: it changed since the list was read",
             where="soundfont", hint="Nothing was changed. Open the list of sounds again: it shows the sounds of the file there now.",
         )
     given = None if isinstance(instrument, dict) else instrument_text(instrument)
@@ -120,34 +142,63 @@ def _instrument_item(
             return given.text
     if isinstance(instrument, dict):
         numbers = _numbers(instrument)
-        # numbers stand as given when the soundfont has no sound there, also when its list could not be read; so do a
-        # drum kit's with a bank, which a soundfont's own numbers for its kits do not have
-        found = None if numbers["bank_lsb"] or numbers["drums"] and numbers["bank"] else next((s for s in listed if all(numbers[k] == v for k, v in s.numbers.items())), None)
+        found = _listed_at(numbers, offer.listed)
     elif other is None:
         assert given is not None
-        numbers, found = _by_name(given, listed, lost)
+        numbers, found = _by_name(given, offer)
+        if found is None and numbers is not None:  # a General MIDI name or number: the sound the file has there, if it has one
+            found = _listed_at(numbers, offer.listed)
     else:
         assert given is not None
-        numbers, found = None, _by_name_in(given, other, listed)
+        numbers, found = None, _by_name_in(given, offer)
     if found is not None:
-        item_id, body = _library_item(found.program, bank=0 if found.drums else found.bank, drums=found.drums, name=found.name, soundfont=other)
+        item_id, body = _library_item(found.program, bank=0 if found.drums else found.bank, drums=found.drums, name=found.name, soundfont=other, general_midi=offer.general_midi)
     else:
         assert numbers is not None
-        item_id, body = _library_item(numbers["program"], bank=numbers["bank"], bank_lsb=numbers["bank_lsb"], drums=numbers["drums"], soundfont=other)
-    if played is not None:  # the soundfont it is played from, as it was read for this choice
-        body["resource"] = {"soundfont": other or default, "sha256": played}
+        item_id, body = _library_item(numbers["program"], bank=numbers["bank"], bank_lsb=numbers["bank_lsb"], drums=numbers["drums"], soundfont=other, general_midi=offer.general_midi)
+    if offer.sha256 is not None:  # the soundfont it is played from, as it was read for this choice
+        body["resource"] = {"soundfont": offer.soundfont, "sha256": offer.sha256}
     return {"item_id": item_id, "body": body}
 
 
+def _with_instrument(state: dict[str, Any], change: Any, sounds: Soundfonts | None, *, where: str) -> Any:
+    """What an instrument change gives, its instrument as the write rules take it (``_instrument_item``), from the
+    ``soundfont`` it names."""
+    if not (isinstance(change, dict) and change.get("instrument") is not None):
+        return change
+    change = dict(change)
+    font = change.pop("soundfont", None)
+    try:
+        change["instrument"] = _instrument_item(state, change["instrument"], sounds, font)
+    except BandroomError as exc:
+        raise BandroomError(exc.code, exc.message, where=f"{where}.{exc.where or 'instrument'}", hint=exc.hint) from exc
+    return change
+
+
+def patch_midi(store: EventStore, author: str, edits: list[Any], *, sounds: Soundfonts | None = None) -> dict[str, Any]:
+    """Change, delete and copy written MIDI items as one change (``core.midi_edit``). An instrument a change gives one of
+    a track's ``instrument_changes`` is chosen as ``set_track`` chooses it."""
+    def decide(state: dict[str, Any]) -> dict[str, Any]:
+        return {"edits": [{**edit, "set": _with_instrument(state, edit["set"], sounds, where=f"edits[{i}].set")} if isinstance(edit, dict) and "set" in edit else edit
+                          for i, edit in enumerate(edits)]}
+
+    return write_answer(store.append(author, MIDI_PATCHED, decide))
+
+
 def _library_item(
-    program: int, *, bank: int = 0, bank_lsb: int = 0, drums: bool = False, name: str | None = None, soundfont: str | None = None
+    program: int, *, bank: int = 0, bank_lsb: int = 0, drums: bool = False, name: str | None = None, soundfont: str | None = None,
+    general_midi: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """The library id and body of a sound: the General MIDI program or drum kit when the numbers are those, from the
-    default soundfont; otherwise a sound named by its soundfont, or by its numbers. ``bank`` is the bank select sent
-    (CC0): where a soundfont keeps its kits (``DRUM_BANK``) is no such number, so a listed kit has none."""
-    if soundfont is None and not bank_lsb and not bank and (program == 0 or not drums):
-        return (DRUM_KIT_ID, {"program": 0, "drums": True}) if drums else (gm_item_id(program), {"program": program})
-    body: dict[str, Any] = {"program": program}
+    """The library id and body of a sound: the General MIDI program or drum kit when the numbers are those, from a
+    default soundfont that is a General MIDI one (``general_midi``); otherwise a sound named by its soundfont, or by its
+    numbers. ``bank`` is the bank select sent (CC0): where a soundfont keeps its kits (``DRUM_BANK``) is no such number,
+    so a listed kit has none. A General MIDI choice goes by General MIDI's name, and keeps the one the file gives its
+    sound there beside it (``preset``)."""
+    marked = {"general_midi": True} if general_midi else {}
+    if marked and soundfont is None and not bank_lsb and not bank and (program == 0 or not drums):
+        own_name = {"preset": name} if name is not None else {}
+        return (DRUM_KIT_ID, {"program": 0, "drums": True, **marked, **own_name}) if drums else (gm_item_id(program), {"program": program, **marked, **own_name})
+    body: dict[str, Any] = {"program": program, **marked}
     if name is not None:
         body["name"] = name
     if drums:
@@ -178,69 +229,97 @@ def _named_sound(listed: list[Sound], given: InstrumentText) -> Sound | None:
     return None if given.number is not None else find_sound(listed, given.text)
 
 
-def _by_name(given: InstrumentText, listed: list[Sound], lost: BandroomError | None) -> tuple[dict[str, Any] | None, Sound | None]:
-    """An instrument by its name or number in the default soundfont: a General MIDI program (names first), the
-    standard drum kit, or a sound the soundfont names. Only a name that is neither needs the soundfont's sounds: when
-    they were ``lost`` (``_default_sounds``), it is refused with why."""
+def _by_name(given: InstrumentText, offer: Offer) -> tuple[dict[str, Any] | None, Sound | None]:
+    """An instrument by its name or number in the default soundfont. In a General MIDI one: a General MIDI program (names
+    first), the standard drum kit, or a sound the soundfont names; in any other: a sound it names, or its sound at that
+    program number (its standard drum kit for "drums"), a number standing as given where it has none. Only a name that
+    stands for no number needs the soundfont's sounds: when they were lost (``_default_sounds``), it is refused with
+    why."""
     if given.drum_word:
-        return {"program": 0, "bank": 0, "bank_lsb": 0, "drums": True}, None
+        return {"program": 0, "bank": 0, "bank_lsb": 0, "drums": True}, None if offer.general_midi else _at_number(given, offer.listed)
     found = None
-    if given.program is None and given.number is None:
-        if lost is not None:
-            raise lost
-        found = _named_sound(listed, given)
+    if given.number is None and not (offer.names and given.program is not None):
+        if offer.lost is not None:
+            raise offer.lost
+        found = _named_sound(offer.listed, given)
+        if found is None and not offer.names:
+            raise _no_name(given, offer)
+    elif given.number is not None and not offer.general_midi:
+        found = _at_number(given, offer.listed)
     if found is not None:
         return None, found
     return {"program": _program(given), "bank": 0, "bank_lsb": 0, "drums": False}, None
 
 
-def _by_name_in(given: InstrumentText, soundfont: str, listed: list[Sound]) -> Sound:
-    """A sound of a soundfont other than the default one: by its exact name, or at a General MIDI program (bank 0
-    first), or its standard drum kit for "drums"."""
-    found = None if given.drum_word else _named_sound(listed, given)
-    if found is None and given.drum_word:
-        found = next((s for s in listed if s.drums and s.program == 0), None) or next((s for s in listed if s.drums), None)
-    elif found is None:
-        if given.program is None:
-            raise BandroomError(
-                "BAD_INSTRUMENT", f"{soundfont} has no sound named {given.text!r}", where="instrument",
-                hint=f"get_sounds(soundfont={soundfont!r}, search=...) lists its sounds; a General MIDI name or number picks its sound at that program.",
-            )
-        found = next((s for s in listed if not s.drums and s.program == given.program), None)  # listed in bank order: bank 0 first
+def _listed_at(numbers: dict[str, Any], listed: list[Sound]) -> Sound | None:
+    """The sound a soundfont lists at exactly these numbers. Numbers with none stand as given, also when the list could not
+    be read, and so do a bank LSB and a drum kit's with a bank, which a soundfont's own numbers do not have."""
+    if numbers["bank_lsb"] or numbers["drums"] and numbers["bank"]:
+        return None
+    return next((s for s in listed if all(numbers[k] == v for k, v in s.numbers.items())), None)
+
+
+def _at_number(given: InstrumentText, listed: list[Sound]) -> Sound | None:
+    """The sound a soundfont lists at the program an instrument names, bank 0 first; for "drums", its kit at program 0,
+    or its first."""
+    if given.drum_word:
+        return next((s for s in listed if s.drums and s.program == 0), None) or next((s for s in listed if s.drums), None)
+    return next((s for s in listed if not s.drums and s.program == given.program), None)  # listed in bank order
+
+
+def _no_name(given: InstrumentText, offer: Offer) -> BandroomError:
+    """BAD_INSTRUMENT for a name a soundfont gives none of its sounds; for a General MIDI name in one that is not a
+    General MIDI soundfont, why it names nothing there."""
+    hint = f"get_sounds(soundfont={offer.soundfont!r}, search=...) lists its sounds; "
+    if offer.general_midi:
+        hint += "a General MIDI name or number picks its sound at that program."
+    elif given.program is None:
+        hint += "a program number picks its sound at that number."
+    else:
+        hint += (f"{given.text!r} is a General MIDI name, and this project does not have {offer.soundfont} as a General MIDI soundfont, so it names nothing there: choose by the "
+                 "soundfont's own name or a number. If the person says it is one, set_soundfont keeps that.")
+    return BandroomError("BAD_INSTRUMENT", f"{offer.soundfont} has no sound named {given.text!r}", where="instrument", hint=hint)
+
+
+def _by_name_in(given: InstrumentText, offer: Offer) -> Sound:
+    """A sound of a soundfont other than the default one: by its exact name, or at a program (bank 0 first) given by its
+    number or, in a General MIDI soundfont, by its General MIDI name, or its standard drum kit for "drums"."""
+    found = None if given.drum_word else _named_sound(offer.listed, given)
+    if found is None:
+        if not given.drum_word and (given.program is None or given.number is None and not offer.general_midi):
+            raise _no_name(given, offer)
+        found = _at_number(given, offer.listed)
     if found is None:
         raise BandroomError(
-            "BAD_INSTRUMENT", f"{soundfont} has no sound for {given.text!r}", where="instrument",
-            hint=f"get_sounds(soundfont={soundfont!r}) lists what it has.",
+            "BAD_INSTRUMENT", f"{offer.soundfont} has no sound for {given.text!r}", where="instrument",
+            hint=f"get_sounds(soundfont={offer.soundfont!r}) lists what it has.",
         )
     return found
 
 
-def _other_sounds(sounds: Soundfonts | None, other: str) -> tuple[list[Sound], str]:
-    """The sounds of a soundfont other than the default one, and its content."""
+def _other_sounds(sounds: Soundfonts | None, other: str) -> Offer:
+    """What a soundfont other than the default one offers."""
     if sounds is None:
         raise BandroomError("NO_SOUNDFONT", "This project has no soundfonts to choose from", where="soundfont")
-    _, listed, played = sounds(other)
-    return listed, played
+    return Offer(other, *sounds(other)[1:])
 
 
-# Why the default soundfont offers nothing beyond General MIDI: there is none.
+# Why there is no default soundfont to choose from: none is there.
 _NO_DEFAULT_SOUNDS = frozenset({"NO_SOUNDFONT"})
 
 
-def _default_sounds(sounds: Soundfonts | None) -> tuple[str | None, list[Sound], BandroomError | None, str | None]:
-    """The default soundfont's path, its sounds and its content, from one read, and why they could not be read. With
-    no default, the path is none and it offers nothing beyond General MIDI. A default there whose sounds could not be
-    read (not a soundfont, not readable on this computer, moved, deleted or changed after the folder was seen) is handed
-    back with why, not taken for an empty list: a name only the default could give is refused with it (``_by_name``);
-    what needs nothing of the default (a General MIDI program or the standard drum kit, an instrument by its numbers,
-    one the song has, another soundfont's sound) is decided without it, and keeps no soundfont."""
+def _default_sounds(sounds: Soundfonts | None) -> Offer:
+    """What the default soundfont offers. A default there whose sounds could not be read (not a soundfont, not readable
+    on this computer, moved, deleted or changed after the folder was seen) is handed back with why, not taken for an
+    empty list: a name only the default could give is refused with it (``_by_name``); what needs nothing of the default
+    (a program by number or General MIDI name, the standard drum kit, an instrument by its numbers, one the song has,
+    another soundfont's sound) is decided without it, and keeps no soundfont and no mark."""
     if sounds is None:
-        return None, [], None, None
+        return Offer()
     try:
-        name, listed, played = sounds(None)
+        return Offer(*sounds(None))
     except BandroomError as exc:
-        return None, [], None if exc.code in _NO_DEFAULT_SOUNDS else exc, None
-    return name, listed, None, played
+        return Offer(lost=None if exc.code in _NO_DEFAULT_SOUNDS else exc)
 
 
 def _require_instrument_of(soundfont: str | None, instrument: Instrument | None) -> None:
@@ -376,17 +455,7 @@ def set_track(
         elif instrument is not None:
             payload["instrument"] = _instrument_item(state, instrument, sounds, soundfont, offered)
         if instrument_changes is not None and "instrument_changes" not in payload:
-            resolved = []
-            for i, change in enumerate(instrument_changes):
-                if isinstance(change, dict) and "instrument" in change:
-                    change = dict(change)
-                    font = change.pop("soundfont", None)
-                    try:
-                        change["instrument"] = _instrument_item(state, change["instrument"], sounds, font)
-                    except BandroomError as exc:
-                        raise BandroomError(exc.code, exc.message, where=f"instrument_changes[{i}].{exc.where or 'instrument'}", hint=exc.hint) from exc
-                resolved.append(change)
-            payload["instrument_changes"] = resolved
+            payload["instrument_changes"] = [_with_instrument(state, change, sounds, where=f"instrument_changes[{i}]") for i, change in enumerate(instrument_changes)]
         payload.update(supplied({
             "style": style, "program_name": program_name, "device_name": device_name, "midi_instrument_name": midi_instrument_name,
             "file_author": file_author, "track_end": track_end, "texts": texts, "unset": unset,

@@ -21,6 +21,7 @@ its fit is out of date, what it has there is not known, which is not nothing (``
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -34,7 +35,7 @@ from bandroom.core.lyrics import CURRENT, FIRST_NOTE, STALE, Fitted, fitted, mel
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.signature import positioned_lists
 from bandroom.core.state import TRACK_END, hold, is_drums, is_vocal, ordered_tracks, track_names_by_id
-from bandroom.dsl.automation import curve_shape, cut_moves, written_cut
+from bandroom.dsl.automation import Curve, curve_shape, cut_moves, written_cut
 from bandroom.dsl.clip_fields import CURVES, FINE, clip_curves, point_at, point_position
 from bandroom.dsl.compile import clip_positions
 from bandroom.dsl.compile_notes import Place
@@ -235,6 +236,21 @@ def _form(before: Before, source: str, section: dict[str, Any], stretch: Stretch
     return out
 
 
+def points_between(source: dict[str, Any], compiled: Curve | None, start: int, end: int, *, inside: Callable[[str], bool], moved: Callable[[str], str], opens: str) -> list[Any]:
+    """The written points of a curve (``source``; ``compiled``: what it makes, None where none of it has a place) that a
+    stretch of its section's ticks, ``start`` up to ``end``, holds, where a copy of the stretch has them: those at the
+    positions ``inside`` it, each at the position ``moved`` gives, and of a move an edge cuts the part inside
+    (``cut_moves``), one under way at ``start`` from the position ``opens``."""
+    entering, leaving = cut_moves(compiled, start, end) if compiled is not None else (None, {})
+    shape = curve_shape(source)
+    points = [written_cut(entering, opens, shape)] if entering is not None else []
+    for n, point in enumerate(source["points"]):
+        if inside(point_position(point)):
+            at = moved(point_position(point))
+            points.append(written_cut(leaving[n], at, shape) if n in leaving else point_at(point, at))
+    return points
+
+
 def _clip(layout: Layout, clip: dict[str, Any], stretch: Stretch, name: str, grid: Grid, *, where: str) -> tuple[dict[str, Any] | None, dict[int, int]]:
     """A clip's notes and automation in the bars copied, as a clip of the section ``name``, whose bars are ``grid``, with
     the copied note each note became; no clip where there is nothing."""
@@ -248,13 +264,8 @@ def _clip(layout: Layout, clip: dict[str, Any], stretch: Stretch, name: str, gri
             kept = []
             for i, source in clip_curves(clip, field_name):
                 compiled = curves.get(Place(field_name, i))
-                entering, leaving = cut_moves(compiled, stretch.start, stretch.end) if compiled is not None else (None, {})  # type: ignore[arg-type]
-                shape = curve_shape(source)
-                points = [written_cut(entering, SECTION_START, shape)] if entering is not None else []
-                for n, point in enumerate(source["points"]):
-                    if stretch.has_position(point_position(point)):
-                        at = stretch.moved(point_position(point), grid)
-                        points.append(written_cut(leaving[n], at, shape) if n in leaving else point_at(point, at))
+                points = points_between(source, compiled, stretch.start, stretch.end, inside=stretch.has_position,  # type: ignore[arg-type]
+                                        moved=lambda position: stretch.moved(position, grid), opens=SECTION_START)
                 if points:  # what made the whole curve fine may be outside the bars copied
                     kept.append({**source, "points": points, **({FINE: True} if compiled is not None and compiled.fine else {})})
             if kept:

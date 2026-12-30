@@ -71,7 +71,7 @@ An entry whose address the section does not play now (a bar past its `bars`, a b
 
 ## Reading and sending back
 
-Read a section with `get_state`, `detail="section"`: its fields come as written and can be sent back as read. `id`, in the song's list of sections too, tells the section from every other: it stays through a new name or place, and a section made under an old name has another. It is not a field to send. A list given (`time_sig_changes`, `tempo_map`, `key_changes`) or a chart replaces what the section plays and keeps the entries it does not play now. `unset` takes a whole field away, kept entries included: `time_sig_changes`, `metronome`, `bpm`, `key`, `tempo_map`, `key_changes`, `transpose`, `marker` and `chords`. Clips are read with `detail="clip"`, also in a section set aside.
+Read a section with `get_state`, `detail="section"`: its fields come as written and can be sent back as read. `id`, in the song's list of sections too, tells the section from every other: it stays through a new name or place, and a section made under an old name has another. It is not a field to send. A list given (`time_sig_changes`, `tempo_map`, `key_changes`) or a chart replaces what the section plays and keeps the entries it does not play now. To change one kept signature change, give a row at its bar with another `time_sig`; with `"time_sig": null` that row takes it away. A single tempo or key mark, played or kept, is changed, deleted or copied with `patch_midi` (see `editing`). `unset` takes a whole field away, kept entries included: `time_sig_changes`, `metronome`, `bpm`, `key`, `tempo_map`, `key_changes`, `transpose`, `marker` and `chords`. Clips are read with `detail="clip"`, also in a section set aside.
 
 ## Chords
 

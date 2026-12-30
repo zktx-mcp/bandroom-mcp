@@ -17,10 +17,12 @@ Errors include `code`, `message`, `where` and `hint`; `affected` can name sectio
 | `BAD_PAYLOAD` | A list or object has the wrong shape, such as an empty playing order or the same section twice in one `write_clips` call. | `where` names the argument; check its shape. |
 | `COMPILE_ERROR` | A clip's field name, value or curve is wrong, or a note or point starts after its section. | `where` names the clip and the note or point; fix it and send the whole call again. |
 | `UNSUPPORTED_CLIP_KIND` | The clip's `kind` cannot be written. | Write a `notes` clip. |
-| `BAD_POSITION` | A `position` is not a valid position in this time signature. | `bar:beat:tick`; beat 1 to the beats in a bar; tick 0 to one short of a beat (0–479 in quarter-note beats, or negative down to −479). |
+| `BAD_TARGET` | A target of `patch_midi` names no list, tells its items by a field they do not have, mixes a position with a range, or gives a range that is empty or outside the song. | See Items and targets in `editing`. |
+| `ITEM_MISSING`, `AMBIGUOUS_TARGET` | No written item is what the target says, or several are. Nothing was written. | `affected` lists what is at that place. Say more of the item or give `nth`; read the bars again if the song changed. |
+| `BAD_POSITION` | A `position` is not a valid position in this time signature, or a copy would land past the song's end. | `bar:beat:tick`; beat 1 to the beats in a bar; tick 0 to one short of a beat (0–479 in quarter-note beats, or negative down to −479). |
 | `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
-| `BAD_INSTRUMENT` | Not a General MIDI instrument, numbers out of range, or a change between drums and a pitched instrument. | The program number or exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
+| `BAD_INSTRUMENT` | No such sound in the soundfont, a General MIDI name for a soundfont that is not a General MIDI one, numbers out of range, or a change between drums and a pitched instrument. | The program number or exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `LIBRARY_MISSING` | The instrument or version is not in the song library. | Read `get_state` with `detail="song"` for the references, or give a program number. |
 | `BAD_INSTRUMENT_CHANGE` | An `instrument_changes` entry has no instrument, or a place its section does not play. | `where` names the entry; give `section`, `bar` and `instrument`. The track's own `instrument` plays from the start. |
 | `BAD_MIX` | Unknown setting or invalid level. | Whole numbers 0–127 for `volume`, `pan`, `reverb`, `chorus` and `delay`, on instrument and vocal tracks. |

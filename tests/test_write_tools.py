@@ -308,6 +308,23 @@ def test_a_trimmed_signature_change_is_reported_and_returns_on_extension(empty):
     ]
 
 
+def test_one_kept_signature_change_is_changed_or_taken_away_at_its_bar(empty):
+    payload(tool(empty, "set_structure", {
+        "sections": [{"name": "A", "bars": 4, "time_sig_changes": [{"bar": 2, "time_sig": "2/4"}, {"bar": 3, "time_sig": "3/4"}, {"bar": 4, "time_sig": "5/4"}]}], "order": ["A"]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+
+    def changes(*given):
+        payload(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig_changes": [{"bar": 2, "time_sig": "2/4"}, *given]}]}))
+        return payload(tool(empty, "get_state", {"detail": "section", "section": "A"}))["time_sig_changes"]
+
+    # the played change is sent back, and of the two that are kept only the one named changes
+    assert changes({"bar": 3, "time_sig": "7/8"}) == [{"bar": 2, "time_sig": "2/4"}, {"bar": 3, "time_sig": "7/8"}, {"bar": 4, "time_sig": "5/4"}]
+    assert changes({"bar": 3, "time_sig": None}) == [{"bar": 2, "time_sig": "2/4"}, {"bar": 4, "time_sig": "5/4"}]
+    # null is for a kept one: a bar that plays leaves its change out of the list
+    refused = error(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig_changes": [{"bar": 2, "time_sig": None}]}]}))
+    assert (refused["code"], refused["where"]) == ("BAD_TIME_SIG", "sections[0].time_sig_changes[0].time_sig")
+
+
 REBAR_A = {"time_sig_resolution": [{"section": "A", "choice": "rebar"}]}
 
 

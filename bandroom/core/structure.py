@@ -17,7 +17,7 @@ from bandroom.core.copies import Copied, before_copies, copy_section, sing, stre
 from bandroom.core.fields import UNSET_LISTS, bpm_value, given_name, key_value, metronome, require_role, taken_back, text_value, unset_names
 from bandroom.core.inputs import find_name, require_new_name, require_owner
 from bandroom.core.layout import (
-    POSITION_FIELDS, SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, layout_of, mark_key, place_tick, section_grid, set_form, signature_schedule,
+    MARK_FIELDS, POSITION_FIELDS, SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, layout_of, mark_key, mark_tick, section_grid, set_form, signature_schedule,
     song_layout, stored_address, written_of,
 )
 from bandroom.core.state import SONG_PLACED, TRACK_END, TRACK_PLACED, WORDS, clone, hold, is_vocal, rename_sections
@@ -29,7 +29,6 @@ from bandroom.errors import BandroomError, require, require_whole
 from bandroom.jsonutil import is_whole, same_value
 
 SECTION_UNSETTABLE = ("time_sig_changes", "metronome", "bpm", "key", *SECTION_MARKS, "transpose", "marker", "chords")
-MARK_FIELDS = {"tempo_map": (*POSITION_FIELDS, "bpm", "ramp", "from", "to", "ticks"), "key_changes": (*POSITION_FIELDS, "key")}
 STRUCTURE_FIELDS = {
     "sections": [{
         **dict.fromkeys(("name", "new_name", "copy_of", "copy_bars", "copy_tracks", "bars", "written_bars", "time_sig")),
@@ -250,18 +249,28 @@ def _bars(given: dict[str, Any], section: dict[str, Any], *, where: str) -> tupl
 
 
 def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> list[dict[str, Any]]:
+    """A section's time signature changes written whole, as they will be kept. Those past the bars it plays stay as they
+    are, but one the call gives anew at its bar: another signature or click takes its place, and a null ``time_sig`` takes
+    it away."""
     require(isinstance(value, list), "BAD_TIME_SIG", "time_sig_changes must be a list", where=where, hint='For example [{"bar": 5, "time_sig": "3/4"}]; [] removes them.')
     kept = [row for row in section.get("time_sig_changes", []) if beyond_bars(section, row["bar"])]
     sent = taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
     out = {row["bar"]: row for row in kept}
+    past = set(out)  # the bars of the kept changes
+    given = {row["bar"] for row, back in zip(value, sent) if back}  # the bars given so far
     for i, (row, back) in enumerate(zip(value, sent)):
         if back:
             continue
         at = f"{where}[{i}]"
         require(isinstance(row, dict), "BAD_TIME_SIG", "Each change needs bar and time_sig", where=at, hint='For example {"bar": 5, "time_sig": "3/4"}.')
         bar = row.get("bar")
-        require_whole(bar, 2, section["bars"], "BAD_TIME_SIG", "bar", where=f"{at}.bar", hint="A bar of the section after its first, whose signature is the section's time_sig.")
-        require(bar not in out, "BAD_TIME_SIG", f"Two time signature changes at bar {bar}", where=f"{at}.bar", hint="A bar has one time signature.")
+        if not (is_whole(bar) and bar in past):
+            require_whole(bar, 2, section["bars"], "BAD_TIME_SIG", "bar", where=f"{at}.bar", hint="A bar the section plays after its first, whose signature is the section's time_sig, or one past them that keeps a change.")
+        require(bar not in given, "BAD_TIME_SIG", f"Two time signature changes at bar {bar}", where=f"{at}.bar", hint="A bar has one time signature.")
+        given.add(bar)
+        if bar in past and "time_sig" in row and row["time_sig"] is None:
+            del out[bar]
+            continue
         out[bar] = {"bar": bar, "time_sig": str(parse_time_sig(row.get("time_sig"), where=f"{at}.time_sig")),
                     **({"metronome": metronome(row["metronome"], where=f"{at}.metronome")} if row.get("metronome") is not None else {})}
     return [out[bar] for bar in sorted(out)]
@@ -284,7 +293,7 @@ def _write_lists(name: str, row: _Row, section: dict[str, Any], was: dict[str, A
     for field in SECTION_MARKS:
         if given.get(field) is not None:
             gone = {loss.index for loss in losses if loss.field == field and loss.track is None}
-            hold(section, field, _marks(name, section, field, given[field], was.get(field, []), gone, where=f"{row.where}.{field}"))
+            hold(section, field, marks_written(name, section, field, given[field], was.get(field, []), gone, where=f"{row.where}.{field}"))
 
 
 def _same_chords(value: Any, section: dict[str, Any], *, where: str) -> bool:
@@ -321,18 +330,17 @@ def _chords(name: str, value: Any, section: dict[str, Any], active: bool, *, whe
     return chord_text([*played, *([[]] * (bars - len(played))), *kept] if kept else played)
 
 
-def _marks(name: str, section: dict[str, Any], field: str, given: Any, previous: list[dict], gone: set[int], *, where: str) -> list[dict]:
+def marks_written(name: str, section: dict[str, Any], field: str, given: Any, previous: list[dict], gone: set[int], *, where: str) -> list[dict]:
     """A section's tempo or key marks written whole, as they will be kept. An entry given that is one the section has no
     place for, or one this call deletes (``gone``: indexes in ``previous``, the list as stored), as read, is that entry
     sent back (``fields.taken_back``): a kept one stays, a deleted one stays deleted. The rest are new."""
-    tempo = field == "tempo_map"
-    code = "BAD_TEMPO" if tempo else "BAD_KEY"
+    tempo, code = field == "tempo_map", MARK_CODES[field]
     example = '{"bar": 5, "beat": 1, "bpm": 96}' if tempo else '{"bar": 5, "key": "D"}'
     require(isinstance(given, list), code, f"{field} must be a list", where=where, hint=f"For example [{example}]; [] removes them.")
     grid, bars = section_grid(section), section["bars"]
 
     def tick_of(item: dict[str, Any]) -> int | None:
-        return place_tick(grid, bars, item, closing=item.get("ramp", False) is True and "from" not in item)
+        return mark_tick(grid, bars, item)
 
     held = [n for n, item in enumerate(previous) if n in gone or tick_of(item) is None]
     sent = taken_back([entry_identity(item) for item in given], [entry_identity(previous[n]) for n in held])
@@ -346,29 +354,38 @@ def _marks(name: str, section: dict[str, Any], field: str, given: Any, previous:
         for part, low in (("bar", 1), ("beat", 1), ("tick", 0)):
             if part == "bar" or part in item:
                 require_whole(item.get(part), low, None, code, part, where=f"{at}.{part}", hint=f"Bars are counted in the section: {name} plays {bars}. Beats count from 1, ticks from 0 after the beat.")
-        ramp = item.get("ramp", False)
-        require(isinstance(ramp, bool), code, "ramp must be true or false", where=f"{at}.ramp", hint="true moves to this tempo gradually from the mark before it.")
+        says = mark_says(field, item, where=at)
         if tick_of(item) is None:
             outside = "bar" if item["bar"] > bars else grid.time_sig(item["bar"]).outside(item.get("beat", 1), item.get("tick", 0)) or "bar"
             raise BandroomError(code, f"Section {name} plays no such place", where=f"{at}.{outside}",
                                 hint=f"It plays {bars} bars, bar {min(item['bar'], bars)} in {grid.time_sig(min(item['bar'], bars))}." + (" Only a ramp may arrive at its end, the start of the bar after its last." if tempo else ""))
-        address = stored_address({part: item[part] for part in POSITION_FIELDS if part in item})
-        key = mark_key({**address, "ramp": ramp})
-        require(key not in positions, code, "Two entries at the same position", where=at, hint="Use one key, or one tempo of each kind (a ramp's arrival, a jump), at a position.")
-        positions.add(key)
-        if not tempo:
-            out.append({**address, "key": key_value(item.get("key"), f"{at}.key")})
-        elif any(part in item for part in ("from", "to", "ticks")):
-            out.append({**address, **_cut_ramp(item, at), **({"ramp": True} if ramp else {})})
-        else:
-            out.append({**address, "bpm": bpm_value(item.get("bpm"), f"{at}.bpm"), **({"ramp": True} if ramp else {})})
+        mark = {**stored_address({part: item[part] for part in POSITION_FIELDS if part in item}), **says}
+        require(mark_key(mark) not in positions, code, "Two entries at the same position", where=at, hint=ONE_MARK_HINT)
+        positions.add(mark_key(mark))
+        out.append(mark)
     return sorted(out, key=mark_key)
+
+
+MARK_CODES = {"tempo_map": "BAD_TEMPO", "key_changes": "BAD_KEY"}  # what a wrong mark of each list is refused with
+ONE_MARK_HINT = "Use one key, or one tempo of each kind (a ramp's arrival, a jump), at a position."
+
+
+def mark_says(field: str, item: dict[str, Any], *, where: str) -> dict[str, Any]:
+    """What a tempo or key mark says beside its address, checked, as it is stored, wherever it is."""
+    ramp = item.get("ramp", False)
+    require(isinstance(ramp, bool), MARK_CODES[field], "ramp must be true or false", where=f"{where}.ramp", hint="true moves to this tempo gradually from the mark before it.")
+    if field == "key_changes":
+        return {"key": key_value(item.get("key"), f"{where}.key")}
+    cut = any(part in item for part in ("from", "to", "ticks"))
+    if ramp and "bpm" in item and "from" not in item and "to" not in item and is_whole(item.get("ticks"), 0, 0):
+        return {"bpm": bpm_value(item["bpm"], f"{where}.bpm"), "ramp": True, "ticks": 0}  # an arrival with none of its ramp (``export.tempo.ramps``)
+    return {**(_cut_ramp(item, where) if cut else {"bpm": bpm_value(item.get("bpm"), f"{where}.bpm")}), **({"ramp": True} if ramp else {})}
 
 
 def _cut_ramp(item: dict[str, Any], where: str) -> dict[str, Any]:
     """The part of a ramp that an edge of a copied range cut: where the ramp started and where it was going, each as
     [ticks from the mark, bpm], and how many ticks of it are kept."""
-    hint = 'For example {"bar": 1, "from": [-1920, 100], "to": [1920, 80], "ticks": 960}, or a mark of its own: {"bar": 1, "bpm": 90}.'
+    hint = 'For example {"bar": 1, "from": [-1920, 100], "to": [1920, 80], "ticks": 960}, or a mark of its own: {"bar": 1, "bpm": 90}. Beside bpm, ticks is only 0, with "ramp": true: a tempo sent before the jump at its place, with no ramp to it.'
     require("bpm" not in item, "BAD_TEMPO", "A cut ramp gives from, to and ticks, and no bpm of its own", where=f"{where}.bpm", hint=hint)
     out: dict[str, Any] = {}
     for field, low, high in (("from", None, 0), ("to", 1, None)):

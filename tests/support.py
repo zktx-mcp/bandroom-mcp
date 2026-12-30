@@ -20,7 +20,7 @@ from bandroom.core.tracks import create_track
 from bandroom.mcp_tools import BandroomServer
 from bandroom.server import create_server
 from bandroom.studio.server import Studio
-from bandroom.workspace import Workspace
+from bandroom.workspace import Workspace, write_json
 
 
 def finished(made: Any) -> Any:
@@ -89,10 +89,18 @@ PRESETS = [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric 
 OTHER = [("Concert Grand", 0, 0), ("Bright Grand", 0, 1), ("Studio Kit", 0, 128)]
 
 
-def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] | None = None) -> None:
+def said_general_midi(ws: Workspace, *files: bytes) -> None:
+    """The project has soundfonts of these contents, and no other, as General MIDI ones: as after the person said so
+    (``soundfont.set_general_midi``). With none, nobody said anything of any."""
+    write_json(ws.soundfonts_path, {"general_midi": {hashlib.sha256(data).hexdigest(): True for data in files}})
+
+
+def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] | None = None, *, general_midi: bool = True) -> None:
     """Replace what the project's Resources/ holds with these soundfonts (path in Resources/ → presets); by default one,
-    Test.sf2."""
+    Test.sf2. The project has them as General MIDI ones (``said_general_midi``), or, with ``general_midi`` false, as files
+    nobody said anything of."""
     folder = resources(ws)
+    said_general_midi(ws, *(soundfont_file(presets) for presets in (fonts or {"Test.sf2": PRESETS}).values() if general_midi))
     for old in sorted(folder.rglob("*"), reverse=True):
         old.rmdir() if old.is_dir() and not old.is_symlink() else old.unlink()
     for name, presets in (fonts or {"Test.sf2": PRESETS}).items():

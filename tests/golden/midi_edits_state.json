@@ -1,0 +1,199 @@
+{
+ "clips": {
+  "Keys": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         40
+        ],
+        [
+         "2:3:0",
+         110
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": 960,
+       "pitch": "C4",
+       "position": "1:1:0",
+       "velocity": 80
+      },
+      {
+       "duration": 960,
+       "lyric": "hold",
+       "pitch": "G4",
+       "position": "2:1:0",
+       "velocity": 50
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "73ea7c4a3680574406792a5e415330dd941f49669dd83b5b4106188bca02c808",
+    "compiler": "notes/1",
+    "revision": 8
+   },
+   "B": {
+    "author": "ai.main",
+    "clip": {
+     "controllers": [
+      {
+       "controller": "expression",
+       "points": [
+        [
+         "1:1:0",
+         90
+        ],
+        [
+         "2:4:0",
+         50
+        ],
+        {
+         "from": [
+          -1920,
+          40
+         ],
+         "position": "2:1:0",
+         "ticks": 960,
+         "to": [
+          960,
+          110
+         ]
+        },
+        [
+         "2:3:0",
+         110
+        ]
+       ]
+      }
+     ],
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": 960,
+       "pitch": "C5",
+       "position": "1:1:0",
+       "velocity": 82
+      },
+      {
+       "duration": 960,
+       "lyric": "hold",
+       "pitch": "G4",
+       "position": "2:1:0",
+       "velocity": 50
+      }
+     ],
+     "section": "B"
+    },
+    "compiled_hash": "be0d6b88b512d1f9ebc41380257729899044b4255ef35d792f23a3a99cc28e73",
+    "compiler": "notes/1",
+    "revision": 9
+   }
+  }
+ },
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "",
+     "revision": 2
+    }
+   }
+  },
+  "sound.soft_keys": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "name": "Soft Keys",
+      "program": 5
+     },
+     "description": "",
+     "revision": 5
+    }
+   }
+  }
+ },
+ "revision": 10,
+ "song": {
+  "bpm": 100,
+  "key": "C",
+  "markers": [
+   {
+    "bar": 2,
+    "section": "3.0",
+    "text": "lift"
+   }
+  ],
+  "template": null,
+  "time_sig": "4/4",
+  "title": "MIDI Edits"
+ },
+ "structure": {
+  "order": [
+   "A",
+   "B"
+  ],
+  "sections": {
+   "A": {
+    "bars": 2,
+    "id": "3.0",
+    "tempo_map": [
+     {
+      "bar": 2,
+      "bpm": 96
+     }
+    ],
+    "time_sig": "4/4"
+   },
+   "B": {
+    "bars": 2,
+    "id": "3.1",
+    "tempo_map": [
+     {
+      "bar": 2,
+      "beat": 3,
+      "bpm": 96
+     }
+    ],
+    "time_sig": "4/4"
+   }
+  }
+ },
+ "tracks": {
+  "Keys": {
+   "channel": 1,
+   "id": 5,
+   "instrument": "sound.soft_keys@1",
+   "owner": "ai.main",
+   "port": 1,
+   "style": "",
+   "texts": [
+    {
+     "bar": 1,
+     "section": "3.1",
+     "text": "softly"
+    }
+   ]
+  }
+ }
+}

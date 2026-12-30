@@ -46,6 +46,7 @@
     "1": {
      "author": "ai.main",
      "body": {
+      "general_midi": true,
       "program": 73
      },
      "description": "",

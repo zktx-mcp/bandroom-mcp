@@ -10,7 +10,7 @@ import struct
 
 import mido
 
-from .support import chunk, finished, resources, soundfont_file
+from .support import chunk, finished, resources, said_general_midi, soundfont_file
 from .waiting import harness
 from .waiting.harness import BAR, DEFAULT, Q, SOUNDS  # noqa: F401  (the tests' numbers and fixture sounds)
 
@@ -45,12 +45,15 @@ def studio_midi(session) -> bytes:
     return finished(harness.studio_midi(session))
 
 
-def install(session, sounds: tuple = SOUNDS):
+def install(session, sounds: tuple = SOUNDS, *, general_midi: bool = True):
     """The project's default soundfont replaced by one with ``sounds`` as its presets, as ``DEFAULT``: sample-free
-    (``support.soundfont_file``), for what reads a soundfont's presets; one that plays them is ``harness.install``'s."""
+    (``support.soundfont_file``), for what reads a soundfont's presets; one that plays them is ``harness.install``'s. A
+    General MIDI one to the project unless ``general_midi`` is false: then nobody said anything of it."""
     folder = resources(session["ws"])
+    data = soundfont_file(list(sounds))
     (folder / "Default.sf3").rename(folder / DEFAULT)
-    (folder / DEFAULT).write_bytes(soundfont_file(list(sounds)))
+    (folder / DEFAULT).write_bytes(data)
+    said_general_midi(session["ws"], *([data] if general_midi else []))
     return folder
 
 

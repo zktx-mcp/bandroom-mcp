@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
 from bandroom.core.destinations import Destination, own_destination, setup_destinations, users
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import (
-    SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, named_entry, place_tick, section_names_by_id, song_layout,
+    SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, mark_tick, named_entry, section_names_by_id, song_layout,
 )
-from bandroom.core.inputs import in_song, require_kind, track_of
+from bandroom.core.inputs import bar_range, require_kind, track_of
 from bandroom.core.matching import OneForOne
+from bandroom.core.midi_items import NOTES, Item, targets, written_items
 from bandroom.core.signature import entry_label
 from bandroom.core.state import (
     INSTRUMENT_AT_START, SETUP_CHANNELS, SONG_PLACED, SONG_UNSETTABLE, TRACK_END, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
@@ -25,8 +28,8 @@ from bandroom.dsl.compile import Compiled, clip_positions, curve_at, part_of
 from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pitch_name, shifted
 from bandroom.dsl.automation import curve_name
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE, ROUTE_FIELDS, Route
-from bandroom.export.automation import CARRIED, Sent
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVE_FIELDS, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE, ROUTE_FIELDS, Route
+from bandroom.export.automation import CARRIED, SETTING, Sent
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_SETS, drum_maps, shared_address, written_drum_map
 from bandroom.export.messages import in_file
@@ -35,7 +38,7 @@ from bandroom.export.synthesizer import PART_SYNTHESIZER
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 from bandroom.midi.read import TEXT_FIELDS, message_event, text_of
 from bandroom.export.smf import (
-    LYRICS, NOTE_LYRIC, Scheduled, Sending, TrackSending, bends_beyond, bends_beyond_range, beyond_places, last_build, lyric_events, sending, sends_exclusive_data, unmet_ends,
+    LYRICS, NOTE_LYRIC, Beside, KeyBend, Scheduled, Sending, SynthesizerChange, TrackSending, bends_beyond, bends_beyond_range, beyond_places, last_build, lyric_events, sending, sends_exclusive_data, unmet_ends,
 )
 from bandroom.core.lyrics import (
     CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, melody_identity, pieces, sung_on, vocal_mix, vocal_named, with_line_ends,
@@ -108,7 +111,7 @@ class _Entry:
     placed: bool | None = None  # for a clip's note or point of a key's curve (``KEYED``) whose place plays: whether the transposition leaves it in MIDI
     # for one that does not play: whether a write of its whole list, chart or clip that leaves it out keeps it in place,
     # by the rule that write applies (``rules._with_not_played``, ``rules._with_not_played_parts``,
-    # ``structure._signature_changes``, ``structure._chords``, ``structure._marks``)
+    # ``structure._signature_changes``, ``structure._chords``, ``structure.marks_written``)
     carried: bool = False
 
     @property
@@ -149,7 +152,7 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
                               layout.holds_bar(section, change["bar"]), carried=beyond_bars(data, change["bar"])))
         for field in SECTION_MARKS:
             for i, item in enumerate(data.get(field, [])):
-                placed = place_tick(layout.grids[section], data["bars"], item, closing=item.get("ramp", False) and "from" not in item) is not None
+                placed = mark_tick(layout.grids[section], data["bars"], item) is not None
                 out.append(_Entry(NotPlayed(None, section, out_of_song or (field, i), (field, ids[section], entry_identity(item)), ("section", ids[section])),
                                   placed and out_of_song is None, carried=not placed))
         for n, chords in enumerate(chord_bars(data.get("chords")), start=1):
@@ -421,7 +424,7 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
     record = found.record
     within, heard = None, None  # the ticks and the seconds of the bars asked about
     if bars is not None:
-        first, last = _bar_range(bars, decided.layout.total_bars)
+        first, last = bar_range(bars, decided.layout.total_bars)
         within = decided.layout.bars[shifted(first, 1, 0)].start, decided.layout.bars[shifted(last, 1, 0)].end
         times = time_map(state, decided.layout)
         heard = times.seconds(within[0]), times.seconds(within[1])
@@ -588,11 +591,13 @@ def instrument_written(state: dict[str, Any], ref: str) -> dict[str, Any]:
     """A library instrument as the song writes it, by the reference that pins its version (``library_body``): its name,
     the numbers the file sends for it (program, bank and bank LSB, each given: ``written_patch``), whether it is a drum
     kit, the soundfont it names (null: chosen from the default one), and the soundfont it plays from (``resource``: its
-    path and SHA-256 as it was chosen; left out for one chosen while no soundfont could be read, which plays nothing).
+    path and SHA-256 as it was chosen; left out for one chosen while no soundfont could be read, which plays nothing),
+    with ``general_midi`` where that was a General MIDI one when it was chosen, and ``preset``, the name that file gives
+    the sound, where the instrument goes by General MIDI's.
     What a synthesizer selects for them is the performed read's."""
     body = library_body(state, ref)
     return {"instrument_name": instrument_name(body), **patch_numbers(written_patch(body)), "drums": body_drums(body), "soundfont": body.get("soundfont"),
-            **({"resource": body["resource"]} if "resource" in body else {})}
+            **{field: body[field] for field in ("preset", "resource", "general_midi") if field in body}}
 
 
 def _kept_soundfont(state: dict[str, Any], ref: str) -> str | None:
@@ -648,8 +653,9 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
         "instrument": current["instrument"],
         "instrument_name": instrument_name(body),
         **({"soundfont": body["soundfont"]} if body.get("soundfont") else {}),
-        # the soundfont the instrument plays from, as it was chosen (path and SHA-256); none kept: it plays nothing
-        **({"resource": body["resource"]} if "resource" in body else {}),
+        # the file's own name for a sound that goes by General MIDI's; the soundfont the instrument plays from, as it was
+        # chosen (path and SHA-256); none kept: it plays nothing; and whether that was a General MIDI one then
+        **{field: body[field] for field in ("preset", "resource", "general_midi") if field in body},
         "drums": body_drums(body),
         **_goes_to(track_name, current, users(state) if named is None else named),
         "owner": current["owner"],
@@ -1004,7 +1010,7 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
     the MIDI file's track for that track, or for the song itself, sends in those bars (``_sent_view``)."""
     require(track is None or not conductor, "BAD_ARGUMENT", "Give a track or conductor=true, not both", where="conductor", hint="The conductor track is the song's own: its tempo, signatures, markers and system exclusive.")
     layout = song_layout(state)
-    first, last = _bar_range(bars, layout.total_bars)
+    first, last = bar_range(bars, layout.total_bars)
     times = time_map(state, layout)
     keys = key_spans(state, layout)
     transitions = layout.transitions()
@@ -1128,22 +1134,99 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
                            "needed_by": None if held.needs is None else [names[id_] for number, id_ in sorted(held.needs) if number == n and id_ in names]}
                           for n, entry in enumerate(held.lacking)]
     if track is not None or conductor:
-        out["sent"] = _sent_view(state, layout, track, first, last)
+        holder = None
+        if track is not None:
+            holder, own = track_of(state, track)
+            require_kind(holder, own, vocal=False, doing="sends MIDI messages")
+        out["written"], numbers = _written_view(state, layout, decided, holder, first, last)
+        out["sent"] = _sent_view(state, layout, holder, numbers, first, last)
     return out
 
 
-def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, first: int, last: int) -> dict[str, Any]:
+def _written_view(state: dict[str, Any], layout: Layout, decided: Sending, holder: str | None, first: int, last: int) -> tuple[dict[str, Any], dict[tuple[str, Place], int]]:
+    """The written MIDI items of a track (None: the song's own) that play in the song bars ``first``-``last``, and those
+    their sections keep without playing them, each with its target for ``patch_midi``; what reaches into the bars or
+    follows them from outside (``around``); and how many items sections out of the song keep. Beside it each listed item's
+    row number, by its section and its place there."""
+    items = written_items(state, layout, holder)
+    named = targets(layout, items)
+    grid = layout.song_grid
+    start, end = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
+    here = {section.name: section for section in layout.sections if section.start_tick < end and start < section.end_tick}
+
+    def row(item: Item) -> list[Any]:
+        target = named[item.section, item.place]
+        return [None if item.tick is None else format_position(item.tick, grid), target, {name: value for name, value in item.holds.items() if name not in target},
+                *(["only its arrival plays: the ramp that goes on from there is kept, not played"] if item.kept else [])]
+
+    listed = [*sorted((item for item in items if item.reach is not None and start <= item.reach < end), key=lambda item: item.order),
+              *(item for item in items if item.tick is None and item.section in here)]
+    sounding = {(one.section.name, Place(NOTES, one.note.index)) for one in (decided.tracks[holder].placed if holder is not None else []) if one.start < start < one.end}
+    around = [item for item in items if (item.section, item.place) in sounding]
+    lines: dict[tuple[Any, ...], list[Item]] = {}  # each curve and each list of marks of the sections there, by its points that play
+    for item in items:
+        if item.reach is not None and item.section in here and (item.field in CURVE_FIELDS or item.field in SECTION_MARKS):
+            lines.setdefault((item.section, item.field, item.place.index if item.field in CURVE_FIELDS else None), []).append(item)
+    for line in lines.values():
+        line.sort(key=lambda item: item.order)
+        before, after = [item for item in line if item.reach < start], [item for item in line if item.reach >= end]  # type: ignore[operator]
+        around += [*before[-1:], *after[:1]]
+    elsewhere = Counter(item.section for item in items if item.section not in layout.by_name)
+    return {
+        "format": ["position (bar:beat:tick over the song; null: kept, not played)", "target for patch_midi", "what it holds beside", "what of it is not played, where only a part is"],
+        "items": [row(item) for item in listed],
+        **({"around": [row(item) for item in sorted(around, key=lambda item: item.order)]} if around else {}),
+        **({"out_of_song": dict(elsewhere)} if elsewhere else {}),
+    }, {(item.section, item.place): n for n, item in enumerate(listed)}
+
+
+def source_shown(state: dict[str, Any], layout: Layout, holder: str | None) -> Callable[[tuple[Any, ...] | None], Any]:
+    """What tells where something the song (None) or a track sends is written, by its ``Sent.source``: the item's target
+    for ``patch_midi``, or, for what is written in no list and no clip, what sets it in words."""
+    names = track_names_by_id(state)
+
+    @cache
+    def of(whose: str | None) -> dict[tuple[str, Place], dict[str, Any]]:
+        return targets(layout, written_items(state, layout, whose))
+
+    def shown(source: tuple[Any, ...] | None, whose: str | None = holder) -> Any:
+        if source is None:
+            return None
+        kind, *rest = source
+        if kind == CARRIED:
+            return shown(rest[1], names[rest[0]])
+        if (at := item_of(state, layout, whose, source)) is not None:
+            return of(whose)[at]
+        return {"section": lambda: f"{rest[1] if len(rest) > 1 else 'marker'} of section {layout.names[rest[0]]}", LYRICS: lambda: f"lyrics of {rest[0]}", SETTING: lambda: rest[0]}.get(kind, lambda: kind)()
+
+    return shown
+
+
+def item_of(state: dict[str, Any], layout: Layout, holder: str | None, source: tuple[Any, ...] | None) -> tuple[str, Place] | None:
+    """The written item a message of the song (None) or of a track comes from (``Sent.source``), by its section and its
+    place there; None for one that comes from no item of its sender's."""
+    kind, *rest = source or (None,)
+    if kind in ("note", NOTE_LYRIC):
+        return layout.names[rest[0]], Place(NOTES, rest[1])
+    if kind == "curve":
+        return layout.names[rest[0]], rest[3]._replace(point=rest[4].point)
+    if holder is None and kind in SECTION_MARKS:
+        return layout.names[rest[0]], Place(kind, rest[1])
+    if kind in (SONG_PLACED if holder is None else TRACK_PLACED):
+        entries = (state["song"] if holder is None else state["tracks"][holder])[kind]
+        return layout.names[entries[rest[0]]["section"]], Place(kind, rest[0])
+    return None
+
+
+def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, numbers: dict[tuple[str, Place], int], first: int, last: int) -> dict[str, Any]:
     """What the MIDI file's track for ``track`` (None: the conductor track, the song's own) sends over the song bars
     ``first``-``last``, in the order of the file, and where it ends: the messages of the build, as a reading of the file
-    gives them (``message_event``), each with the port and channel it goes to. A bend the track sends again for the bend
-    range it changed is told with the track that wrote it (``bend_of``). The song's last bar has what is sent at the song's
-    end too."""
-    out: dict[str, Any] = {"conductor": True}
-    origin = None
-    if track is not None:
-        track, held = track_of(state, track)
-        require_kind(track, held, vocal=False, doing="sends MIDI messages")
-        out, origin = {"track": track}, held["id"]
+    gives them (``message_event``), each with the port and channel it goes to and where it comes from: the row of the
+    written item (``numbers``), or what ``source_shown`` says. A bend the track sends again for the bend range it changed is
+    told with the track that wrote it (``bend_of``). The song's last bar has what is sent at the song's end too. ``beside``:
+    what the synthesizer takes there that no MIDI message carries, each with the row of ``messages`` it goes before."""
+    out: dict[str, Any] = {"conductor": True} if track is None else {"track": track}
+    origin = None if track is None else state["tracks"][track]["id"]
     try:
         built = last_build(state)
     except BandroomError as exc:
@@ -1165,13 +1248,37 @@ def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, first: 
             **({"port": message.port} if message.port is not None else {}),
             **({"channel": event.channel + 1} if event.channel is not None else {}),
             **({"bend_of": names[message.source[1]]} if message.source is not None and message.source[0] == CARRIED else {}),
-        }]
+        }, from_(message.source)]
 
+    shown = source_shown(state, layout, track)
+
+    def from_(source: tuple[Any, ...] | None) -> Any:
+        """The row of the written item it comes from, where that is listed; else what says where it is written."""
+        number = numbers.get(item_of(state, layout, track, source))  # type: ignore[arg-type]
+        return shown(source) if number is None else number
+
+    def own(message: Beside) -> list[Any]:
+        """What only the synthesizer takes, as a message's row."""
+        if isinstance(message, KeyBend):
+            kind, values = "key bend", {"key": message.key, "bend": message.bend, "port": message.port, "channel": message.channel + 1}
+        elif isinstance(message, SynthesizerChange):
+            kind, values = "synthesizer settings", {**message.settings, **({} if message.channel is None else {"port": message.port, "channel": message.channel + 1})}
+        else:
+            kind, values = "own message", {"data": list(message.data)}
+        return [format_position(message.tick, grid), kind, values, from_(message.source)]
+
+    def within(message: Scheduled | Beside) -> bool:
+        return start <= message.tick and (message.tick < end or last == layout.total_bars)
+
+    here = [n for n, message in enumerate(built.schedule) if message.origin == origin and within(message)]
+    beside = [[*own(message), bisect_left(here, message.before)] for message in built.beside if message.origin == origin and within(message)]
     return {
         **out,
         "end": format_position(sent[-1].tick, grid),  # its End of Track is its last
-        "format": ["position (bar:beat:tick over the song)", "message", "its values, with the port and channel it goes to"],
-        "messages": [row(message) for message in sent if start <= message.tick and (message.tick < end or last == layout.total_bars)],
+        "format": ["position (bar:beat:tick over the song)", "message", "its values, with the port and channel it goes to",
+                   "where it is written: the row of written.items (from 0), a target, or what sets it"],
+        "messages": [row(built.schedule[n]) for n in here],
+        **({"beside": beside, "beside_format": "what only the synthesizer takes, as messages, and last the row of messages (from 0) it goes before"} if beside else {}),
     }
 
 
@@ -1231,19 +1338,6 @@ def _key_lanes(played: HeldSeries, track: int) -> list[dict[str, Any]]:
 _UNSAID = object()
 
 
-def _bar_range(bars: Any, total: int) -> tuple[int, int]:
-    """Song bars given as "9" or "9-12": the first and last, within the song."""
-    first, _, last = str(bars).partition("-")
-    try:
-        first_bar, last_bar = int(first), int(last or first)
-    except ValueError:
-        first_bar = last_bar = 0
-    if not (isinstance(bars, (str, int)) and in_song(total, first_bar, last_bar)):
-        raise BandroomError("BAD_ARGUMENT", f"bars must be a song bar or two joined by '-', from 1 to {total}", where="bars",
-                            hint=f"For example bars='1' or bars='1-{min(total, 4)}'." if total else "The song has no bars yet.")
-    return first_bar, last_bar
-
-
 def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
     """The song bars ``bars`` ("9" or "9-12", as a performed read takes them; None: the whole song) as the common audio
     output plays them: the first and last bar, and the time map's seconds where the first starts and the last ends,
@@ -1253,7 +1347,7 @@ def heard_bars(state: dict[str, Any], bars: Any) -> dict[str, Any]:
         require(layout.total_bars > 0, "NO_STRUCTURE", "The song has no bars yet", where="song", hint="Nothing was made. set_structure writes the song's sections.")
         first, last = 1, layout.total_bars
     else:
-        first, last = _bar_range(bars, layout.total_bars)
+        first, last = bar_range(bars, layout.total_bars)
     times = time_map(state, layout)
     return {"from_bar": first, "to_bar": last,
             "start": times.seconds(layout.bars[shifted(first, 1, 0)].start), "end": times.seconds(layout.bars[shifted(last, 1, 0)].end)}

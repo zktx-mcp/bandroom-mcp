@@ -6,7 +6,8 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 |---|---|
 | `words` | A term in the tools or this guide is new to you: what section, clip, automation, revision, agent, role and the rest mean. |
 | `tools` | Before you write anything: what each tool does, how to read and build a song, the structure, how notes are written, the limits. |
-| `instruments` | You choose an instrument: the General MIDI names and numbers, and the drum numbers. |
+| `instruments` | You choose an instrument: the General MIDI names and numbers, the drum numbers, the sounds of a soundfont and the keys each has a zone for. |
+| `editing` | You correct, delete, move or copy single notes, curve points, messages or marks, or a range of them, or look for what the MIDI does that nobody meant. |
 | `automation` | You shape what happens while notes sound: expression (crescendo on held notes), vibrato, pitch bend of the track or of one key, pedals, tone, pressure on one key, NRPN parameters and a sound's generators. |
 | `channel` | You choose the MIDI port and channel a track, a note or a curve goes to, let tracks share a channel, use more than 16 channels, tune an instrument track (a little sharp, an octave down, its vibrato depth, a scale of its own), change how its part on a GS or XG synthesizer responds, set single keys of its drum kit, make it play one note at a time, send all notes off or a single bank, program, parameter or bend message, order what falls on one tick, or say where a MIDI track ends. |
 | `mix` | Balance instrument and vocal tracks, understand studio Mix picks and linked volume, or set a track's effect sends and the song's reverb, chorus, delay and equalizer. |
@@ -14,7 +15,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `song_info` | You change the title, starting values or the file's copyright, markers, cue points and texts; what the whole synthesizer keeps (a reset message such as GS Reset, master volume and tuning, the pitch of single keys, a drum kit of your own, the studio synthesizer's own settings) or sequencer-specific events. |
 | `structure` | Write sections and their order, copy or repeat a section, give anything an address, set chords or keys, or rebar. |
 | `tempo` | You change the tempo: instant changes, ritardando and accelerando, a held note. |
-| `performed` | After a change, you check what plays where you did not write: values that reach later bars, new joins, transitions, kept points; or you read every message a track sends. |
+| `performed` | After a change, you check what plays where you did not write: values that reach later bars, new joins, transitions, kept points; or you read every message a track sends and the written item each comes from. |
 | `performance` | You have notes and want them to sound played: timing, dynamics, chord spread, lengths, and the habits of each instrument. |
 | `lyrics` | The song has words to sing: make a vocal track with its voice, write its words apart from the notes with their language, and fit them to a melody, verse by verse, again on request when the melody changes. |
 | `expression` | You shape how a vocal track sings: loudness, bends, vibrato, slides between notes, the voice's tone, single sounds; or its guide's playing is to reach the voice, and which sound suits such a guide. |

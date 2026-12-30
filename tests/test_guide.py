@@ -87,7 +87,19 @@ def code_words() -> set[str]:
         listed = {id(node) for assign in ast.walk(tree) if isinstance(assign, ast.Assign)
                   and any(isinstance(target, ast.Name) and target.id in TOOL_LISTS for target in assign.targets) for node in ast.walk(assign.value)}
         words |= {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in listed}
-    return words
+    return words | run_words()
+
+
+RUN_WORDS = ("WHY", "LAYERS")  # the engine run's own answer words (``engine/held.mjs``): why a note is silent, which layers a cut took
+
+
+def run_words() -> set[str]:
+    """The words the engine run answers with that no Python writes: the values of its two tables of them, and nothing else
+    of its text."""
+    text = (Path(bandroom.__file__).parent / "engine" / "held.mjs").read_text(encoding="utf-8")
+    tables = [re.search(rf"^const {name} = \{{(.*)\}};", text, flags=re.MULTILINE) for name in RUN_WORDS]
+    assert all(tables), "held.mjs keeps its answer words in these tables"
+    return {word for table in tables for word in re.findall(r'\w+: "(\w+)"', table[1])}
 
 
 def test_every_text_an_ai_reads_names_only_what_there_is(song):

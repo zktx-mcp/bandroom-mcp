@@ -14,24 +14,20 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parent.parent / "bandroom"
-COMPUTATION = sorted(
-    [
-        *(PACKAGE / "core" / f"{name}.py" for name in ("state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs", "keys", "signature", "held", "matching", "sounds", "lyrics", "expression", "guide_expression", "phrases", "resources", "singing", "vocals", "sound_settings", "lookup", "fields", "structure", "copies", "destinations")),
-        *(PACKAGE / "dsl").glob("*.py"),
-        *(PACKAGE / "export").glob("*.py"),
-        *(PACKAGE / "midi").glob("*.py"),
-        PACKAGE / "errors.py",
-        PACKAGE / "jsonutil.py",
-        PACKAGE / "spans.py",
-    ]
-)
+# The computation, each module by its path in the package: whole packages, and single modules beside ones that do touch
+# the computer. What is checked and what it may import of Bandroom's own are this one list.
+PURE_PACKAGES = ("dsl", "export", "midi")
+PURE_MODULES = (
+    *(f"core/{name}" for name in (
+        "state", "layout", "fold", "rules", "views", "gm", "placed", "tool_input", "tags", "inputs", "keys", "signature", "held", "matching", "sounds", "lyrics", "expression", "guide_expression",
+        "phrases", "resources", "singing", "vocals", "sound_settings", "lookup", "fields", "structure", "copies", "destinations", "midi_items", "midi_edit", "checks",
+    )),
+    "errors", "jsonutil", "spans",
+)  # fmt: skip
+COMPUTATION = sorted([*(PACKAGE / f"{name}.py" for name in PURE_MODULES), *(path for name in PURE_PACKAGES for path in (PACKAGE / name).glob("*.py"))])
 ALLOWED_STDLIB = {"__future__", "typing", "dataclasses", "collections", "copy", "re", "difflib", "hashlib", "json", "io", "math", "itertools", "functools", "enum", "bisect", "fractions", "unicodedata", "struct", "base64"}
 ALLOWED_THIRD_PARTY = {"mido"}
-ALLOWED_OWN = {
-    "bandroom.core.state", "bandroom.core.layout", "bandroom.core.fold", "bandroom.core.rules", "bandroom.core.views", "bandroom.core.gm", "bandroom.core.placed", "bandroom.core.tool_input", "bandroom.core.tags", "bandroom.core.inputs",
-    "bandroom.core.keys", "bandroom.core.signature", "bandroom.core.held", "bandroom.core.matching", "bandroom.core.sounds", "bandroom.core.lyrics", "bandroom.core.expression", "bandroom.core.guide_expression", "bandroom.core.phrases", "bandroom.core.resources", "bandroom.core.singing", "bandroom.core.vocals", "bandroom.core.sound_settings", "bandroom.core.lookup",
-    "bandroom.core.fields", "bandroom.core.structure", "bandroom.core.copies", "bandroom.core.destinations", "bandroom.errors", "bandroom.jsonutil", "bandroom.spans",
-}  # fmt: skip
+ALLOWED_OWN = {f"bandroom.{name.replace('/', '.')}" for name in PURE_MODULES}
 
 
 def imports(path: Path) -> set[str]:
@@ -48,7 +44,7 @@ def imports(path: Path) -> set[str]:
 def allowed(module: str) -> bool:
     top = module.split(".")[0]
     if top == "bandroom":
-        own = module in ALLOWED_OWN or module.startswith(("bandroom.dsl", "bandroom.export", "bandroom.midi"))
+        own = module in ALLOWED_OWN or module.startswith(tuple(f"bandroom.{name}" for name in PURE_PACKAGES))
         return own and all(_pure_package(".".join(module.split(".")[:n])) for n in range(1, module.count(".") + 1))
     return top in ALLOWED_STDLIB or top in ALLOWED_THIRD_PARTY
 

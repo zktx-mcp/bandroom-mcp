@@ -21,7 +21,43 @@ def gs_data(address: tuple[int, int, int], values: int | list[int]) -> list[int]
     """The bytes of a Roland GS "data set" message (device 10, model 42) for a three-byte address and its data, without
     the F0/F7 frame. The checksum makes the address and data add up to a multiple of 128."""
     body = [*address, *([values] if isinstance(values, int) else values)]
-    return [0x41, 0x10, 0x42, 0x12, *body, -sum(body) % DATA_BYTE_VALUES]  # the checksum is a data byte
+    return [0x41, 0x10, 0x42, 0x12, *body, gs_checksum(body)]
+
+
+def gs_checksum(body: Sequence[int]) -> int:
+    """The data byte that makes a GS message's address and data (or size) add up to a multiple of 128 with it."""
+    return -sum(body) % DATA_BYTE_VALUES
+
+
+# The two GS messages with a checksum, by their command byte, and the fewest bytes one has between F0 and F7: the frame and
+# the address, then a data byte or a request's three-byte size, then the checksum (SC-8850 manual, DT1 and RQ1).
+GS_DATA_SET, GS_REQUEST = 0x12, 0x11
+_GS_SHORTEST = {GS_DATA_SET: 9, GS_REQUEST: 11}
+
+
+def gs_frame(data: Sequence[int]) -> tuple[int, list[int], int] | None:
+    """A whole GS message with a checksum (its bytes between F0 and F7), for any device: its command, its address with what
+    follows, and the checksum it carries, right or not; None for any other bytes."""
+    if len(data) < 4 or data[0] != 0x41 or data[2] != 0x42 or len(data) < _GS_SHORTEST.get(data[3], len(data) + 1):
+        return None
+    return data[3], list(data[4:-1]), data[-1]
+
+
+# Where the parameters of a GS part start, by the high nibble of the address's second byte (the low one is the part): its
+# own settings, its controllers' reach, and its tone map and effect switches (SC-8850 manual, patch part parameters). The
+# bytes between are the rest of a longer parameter, where none starts. Block B has the same at 50.
+GS_PART_STARTS: dict[int, frozenset[int]] = {
+    0x1: frozenset({0x00, *range(0x02, 0x18), *range(0x19, 0x25), 0x2A, 0x2C, *range(0x30, 0x38), 0x40}),
+    0x2: frozenset(source << 4 | destination for source in range(6) for destination in range(0x0B)),
+    0x4: frozenset({0x00, 0x01, 0x20, 0x21, 0x22}),
+}
+
+
+def gs_part_unknown(body: Sequence[int]) -> bool:
+    """Whether the address a GS data set or data request starts at (the first three bytes of ``body``) is a part's, and
+    no parameter of one starts there in this map. An address of any other block is not judged."""
+    starts = GS_PART_STARTS.get(body[1] >> 4) if body[0] in (0x40, 0x50) else None
+    return starts is not None and body[2] not in starts
 
 
 def gs_data_set(data: Sequence[int]) -> tuple[tuple[int, int, int], list[int]] | None:

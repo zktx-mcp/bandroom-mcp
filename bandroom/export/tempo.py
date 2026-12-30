@@ -7,7 +7,10 @@ jumps. A section that sets no tempo goes on at the one it is reached with: nothi
 the key.
 
 A mark can also be a cut ramp (``from``, ``to``, ``ticks``): the part of a ramp that a copied range of bars holds,
-worked out on the ramp's own line from where it started, as a clip's cut moves are (``dsl.clip_fields.CUT_FIELDS``).
+worked out on the ramp's own line from where it started, as a clip's cut moves are (``dsl.clip_fields.CUT_FIELDS``). It
+never stands in for a mark written where it arrives (``tempo_between``). Of a ramp whose arrival alone a range holds,
+beside the jump there, the copy has the arrival with none of the ramp (``ramp`` with ``ticks`` 0): a tempo sent before the
+jump, reached from nothing before it (``ramps``).
 """
 
 from __future__ import annotations
@@ -52,41 +55,80 @@ def section_marks(section: Section, field: str, list_field: str) -> list[tuple[i
     return marks
 
 
+def ramps(mark: dict[str, Any]) -> bool:
+    """Whether a mark is reached gradually from what is before it: a ramp's arrival, unless it keeps none of the ramp."""
+    return bool(mark.get("ramp")) and mark.get("ticks") != 0
+
+
+def arrival(mark: dict[str, Any]) -> dict[str, Any]:
+    """A ramp's arrival at a mark, without the cut ramp that goes on from there."""
+    return {"bpm": _mark_tempos(mark)[0], "ramp": True}
+
+
+def arrival_alone(mark: dict[str, Any]) -> dict[str, Any]:
+    """A ramp's arrival with none of the ramp: the same tempo, still before a jump at its place."""
+    return {**arrival(mark), "ticks": 0}
+
+
 def _mark_tempos(mark: dict[str, Any]) -> tuple[float, list[tuple[int, float]]]:
     """The tempo at a mark, and those a cut ramp goes on through after it, in ticks from the mark (``kept_part``)."""
     return (mark["bpm"], []) if "bpm" in mark else kept_part(*mark["from"], *mark["to"], mark["ticks"], RAMP_STEP)
 
 
-def section_tempo(section: Section, incoming: float) -> list[tuple[int, float, bool]]:
-    """The tempos a section sets, as (tick from its start, bpm, arrives), in order: its marks, and the steps of its
-    ramps, counted from each ramp's start. ``incoming``: the tempo it is reached with."""
-    events: list[tuple[int, float, bool]] = []
+def _goes_through(tick: int, mark: dict[str, Any], onward: list[tuple[int, float]], after: tuple[int, dict[str, Any]] | None) -> list[tuple[int, float]]:
+    """The tempos a cut ramp at ``tick`` goes on through (``onward``: ``_mark_tempos``) until the mark ``after`` it, by
+    their ticks in the section. The tempo it arrives at is sent before a mark at the same place too, as an event of its
+    own, unless that mark is a ramp's arrival, which is where it arrives."""
+    return [(tick + step, bpm) for step, bpm in onward
+            if after is None or tick + step < after[0] or step == mark["to"][0] and tick + step == after[0] and not ramps(after[1])]
+
+
+# Where a tempo or key of the song is written: a mark of a section (its list, the section's id and its index there), a value
+# a section gives for itself ("section", its id, the field), or None for the song's own.
+Written = tuple[Any, ...] | None
+
+
+def _written(section: Section, field: str, list_field: str, mark: dict[str, Any]) -> Written:
+    """Where a mark ``section_marks`` gives is written."""
+    return (list_field, section.id, section.data[list_field].index(mark)) if "bar" in mark else ("section", section.id, field)
+
+
+def section_tempo(section: Section, incoming: float) -> list[tuple[int, tuple[float, Written], bool]]:
+    """The tempos a section sets, as (tick from its start, (bpm, where it is written), arrives), in order: its marks, and
+    the steps of its ramps, counted from each ramp's start, each written by the mark its ramp arrives at, or by the cut
+    ramp it is of. ``incoming``: the tempo it is reached with."""
+    events: list[tuple[int, tuple[float, Written], bool]] = []
     at, bpm = 0, incoming
     marks = section_marks(section, "bpm", "tempo_map")
     for n, (tick, mark) in enumerate(marks):
-        ramp, (value, onward) = mark.get("ramp", False), _mark_tempos(mark)
+        ramp, (value, onward) = ramps(mark), _mark_tempos(mark)
+        written = _written(section, "bpm", "tempo_map", mark)
         if ramp:
-            events.extend((step, stepped, True) for step, stepped in steps_between(at, bpm, tick, value, RAMP_STEP))
-        events.append((tick, value, ramp))
+            events.extend((step, (stepped, written), True) for step, stepped in steps_between(at, bpm, tick, value, RAMP_STEP))
+        events.append((tick, (value, written), ramp))
         at, bpm = tick, value
         if "from" in mark:
-            until = marks[n + 1][0] if n + 1 < len(marks) else None
-            for step, stepped in onward:
-                if until is None or tick + step < until:
-                    events.append((tick + step, stepped, True))
-                    bpm = stepped
-            at = tick + mark["ticks"] if until is None else min(tick + mark["ticks"], until)
+            after = marks[n + 1] if n + 1 < len(marks) else None
+            for step, stepped in _goes_through(tick, mark, onward, after):
+                events.append((step, (stepped, written), True))
+                bpm = stepped
+            at = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after[0])
     return events
 
 
-def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float]]:
-    """The tempos the song sets, as (tick, bpm), in performed order, opened by the song's own where its first section
-    sets none at its start."""
-    out: list[tuple[int, float]] = []
+def tempo_events(state: dict[str, Any], layout: Layout) -> list[tuple[int, float, Written]]:
+    """The tempos the song sets, as (tick, bpm, where it is written), in performed order, opened by the song's own where
+    its first section sets none at its start."""
+    out: list[tuple[int, float, Written]] = []
     song = state["song"]["bpm"]
     for section in layout.sections:
-        out.extend(played_events(section_tempo(section, out[-1][1] if out else song), section))
-    return from_start(out, song)  # type: ignore[return-value]
+        out.extend((tick, bpm, written) for tick, (bpm, written) in played_events(section_tempo(section, out[-1][1] if out else song), section))
+    return out if out and out[0][0] == 0 else [(0, song, None), *out]
+
+
+def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float]]:
+    """The tempos the song sets, as (tick, bpm) (``tempo_events``)."""
+    return [(tick, bpm) for tick, bpm, _ in tempo_events(state, layout)]
 
 
 def tempo_before(state: dict[str, Any], layout: Layout, name: str) -> float:
@@ -97,48 +139,73 @@ def tempo_before(state: dict[str, Any], layout: Layout, name: str) -> float:
             if section.name == name:
                 break
             events = played_events(section_tempo(section, bpm), section)
-            bpm = events[-1][1] if events else bpm
+            bpm = events[-1][1][0] if events else bpm
     return bpm
 
 
-def tempo_between(section: Section, incoming: float, start: int, end: int) -> tuple[float | None, list[tuple[int, dict[str, Any]]]]:
+def tempo_between(section: Section, incoming: float, start: int, end: int, *, among: list[dict[str, Any]] | None = None,
+                  opens: bool = True, goes_on: bool = False) -> tuple[float | None, list[tuple[int, dict[str, Any]]]]:
     """The tempo a copy of a section's ticks ``start`` up to ``end`` writes: its ``bpm`` (None for none), and its marks,
-    each with its tick from ``start`` and without its address. The marks written there are among them, and of a ramp an
-    edge cuts, the part inside as a cut ramp: one going on past ``end`` in place of the tempo it starts from. ``incoming``:
-    the tempo the section is reached with, where a ramp with no mark before it starts from. A tempo that only holds at
-    ``start`` was set before it and is not among them."""
+    each with its tick from ``start`` and without its address. ``incoming``: the tempo the section is reached with, where
+    a ramp with no mark before it starts from. A tempo that only holds at ``start`` was set before it and is not among them.
+
+    Every mark written there is a mark of its own in the copy, and what an edge cuts of a ramp is a cut ramp beside them,
+    never in place of the arrival: only the mark a cut ramp starts from is one mark with it. A ramp's arrival is of the
+    stretch that moves to it, everything else at a place of the stretch that starts there. So at ``end`` the stretch has an
+    arrival where the copy goes on past it (``goes_on``), the section ends there, or the whole ramp is inside; at
+    ``start`` it has one unless the stretch before is copied too, which gave it (not ``opens``). Such a stretch opens with
+    the first tempo that is its own: a ramp under way goes on from its next step.
+
+    ``among``: the written marks the copy is of (None: all). A ramp is of the mark it arrives at, so one toward a mark left
+    out is left out with it, and one to a mark that is copied keeps its movement: as a cut ramp where the mark it starts
+    from is left out."""
     out: list[tuple[int, dict[str, Any]]] = []
     marks = section_marks(section, "bpm", "tempo_map")
     opened = "bpm" in section.data and bool(marks) and marks[0][1] == {"bpm": section.data["bpm"]}
-    at, bpm = 0, incoming
+    ends = goes_on or end == section.grid.bar_end(section.data["bars"])
+
+    def cut(line: tuple[int, float, int, float], first: int, last: int, *, under_way: bool, leaves: dict[str, Any] | None = None) -> None:
+        """The part from ``first`` up to ``last`` of a ramp (``line``: where it starts and arrives, each as tick and tempo);
+        ``under_way``: the stretch before gave the tempo it has at ``first``; ``leaves``: the mark of the stretch it starts
+        from, which it is one with."""
+        t0, v0, t1, v1 = line
+        if under_way:
+            step = t0 + max(1, -((t0 - first) // RAMP_STEP)) * RAMP_STEP
+            if step >= last and last < t1:
+                return  # it has no step here
+            first = step if step < last else first
+        out.append((first - start, {"from": [t0 - first, v0], "to": [t1 - first, v1], "ticks": last - first, **({"ramp": True} if leaves and ramps(leaves) else {})}))
+
+    def cut_line(tick: int, mark: dict[str, Any]) -> tuple[int, float, int, float]:
+        (t0, v0), (t1, v1) = mark["from"], mark["to"]
+        return tick + t0, v0, tick + t1, v1
+
+    # where the next ramp starts, its tempo there, and whether the copy has the mark it starts from
+    at, bpm, has = 0, incoming, True
     for n, (tick, mark) in enumerate(marks):
-        ramp, (value, onward) = mark.get("ramp", False), _mark_tempos(mark)
-        written = {key: held for key, held in mark.items() if key not in POSITION_FIELDS}
-        begins, until = max(at, start), min(tick, end)
-        reached = False  # whether a cut ramp holds the arrival at the mark
-        if ramp and begins < until and (at < start or tick > end and value != bpm):
-            cut = {"from": [at - begins, bpm], "to": [tick - begins, value], "ticks": until - begins}
-            if at >= start and out and out[-1][0] == at - start:
-                cut |= {"ramp": True} if out.pop()[1].get("ramp") else {}
-            out.append((begins - start, cut))
-            reached = tick <= end
-        if tick == end and ramp and at >= start:
-            out.append((tick - start, {"bpm": value, "ramp": True}))
-        elif start <= tick < end and "from" not in mark:
-            out += [] if reached else [(tick - start, written)]
-        at, bpm = tick, value
-        if "from" not in mark:
-            continue
-        after = marks[n + 1][0] if n + 1 < len(marks) else None
-        kept = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after)
-        if start <= tick < end:
-            written["ticks"] = min(mark["ticks"], end - tick)
-            out.append((tick - start, {key: held for key, held in written.items() if not (reached and key == "ramp")}))
-        elif tick < start < kept:
-            gone = start - tick
-            out.append((0, {"from": [mark["from"][0] - gone, mark["from"][1]], "to": [mark["to"][0] - gone, mark["to"][1]], "ticks": min(kept, end) - start}))
-        bpm = next((stepped for step, stepped in reversed(onward) if after is None or tick + step < after), bpm)
-        at = kept
+        ramp, (value, onward) = ramps(mark), _mark_tempos(mark)
+        taken = among is None or "bar" not in mark or mark in among
+        given = ramp and tick == start and not opens  # whether the stretch before gave it
+        if taken and ramp:
+            begins, line = at, (at, bpm, tick, value)
+            if not has and at == tick and "from" in marks[n - 1][1]:  # the ramp to this mark is the cut ramp before it
+                begins, line = marks[n - 1][0], cut_line(*marks[n - 1])
+            first, last = max(begins, start), min(tick, end)
+            if first < last and (begins < start or not has or tick > end and value != bpm):
+                leaves = out.pop()[1] if has and begins >= start and out and out[-1][0] == begins - start else None
+                cut(line, first, last, under_way=not opens and leaves is None and first == start and (has or begins < start), leaves=leaves)
+        if taken and start <= tick < end and not given:
+            written = {key: held for key, held in mark.items() if key not in POSITION_FIELDS}
+            out.append((tick - start, {**written, "ticks": min(mark["ticks"], end - tick)} if "from" in mark else written))
+        elif taken and tick == end and ramp and (ends or at >= start):
+            out.append((tick - start, arrival(mark)))
+        at, bpm, has = tick, value, taken
+        if "from" in mark:
+            after = marks[n + 1] if n + 1 < len(marks) else None
+            at = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after[0])
+            if taken and (tick < start or given) and start < at:
+                cut(cut_line(tick, mark), start, min(at, end), under_way=not opens)
+            bpm = next((stepped for _, stepped in reversed(_goes_through(tick, mark, onward, after))), bpm)
     if opened and start == 0 and out and out[0] == (0, {"bpm": section.data["bpm"]}):
         return out.pop(0)[1]["bpm"], out
     return None, out
@@ -200,21 +267,27 @@ def time_map(state: dict[str, Any], layout: Layout) -> TimeMap:
     return TimeMap(tuple(changes), layout.end)
 
 
-def key_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, str]]:
-    """The keys the song sounds in, as (tick, key), in performed order: each key a section writes, as its transposition
-    sounds it, and at a section that writes none at its start the key it goes on in, only where the transposition makes
-    it sound another. A key starts where it is written, so a section's end plays none."""
-    out: list[tuple[int, str]] = []
+def key_events(state: dict[str, Any], layout: Layout) -> list[tuple[int, str, Written]]:
+    """The keys the song sounds in, as (tick, key, where it is written), in performed order: each key a section writes, as
+    its transposition sounds it, and at a section that writes none at its start the key it goes on in, only where the
+    transposition makes it sound another (which is then what is written there). A key starts where it is written, so a
+    section's end plays none."""
+    out: list[tuple[int, str, Written]] = []
     written = state["song"]["key"]
     for section in layout.sections:
-        marks = played_events([(tick, mark["key"], False) for tick, mark in section_marks(section, "key", "key_changes")], section)
+        marks = played_events([(tick, mark, False) for tick, mark in section_marks(section, "key", "key_changes")], section)
         if not marks or marks[0][0] != section.start_tick:
             sounds = transpose_key(written, section.transpose)
             if not out or sounds != out[-1][1]:
-                out.append((section.start_tick, sounds))
-        out.extend((tick, transpose_key(key, section.transpose)) for tick, key in marks)
-        written = marks[-1][1] if marks else written
-    return out or [(0, written)]
+                out.append((section.start_tick, sounds, None if not out and not section.transpose else ("section", section.id, "transpose")))
+        out.extend((tick, transpose_key(mark["key"], section.transpose), _written(section, "key", "key_changes", mark)) for tick, mark in marks)
+        written = marks[-1][1]["key"] if marks else written
+    return out or [(0, written, None)]
+
+
+def key_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, str]]:
+    """The keys the song sounds in, as (tick, key) (``key_events``)."""
+    return [(tick, key) for tick, key, _ in key_events(state, layout)]
 
 
 def key_spans(state: dict[str, Any], layout: Layout) -> list[tuple[int, str]]:

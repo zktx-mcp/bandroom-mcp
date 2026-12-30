@@ -1,9 +1,10 @@
 """The mix each track starts with in the exported MIDI: channel volume, pan,
 reverb send, chorus send and delay send (CC94, the GS delay).
 
-The starting values come from the General MIDI instrument family, so a song
-does not come out dry, centered and all at one level; a track's own mix
-settings replace them. They are ordinary controller events; a DAW can change
+For a sound of a General MIDI soundfont the starting values come from its
+General MIDI family, so a song does not come out dry, centered and all at one
+level; any other pitched sound starts at the synthesizer's own (``UNMARKED``).
+A track's own mix settings replace them. They are ordinary controller events; a DAW can change
 or delete them.
 """
 
@@ -74,9 +75,16 @@ _PROGRAMS = {
 }
 
 
+# A sound not chosen from a General MIDI soundfont: its program number says nothing of what it is, so it starts at the
+# values the synthesizer itself starts a channel with, sent so a channel used before does not keep other ones.
+UNMARKED = Mix(100, CENTER_7_BIT, 40)
+
+
 def mix_for(instrument: dict[str, Any]) -> Mix:
     if body_drums(instrument):
         return DRUMS
+    if not instrument.get("general_midi"):
+        return UNMARKED
     program = instrument["program"]
     return _PROGRAMS.get(program) or _FAMILIES[family(program)]
 

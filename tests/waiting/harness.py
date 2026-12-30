@@ -23,7 +23,7 @@ from bandroom.studio import DEFAULT_PORT
 from bandroom.studio.server import Studio
 
 from ..support import (
-    OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, opened, payload, resources, server_of,
+    OFFLINE_DEFAULT, Session, build_song, calling, error, fake_download, from_the_page, handled, opened, payload, resources, said_general_midi, server_of,
 )
 
 Q = 480
@@ -189,10 +189,13 @@ async def bank(sounds: tuple = SOUNDS, generators: Any = ()) -> bytes:
 
 
 async def install(session: Session, sounds: tuple = SOUNDS, generators: Any = ()) -> Path:
-    """The project's default soundfont replaced by the fixture bank (``bank``) as ``DEFAULT``: its ``Resources/``."""
+    """The project's default soundfont replaced by the fixture bank (``bank``) as ``DEFAULT``, which the project has as a
+    General MIDI one: its ``Resources/``."""
     folder = resources(session["ws"])
+    data = await bank(sounds, generators)
     (folder / "Default.sf3").rename(folder / DEFAULT)
-    (folder / DEFAULT).write_bytes(await bank(sounds, generators))
+    (folder / DEFAULT).write_bytes(data)
+    said_general_midi(session["ws"], data)
     return folder
 
 

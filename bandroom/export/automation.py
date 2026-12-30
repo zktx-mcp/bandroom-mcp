@@ -66,6 +66,8 @@ MIX_SOURCE = ("mix",)  # where a level of the track's mix comes from (``Sent.sou
 # Where a bend comes from that a track sends again for the range it changed, when the bend is another track's: ("carried",
 # that track's id, the bend's own source). Sent again by its own track, it keeps its own.
 CARRIED = "carried"
+# Where what is written in no list and no clip comes from: ("setting", what sets it), the song's or the track's own.
+SETTING = "setting"
 
 
 def order_key(tick: int, kind: int, place: Any, *, order: int = TICK_ORDER, part: int = PLACED) -> Key:
@@ -91,8 +93,10 @@ class Sent(NamedTuple):
     """Something a track sends, in its place (``Key``): a message of the file, or what only the engine takes
     (``messages.in_file``); the instrument use it makes, if it does; where it comes from: ``MIX_SOURCE`` for a level
     of the track's mix, ("note", section id, the note's index in its clip), ("curve", section id, the curve's kind and
-    number, its place in the clip, the value's ``Laid``), another track's bend (``CARRIED``), or the list an entry is placed
-    in and its index there, None for the rest; and the port it goes to, None for what goes to none (a text)."""
+    number, its place in the clip, the value's ``Laid``), another track's bend (``CARRIED``), the list an entry is placed
+    in and its index there, where a tempo or key is written (``tempo.Written``), a section's marker ("section", its id), or
+    a setting (``SETTING``), None for the end of a track; and the port it goes to, None for what
+    goes to none (a text)."""
 
     key: Key
     message: Any
@@ -331,12 +335,12 @@ class _Walk:
         self._to(on, [controller_message(on.number, number, level) for number, level in levels], MIX_SOURCE)
 
     def drum_part(self, to: Destination, messages: list[list[int]]) -> None:
-        self._to(self._on(to), [mido.Message("sysex", data=data) for data in messages])
+        self._to(self._on(to), [mido.Message("sysex", data=data) for data in messages], (SETTING, "drum part"))
 
     def select(self, to: Destination, use: InstrumentUse, body: dict[str, Any], names: dict[str, Any], patch: Patch) -> None:
         """An instrument selection with the names that go with it, right before it (RP-019): ``names`` holds them as the
         track or the change has them, "" for none."""
-        on, source = self._on(to), None if use.change is None else ("instrument_changes", use.change)
+        on, source = self._on(to), (SETTING, "instrument") if use.change is None else ("instrument_changes", use.change)
         if name := names.get("midi_instrument_name", midi_instrument_name(body)):
             self._to(on, [text_meta("instrument_name", name)], source)
         if "program_name" in names:
@@ -346,7 +350,7 @@ class _Walk:
     def open_settings(self, to: Destination) -> None:
         """The track's own settings at its start."""
         on, own = self._on(to), self.sender.track
-        self._to(on, settings_messages(on.number, own))
+        self._to(on, settings_messages(on.number, own), (SETTING, "channel settings"))
         on.given = True  # by the track, or as what every channel has where the track says nothing else
         on.part_pan = on.part_pan or _gives_pan(own) and on.system != GM
 
@@ -514,7 +518,7 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
     if not selected:  # they go with no selection there, and stay names of the track
         names += [text_meta(kind, track[name]) for kind, name in (("instrument_name", "midi_instrument_name"), ("program_name", "program_name")) if track.get(name)]
     for n, message in enumerate(names):
-        put(order_key(0, META, (n,), part=OPENING), walk.send, message)
+        put(order_key(0, META, (n,), part=OPENING), walk.send, message, (SETTING, "names"))
 
     for row in prefix_rows(layout, track, track["port"]):
         put(row.key, lambda row=row: walk.send(row.message, row.source, port=row.port))

@@ -468,7 +468,7 @@ def test_tracks_that_share_a_channel_share_its_bend_range(empty) -> None:
     assert [(t, m.pitch) for t, m in named(midi, "Lead") if m.type == "pitchwheel"] == [(0, 0), (1920, round(7 / 12 * 8192))]
     assert [(t, m.pitch) for t, m in named(midi, "Arm") if m.type == "pitchwheel"] == [(2 * 1920, round(7 / 24 * 8192))]
     state = empty["store"].state
-    again, = [values for _, kind, values in performed_view(state, nothing_held(state["revision"]), "3", track="Arm")["sent"]["messages"] if kind == "pitchwheel"]
+    again, = [values for _, kind, values, _ in performed_view(state, nothing_held(state["revision"]), "3", track="Arm")["sent"]["messages"] if kind == "pitchwheel"]
     assert again["bend_of"] == "Lead"
     # A track that leaves the channel changes no other's bend, and one moved off it takes its own range along.
     payload(tool(empty, "set_track", {"track": "Arm", "port": 2}))

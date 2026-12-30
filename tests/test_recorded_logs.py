@@ -28,7 +28,9 @@ copy naming the other, which sings nothing there, writes neither and is taken ou
 kind of ``system_exclusive`` entry but the synthesizer's own settings, XG part settings, drum parts, the synthesizer's own
 settings and a single key's bend; `placed_settings` changes inside the sections what a track's part and channel hold (a
 random pan over the mix, the bend range under bends that hold, the octave's tuning, the mono and poly switch), the keys of
-an XG drum setup and the synthesizer's own settings, the song's and a track's.
+an XG drum setup and the synthesizer's own settings, the song's and a track's; `midi_edits` changes, deletes and copies
+single written items and a bar of a track whose sound is from no General MIDI soundfont, the copy joining a curve, and
+items of the song and of a section.
 
 A failure lists every file that changed and what changed in it. After an intended change, write the expected files again
 with ``BANDROOM_UPDATE_GOLDEN=1 node tests/pyodide.mjs <python site-packages dir> tests/test_recorded_logs.py -k <name>``
@@ -237,6 +239,25 @@ def test_the_channel_log_holds_the_names_and_numbers_a_file_carries() -> None:
     played = [(event.kind, port, event.channel) for event, port in lead if event.kind in ("program_change", "note_on", "pitchwheel")]
     assert {kind: {(port, channel) for one, port, channel in played if one == kind} for kind, *_ in played} == {
         "program_change": {(1, 0), (1, 2), (2, 0)}, "note_on": {(1, 0), (1, 2), (2, 0)}, "pitchwheel": {(1, 0), (1, 2)}}
+
+
+def test_the_midi_edits_log_holds_what_it_is_for() -> None:
+    """Each edit records what it reached whole, a copied bar cuts the move that crosses it and joins the curve there, and
+    the track of an unmarked sound starts with the neutral mix, under the sound's own name."""
+    patched = [row["payload"] for row in expected_rows("midi_edits") if row["type"] == "midi_patched"]
+    assert [{name: row[name] for name in ("changed", "deleted", "copied") if name in row} for row in patched] == [
+        {"changed": 2, "deleted": 1}, {"copied": 3}, {"changed": 2, "deleted": 1, "copied": 1}]
+    assert set(patched[1]["clips"]["Keys"]) == {"B"} and len(patched[1]["joined"]) == 1
+    assert {"song_positions", "track_positions", "marks"} <= set(patched[2]) and "clips" not in patched[2]
+    clips = expected_state("midi_edits")["clips"]["Keys"]
+    a, b = clips["A"]["clip"], clips["B"]["clip"]
+    assert [(note["pitch"], note["velocity"], note.get("lyric")) for note in a["notes"]] == [("C4", 80, None), ("G4", 50, "hold")]
+    assert [(note["pitch"], note["position"], note["duration"]) for note in b["notes"]] == [("C5", "1:1:0", 960), ("G4", "2:1:0", 960)]
+    curve, = b["controllers"]
+    cut, = [point for point in curve["points"] if isinstance(point, dict)]
+    assert (cut["position"], cut["from"], cut["to"]) == ("2:1:0", [-1920, 40], [960, 110])  # A's own move, from bar 2 on
+    start = {event.get("control"): event.get("value") for event in read_midi((GOLDEN / "midi_edits.mid").read_bytes()).track(1) if event.kind == "control_change" and event.tick == 0}
+    assert (start[7], start[10], start[91]) == (100, 64, 40)
 
 
 def test_the_written_form_log_holds_what_it_is_for() -> None:

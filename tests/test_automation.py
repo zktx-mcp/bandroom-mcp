@@ -69,7 +69,7 @@ def test_a_value_holds_until_something_else_is_written(empty) -> None:
     # Only what is written goes out: neither the start of A nor B, which writes no automation, returns a value.
     assert controller(empty, EXPRESSION) == [(1920, 40)]
     assert controller(empty, BRIGHTNESS) == [(0, 30)]
-    level = mix_for({"program": 40}).volume  # the violin's own, at the start of the track
+    level = mix_for({"program": 40, "general_midi": True}).volume  # the violin's own, at the start of the track
     assert controller(empty, VOLUME) == [(0, level), (3360, 20)]
     assert not controller(empty, PAN)[1:] and not controller(empty, REVERB)[1:]
 

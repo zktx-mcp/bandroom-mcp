@@ -412,6 +412,34 @@ def exclusive_entry(state: dict[str, Any], item: dict[str, Any], where: str, *, 
     return {"message": named} if named else {"data": data}
 
 
+def _null_says(path: tuple[str, ...]) -> bool:
+    """Whether null is a value of its own for a field of an entry, by the names that lead to it: an effect's track (it plays
+    on none), and a synthesizer setting that follows another's when nothing sets it (``_placed_synthesizer``)."""
+    if path[0] == "effects":
+        return len(path) == 3 and path[2] == "track"
+    table = SONG_SYNTHESIZER if path[:-1] == ("synthesizer",) else PART_SYNTHESIZER if path[:-1] == ("settings", "synthesizer") else {}
+    return path[-1] in table and table[path[-1]].default is None
+
+
+def laid_over(held: dict[str, Any], given: dict[str, Any], path: tuple[str, ...] = ()) -> dict[str, Any]:
+    """An entry's fields with those given laid over them, an object's field by field: what is not given stays, and null
+    takes one away, but where it is a value (``_null_says``). An object left with nothing in it goes with its last field;
+    one given empty is that. A null inside an object for what it does not hold is left for the entry's own check to refuse."""
+    out = dict(held)
+    for name, value in given.items():
+        at = (*path, name)
+        if value is None and not _null_says(at) and (name in held or not path):
+            out.pop(name, None)
+        elif isinstance(value, dict) and value and isinstance(held.get(name), dict):
+            if inside := laid_over(held[name], value, at):
+                out[name] = inside
+            else:
+                out.pop(name)
+        else:
+            out[name] = value
+    return out
+
+
 def shown_entry(entry: dict[str, Any], names: Mapping[int, str], sections: Mapping[str, str]) -> dict[str, Any]:
     """An entry of a positioned list as it is read: its section by name (``named_entry``) and the tracks its effects play
     on (``shown_effects``)."""

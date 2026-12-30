@@ -23,7 +23,7 @@ from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -183,6 +183,18 @@ def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
                        for name in appended.payload.get("tracks", {}) for held in [describe_track(after, name, named=named)]}}
 
 
+def _midi(appended: Appended, layout: Layout) -> dict[str, Any]:
+    """How many items the edit changed (one given what it had is none), deleted and copied; how many curves that were there
+    its points joined (``joined``); and how many moves run on through the ranges it deleted, between points outside them
+    (``passing``): the first few of each by name. What each item is now, the reads give."""
+    counts = {name: appended.payload[name] for name in ("changed", "deleted", "copied") if name in appended.payload}
+    named = {name: appended.payload[name] for name in ("joined", "passing") if appended.payload.get(name)}
+    return {**counts, **{name: {"count": len(curves), "curves": curves[:CURVES_SHOWN]} for name, curves in named.items()}}
+
+
+CURVES_SHOWN = 6  # how many of the curves an edit joined or left running through a range its answer names
+
+
 def _tag(appended: Appended, layout: Layout) -> dict[str, Any]:
     """The tag the write was to, by its name as the song keeps it now (with its deleted memos after a deletion)."""
     name = appended.payload.get("new_name", appended.payload["tag"])
@@ -201,5 +213,6 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     LYRICS_WRITTEN: _lyrics,
     EXPRESSION_WRITTEN: _expression,
     MIX_SET: _mix,
+    MIDI_PATCHED: _midi,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

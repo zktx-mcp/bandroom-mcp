@@ -37,7 +37,13 @@ def test_the_preset_list_is_read_without_the_samples(on_test_font) -> None:
     path, sounds = soundfont_sounds(ws)
     assert path == "Test.sf2"
     assert [(s.name, s.program, s.bank) for s in sounds] == [("Grand Piano", 0, 0), ("Mellow Grand Piano", 0, 8), ("Tine Electric Piano", 4, 0), ("Standard", 0, 128), ("Brush", 40, 128)]
-    assert sound_list(sounds) == {"general_midi_sounds": 2, "variations": 1, "programs_with_variations": [0], "drum_kits": [{"name": "Standard", "program": 0}, {"name": "Brush", "program": 40}]}
+    # the soundfont's own names always, with General MIDI's beside them in a General MIDI one
+    assert sound_list(sounds, general_midi=True) == {
+        "sounds": [{"name": "Grand Piano", "program": 0, "bank": 0, "general_midi": "Acoustic Grand Piano"}, {"name": "Tine Electric Piano", "program": 4, "bank": 0, "general_midi": "Electric Piano 1"}],
+        "variations": 1, "programs_with_variations": [0], "drum_kits": [{"name": "Standard", "program": 0}, {"name": "Brush", "program": 40}]}
+    # the sound each number picks: one at another bank where the number has none at bank 0
+    told = sound_list(sounds[1:], general_midi=False)
+    assert told["sounds"] == [{"name": "Mellow Grand Piano", "program": 0, "bank": 8}, {"name": "Tine Electric Piano", "program": 4, "bank": 0}]
     (resources(ws) / "bad.sf2").write_bytes(b"RIFF\x04\0\0\0WAVE")
     with pytest.raises(BandroomError) as err:
         soundfont_sounds(ws, "bad.sf2")
@@ -114,6 +120,7 @@ def test_a_general_midi_name_comes_before_a_soundfont_name(on_test_font) -> None
     assert payload(tool(on_test_font, "create_track", {"track": "EP", "instrument": "Electric Piano 1"}))["instrument"] == "gm.electric_piano_1@1"
     chosen = payload(tool(on_test_font, "get_state", {"detail": "track", "track": "EP"}))["instruments"]["gm.electric_piano_1@1"]
     assert (chosen["program"], chosen["bank"], chosen["soundfont"]) == (4, 0, None)
+    assert (chosen["instrument_name"], chosen["preset"]) == ("Electric Piano 1", "Tine Electric Piano")  # and what the file calls it
     assert error(tool(on_test_font, "create_track", {"track": "X", "instrument": "Nothing Like This"}))["code"] == "BAD_INSTRUMENT"
 
 
@@ -243,7 +250,7 @@ def test_a_track_plays_a_sound_from_another_soundfont(fonts) -> None:
     assert keys["instrument"] == "sound.piano_concert.bright_grand@1" and keys["soundfont"] == "piano/Concert.sf2"
     # kept with the soundfont it is played from: its path and the content it was chosen from
     played = {"soundfont": "piano/Concert.sf2", "sha256": hashlib.sha256(soundfont_file(OTHER)).hexdigest()}
-    assert fonts["store"].state["library"]["sound.piano_concert.bright_grand"]["versions"]["1"]["body"] == {"program": 0, "bank": 1, "name": "Bright Grand", "soundfont": "piano/Concert.sf2", "resource": played}
+    assert fonts["store"].state["library"]["sound.piano_concert.bright_grand"]["versions"]["1"]["body"] == {"program": 0, "bank": 1, "name": "Bright Grand", "soundfont": "piano/Concert.sf2", "general_midi": True, "resource": played}
     # a General MIDI name picks that soundfont's sound at the program; "drums" its drum kit
     assert payload(tool(fonts, "set_track", {"track": "Keys", "instrument": "Acoustic Grand Piano", "soundfont": "piano/Concert.sf2"}))["instrument_name"] == "Concert Grand"
     assert payload(tool(fonts, "create_track", {"track": "Drums", "instrument": "drums", "soundfont": "piano/Concert.sf2"}))["instrument_name"] == "Studio Kit"
@@ -299,9 +306,9 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeyp
     changed = error(tool(fonts, "create_track", {"track": "Keys", "instrument": 0, "soundfont": "A_cut.sf2"}))
     assert changed["code"] == "BAD_SOUNDFONT" and "piano/Concert.sf2" in changed["hint"]
     # a name only the default could give is refused for why the default cannot be read, not as a wrong name; what needs
-    # nothing of it is decided as before
+    # nothing of it is decided as before, a General MIDI name by the number it stands for: no soundfont there says it is one
     assert error(tool(fonts, "create_track", {"track": "Keys", "instrument": "Mellow Grand Piano"}))["code"] == "BAD_SOUNDFONT"
-    assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
+    assert payload(tool(fonts, "create_track", {"track": "Keys", "instrument": "Flute"}))["instrument"] == "sound.program_73@1"
     monkeypatch.setattr(host, "cwd", lambda: str(fonts["ws"].root))  # run in the project folder
     finished(main(["doctor"]))
     told = capsys.readouterr().out
@@ -410,7 +417,7 @@ def test_a_default_soundfont_gone_during_a_write_refuses_what_needs_its_sounds(f
     assert "piano/Concert.sf2" in refused["hint"] and "Test.sf2" not in refused["hint"]  # not offered again: this request found it gone
     moved.rename(found)
     # what needs nothing of the default is decided without it: a General MIDI name, numbers as they are given
-    assert payload(tool(fonts, "create_track", {"track": "Flute", "instrument": "Flute"}))["instrument"] == "gm.flute@1"
+    assert payload(tool(fonts, "create_track", {"track": "Flute", "instrument": "Flute"}))["instrument"] == "sound.program_73@1"
     moved.rename(found)
     assert payload(tool(fonts, "create_track", {"track": "Pad", "instrument": {"program": 0, "bank": 8}}))["instrument"] == "sound.program_0_bank_8@1"
     moved.rename(found)
