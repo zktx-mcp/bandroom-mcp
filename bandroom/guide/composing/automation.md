@@ -85,7 +85,7 @@ A copy of a range of bars (`copy_bars`, see `structure`) that cuts a curve betwe
 
 - `pitch` is the pitch of the written note, not where the bend goes. The bend acts on every note of that key on its channel, and on nothing else.
 - It holds until the next value of its curve. **Any bend of the whole channel ends every key's own**, whichever track sends it: each value of a `bend` curve, a `pitch_bend` of `channel_messages`, `reset_all_controllers`, and a system reset. It also holds past the section, so end it with a point of 0 when the key should be itself again. On one tick the track's bend comes first, then the keys'. In a clip that uses both, keep the points of `bend` out of the bars where a key bends.
-- No MIDI message carries it. The studio, `listen` and the WAV file play it; `common.mid` has the notes without it, and `export_midi` says so in `not_in_file`. For the file, give the bent note and a `bend` curve another `channel`, one of the track's `setup_channels` (see Ports and channels in `channel`). It is not always the same sound: the two channels no longer share one part's pedal, effects and controllers, so write those curves for both.
+- No MIDI message carries it. The studio, `listen` and the WAV file play it; the MIDI file has the notes without it, and `export_midi` says so in `not_in_file`. For the file, give the bent note and a `bend` curve another `channel`, one of the track's `setup_channels` (see Ports and channels in `channel`). It is not always the same sound: the two channels no longer share one part's pedal, effects and controllers, so write those curves for both.
 
 ## NRPN parameters
 

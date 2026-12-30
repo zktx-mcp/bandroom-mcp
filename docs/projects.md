@@ -4,37 +4,40 @@
 
 ## Open an existing song
 
-Open the project folder in your AI app and ask to use Bandroom there. Your assistant calls `join` to open the current song, then reads the project's `AGENTS.md`. Bandroom works only in the folder where the app started its server. It never searches parent folders. The assistant needs a separate request to search elsewhere or move or copy files across the folder boundary. To change songs, open the other folder in your app.
+Open the project folder in your AI app and ask to use Bandroom there. Your assistant calls `join` to open the current song, then reads the project's `AGENTS.md`. Bandroom works only in the folder where the app started its server. It never searches parent folders. The assistant needs a separate request to search elsewhere or move or copy files across the folder boundary. To switch songs here, ask to list your works and open the one you want. To change projects, open the other folder in your app.
 
-For a new song, `NOT_A_PROJECT` is expected on the first call. Once the assistant confirms this is the folder you opened, it runs `init` and calls `join` again. Other files can stay there. Bandroom refuses to initialize over a project or an existing work file. It adds or updates only its own section in an existing `AGENTS.md`. If that file is a link, is not a plain file or has ambiguous Bandroom markers, setup stops before making a project. It also stops if `exports` is there but is not a folder. Move or rename it, then run `init` again.
+For a new project, `NOT_A_PROJECT` is expected on the first call. Once the assistant confirms this is the folder you opened, it runs `init` and calls `join` again. Other files can stay there. Bandroom refuses to initialize over a project or an existing work file. It adds or updates only its own section in an existing `AGENTS.md`. If that file is a link, is not a plain file or has ambiguous Bandroom markers, setup stops before making a project. It also stops if `exports` is there but is not a folder. Move or rename it, then run `init` again.
 
 Bandroom leaves your `.mcp.json` alone. It needs no per-project server registration. All connected apps share one main agent identity (`ai.main`) and its editing permissions. See the [project instructions](../bandroom/guide/project.md).
 
 ### Move or copy a project
 
-Finish any edits, renders and exports first. Move or copy **the whole folder**, including hidden entries. A copy has its own song and history from then on. A copy missing `.bandroom/` will not open. Copy the complete folder again. If you move or swap a folder while the app is using it, restart the Bandroom server in the app and open the intended folder.
+Finish any edits, renders and exports first. Move or copy **the whole folder**, including hidden entries. The copy has its own works and histories from then on. A copy missing `.bandroom/` will not open. Copy the complete folder again. If you move or swap a folder while the app is using it, restart the Bandroom server in the app and open the intended folder.
 
 ### Find your files
 
 | Path | Contents |
 |---|---|
-| `Work/work.bandroom` | The active song, edit history, selected resources, mutes and last successful render of each vocal track. Keep one active file directly in `Work/` under this name. |
-| `Work/NNN.name.bak` | A numbered backup. You may rename the part between the number and `.bak`. Bandroom leaves subfolders here alone. |
-| `Resources/` | Instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep the original files with the project. A backup records your choices without copying the assets. |
-| `Library/` | Reference material you bring in. Bandroom leaves it alone. MIDI, RMIDI and audio files cannot be imported as songs or tracks. |
+| `work/` | One `.bandroom` file per work, directly in this folder. Each keeps its own song, history, save points, resource choices, mutes and last successful recording per vocal track. Bandroom leaves subfolders alone. |
+| `resources/` | Shared instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep these originals with the project. |
+| `references/` | Reference material you bring in. Bandroom leaves it alone. MIDI, RMIDI and audio files cannot be imported as songs or tracks. |
 | `.bandroom/` | Hidden project data, including bar selections, notices of edits and which soundfonts you said are General MIDI. Keep this folder intact. |
 | `AGENTS.md` | Guidance for your assistant. The `connect` command does not refresh it. |
-| `common.mid`, `common.wav`, `exports/` | Export destinations. See [Export your song](studio.md#export-your-song). |
+| `exports/` | Export destinations. See [Export your song](studio.md#export-your-song). |
 
 ### Keep a draft
 
-Ask the assistant to back up your work before trying a new direction. You can restore a numbered backup or start an empty draft. Both first back up any active work. The Studio header shows the project folder, work ID prefix, origin and backup summary. Hover over the work details for the full ID and filenames.
+Project setup opens the first work as `song.bandroom`. The Studio header shows the project folder and active filename beside the title. Changing the title leaves the filename alone. You can ask for a new empty song or a copy under another filename. Ask to open it when you want to switch. Switching affects all connected sessions and discards unfinished renders.
 
-There is no song undo. See [History and backups](../bandroom/guide/composing/history.md) for what a restore preserves, how drafts work and how to check the result if a replacement was interrupted.
+- **Keep a place in this song.** “Mark a save point called Quiet ending.” It saves the revision, mutes and resource comparison information inside this file. It does not preserve vocal recordings.
+- **Continue separately.** “Start a new arrangement from Quiet ending and open it.” The new work keeps the edits through that point, including the mix, authors, locks and memos. It starts with no save points or vocal recordings. Rendering again may sound different. Your original song retains its later edits, points and recordings.
+- **Keep the current recordings too.** Ask to copy the whole current work. It includes the recordings and all its save points.
+
+There is no song undo or in-place rewind. Keep a separate backup of the whole project yourself. Losing a work file also loses its save points. See [History and save points](../bandroom/guide/composing/history.md) for how to check the result after an interruption.
 
 ## Update Bandroom
 
-**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). This version opens work files and backups in format 8. Other formats are incompatible. A backup preserves the format and cannot convert a song. If the format changes, use the version that made the song to keep working on it. Use a separate project folder for new work with the new version. Keep one server registration in your app.
+**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Bandroom opens work files in format 9. Other formats are incompatible and are left unchanged. If the format changes, use the version that made the song to keep working on it. You can open compatible works or create a new one here, or use a separate project folder. Keep one server registration in your app.
 
 Updates leave project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
 
@@ -44,7 +47,7 @@ Updates leave project folders intact. When the new version uses another singing 
    - **Direct npx registration** — Replace the version in your registered command with the one in [Other ways to install](../README.md#other-ways-to-install).
    - **Installed command** — Run `npm install --global bandroom-mcp` again.
 2. Restart your app or its Bandroom MCP server. Ask the assistant to stop the old Studio server and start a new one. The old page still uses the earlier installation.
-3. Open the song folder in a local desktop session and ask the assistant to check `--version` using the command line from the restarted server. A global command on your PATH can point to a different installation. Check the song in the new Studio page.
+3. Open the project folder in a local desktop session and ask the assistant to check `--version` using the command line from the restarted server. A global command on your PATH can point to a different installation. Check the song in the new Studio page.
 
 For a first installation from a local copy, follow [Getting Started](../README.md#getting-started) and replace the repository name in the marketplace command with the path to your copy. Use just one marketplace.
 
@@ -57,7 +60,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | `bandroom-mcp` | Start the MCP server over stdio. When this account has no copy of the singing engine this version uses, the server downloads it in the background. No other command does. See [The singing engine](studio.md#the-singing-engine). |
 | `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create the project. For example, `bandroom-mcp init --title "My Song" --key Am --bpm 96` starts a song in A minor. |
 | `bandroom-mcp connect` | Retry the default soundfont download if there is no default soundfont. Fetch the designated soundfont's missing license when that soundfont is present. |
-| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. The active work and numbered backups in `Work/` are never overwritten. |
+| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. Exports cannot replace works or existing backups in `work/`. |
 | `bandroom-mcp doctor` | Check the Python runtime, project, event log and default soundfont list. This does not start MCP or test playback. |
 | `bandroom-mcp studio [--port N]` | Start the local server on `127.0.0.1` and print its address. By default it tries ports starting at 8765. The assistant opens that address in your app's embedded browser. |
 | `bandroom-mcp --version` | Show the version of the installation invoked. |
@@ -67,10 +70,10 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | What you see | What to do |
 |---|---|
 | No tools or no Studio | Check [Getting Started](../README.md#getting-started). While tools are missing, the assistant cannot read or edit your song. |
-| `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `Work/`. See [Move or copy a project](#move-or-copy-a-project). |
-| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2` or `.sf3` directly in `Resources/`. Choose the affected tracks' sounds again. |
+| `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `work/`. See [Move or copy a project](#move-or-copy-a-project). |
+| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2` or `.sf3` directly in `resources/`. Choose the affected tracks' sounds again. |
 | `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. If the download failed, open a new session or restart the app to try again. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
-| `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. If only a backup is newer, only that restore is blocked. |
-| `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Open the song with the version it was made with, or start a new project for this one. |
+| `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. Other compatible work files can still be opened. |
+| `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Use the version that made this song to open it. You can still open other compatible works in this project. |
 
 For other [errors](../bandroom/guide/composing/errors.md), ask the assistant to explain the error and run `bandroom-mcp doctor` here. It can follow hints within your instructions. If that fails, it should stop the affected task and explain what you need to do. It must use the MCP tools to access the song, even after a failure. Never share full settings files, tokens or credentials in a diagnostic report.

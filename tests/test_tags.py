@@ -292,7 +292,7 @@ def test_an_agent_marks_moves_and_reads_tags_through_the_tools(song) -> None:
     missing = error(tool(song, "get_tags", {"tag": "nope"}))
     assert (missing["code"], missing["where"]) == ("TAG_MISSING", "tag") and "Piano_A" in missing["hint"]
     assert export_bytes(song["store"].state).data == before  # tags and memos are not in the music
-    assert not Path(str(song["ws"].common_mid)).exists()  # and no call wrote a file
+    assert not Path(str(song["ws"].exports_dir / "song.mid")).exists()  # and no call wrote a file
 
 
 def test_a_memo_calling_the_agent_reaches_it_with_its_next_call(studio, song) -> None:

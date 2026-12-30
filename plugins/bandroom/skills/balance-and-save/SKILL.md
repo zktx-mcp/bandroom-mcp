@@ -23,7 +23,7 @@ Before you judge a voice, check in the `listen` reply that its track has a rende
 
 Listen for a guide that doubles the finished voice. Suggest that the person compare the song with the guide off and on. The choice is theirs.
 
-If they ask you to write an alternative, put it on a separate track so they can compare the two. For a larger change of direction, offer a numbered backup first. See `get_guide("history")`.
+If they ask you to write an alternative, put it on a separate track so they can compare the two. For a separate arrangement, explain that a save point omits vocal recordings and a full work copy keeps them. Only create either on request. See `get_guide("history")`.
 
 ## Adjust the balance
 
@@ -40,7 +40,7 @@ Use `set_track` for the tracks you may change, and read the current levels first
 
 1. Check that the tracks that are on match the version they asked for: the full song, the band without the voice, or the voice with piano only. `listen` names the muted tracks and the state of each vocal. If they do not match, tell the person which mute buttons to press.
 2. A vocal that is switched on needs a render before the file can be made. Render it if that is within what they asked. Otherwise let them choose between rendering it and switching it off.
-3. Save with `export_wav`. It always writes `common.wav`. If that file is already there, a dialog asks the person whether to replace it.
-4. **For several versions,** keep each file before you save the next: rename `common.wav` in the project folder and check that it is there under its new name. The person can also set the mutes and use **Download WAV** in Studio for each version.
+3. Save with `export_wav`. It writes a WAV named for the active work under `exports/`. Check the path in the answer. If that file is already there, a dialog asks the person whether to replace it.
+4. **For several versions in the project,** preserve each WAV before exporting the next mix of that work. When authorized, rename the WAV at the returned `path` inside this project’s `exports/` using a move that refuses to overwrite. Verify the new file and that the old path is free before continuing. Never access `work/` or `.bandroom/` directly. If you cannot preserve the file, stop and tell the person. They can also save each mix with **Download WAV** in Studio.
 
 Tell the person where each file is and which tracks it holds. See `get_guide("listening")`.

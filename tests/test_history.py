@@ -38,4 +38,4 @@ def test_a_change_writes_no_midi_file(studio: Studio) -> None:
     assert status == 200 and body["revision"] == before + 1 and "export_warning" not in body
     changed = payload(tool(song, "set_track", {"track": "Piano", "style": "sparse, low"}))
     assert changed["revision"] == before + 2 and "export_warning" not in changed
-    assert not Path(str(studio.ws.common_mid)).exists()
+    assert not Path(str(studio.ws.exports_dir / "song.mid")).exists()

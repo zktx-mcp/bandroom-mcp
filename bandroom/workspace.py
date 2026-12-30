@@ -3,28 +3,26 @@
 ```
 <project>/
   .bandroom/
+    active.json      the chosen work filename and its opening
     gate.db          the project's gate: one Bandroom process at a time acts on the work and the files kept here
     soundfonts.json  which soundfonts the person says are General MIDI, or not, each by its content; there once one is said
     cache/           the selection made in the studio, what each agent last saw, and the singing engine's folder while it sings
-  Library/          the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
+  references/        the reference material the person brings in (songs, MIDI files), arranged as they like; Bandroom
                      makes the folder and changes nothing in it
-  Resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
+  resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
                      the default soundfont and its license; bandroom-mcp connect what is missing of them)
-  Work/
-    work.bandroom    the active work: the song, its history, the render of each vocal track and the mutes (bandroom/works.py)
-    001.work.bak     a backup of a work, numbered; the person may rename the part between the number and .bak
-  common.mid         where an export of the latest state goes, written only when one is asked for
-  common.wav         where the finished song's WAV export goes, written only when one is asked for (bandroom/listening.py)
-  exports/          where an export of an earlier revision goes
+  work/
+    *.bandroom       one independent work per file (bandroom/works.py)
+  exports/           requested MIDI and WAV exports by work, past MIDI under at-NNNNNN/
   AGENTS.md          project instructions for the assistant
 ```
 
 Everything about a song lives in its folder. Bandroom keeps no settings or song data anywhere else on the computer: what
 an installed Bandroom keeps in the person's cache folder is its singing engine alone (``src/engine.mts``). The
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
-active work is backed up, restored or replaced, and is not the project of a copy of the folder. Bandroom's own entries
+active work changes, and is not the project of a copy of the folder. Bandroom's own entries
 there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to
-another place and is not followed, as ``Work/`` and ``Resources/`` are not.
+another place and is not followed, as ``work/`` and ``resources/`` are not.
 
 Bandroom acts on one folder only: the one it was started in (``project_in``). The AI app starts the MCP server in the
 folder the person opened, and Bandroom's commands act on the folder they are run in. No folder is looked for above
@@ -51,9 +49,9 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import is_whole, json_text
 
 BANDROOM_DIR = ".bandroom"
-WORK_DIR = "Work"
-RESOURCES_DIR = "Resources"
-LIBRARY_DIR = "Library"
+WORK_DIR = "work"
+RESOURCES_DIR = "resources"
+REFERENCES_DIR = "references"
 MAIN_AGENT_ID = "ai.main"  # the one agent every MCP call is made as: Bandroom does not tell AI apps apart
 COMMAND = "bandroom-mcp"  # Bandroom's command, as its package installs it
 
@@ -92,8 +90,8 @@ class Workspace:
         return self.root / RESOURCES_DIR
 
     @property
-    def library_dir(self) -> PurePosixPath:
-        return self.root / LIBRARY_DIR
+    def references_dir(self) -> PurePosixPath:
+        return self.root / REFERENCES_DIR
 
     @property
     def work_dir(self) -> PurePosixPath:
@@ -104,21 +102,17 @@ class Workspace:
         return self.root / "exports"
 
     @property
-    def common_mid(self) -> PurePosixPath:
-        return self.root / "common.mid"
-
-    @property
-    def common_wav(self) -> PurePosixPath:
-        return self.root / "common.wav"
+    def active_path(self) -> PurePosixPath:
+        return self.dot / "active.json"
 
     @property
     def agent_guide(self) -> PurePosixPath:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``Work`` folder:
+        """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``work`` folder:
         ``bandroom-mcp init`` makes them, and the work folder may hold no active work (``bandroom.works``, which
-        refuses a ``Work`` that is a link)."""
+        refuses a ``work`` that is a link)."""
         return own_dot(self) is not None and _kind(self.work_dir) == "dir"
 
     def found(self) -> Workspace:
@@ -186,7 +180,7 @@ def not_a_project(folder: str, init: str = f"{COMMAND} init") -> BandroomError:
         where=folder,
         hint=f"Bandroom works only in the folder it was started in. If that is the folder the person opened in the AI app and they "
              f"ask to use Bandroom there or for a new song, run `{init}` in it, tell them what it printed, and Bandroom's tools then "
-             "work on that project. Otherwise run nothing: the person opens the song's folder in the app; Bandroom never looks in "
+             "work on that project. Otherwise run nothing: the person opens the project's folder in the app; Bandroom never looks in "
              "another folder by itself.",
     )
 
@@ -236,7 +230,7 @@ def _replaced(message: str = "This folder no longer holds the project that was o
 
 def project_here(ws: Workspace) -> None:
     """PROJECT_REPLACED unless the folder's own ``.bandroom`` (``own_dot``) is still the project ``ws`` was found with:
-    what is kept in the folder (the work, settings, the selection, Resources/, exports) is then this project's. A
+    what is kept in the folder (the work, settings, the selection, resources/, exports) is then this project's. A
     lookup that fails otherwise is raised as it is."""
     if ws.project is None:
         return

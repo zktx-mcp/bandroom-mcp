@@ -9,13 +9,8 @@ work file would be misread, an older file by this Bandroom or a newer one by an 
 that same change. A file with a higher number
 was saved by a newer Bandroom, and one with a lower number by an older one: ``open_existing`` reads that number and
 refuses the file (WORK_NEWER, WORK_OLDER) before anything of the song is read from it or anything is written to it.
-Every reader of a work file opens it there (the active work on each read and write, a backup being restored, a copy
-being made, checked or stamped), so a Bandroom that does not know a file's format never replays it, appends to it,
-backs it up or puts another work in its place, also when it was started before the file was saved. A file's number is
-set once, when the file is made: nothing sets, raises or repairs it afterwards, and a backup is a copy that carries it.
-
-A work file stays in SQLite's rollback-journal mode: while no write is open it is one whole file, with nothing beside it
-that it depends on, so it can be copied, backed up and put in place as one (``bandroom.works``)."""
+The number is set only at creation. A work stays in SQLite rollback-journal mode.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +20,7 @@ from bandroom import host
 from bandroom.errors import BandroomError
 from bandroom.host import Db
 
-FORMAT = 8  # the work format this Bandroom makes and reads: a work file's SQLite user_version
+FORMAT = 9  # the work format this Bandroom makes and reads: a work file's SQLite user_version
 
 
 def schema() -> str:
@@ -45,6 +40,10 @@ def create(path: Any) -> Db:
     return db
 
 
+_OTHER_WORKS = ("Leave this file in place under its name. Bandroom did not read the song or change the file. "
+                "Use get_works to list other works. Switch with open_work only on the person's request.")
+
+
 def open_existing(path: Any, *, readonly: bool = False) -> Db:
     """The work database already at ``path``, opened as it is: no schema is given, no mode changed and its work format
     left as it is. WORK_NEWER when that format is higher than this Bandroom's (``FORMAT``), WORK_OLDER when it is lower
@@ -59,18 +58,15 @@ def open_existing(path: Any, *, readonly: bool = False) -> Db:
             raise BandroomError(
                 "WORK_OLDER", f"{path} was saved by an older Bandroom: its work format is {found}, and this Bandroom reads {FORMAT}",
                 where="work",
-                hint="Bandroom did not read the song in this file or change it: the song is as it was saved, and Bandroom does not "
-                     "convert it. Leave the file where it is, under its name: do not move, rename or replace it. Tell the person that "
-                     "the Bandroom version it was made with still opens it, and that this version works in a project of its own.",
+                hint="Bandroom does not convert this work. Tell the person they can open it with the version that made it. "
+                     + _OTHER_WORKS,
             )
         if found > FORMAT:
             raise BandroomError(
-                "WORK_NEWER", f"{path} was saved by a newer Bandroom: its work format is {found}, and this Bandroom reads up to {FORMAT}",
+                "WORK_NEWER", f"{path} was saved by a newer Bandroom: its work format is {found}, and this Bandroom reads {FORMAT}",
                 where="work",
-                hint="Bandroom did not read the song in this file or change it: the song is as it was saved. Only what needs this "
-                     "file is refused: every read and change of the song when it is the project's active work, restoring it when it "
-                     "is a backup. Leave the file where it is, under its name: do not move, rename or replace it. Ask the person to "
-                     "update Bandroom in this AI app, then to restart the app's bandroom server and the studio, and ask again.",
+                hint="Ask the person to update Bandroom in this AI app and restart its MCP server and Studio. "
+                     + _OTHER_WORKS,
             )
     except BaseException:
         db.close()

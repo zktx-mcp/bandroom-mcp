@@ -12,7 +12,7 @@ Each is made only when someone asks, from one read of the work and one run of th
   it on, and whether the AI heard it are not known here.
 - the finished song (``song_wav``): the whole song as one WAV file, which the person downloads in the studio
   (``/api/song.wav``: the browser saves it where they choose) or an MCP call puts in the project (``export_wav``:
-  ``common.wav``, put in place as the MIDI file is, ``core.exports.install``). It is refused while a vocal track
+  a WAV named after the work, put in place as the MIDI file is, ``core.exports.install``). It is refused while a vocal track
   switched on has no render, naming each one (``core.vocals.unready``: the tracks the studio's Play waits for);
   nothing is rendered or switched off for it.
 
@@ -32,7 +32,7 @@ from time import monotonic
 from typing import Any
 
 from bandroom.core.events import EventStore
-from bandroom.core.exports import CALL_SECONDS, install
+from bandroom.core.exports import CALL_SECONDS, export_name, install
 from bandroom.core.layout import bars_text
 from bandroom.core.state import track_names_by_id
 from bandroom.core.views import heard_bars
@@ -112,6 +112,8 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
     bars an AI asks for leave such a track out, and say its line."""
     deadline = monotonic() + TIMEOUT_S  # for the work's reads, as the studio's
     work = work_read(ws, store, deadline)
+    assert store.work is not None
+    file = store.work.file
     with store.expecting(work.work):  # every read of it of that one work, or WORK_REPLACED
         state = store.state_of(work.revision)
         heard = heard_bars(state, bars)
@@ -132,7 +134,7 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
     wav = wav_bytes(samples, RATE)
     names = track_names_by_id(state)
     said = {
-        "work": work.work,
+        "work": work.work, "file": file,
         "revision": played.revision,
         "bars": bars_text(heard["from_bar"], heard["to_bar"]),
         "seconds": [round(heard["start"], 3), round(heard["end"], 3)],
@@ -163,10 +165,10 @@ async def song_wav(ws: Workspace, store: EventStore) -> tuple[dict[str, Any], by
 
 
 async def export_wav(ws: Workspace, store: EventStore) -> dict[str, Any]:
-    """The finished song's WAV file (``song_wav``) put in the project at ``common.wav`` (``core.exports.install``): a
+    """The finished song's WAV file (``song_wav``) put in the project at a WAV named after the work (``core.exports.install``): a
     file already there is replaced only when the person confirms it, asked once the file is made, so making it takes
     none of their time to answer; and only while the work it was made of is still the active one. Its path, what it
     says of it, and what was left over after it was written (``warnings``)."""
     said, wav = await song_wav(ws, store)
-    entry, left = await install(ws, store, ws.common_wav, wav, said["revision"], monotonic() + CALL_SECONDS, work=said["work"])
+    entry, left = await install(ws, store, ws.exports_dir / export_name(said["file"], "wav"), wav, said["revision"], monotonic() + CALL_SECONDS, work=said["work"], file=said["file"])
     return {"path": str(entry), **said, "warnings": left}

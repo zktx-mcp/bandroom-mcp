@@ -1,7 +1,7 @@
-// What the project's Resources/ folder holds, as read from its files: each voicebank and vocoder configuration found
+// What the project's resources/ folder holds, as read from its files: each voicebank and vocoder configuration found
 // there, with the files it names, for Python to judge (bandroom/core/resources.py), or, by the same walk, each file named
 // as a soundfont (bandroom/soundfont.py, soundfont_folder). The host runs it in its own process (src/host.mts
-// `resources`; bandroom/engine/__init__.py, observe_resources), the job with the project folder (`root`) and, for the
+// `resources`; bandroom/engine/__init__.py, observe_resources), the job with the resource folder (`root`) and, for the
 // soundfonts, the suffixes their names end in (`suffixes`); for singing, the folders a lyrics names (`requested`; or one
 // `voice`, to be told its type alone) and, by a configuration's file, what the singing engine takes it to hold where a
 // key is left out (`defaults`; none without an engine). It gives one JSON object. The files a track is sung with are read by the singing
@@ -12,12 +12,12 @@
 // (bandroom/studio/static/vendor/README.md). This file only finds, reads and parses. What a configuration declares
 // and what agrees with what is decided in Python.
 //
-// The boundary: only what is inside Resources/ is read, and no link is followed: not Resources/ itself, not a folder
+// The boundary: only what is inside resources/ is read, and no link is followed: not resources/ itself, not a folder
 // on the way, not a configuration, not a file a configuration names. A link is reported where it is ("link") and what
 // it leads to is not examined. A folder that cannot be listed is reported the same way ("unreadable"). Neither is
 // reported as missing. Every path, whether a configuration names it or a lyrics does, is taken one part at a time by
 // `reach`: each part is looked at before the next, so a part that is a link, missing or not a folder is what is told,
-// and ".." goes back only to a folder already looked at. A path that is absolute or leaves Resources/ is not looked at
+// and ".." goes back only to a folder already looked at. A path that is absolute or leaves resources/ is not looked at
 // ("outside").
 
 import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
@@ -32,9 +32,6 @@ const YAML = createRequire(import.meta.url)("../studio/static/vendor/yaml/dist/i
 const CONFIGS = new Map([["dsconfig.yaml", ["acoustic", "languages"]], ["vocoder.yaml", ["model"]]]);
 const LANGUAGES = "languages"; // the file it names is a JSON object whose keys are the language ids
 const CHARACTER = "character.txt"; // OpenUtau finds a voicebank, of any type, by it
-
-// The Resources/ folder of a job's project.
-const resourcesOf = (job) => join(job.root, "Resources");
 
 // A failure to look at or read something: whether it is not there, a link (O_NOFOLLOW) or anything else.
 function problem(error) {
@@ -53,7 +50,7 @@ function readBytes(path) {
   }
 }
 
-// How Resources/ (`root`) itself stands: "folder", "link", "not_folder" or why it could not be looked at.
+// How resources/ (`root`) itself stands: "folder", "link", "not_folder" or why it could not be looked at.
 function standing(root) {
   try {
     const stat = lstatSync(root);
@@ -63,7 +60,7 @@ function standing(root) {
   }
 }
 
-// Where `path` leads in Resources/ (`root`) from `folder` (the parts of a folder already looked at), and how it stands
+// Where `path` leads in resources/ (`root`) from `folder` (the parts of a folder already looked at), and how it stands
 // there as a `kind` ("file" or "folder"): {state} with the state "file" or "folder" and the `parts` reached, or why not.
 function reach(root, folder, path, kind) {
   if (path.startsWith("/")) return { state: "outside" };
@@ -124,10 +121,10 @@ function typed(root, folder) {
   return { ...told, ...(typeof type === "string" && { singer_type: type }), subbanks };
 }
 
-/** What the type of the voicebank in the folder `job.voice` of the project folder `job.root`'s Resources/ is taken from,
+/** What the type of the voicebank in the folder `job.voice` of the resource folder `job.root` is taken from,
  * for Python to judge (bandroom/core/resources.py), or null when no voicebank is there. */
 export function voice(job) {
-  const root = resourcesOf(job);
+  const root = job.root;
   if (standing(root) !== "folder") return null;
   const { state, parts } = reach(root, [], job.voice, "folder");
   if (state !== "folder" || reach(root, parts, CHARACTER, "file").state !== "file") return null;
@@ -135,7 +132,7 @@ export function voice(job) {
   return { ...told, dsconfig: reach(root, parts, "dsconfig.yaml", "file").state === "file" };
 }
 
-// One walk of Resources/ (`root`), in name order, links never followed, for one of two readers. For singing (`read`): each
+// One walk of resources/ (`root`), in name order, links never followed, for one of two readers. For singing (`read`): each
 // configuration found, as `read.config` reads it, and each folder that holds a character.txt, as `read.bank` reads it.
 // For the soundfonts (`suffixes`, those Python's core/sounds.py gives): each file or link whose name ends in one of them,
 // in any case ({path, state}: "file" or "link"). For both, each folder or link not looked into, with why.
@@ -176,21 +173,21 @@ function walked(root, { read, suffixes }) {
   return { configs, banks, soundfonts, unexamined };
 }
 
-/** The soundfonts in the project folder `job.root`'s Resources/: how Resources/ itself stands, every file or link
+/** The soundfonts in the resource folder `job.root`: how resources/ itself stands, every file or link
  * whose name ends in one of `job.suffixes` ({path, state}) and every folder or link not looked into, for Python to judge
  * (bandroom/soundfont.py). Nothing is read of the files. */
 export function soundfonts(job) {
-  const root = resourcesOf(job);
+  const root = job.root;
   const resources = standing(root);
   if (resources !== "folder") return { resources, soundfonts: [], unexamined: [] };
   const { soundfonts: found, unexamined } = walked(root, { suffixes: job.suffixes });
   return { resources, soundfonts: found, unexamined };
 }
 
-/** What the project folder `job.root`'s Resources/ holds for singing (the header says what), for Python to judge
+/** What the resource folder `job.root` holds for singing (the header says what), for Python to judge
  * (bandroom/core/resources.py). */
 export function observe(job) {
-  const root = resourcesOf(job);
+  const root = job.root;
 
   function config(folder, file) {
     const out = { path: folder.join("/"), file };

@@ -183,9 +183,9 @@ async def check_the_ai_and_the_person_hear_the_bytes_of_what_the_song_processor_
         # one and the same file, which says what it was made of as the output does
         whole, audio = outputs[2]
         done = await ask(empty, "export_wav")
-        assert (done["path"], done["warnings"]) == (str(empty["ws"].common_wav), [])
+        assert (done["path"], done["warnings"]) == (str(empty["ws"].exports_dir / "song.wav"), [])
         assert all(done[key] == whole[key] for key in ("work", "revision", "bars", "seconds", "frames", "bytes", "performance", "muted", "vocals", "sung"))
-        assert Path(str(empty["ws"].common_wav)).read_bytes() == await download(empty, "song.wav") == audio
+        assert Path(str(empty["ws"].exports_dir / "song.wav")).read_bytes() == await download(empty, "song.wav") == audio
 
         # bar 2 as the AI is given it, against the line itself: where nothing else sounds, each channel is the line's
         # signal at that time in the song (the sine from ``ONSET``, whatever the processor's rates and steps),

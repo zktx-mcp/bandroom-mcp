@@ -293,7 +293,7 @@ def test_without_a_default_soundfont_the_error_names_the_others(fonts, monkeypat
     assert refused["code"] == "NO_SOUNDFONT" and "piano/Concert.sf2" in refused["hint"]
     refused = error(tool(fonts, "get_sounds", {"soundfont": "Test.sf2"}))
     assert refused["code"] == "SOUNDFONT_MISSING" and "piano/Concert.sf2" in refused["hint"]
-    assert looks == ["soundfonts", "soundfonts"]  # one look at Resources/ for each request, its hint included
+    assert looks == ["soundfonts", "soundfonts"]  # one look at resources/ for each request, its hint included
 
 
 def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeypatch) -> None:
@@ -316,8 +316,8 @@ def test_an_unreadable_default_soundfont_names_the_others(fonts, capsys, monkeyp
 
 
 def test_a_soundfont_that_is_a_link_is_not_read(fonts, tmp_path) -> None:
-    """Soundfonts are read only from the project's Resources/ itself, following no link: a link at a soundfont's name,
-    to a file outside the project or inside it, or at Resources/ itself, is listed or refused for that, the next
+    """Soundfonts are read only from the project's resources/ itself, following no link: a link at a soundfont's name,
+    to a file outside the project or inside it, or at resources/ itself, is listed or refused for that, the next
     soundfont is not taken as the default in its place, and nothing is downloaded through it."""
     from bandroom import soundfont
 
@@ -382,7 +382,7 @@ def test_a_soundfont_bandroom_may_not_read_stops_only_what_needs_it(fonts) -> No
             assert payload(tool(fonts, "export_midi"))["revision"] == store.latest_revision()
         finally:
             locked.chmod(kept)
-    # a folder it may not even list is a row that says so, the others listed as ever; Resources/ itself not listed
+    # a folder it may not even list is a row that says so, the others listed as ever; resources/ itself not listed
     # refuses the list (never an empty one)
     for locked in (concert.parent, resources(fonts["ws"])):
         locked.chmod(0)

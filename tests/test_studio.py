@@ -50,13 +50,17 @@ def test_revision_follows_writes_from_other_processes(studio: Studio, project: I
     assert json.loads(get(studio, "/api/status")[1])["revision"] == before + 1
 
 
-def test_the_status_names_the_project_its_active_work_and_the_backups(studio: Studio) -> None:
+def test_the_status_names_the_project_its_active_work_and_the_downloads(studio: Studio) -> None:
     told = json.loads(get(studio, "/api/status")[1])
     assert told["active_work"]["id"] == told["project"]["work"] and told["active_work"]["origin"] == {"kind": "new"}
-    assert (told["active_work"]["folder"], told["backups"]) == ("song", [])
-    works.backup(studio.ws)
-    # each by its number and file name, from one listing of Work/: when it was saved is for get_backups only
-    assert json.loads(get(studio, "/api/status")[1])["backups"] == [{"number": 1, "file": "001.work.bak"}]
+    assert (told["active_work"]["folder"], told["active_work"]["file"]) == ("song", "song.bandroom")
+    works.copy_work(studio.ws, "my mix.bandroom", None, expect=None)
+    works.open_work(studio.ws, "my mix.bandroom")
+    status = json.loads(get(studio, "/api/status")[1])
+    song = json.loads(get(studio, "/api/song")[1])
+    assert status["project"] == song["project"] != told["project"]
+    assert status["active_work"]["file"] == song["file"] == "my mix.bandroom"
+    assert song["downloads"] == {"mid": "my mix.mid", "wav": "my mix.wav", "rmi": "my mix.rmi"}
 
 
 def test_serves_the_studio_and_midi(studio: Studio) -> None:
@@ -99,7 +103,7 @@ def test_a_missing_soundfont_withholds_the_tracks_that_play_from_it(studio: Stud
     status, body, _ = get(studio, "/api/soundfont")
     assert status == 404
     error = json.loads(body)["error"]
-    assert error["code"] == "NO_SOUNDFONT" and "Resources" in error["hint"] and command("connect") in error["hint"]
+    assert error["code"] == "NO_SOUNDFONT" and "resources" in error["hint"] and command("connect") in error["hint"]
     # the status names another performance, so the page reads the song again; its playback says which tracks and why
     assert json.loads(get(studio, "/api/status")[1])["performance"] != before
     unavailable = studio_song(studio)["playback"]["unavailable"]

@@ -1,20 +1,20 @@
-"""The soundfonts a song plays with: files in the project folder's ``Resources/``.
+"""The soundfonts a song plays with: files in the project folder's ``resources/``.
 
 ``bandroom-mcp init`` downloads the default soundfont, MuseScore_General (MIT), and its license file from MuseScore's
-distribution server straight into the new project's ``Resources/``. Each file must match a fixed size and SHA-256
+distribution server straight into the new project's ``resources/``. Each file must match a fixed size and SHA-256
 hash, or it is not kept, and none is put over a file already there. ``bandroom-mcp connect`` downloads them again when the
 folder has no default soundfont, and the license alone when that very soundfont is there without it. Besides these,
 Bandroom connects to the internet only for its singing engine, as the MCP server starts (``src/engine.mts``).
 
 The person may replace the soundfont or add others there, also in folders of their own
-(``Resources/piano/Salamander.sf2``), beside the voicebanks and vocoders. A track may play a sound from any of them; a
+(``resources/piano/Salamander.sf2``), beside the voicebanks and vocoders. A track may play a sound from any of them; a
 sound chosen without naming one is taken from the default soundfont: the first ``.sf2`` or ``.sf3`` file, in
-alphabetical order, directly in ``Resources/``. Either way the work keeps the soundfont the sound was taken from, by its
+alphabetical order, directly in ``resources/``. Either way the work keeps the soundfont the sound was taken from, by its
 path and content (``core.tracks``), and plays it from that one (``engine.performance``): a file added, renamed or put
-in its place never changes a sound chosen before. Soundfonts are named by their path inside ``Resources/``. Hidden files and folders (names
-starting with a dot, such as the ``._`` files macOS leaves on some drives) are not soundfonts. ``Resources/`` is
+in its place never changes a sound chosen before. Soundfonts are named by their path inside ``resources/``. Hidden files and folders (names
+starting with a dot, such as the ``._`` files macOS leaves on some drives) are not soundfonts. ``resources/`` is
 walked by the one reader of it (``engine/resources.mjs``, ``host.engine_read``), which follows no link: a soundfont
-that is a link, or ``Resources/`` itself as one, is not read.
+that is a link, or ``resources/`` itself as one, is not read.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ DEFAULT: tuple[Download, ...] = (
 
 def default_soundfont(ws: Workspace) -> PurePosixPath | None:
     """The default soundfont, which a track plays from when it names none (``_default_of``). None when there is none
-    there; refused when ``Resources/`` itself cannot be looked into (``Folder.unread``)."""
+    there; refused when ``resources/`` itself cannot be looked into (``Folder.unread``)."""
     seen = soundfont_folder(ws)
     if seen.default is None and (why := seen.unread(ws.resources_dir)) is not None:
         raise why
@@ -69,7 +69,7 @@ def default_soundfont(ws: Workspace) -> PurePosixPath | None:
 
 def _default_of(ws: Workspace, soundfonts: Iterable[PurePosixPath]) -> PurePosixPath | None:
     """The default soundfont among ``soundfonts`` (the soundfonts found, ``soundfont_folder``): the first, in
-    alphabetical order, directly in ``Resources/``."""
+    alphabetical order, directly in ``resources/``."""
     return min((p for p in soundfonts if p.parent == ws.resources_dir), default=None)
 
 
@@ -86,7 +86,7 @@ class FileLists:
 
 @dataclass(frozen=True)
 class Folder:
-    """What ``Resources/`` holds of soundfonts, seen once for one request: every soundfont by its name there
+    """What ``resources/`` holds of soundfonts, seen once for one request: every soundfont by its name there
     (``soundfont_name``), folders included, the default first, then by path; which one is the default
     (``_default_of``); and what the request read of each file's own lists (``_lists_of``), read once. What one request
     decides from the folder (the default, the order, the listing, a soundfont found by its name, its sounds and the
@@ -94,7 +94,7 @@ class Folder:
     request found gone or changed (``failed``) stays so for the whole request, by whatever name it is asked for again
     (``_observed``): it is never read again as another choice. A folder under it that could not be listed
     (``unlisted``) hides what it holds: a soundfont asked for there is not known to be absent (``unread``). ``listed``:
-    the soundfonts and the folders under ``Resources/`` that could not be listed, in the one order the folder has (the
+    the soundfonts and the folders under ``resources/`` that could not be listed, in the one order the folder has (the
     default first, then by path), which ``paths`` keeps for its soundfonts."""
 
     paths: dict[str, PurePosixPath]
@@ -110,17 +110,17 @@ class Folder:
 
 
 def soundfont_folder(ws: Workspace) -> Folder:
-    """One look at the soundfonts in ``Resources/`` (``Folder``), by the one walk of it (``engine/resources.mjs``): a
+    """One look at the soundfonts in ``resources/`` (``Folder``), by the one walk of it (``engine/resources.mjs``): a
     file there named as a soundfont (``is_soundfont_name``) is one. One that is a link is found with that failure as its
     lists (``_linked``), in its place (the default too, so the next one is not taken in its stead), and a folder the walk
     could not list is kept as unlisted: neither is taken as absent, and neither keeps the others from being found. A
-    hidden folder holds no soundfont, so nothing of it is found or failed. ``Resources/`` itself as a link is a folder
+    hidden folder holds no soundfont, so nothing of it is found or failed. ``resources/`` itself as a link is a folder
     not listed; not there, or not a folder, it holds none."""
     root = ws.resources_dir
     try:
-        told = host.engine_read("soundfonts", {"root": str(ws.root), "suffixes": list(SOUNDFONT_SUFFIXES)})
+        told = host.engine_read("soundfonts", {"root": str(ws.resources_dir), "suffixes": list(SOUNDFONT_SUFFIXES)})
     except (OSError, HostError) as exc:
-        logging.getLogger(__name__).error("Resources/ could not be walked", exc_info=exc)
+        logging.getLogger(__name__).error("resources/ could not be walked", exc_info=exc)
         return Folder({}, None, unlisted={root: _unreadable_entry(ws, root)})
     standing = told["resources"]
     if standing == "link":
@@ -149,7 +149,7 @@ def soundfont_folder(ws: Workspace) -> Folder:
             continue  # a link is not looked into, and a hidden folder holds no soundfont
         path = root / where if where else root
         seen.unlisted[path] = _missing(seen, where) if why == "missing" else _unreadable_entry(ws, path)
-    # a folder not listed in its place among them (Resources/ itself, when it is the one not listed, holds no place:
+    # a folder not listed in its place among them (resources/ itself, when it is the one not listed, holds no place:
     # nothing in it is known)
     return replace(seen, listed=tuple(sorted([*found, *(p for p in seen.unlisted if p != root)], key=place)))
 
@@ -199,17 +199,17 @@ def set_general_midi(ws: Workspace, soundfont: str | None, is_general_midi: bool
 
 
 def _seen(ws: Workspace, folder: Folder | None) -> Folder:
-    """The look at ``Resources/`` a caller took already, or one taken now."""
+    """The look at ``resources/`` a caller took already, or one taken now."""
     return soundfont_folder(ws) if folder is None else folder
 
 
 def soundfont_name(ws: Workspace, path: PurePosixPath) -> str:
-    """How a soundfont is named everywhere: its path inside ``Resources/``, with '/' between folders."""
+    """How a soundfont is named everywhere: its path inside ``resources/``, with '/' between folders."""
     return path.relative_to(ws.resources_dir).as_posix()
 
 
 def soundfont_path(ws: Workspace, name: str, folder: Folder | None = None) -> PurePosixPath:
-    """A soundfont by its path inside ``Resources/`` (as ``folder`` saw it, when given); refused if it is not one of
+    """A soundfont by its path inside ``resources/`` (as ``folder`` saw it, when given); refused if it is not one of
     them."""
     seen = _seen(ws, folder)
     if name not in seen.paths:
@@ -218,7 +218,7 @@ def soundfont_path(ws: Workspace, name: str, folder: Folder | None = None) -> Pu
 
 
 def _missing(folder: Folder, name: str) -> BandroomError:
-    """SOUNDFONT_MISSING: ``Resources/`` has no soundfont ``name``, whether none was there when ``folder`` was seen or
+    """SOUNDFONT_MISSING: ``resources/`` has no soundfont ``name``, whether none was there when ``folder`` was seen or
     the one found there was moved or deleted before it was read (``_present``). The request is refused; nothing is
     put in its place."""
     return BandroomError("SOUNDFONT_MISSING", f"No soundfont {name!r} in {SHOWN}", where="soundfont", hint=_listing(folder, besides=name))
@@ -226,7 +226,7 @@ def _missing(folder: Folder, name: str) -> BandroomError:
 
 @contextmanager
 def _present(ws: Workspace, folder: Folder, path: PurePosixPath) -> Iterator[None]:
-    """Reading a soundfont ``folder`` found in ``Resources/``: every read of a found soundfont's file goes through here,
+    """Reading a soundfont ``folder`` found in ``resources/``: every read of a found soundfont's file goes through here,
     and a read that fails is refused for what it found (``_read_failure``)."""
     try:
         yield
@@ -254,8 +254,8 @@ def _unreadable_entry(ws: Workspace, path: PurePosixPath) -> BandroomError:
 
 
 def _linked(path: PurePosixPath, ws: Workspace | None = None) -> BandroomError:
-    """BAD_SOUNDFONT for ``Resources/`` itself (no ``ws``) or a soundfont in it (``ws``) that is a link: Bandroom
-    reads only what is in the project's ``Resources/`` itself, and follows no link."""
+    """BAD_SOUNDFONT for ``resources/`` itself (no ``ws``) or a soundfont in it (``ws``) that is a link: Bandroom
+    reads only what is in the project's ``resources/`` itself, and follows no link."""
     shown = SHOWN + ("" if ws is None else soundfont_name(ws, path))
     return BandroomError("BAD_SOUNDFONT", f"{shown} is a link to another place", where="soundfont",
                          hint=f"Bandroom reads only files in the project's {SHOWN} itself, and left the link as it is. Tell the person: "
@@ -316,14 +316,14 @@ _OBSERVED_LOSS = frozenset({"SOUNDFONT_MISSING", "SOUNDFONT_CHANGED"})
 
 
 def chosen_soundfont(ws: Workspace, name: str | None, folder: Folder | None = None) -> PurePosixPath:
-    """A soundfont by its path inside ``Resources/``, or the default one without a name (as ``folder`` saw them,
+    """A soundfont by its path inside ``resources/``, or the default one without a name (as ``folder`` saw them,
     when given). Refused when there is none, with the soundfonts there are."""
     if name:
         return soundfont_path(ws, name, folder)
     seen = _seen(ws, folder)
     if seen.default is not None:
         return seen.default
-    if (why := seen.unread(ws.resources_dir)) is not None:  # Resources/ itself could not be listed: not known to have none
+    if (why := seen.unread(ws.resources_dir)) is not None:  # resources/ itself could not be listed: not known to have none
         raise why
     if seen.paths:  # only in folders, so none is the default
         raise BandroomError(
@@ -345,7 +345,7 @@ def _listing(folder: Folder, *, besides: str | None = None) -> str:
 
 @dataclass(frozen=True)
 class Installed:
-    """What one download of the default soundfont and its license did in ``Resources/``: the files it put there
+    """What one download of the default soundfont and its license did in ``resources/``: the files it put there
     (``written``), the names it did not put its file at because one was put there while it was downloaded (``left``,
     left as they are), and why it stopped (``failed``; what was put there before that stays)."""
 
@@ -371,7 +371,7 @@ async def download_if_missing(ws: Workspace) -> Installed:
 
 
 async def _install(ws: Workspace, *, with_bank: bool) -> Installed:
-    """Download into the project's ``Resources/`` (made when it is not there: ``_bank_folder``) what of the default
+    """Download into the project's ``resources/`` (made when it is not there: ``_bank_folder``) what of the default
     soundfont Bandroom names (``with_bank``) and its license is not there, each decided once by one look at its name
     (``_file_at``): a name that holds a file is there, and nothing is downloaded for it. The license goes only with that
     very soundfont: the one just downloaded, or the file under its name with its fixed size and SHA-256
@@ -417,7 +417,7 @@ def _retry(item: Download) -> str:
 
 
 def _bank_folder(ws: Workspace, item: Download) -> PurePosixPath:
-    """``Resources/``, made when it is not there, for ``item`` to be downloaded into: a folder of the project itself.
+    """``resources/``, made when it is not there, for ``item`` to be downloaded into: a folder of the project itself.
     SOUNDFONT_NOT_SAVED when it is something else there (a file, or a link), which is left as it is."""
     folder = ws.resources_dir
     try:
@@ -513,7 +513,7 @@ async def _download(item: Download, target: PurePosixPath) -> bool:
 
 
 def _not_saved(item: Download, where: PurePosixPath, why: str) -> BandroomError:
-    """SOUNDFONT_NOT_SAVED: ``item`` could not be put in ``Resources/``, for what is ``where`` (its name there, or the
+    """SOUNDFONT_NOT_SAVED: ``item`` could not be put in ``resources/``, for what is ``where`` (its name there, or the
     folder itself) or for what this computer did not let be done."""
     shown = SHOWN if where.name == RESOURCES_DIR else SHOWN + item.name
     return BandroomError(
@@ -569,7 +569,7 @@ def _sha256(f: IO[bytes] | host.File) -> str:
 
 
 def soundfont_bytes(ws: Workspace, soundfont: str | None) -> tuple[str, bytes, str]:
-    """A soundfont's path inside ``Resources/``, its file as it is (the default one unless named) and the SHA-256 of
+    """A soundfont's path inside ``resources/``, its file as it is (the default one unless named) and the SHA-256 of
     those bytes: what they are of."""
     name, (data, digest) = _read(ws, soundfont, _content)
     return name, data, digest
@@ -647,7 +647,7 @@ def _cut_short(name: str) -> BandroomError:
 
 
 def soundfont_sounds(ws: Workspace, soundfont: str | None = None, folder: Folder | None = None) -> tuple[str, list[Sound]]:
-    """A soundfont's path inside ``Resources/`` and the sounds it offers: the default one unless named. Read once for
+    """A soundfont's path inside ``resources/`` and the sounds it offers: the default one unless named. Read once for
     ``folder``'s request (``_lists_of``): its listing row says the same of it."""
     seen = _seen(ws, folder)
     path = chosen_soundfont(ws, soundfont, seen)
@@ -691,13 +691,13 @@ def _unreadable(folder: Folder, name: str, exc: BandroomError) -> BandroomError:
 
 
 def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str, object]]:
-    """Every soundfont under ``Resources/`` (as ``folder`` saw them, when given) as the tools and the studio show
+    """Every soundfont under ``resources/`` (as ``folder`` saw them, when given) as the tools and the studio show
     it: path, folder, its own name, size, how many sounds and drum kits, and which one is the default, each row of
     one state of its file (``soundfont_row``). One that is not a soundfont or cannot be read says so (``error``); one
     gone by the time it is read refuses the list (SOUNDFONT_MISSING), as does one that changed while it was read
     (SOUNDFONT_CHANGED). A visible folder in it that could not be listed (``Folder.unlisted``) is a row of its own that
     says so, in its place (``Folder.listed``), and the soundfonts found elsewhere are listed as ever; when
-    ``Resources/`` itself could not be listed nothing in it is known, so the list is refused with why, not given as
+    ``resources/`` itself could not be listed nothing in it is known, so the list is refused with why, not given as
     empty. Each that reads says whether it is a General MIDI one as the project has it now (``general_midi``: null while
     undecided)."""
     seen = _seen(ws, folder)
@@ -720,7 +720,7 @@ def soundfont_list(ws: Workspace, folder: Folder | None = None) -> list[dict[str
 
 
 def _unlisted_row(ws: Workspace, path: PurePosixPath, why: BandroomError) -> dict[str, object]:
-    """A folder under ``Resources/`` that could not be listed, as the list shows it: its path and why."""
+    """A folder under ``resources/`` that could not be listed, as the list shows it: its path and why."""
     name = soundfont_name(ws, path)
     return {"soundfont": name, "folder": name.rpartition("/")[0], "size": None, "name": path.name, "error": why.message}
 

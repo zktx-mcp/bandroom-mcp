@@ -551,7 +551,7 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
         require(
             isinstance(font, str) and is_soundfont_name(font),
             "BAD_PAYLOAD",
-            "Instrument 'soundfont' must be a soundfont's path inside Resources/, such as 'piano/Grand.sf2'",
+            "Instrument 'soundfont' must be a soundfont's path inside resources/, such as 'piano/Grand.sf2'",
             where="body.soundfont",
         )
     if "resource" in body:

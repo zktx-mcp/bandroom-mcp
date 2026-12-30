@@ -33,23 +33,14 @@ class InitResult:
 
 
 def _exists(ws: Workspace, root: str) -> BandroomError:
-    """PROJECT_EXISTS: the folder holds a project already (``Workspace.exists``, as ``project_in`` finds one: also
-    with no active work in it, which a new draft or a restore puts there), or something of one that is not a project
-    Bandroom opens (a ``.bandroom`` folder without ``Work/``, a work file without ``.bandroom``). Either is left as it
-    is: no folder and no work are written over or beside it."""
-    if ws.exists() and works.active_path(ws) is None:
-        return BandroomError("PROJECT_EXISTS", f"{root} is already a Bandroom project, with no active work in {WORK_DIR}/", where=root,
-                             hint="Nothing was written there. Open the project and have the AI start a new draft (new_draft) or restore a "
-                                  "backup (restore; get_backups lists them).")
+    """A complete or partial project already occupies this folder."""
     if ws.exists():
         return BandroomError("PROJECT_EXISTS", f"{root} is already a Bandroom project", where=root,
-                             hint="Use this project as it is, or make a new folder for a new song.")
+                             hint="Use get_works to see the works and create_work if the person asks for a new one.")
     return BandroomError(
         "PROJECT_EXISTS", f"{root} holds a {BANDROOM_DIR} folder or a work file, but no Bandroom project Bandroom can open", where=root,
-        hint=f"Nothing was written there. If this is a copy of a song's folder, part of the project was left behind (the hidden "
-             f"{BANDROOM_DIR} folder, or {WORK_DIR}/): ask the person to copy the whole project folder again, hidden entries "
-             f"included, and to open that copy. For a new song, make a new folder; or, once the person moves {BANDROOM_DIR} (and "
-             f"any {WORK_DIR}/{works.ACTIVE}) out of this folder, init makes one here.",
+        hint=f"Nothing was written. If copying a project, include the whole folder with {BANDROOM_DIR}/ and {WORK_DIR}/. "
+             "Ask the person to check the folder before continuing.",
     )
 
 
@@ -62,19 +53,19 @@ async def create_project(
     time_sig: str = NEW_SONG["time_sig"],
     main_app: str = MAIN_APP,
 ) -> InitResult:
-    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``Work/``,
-    ``Library/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
-    and, last, the active work with a new song in ``Work/`` (``works.new_work``); then the default soundfont is
-    downloaded into ``Resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
+    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``work/``,
+    ``references/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
+    and, last, the active work with a new song in ``work/`` (``works.new_work``); then the default soundfont is
+    downloaded into ``resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
     there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
     (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an
     ``AGENTS.md`` Bandroom cannot write its part into (GUIDE_MARKERS, GUIDE_NOT_A_FILE), an ``exports`` that is not a
     folder (EXPORTS_NOT_A_FOLDER) and a song the write rules refuse (``works.check_song``: a key, a tempo, a time
     signature), all before anything is written. A project whose init was cut off after its folders were made is a
-    project: with no work there a new draft can be started."""
+    project: with no work there a work can be created."""
     text = resolved(root)
     ws = Workspace(PurePosixPath(text))
-    if host.lstat(ws.dot) is not None or works.active_path(ws) is not None:
+    if host.lstat(ws.dot) is not None or works.entries(ws):
         raise _exists(ws, text)
     song = {"title": title or ws.root.name, "key": key, "bpm": bpm, "time_sig": time_sig, "main_app": main_app}
     works.check_song(song)
@@ -86,13 +77,13 @@ async def create_project(
     except FileExistsError as exc:  # made meanwhile
         raise _exists(ws, text) from exc
     host.make_dir(ws.work_dir, parents=True)
-    if host.lstat(ws.library_dir) is None:  # the person's reference material: a folder there already is theirs, as it is
-        host.make_dir(ws.library_dir)
+    if host.lstat(ws.references_dir) is None:  # the person's reference material: a folder there already is theirs, as it is
+        host.make_dir(ws.references_dir)
     ws = ws.found()
     host.make_dir(ws.cache_dir, parents=True)
     host.make_dir(ws.exports_dir, parents=True)
     atomic_write_text(ws.agent_guide, guide)
-    works.new_work(ws, song)
+    works.new_work(ws, works.FIRST_FILE, song)
     return InitResult(ws, await install_default(ws))
 
 

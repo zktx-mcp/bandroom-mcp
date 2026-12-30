@@ -48,9 +48,9 @@ def test_get_state_views(song):
 
 def test_export_midi(song):
     latest = payload(tool(song, "export_midi"))
-    assert latest["path"] == str(song["ws"].common_mid) and latest["notes"] == 3
+    assert latest["path"] == str(song["ws"].exports_dir / "song.mid") and latest["notes"] == 3
     past = payload(tool(song, "export_midi", {"at_revision": 2}))
-    assert past["path"].endswith("exports/at-000002.mid") and past["notes"] == 0
+    assert past["path"].endswith("exports/at-000002/song.mid") and past["notes"] == 0
     assert error(tool(song, "export_midi", {"at_revision": 999}))["code"] == "BAD_REVISION"
 
 
@@ -100,17 +100,18 @@ def test_a_server_waiting_in_a_folder_never_serves_a_project_another_folder_put_
 
 def test_a_change_is_made_only_on_the_work_this_session_last_read(song):
     """Each server is one client's session of an agent: what another session of the same agent read decides nothing
-    in it, and a restore or a new draft is a change like any other."""
+    in it, and reading another work’s points cannot rebind the caller."""
     one = create_server(song["store"], song["ws"])
     other = create_server(song["store"], song["ws"])
     payload(call(one, "get_state"))  # this session reads the work
-    payload(call(other, "new_draft", {"title": "Next"}))  # the person asks the other session for a new draft
+    payload(call(other, "create_work", {"file": "Next.bandroom"}))
+    payload(call(other, "open_work", {"file": "Next.bandroom"}))
     revision = song["store"].latest_revision()
     assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
     payload(call(other, "get_state"))  # the other session reads the new work: that unlocks nothing here
     assert error(call(one, "set_song_info", {"title": "Old idea"}))["code"] == "WORK_REPLACED"
-    assert error(call(one, "restore", {"number": 1}))["code"] == "WORK_REPLACED"
-    assert error(call(one, "backup"))["code"] == "WORK_REPLACED"
+    assert error(call(one, "copy_work", {"file": "other.bandroom"}))["code"] == "WORK_REPLACED"
+    assert error(call(one, "save_point", {"name": "before"}))["code"] == "WORK_REPLACED"
     assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == "Next"
     payload(call(one, "get_state"))  # read here, the work there now is the one this session changes
     payload(call(one, "set_song_info", {"title": "New idea"}))
@@ -126,10 +127,11 @@ def test_only_reading_the_song_anew_moves_a_session_to_the_work_put_in_place(son
     for title, anew in (("Second", "join"), ("Third", "get_state")):
         edit = {"title": f"{title}, retitled"}  # valid in every work: refused only for the work it was decided from
         payload(call(one, anew))
-        payload(call(other, "new_draft", {"title": title}))
+        payload(call(other, "create_work", {"file": title + ".bandroom"}))
+        payload(call(other, "open_work", {"file": title + ".bandroom"}))
         now = payload(call(other, "join"))["work"]["id"]  # the other session is told, and reads it: neither counts here
         revision = song["store"].latest_revision()
-        for name, args in (("get_tags", {}), ("get_state", {"detail": "song"}), ("get_selection", {}), ("get_history", {})):
+        for name, args in (("get_tags", {}), ("get_state", {"detail": "song"}), ("get_selection", {}), ("get_history", {}), ("get_works", {}), ("get_save_points", {"file": "song.bandroom"})):
             assert payload(call(one, name, args))["work_replaced"]["work"]["id"] == now, name
             assert error(call(one, "set_song_info", edit))["code"] == "WORK_REPLACED", name
         assert song["store"].latest_revision() == revision and song["store"].state["song"]["title"] == title
@@ -214,10 +216,10 @@ def test_calls_faster_than_the_server_takes_them_are_refused_before_anything_is_
 
 
 def test_export_midi_says_when_the_file_cannot_be_written(song):
-    taken = Path(str(song["ws"].common_mid))
+    taken = Path(str(song["ws"].exports_dir / "song.mid"))
     taken.mkdir()
     refused = error(tool(song, "export_midi"))
-    assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].common_mid)
+    assert refused["code"] == "EXPORT_FAILED" and refused["where"] == str(song["ws"].exports_dir / "song.mid")
     assert taken.is_dir()
 
 

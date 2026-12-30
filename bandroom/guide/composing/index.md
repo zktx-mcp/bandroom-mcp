@@ -22,7 +22,7 @@ How to write music with the Bandroom tools so that it sounds played by people, n
 | `singing` | A vocal track is to be heard: when it is rendered whole and played, how its words are said, asking with `sing`, and reading what was rendered. |
 | `directions` | The person made a selection and asked for a change in musical terms or plain words: crescendo, softer, staccato, accent, looser, thinner. |
 | `tags` | You want to mark a part of the song with a name and a memo, read what the person wrote there, or answer them. |
-| `history` | Check who changed what, back up the work, restore a numbered backup or start a new draft. |
+| `history` | Check who changed what, switch works, mark a save point or start a separate arrangement. |
 | `listening` | You want to listen, or the person asks for the finished song as a WAV file: what `listen` and `export_wav` give, what the person hears, and what you may say you heard. |
 | `errors` | A call was refused: what each error code means and what to do. |
 

@@ -26,10 +26,10 @@ def _file(path) -> Path:
 
 def test_init_creates_the_project_folder(project):
     ws = project.workspace
-    for path in (works.active_path(ws), ws.agent_guide):
+    for path in (ws.work_dir / works.FIRST_FILE, ws.agent_guide):
         assert _file(path).is_file(), path
-    assert _file(ws.exports_dir).is_dir() and _file(ws.cache_dir).is_dir() and _file(ws.library_dir).is_dir()
-    assert not _file(ws.common_mid).exists()  # written only when an export is asked for
+    assert _file(ws.exports_dir).is_dir() and _file(ws.cache_dir).is_dir() and _file(ws.references_dir).is_dir()
+    assert not _file(ws.exports_dir / "song.mid").exists()  # written only when an export is asked for
     assert not (_file(ws.root) / ".mcp.json").exists()  # the AI app starts Bandroom as it is installed there, from any folder
 
     state = EventStore.open(ws).state
@@ -48,7 +48,7 @@ def test_a_project_and_the_folders_that_hold_it_may_be_named_in_any_script(tmp_p
     assert project_in(tmp_path / "きょく" / "うた") == ws
     assert EventStore.open(ws).state["song"]["title"] == "うた"  # the folder's name, as for any folder
     # the project's own names are the same in every project, and it still ends at its folder
-    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "Library", "Resources", "Work", "exports"]
+    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "exports", "references", "resources", "work"]
     assert ws.contains(ws.exports_dir / "ピアノ.mid") and not ws.contains(tmp_path / "きょく" / "ピアノ.mid")
 
 
@@ -129,7 +129,7 @@ def test_init_refuses_an_exports_that_is_no_folder_before_writing_anything_then_
 
     exports.rename(root / "kept")  # moved out of the way, as the hint says: init runs again, to its end
     ws = made(root).workspace
-    assert _file(ws.exports_dir).is_dir() and works.current(ws) is not None
+    assert _file(ws.exports_dir).is_dir() and works.entries(ws) == ["song.bandroom"]
     guide = (root / "AGENTS.md").read_text(encoding="utf-8")
     assert guide.startswith("# My notes\n") and GUIDE_BEGIN in guide
     assert kind != "file" or (root / "kept").read_text(encoding="utf-8") == "the person's list"
@@ -145,7 +145,7 @@ def test_the_project_is_the_folder_itself_never_one_above_it(project, tmp_path):
         assert exc.value.code == "NOT_A_PROJECT" and exc.value.where == str(folder.resolve()) and "init" in exc.value.hint
     # Nor is a folder whose .bandroom is a link to another project's: that project is not opened through it.
     linked = tmp_path / "linked"
-    (linked / "Work").mkdir(parents=True)
+    (linked / "work").mkdir(parents=True)
     (linked / ".bandroom").symlink_to(_file(project.workspace.dot), target_is_directory=True)
     with pytest.raises(BandroomError) as exc:
         project_in(linked)
@@ -171,14 +171,13 @@ def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as
     song = home / "Documents" / "song"
     assert str(made(song).workspace.root) == str(song.resolve())
 
-    # A project with no active work is still the project: found, and not made again (a new draft or a restore puts a
-    # work there).
-    _file(works.active_path(project_in(song))).unlink()
+    # A project without a work file is still found and never initialized again.
+    (song / "work" / "song.bandroom").unlink()
     assert str(project_in(song).root) == str(song.resolve())
     with pytest.raises(BandroomError) as exc:
         made(song)
-    assert exc.value.code == "PROJECT_EXISTS" and "no active work" in exc.value.message and "new_draft" in exc.value.hint
-    assert works.active_path(project_in(song)) is None  # nothing was put there
+    assert exc.value.code == "PROJECT_EXISTS" and "create_work" in exc.value.hint
+    assert works.entries(project_in(song)) == []  # nothing was put there
 
 
 def test_init_downloads_the_default_soundfont_into_the_project_folder(project, isolated_home):
@@ -198,7 +197,7 @@ def test_a_file_that_does_not_match_is_not_kept(tmp_path, monkeypatch):
 def test_no_connection_still_makes_the_song(tmp_path, monkeypatch):
     monkeypatch.setattr(soundfont, "DEFAULT", (soundfont.Download("Gone.sf3", "https://example.test/missing/Gone.sf3", 10, "0" * 64), soundfont.DEFAULT[1]))
     result = made(tmp_path / "song")
-    assert works.active_path(result.workspace) is not None
+    assert works.entries(result.workspace) == ["song.bandroom"]
     assert result.soundfonts.failed.code == "SOUNDFONT_DOWNLOAD" and "internet" in result.soundfonts.failed.hint
     assert ".sf2" in result.soundfonts.failed.hint  # a soundfont of the person's own can stand in for the default one
     assert list(resources(result.workspace).iterdir()) == []  # nor the license, which goes only with that soundfont
@@ -283,26 +282,26 @@ def test_connect_downloads_what_init_could_not_of_the_default_and_nothing_for_th
 def test_a_file_named_resources_is_left_as_it_is_and_the_song_is_made(tmp_path):
     root = tmp_path / "song"
     root.mkdir()
-    (root / "Resources").write_text("the person's notes", encoding="utf-8")
+    (root / "resources").write_text("the person's notes", encoding="utf-8")
     result = made(root)
-    assert works.active_path(result.workspace) is not None
+    assert works.entries(result.workspace) == ["song.bandroom"]
     assert result.soundfonts.failed.code == "SOUNDFONT_NOT_SAVED" and result.soundfonts.written == ()
     assert command("connect") in result.soundfonts.failed.hint
-    assert (root / "Resources").read_text(encoding="utf-8") == "the person's notes"
+    assert (root / "resources").read_text(encoding="utf-8") == "the person's notes"
 
-    other = tmp_path / "other"  # Resources/ that can be listed but not searched: what is in it is not taken as nothing
-    (other / "Resources").mkdir(parents=True)
-    (other / "Resources").chmod(0o400)
+    other = tmp_path / "other"  # resources/ that can be listed but not searched: what is in it is not taken as nothing
+    (other / "resources").mkdir(parents=True)
+    (other / "resources").chmod(0o400)
     try:
         other_made = made(other)
     finally:
-        (other / "Resources").chmod(0o700)
-    assert works.active_path(other_made.workspace) is not None and other_made.soundfonts.written == ()
+        (other / "resources").chmod(0o700)
+    assert works.entries(other_made.workspace) == ["song.bandroom"] and other_made.soundfonts.written == ()
     assert other_made.soundfonts.failed.code == "SOUNDFONT_NOT_SAVED" and "look at" in other_made.soundfonts.failed.message
-    assert list((other / "Resources").iterdir()) == []
+    assert list((other / "resources").iterdir()) == []
 
-    (root / "Resources").unlink()  # a folder of the person's own where the default soundfont goes: told, and left as it is
-    theirs = root / "Resources" / soundfont.DEFAULT[0].name
+    (root / "resources").unlink()  # a folder of the person's own where the default soundfont goes: told, and left as it is
+    theirs = root / "resources" / soundfont.DEFAULT[0].name
     (theirs / "takes").mkdir(parents=True)
     installed = finished(soundfont.download_if_missing(result.workspace))
     assert installed.failed.code == "SOUNDFONT_NOT_SAVED" and installed.written == ()
@@ -336,7 +335,7 @@ def test_a_download_cut_off_midway_still_makes_the_song(tmp_path, monkeypatch):
 
     monkeypatch.setattr(host, "download", cut_off)
     result = made(tmp_path / "song")
-    assert works.active_path(result.workspace) is not None
+    assert works.entries(result.workspace) == ["song.bandroom"]
     assert result.soundfonts.failed.code == "SOUNDFONT_DOWNLOAD"
     assert list(resources(result.workspace).iterdir()) == []
 
@@ -348,6 +347,6 @@ def test_a_download_longer_than_the_expected_file_is_not_kept(tmp_path, monkeypa
 
     monkeypatch.setattr(host, "download", longer)
     result = made(tmp_path / "song")
-    assert works.active_path(result.workspace) is not None
+    assert works.entries(result.workspace) == ["song.bandroom"]
     assert result.soundfonts.failed.code == "SOUNDFONT_MISMATCH"
     assert list(resources(result.workspace).iterdir()) == []  # neither the file nor a partial one

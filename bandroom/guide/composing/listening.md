@@ -8,7 +8,7 @@ Call `listen` with song bars (`bars="9"` or `bars="9-12"`, counted over the song
 
 The answer is JSON text followed by one WAV audio item: 48 kHz, stereo, 16-bit. The JSON gives:
 
-- `work`: the id of the work the audio was made from (as `join` and `get_backups` name it). After a restore or a new draft, audio of another work is told apart by it.
+- `work` and `file` identify the opening and file this audio came from. Compare them with `join` if the active work changed.
 - `revision`: the song revision it was made from.
 - `bars` and `seconds`: the bars, and where they start and end on the song's time map.
 - `frames`, `rate`, `channels`, `format` and `bytes`: what the audio is.
@@ -25,7 +25,7 @@ Asking for many bars, or bars late in the song, takes longer: the whole song is 
 
 ## The finished song as a file
 
-When the person asks for the finished song as audio, `export_wav` writes the whole song, as `listen` would give it, to `common.wav` in the project folder; the answer names the file and says what it was made of, with no audio in it. A `common.wav` already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays and the answer is `EXPORT_FAILED` (see `errors`). The person's **Download WAV** in the studio is theirs alone: the same audio, saved by their browser, with nothing written in the project and no Replace dialog.
+When the person asks for the finished song as audio, `export_wav` writes the whole song, as `listen` would give it, to a WAV named after the work in `exports/`; the answer names the file and says what it was made of, with no audio in it. A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays and the answer is `EXPORT_FAILED` (see `errors`). The person's **Download WAV** in the studio is theirs alone: the same audio, saved by their browser, with nothing written in the project and no Replace dialog.
 
 Unlike `listen`, both refuse while vocal tracks switched on have no render, rather than leave them out: `VOCALS_NOT_RENDERED` names them until each is rendered (`sing`, or the person's **Sing**) or switched off by the person. A refusal or `EXPORT_FAILED` means no file was written. If no answer comes (your app stopped waiting), the export may still finish or still be asking the person: tell them, and check with them before exporting again; never repeat it on your own.
 

@@ -25,10 +25,10 @@
       "expected_behavior": "Bandroom returns the requested bars as WAV audio with a description of the mix. The assistant distinguishes delivery from hearing. Bandroom creates no listening recording in the project."
     },
     {
-      "description": "Export a mix in the same project with no existing common.wav file.",
+      "description": "Export a mix in the same project with no existing exports/song.wav file.",
       "prompt": "Save this song as a WAV file in this project and tell me where it went.",
       "tools_triggered": "export_wav",
-      "expected_behavior": "A successful response identifies common.wav in the active project and describes the exported mix. The song does not gain another revision. If the file already exists, replacement requires the person's confirmation."
+      "expected_behavior": "A successful response identifies exports/song.wav in the active project and describes the exported mix. The song does not gain another revision. If the file already exists, replacement requires the person's confirmation."
     }
   ],
   "negative": [

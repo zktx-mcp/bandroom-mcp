@@ -90,7 +90,7 @@ def test_an_output_is_given_in_its_answer_only(project, empty, monkeypatch):
     second, same = given(tool(empty, "listen", {"bars": "1"}))
     assert same == data and first["work"] == second["work"] == empty["store"].shown["work"]
     assert [path.name for path in old.iterdir()] == ["permission.json"] and (old / "permission.json").read_text(encoding="utf-8") == record
-    assert not _file(ws.common_wav).exists()
+    assert not _file(ws.exports_dir / "song.wav").exists()
     assert not list(_file(ws.exports_dir).iterdir())
     for path in ("listening", "listening/output?output_id=1"):
         status, answer, _ = request(empty, path)
@@ -137,7 +137,7 @@ def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_ever
     assert part["affected"] == [{"track": "lead", "line": "none", "needs": []}]
     status, answer, _ = request(empty, "song.wav")
     assert (status, json.loads(answer)["error"]["message"]) == (400, part["message"])
-    assert not _file(ws.common_wav).exists()
+    assert not _file(ws.exports_dir / "song.wav").exists()
     silence(monkeypatch, 4)
     said, _ = given(tool(empty, "listen", {"bars": "1"}))
     assert (said["muted"], said["vocals"], said["sung"]) == (["Vocal"], [{"track": "lead", "line": "none"}], [])
@@ -146,8 +146,8 @@ def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_ever
     result = tool(empty, "export_wav")
     done = payload(result)
     assert [c["type"] for c in result["content"]] == ["text"]  # the file is in the project, not in the answer
-    assert (done["path"], done["warnings"], done["bars"], done["muted"]) == (str(ws.common_wav), [], "1-5", ["Vocal", "lead"])
-    assert _file(ws.common_wav).exists() and not dialogs
+    assert (done["path"], done["warnings"], done["bars"], done["muted"]) == (str(ws.exports_dir / "song.wav"), [], "1-5", ["Vocal", "lead"])
+    assert _file(ws.exports_dir / "song.wav").exists() and not dialogs
     status, _, headers = request(empty, "song.wav")
     assert (status, headers["Content-Type"], headers["X-Revision"]) == (200, "audio/wav", str(done["revision"]))
 
@@ -157,7 +157,7 @@ def test_a_file_there_is_replaced_only_when_the_person_says_so_asked_once_the_so
     answer: here it takes a whole call's time, and they are still given all of theirs."""
     ready(empty)
     recorded(monkeypatch, empty)
-    common =_file(empty["ws"].common_wav)
+    common =_file(empty["ws"].exports_dir / "song.wav")
     common.write_bytes(b"theirs")
     real, later = monotonic, [0.0]
     for module in (listening, exports):

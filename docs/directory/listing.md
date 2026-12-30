@@ -52,8 +52,8 @@ Bandroom requires a local session with access to the project folder. The reposit
 
 ## What the plugin provides
 
-A local stdio server for arrangement, lyrics, rendering requests, listening, backup and export. Studio handles playback and synthesis in an embedded browser.
+A local stdio server for arrangement, lyrics, rendering requests, listening, work management, save points and export. Studio handles playback and synthesis in an embedded browser.
 
 ## Data handling
 
-A song can contain personal data in its title, words, notes or file paths. Bandroom stores project files locally until the person removes or replaces them. History and backups can preserve earlier content. There is no Bandroom account service. GitHub and npm supply the plugin, the packages and the singing engine. Bandroom retrieves the default soundfont and license from the MuseScore mirror when needed. The host AI app handles model requests and may store tool outputs, including audio. See the [privacy notice](privacy.md) for details.
+A song can contain personal data in its title, words, notes or file paths. Bandroom stores project files locally until the person removes or replaces them. History and work copies can preserve earlier content. There is no Bandroom account service. GitHub and npm supply the plugin, the packages and the singing engine. Bandroom retrieves the default soundfont and license from the MuseScore mirror when needed. The host AI app handles model requests and may store tool outputs, including audio. See the [privacy notice](privacy.md) for details.

@@ -93,7 +93,7 @@ LIMIT = ("What the synthesizer decided and holds after each group of messages, r
 
 @dataclass(frozen=True)
 class Bank:
-    """A soundfont as a performance loads it: its path inside ``Resources/``, its content and its role there."""
+    """A soundfont as a performance loads it: its path inside ``resources/``, its content and its role there."""
 
     soundfont: str
     sha256: str

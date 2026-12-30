@@ -322,7 +322,8 @@ def test_a_render_is_told_to_the_work_it_was_asked_for_in_only(studio: Studio, e
     write_lead(studio.store)
     first = studio.store.shown
     assert press(studio)[0] == 200
-    works.new_work(studio.ws, {"title": "Another", **NEW_SONG, "main_app": "mcp-client"})  # another song becomes the project's, with a vocal track of its own
+    works.new_work(studio.ws, "another.bandroom", {"title": "Another", **NEW_SONG, "main_app": "mcp-client"})
+    works.open_work(studio.ws, "another.bandroom")
     write_lead(studio.store)
     assert studio.store.shown["work"] != first["work"]
     assert json.loads(read_as_page(studio, "/api/sing")[1])["run"] is None  # nothing of this one is rendered
@@ -552,3 +553,53 @@ def test_an_agents_sing_request_is_claimed_by_one_page_and_finished_with_how_its
     assert status == 200, body
     store.append("human", "track_updated", {"track": "lead", "owner": "human"})
     assert claim(ask())[1]["error"]["code"] == "NOT_OWNER"
+
+
+def test_points_at_the_same_revision_keep_mutes_and_resource_facts_without_recordings(studio, engine):
+    ws, store = studio.ws, studio.store
+    write_lead(store)
+    first = sung(studio)
+    lead = lead_of(studio)
+    before = store.state
+    project = store.shown
+    assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": False})[0] == 200
+    point = works.save_point(ws, "take", expect=project["work"])["save_point"]
+    engine.files["singer/acoustic.onnx"] = b"changed voice"
+    changed = sung(studio)
+    next_render = sung(studio, confirmed=changed["files"])
+    assert next_render["render"] != first["render"]
+    assert post(studio, "/api/mute", {"project": project, "tracks": [lead], "muted": True})[0] == 200
+    later = works.save_point(ws, "take", expect=project["work"])["save_point"]
+    assert point["revision"] == later["revision"] == before["revision"]
+    assert works.get_save_points(ws, None)["save_points"] == [point, later]
+    works.copy_work(ws, "whole.bandroom", None, expect=project["work"])
+    store.append("ai.main", "track_deleted", {"track": "lead"})
+    works.copy_work(ws, "early.bandroom", point["id"], expect=project["work"])
+    works.copy_work(ws, "later.bandroom", later["id"], expect=project["work"])
+    works.open_work(ws, "whole.bandroom")
+    assert store.state == before and song_vocal(studio)["current"]["id"] == next_render["render"]
+    assert works.get_save_points(ws, None)["save_points"] == [point, later]
+    works.open_work(ws, "early.bandroom")
+    assert store.state == before and song_vocal(studio)["line"] == "none"
+    assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is False
+    assert sung(studio)["changed_from"] == ["singer/acoustic.onnx"]
+    works.open_work(ws, "later.bandroom")
+    assert store.state == before and song_vocal(studio)["line"] == "none"
+    assert work_read(ws, store, monotonic() + TIMEOUT_S).mutes[lead] is True
+    assert sung(studio)["outcome"] == "kept"
+    works.open_work(ws, works.FIRST_FILE)
+    assert "lead" not in store.state["tracks"] and works.get_save_points(ws, None)["save_points"] == [point, later]
+
+
+def test_a_round_trip_does_not_revive_a_render_or_page_gesture(studio, engine):
+    write_lead(studio.store)
+    first = studio.store.shown
+    lead = lead_of(studio)
+    assert press(studio)[0] == 200
+    works.copy_work(studio.ws, "other.bandroom", None, expect=first["work"])
+    works.open_work(studio.ws, "other.bandroom")
+    works.open_work(studio.ws, works.FIRST_FILE)
+    finished(studio.renderings.advance())
+    assert studio.renderings.told(first)["error"]["code"] == "WORK_REPLACED"
+    assert song_vocal(studio)["line"] == "none"
+    assert post(studio, "/api/mute", {"project": first, "tracks": [lead], "muted": False})[1]["error"]["code"] == "WORK_REPLACED"

@@ -190,7 +190,7 @@ async def bank(sounds: tuple = SOUNDS, generators: Any = ()) -> bytes:
 
 async def install(session: Session, sounds: tuple = SOUNDS, generators: Any = ()) -> Path:
     """The project's default soundfont replaced by the fixture bank (``bank``) as ``DEFAULT``, which the project has as a
-    General MIDI one: its ``Resources/``."""
+    General MIDI one: its ``resources/``."""
     folder = resources(session["ws"])
     data = await bank(sounds, generators)
     (folder / "Default.sf3").rename(folder / DEFAULT)

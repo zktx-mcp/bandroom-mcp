@@ -1,13 +1,13 @@
-"""Voicebanks and vocoders in the project's ``Resources/`` folder, judged once from what the server's reader
+"""Voicebanks and vocoders in the project's ``resources/`` folder, judged once from what the server's reader
 observed (``engine.observe_resources``, which runs ``engine/resources.mjs``). The list of them (``voices_view``, the
 ``get_voices`` tool) and what is known of the voice and vocoder a lyrics names (``chosen``, in ``detail="lyrics"``)
 both read this judgement.
 
 What the reader observed:
 
-- ``resources``: how ``Resources/`` itself stands, "folder" or a problem;
+- ``resources``: how ``resources/`` itself stands, "folder" or a problem;
 - ``unexamined``: each place under it that was not looked into, as [path, problem];
-- ``configs``: each ``dsconfig.yaml`` and ``vocoder.yaml`` found, by its folder (``path``, inside ``Resources/``) and
+- ``configs``: each ``dsconfig.yaml`` and ``vocoder.yaml`` found, by its folder (``path``, inside ``resources/``) and
   ``file``. Each has its ``content`` (the YAML mapping, as JSON), ``files`` (how each file it names stands, "file" or
   a problem, with the vocoder's model by the engine's own name for it where the config leaves it out) and, when the
   language table it names was read, ``language_ids`` (that JSON object's keys); one that could not be read as a mapping,
@@ -18,7 +18,7 @@ What the reader observed:
   prefix maps do (``map_colors``), in the engine's order, and ``yaml_problem`` when the ``character.yaml`` could not be
   read;
 - ``requested``: how each folder asked about (a lyrics' voice and vocoder) stands, "folder" or a problem, looked at
-  part by part from ``Resources/`` as a config's files are;
+  part by part from ``resources/`` as a config's files are;
 - ``engine``: what the singing engine says of itself (``engine.vocal.about``), ready to sing or not, or None where nothing says it: what it takes a
   config to hold where a key is left out is only known from there.
 
@@ -26,7 +26,7 @@ The problems, as observed:
 
 - "missing": not there, in a folder that was looked into;
 - "link": a link, not followed, so what it leads to was not looked at;
-- "outside": a path that is absolute or leaves ``Resources/``, not looked at;
+- "outside": a path that is absolute or leaves ``resources/``, not looked at;
 - "not_file", "not_folder": something else is there, or a part on the way is not a folder;
 - "unreadable": there, but this computer did not let it be read or listed;
 - "invalid": read, but not YAML or JSON of the shape it must be.
@@ -46,7 +46,7 @@ The judgement:
   voicebank's own vocoder (``BUNDLED``) is one only when its config was read; a refused one is a problem at that place,
   as anywhere.
 - Why there is no voicebank or vocoder in a folder (``Resources.problem``) is decided once for every place: its own
-  files' problem; else the first place on the way, ``Resources/`` itself included, that was not looked into; else
+  files' problem; else the first place on the way, ``resources/`` itself included, that was not looked into; else
   how the folder itself stands; else "missing".
 - What a voicebank says of its languages is kept by where it is said, as observed, and none of it is taken for
   another (``_claims``): ``language_ids`` (the keys of the table its ``languages`` names) and ``dictionaries`` (the
@@ -160,7 +160,7 @@ def _uncolored(found: dict[str, Any]) -> str | None:
 
 
 class Resources:
-    """What ``Resources/`` holds for singing, judged from one observation."""
+    """What ``resources/`` holds for singing, judged from one observation."""
 
     def __init__(self, observed: dict[str, Any]) -> None:
         self.folder: str = observed["resources"]
@@ -198,7 +198,7 @@ class Resources:
     def problem(self, path: str, files: tuple[str, ...]) -> str | None:
         """Why there is no voicebank (``files``: ``VOICE_FILES``) or vocoder (``VOCODER_FILES``) in the folder ``path``,
         or None when there is one: its own files' problem (``NOT_ACOUSTIC`` and ``OTHER_TYPE`` included); else the
-        problem of the first place on the way that was not looked into, from ``Resources/`` itself (``""``) to the
+        problem of the first place on the way that was not looked into, from ``resources/`` itself (``""``) to the
         folder; else how the folder stands when it was asked about (``requested``: a file there is "not_folder"); else
         ``MISSING``."""
         if path in (self.voices if files == VOICE_FILES else self.vocoders):
@@ -328,8 +328,8 @@ def _listed(found: dict[str, Any]) -> list[str]:
 
 
 def voices_view(observed: dict[str, Any]) -> dict[str, Any]:
-    """Every voicebank and vocoder ``Resources/`` holds, with what is known of each, and what could not be read or was
-    not looked into (``problems``), each by its path inside ``Resources/``."""
+    """Every voicebank and vocoder ``resources/`` holds, with what is known of each, and what could not be read or was
+    not looked into (``problems``), each by its path inside ``resources/``."""
     found = Resources(observed)
     problems = [{"path": f"{path}/{file}" if path else file, "problem": why}
                 for (path, file), why in sorted(found.refused.items()) if why != NOT_ACOUSTIC and (path == "" or is_visible_path(path))]

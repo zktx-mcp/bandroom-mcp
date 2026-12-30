@@ -96,7 +96,7 @@ def said_general_midi(ws: Workspace, *files: bytes) -> None:
 
 
 def use_soundfonts(ws: Workspace, fonts: dict[str, list[tuple[str, int, int]]] | None = None, *, general_midi: bool = True) -> None:
-    """Replace what the project's Resources/ holds with these soundfonts (path in Resources/ → presets); by default one,
+    """Replace what the project's resources/ holds with these soundfonts (path in resources/ → presets); by default one,
     Test.sf2. The project has them as General MIDI ones (``said_general_midi``), or, with ``general_midi`` false, as files
     nobody said anything of."""
     folder = resources(ws)
@@ -230,5 +230,5 @@ async def from_the_page(server: Studio, method: str, path: str, body: Any = None
 
 
 def resources(ws: Workspace) -> Path:
-    """The project's ``Resources/``, as this computer's folder."""
+    """The project's ``resources/``, as this computer's folder."""
     return Path(str(ws.resources_dir))

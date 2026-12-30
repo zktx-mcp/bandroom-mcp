@@ -2,7 +2,7 @@
 
 A studio performance is the song as the studio plays it: the file's bytes with their schedule (``export_bytes``: every
 message in the order it is sent, timed on the song's time map), what the song asks of the synthesizer that no message
-carries (the bends of single keys, a reverb only it has and its own settings), and the soundfonts they are played with. It is decided here, once, from one look at the project's soundfonts in ``Resources/``: each instrument use plays from the soundfont
+carries (the bends of single keys, a reverb only it has and its own settings), and the soundfonts they are played with. It is decided here, once, from one look at the project's soundfonts in ``resources/``: each instrument use plays from the soundfont
 its instrument keeps in the work (its path and content, SHA-256, as it was chosen), each loaded once with its role (the
 default, or an alternate). Every instrument use's bank select and program change carries its binding (``Scheduled.use``),
 and the program change of a drum kit chosen by its program says that it is one: no bank number of GM2 or XG does.
@@ -32,7 +32,7 @@ The common audio output (``common_audio``) is the one sound the server makes, fo
 finished song's WAV file (``bandroom.listening``): not another renderer, but the studio's own song processor
 (``worklet.js``) run in Node on the same performance, from the song's beginning, as the page runs it at Play.
 
-The host also reads the project's ``Resources/`` folder for the voicebanks and vocoders vocal tracks name
+The host also reads the project's ``resources/`` folder for the voicebanks and vocoders vocal tracks name
 (``observe_resources``: ``resources.mjs``), because their configurations are YAML and its YAML reader is a Node one.
 It finds and parses only. What they declare is judged in ``core.resources``. A vocal track is sung by the singing engine
 (``engine.vocal``), which reads the files it sings with itself.
@@ -311,7 +311,7 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
 # found later is taken for it.
 _UNCHOSEN = BandroomError(
     "NO_SOUNDFONT", "its sound was chosen while no soundfont could be read, so it has none to play from", where="soundfont",
-    hint="Choose the track's sound again once Resources/ holds a soundfont: it is then kept with that soundfont.",
+    hint="Choose the track's sound again once resources/ holds a soundfont: it is then kept with that soundfont.",
 )
 
 
@@ -329,7 +329,7 @@ def _bank(ws: Workspace, folder: Folder, soundfont: str, sha256: str) -> Bank:
     digest = soundfont_digest(ws, folder, name)
     if digest != sha256:
         raise BandroomError(
-            "SOUNDFONT_CHANGED", f"Resources/{name} is not the file the sound was chosen from: another file was put at that path", where="soundfont",
+            "SOUNDFONT_CHANGED", f"resources/{name} is not the file the sound was chosen from: another file was put at that path", where="soundfont",
             hint="The track keeps its sound as chosen; nothing is played in its place. Put the file it was chosen from back, or choose the sound again.",
         )
     return Bank(name, digest, ALTERNATE, str(row.get("name", "")))
@@ -542,11 +542,11 @@ async def common_audio(ws: Workspace, played: Performance, start: float, end: fl
     return made["frames"], samples, made["sung"]
 
 
-# --- the reader of Resources/ (resources.mjs) -------------------------------------------------------------------------
+# --- the reader of resources/ (resources.mjs) -------------------------------------------------------------------------
 
 
 def observe_resources(ws: Workspace, store: EventStore, deadline: float, requested: Iterable[str] = ()) -> dict[str, Any]:
-    """What the project's ``Resources/`` folder holds for singing, as the Node reader observed it (``resources.mjs``):
+    """What the project's ``resources/`` folder holds for singing, as the Node reader observed it (``resources.mjs``):
     every voicebank and vocoder configuration, with the files each names, and how each ``requested`` folder (a
     lyrics' voice or vocoder) stands, for ``core.resources`` to judge; and, as ``engine``, what the singing engine says of
     itself (``engine.vocal.about``: what it takes a configuration to hold where a key is left out), ready to sing or not,
@@ -554,13 +554,13 @@ def observe_resources(ws: Workspace, store: EventStore, deadline: float, request
     link is followed. It is of the project ``store`` reads: the folder must hold it before the read and again before
     what was read is used (``EventStore.project_here``: PROJECT_REPLACED otherwise, and nothing read is used).
     ENGINE_FAILED when no time is left in the call (``_time_left``) or the read fails (why goes to the log only)."""
-    failed = "Reading the voicebanks and vocoders in Resources/ failed"
-    _time_left(deadline, "the reader of Resources/")
+    failed = "Reading the voicebanks and vocoders in resources/ failed"
+    _time_left(deadline, "the reader of resources/")
     store.project_here()
     try:
         engine = vocal.about()
         defaults = {} if engine is None else {"dsconfig.yaml": engine["dsconfig"], "vocoder.yaml": engine["vocoder"]}
-        told = {**host.engine_read("resources", {"root": str(ws.root), "requested": list(requested), "defaults": defaults}), "engine": engine}
+        told = {**host.engine_read("resources", {"root": str(ws.resources_dir), "requested": list(requested), "defaults": defaults}), "engine": engine}
     except (OSError, HostError) as exc:
         logging.getLogger(__name__).error("%s", failed, exc_info=exc)
         raise BandroomError("ENGINE_FAILED", failed, hint="What went wrong is in Bandroom's log on this computer.") from exc
@@ -649,11 +649,11 @@ def work_read(ws: Workspace, store: EventStore, deadline: float) -> Work:
 
 
 def _voice_type(ws: Workspace, store: EventStore, voice: str) -> str | None:
-    """The type of the voicebank in the folder ``voice`` of ``Resources/`` (``core.resources.voice_type``), read of the
+    """The type of the voicebank in the folder ``voice`` of ``resources/`` (``core.resources.voice_type``), read of the
     project ``store`` reads only; None when none is there or it cannot be read now: what else is read stands without it."""
     try:
         store.project_here()
-        observed = host.engine_read("voice", {"root": str(ws.root), "voice": voice})
+        observed = host.engine_read("voice", {"root": str(ws.resources_dir), "voice": voice})
         store.project_here()
     except (BandroomError, OSError, HostError) as exc:
         logging.getLogger(__name__).warning("The type of the voicebank %s could not be read", voice, exc_info=exc)

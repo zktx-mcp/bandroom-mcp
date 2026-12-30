@@ -5,7 +5,7 @@ its whole answer, one request at a time; one that runs the engine awaits it. Req
 change the song. It serves the studio's files, the song as JSON and MIDI, and the soundfonts, so the browser never
 talks to anything else.
 
-A track may play from any soundfont under ``Resources/``. A performance
+A track may play from any soundfont under ``resources/``. A performance
 (``engine.performance``) holds the soundfont each of the song's instrument uses
 keeps (as it was chosen, known by its content) and binds each use's bank select
 to its bank. The song (``/api/song``) comes as one answer from one read: the
@@ -48,7 +48,7 @@ functions and rules as the MCP tools, recorded as the author ``human``.
 
 A page shows the song of one project and one work (``EventStore.shown``: the project's ``.bandroom`` folder and the
 active work's id, ``bandroom.works``), and every answer that belongs to them names them (``project``), so the page knows
-what it shows: another project, or another work of this one (a restore, a new draft), may be served at this address
+what it shows: another project, or another work of this one, may be served at this address
 later. Each request the page makes for the person (an edit, the selection, a download) names what its song came with
 when the person acted, and is done only for that project and on that work (``_made_in``); what is kept beside the work
 (soundfonts, the selection) is read or written only while the folder still holds that project (``_folder``).
@@ -70,7 +70,8 @@ from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from bandroom import host, works
+from bandroom import host
+from bandroom.core.exports import export_name
 from bandroom.core.events import EventStore
 from bandroom.core.gm import FAMILIES, family
 from bandroom.core.rmidi import rmidi
@@ -95,7 +96,7 @@ from bandroom.core.sounds import Sound
 from bandroom.core.state import patch_numbers, written_patch
 from bandroom.export.smf import ExportResult, export_bytes, sending
 from bandroom.soundfont import general_midi, request_sounds, soundfont_bytes, soundfont_digest, soundfont_folder, soundfont_list, soundfont_offer
-from bandroom.workspace import Workspace, resolved
+from bandroom.workspace import Workspace, gate, resolved
 from bandroom.listening import song_wav
 from bandroom.studio import DEFAULT_PORT, HOST
 from bandroom.studio.rendering import Renderings, kept_work
@@ -250,7 +251,7 @@ class Handling:
         if path == "/api/soundfonts":
             self._made_in(_query_project(query))  # what the sound picker offers for a track of the song the page shows
             self._folder()
-            folder = soundfont_folder(self.ws)  # one look at Resources/ for the list and the files
+            folder = soundfont_folder(self.ws)  # one look at resources/ for the list and the files
             listed = soundfont_list(self.ws, folder)
             # each with its content (sha256), so the page loads a soundfont replaced under the same path again: the
             # content the row was read from (``soundfont_digest``); a row that says why it cannot be read has none
@@ -306,15 +307,16 @@ class Handling:
                 body = self._gesture()
                 check_argument_names(path, body, ("selection",))
                 self._folder()  # the selection is kept in this project's folder
-                state = store.state
-                return {"selection": save_selection(ws, state, body.get("selection"), self._work_id())}
+                with gate(ws):
+                    state = store.state
+                    return {"selection": save_selection(ws, state, body.get("selection"), self._work_id())}
 
             return select
         if path == "/api/track":
 
             def track() -> dict[str, Any]:
                 body = self._gesture()
-                sounds = request_sounds(ws)  # one look at Resources/ for this edit, taken when it needs one
+                sounds = request_sounds(ws)  # one look at resources/ for this edit, taken when it needs one
 
                 def found(soundfont: str | None = None) -> Any:
                     self._folder()  # a sound is found in this project's soundfonts only
@@ -437,19 +439,11 @@ class Handling:
         sung line kept or a mute set changes), or why it could not be looked at: the page reads the song again when
         either changes, and never takes a failed look for no mutes. All of it is of the work read first: one put in
         place meanwhile is told as the work not looked at, and named by the next poll. The status also says which work
-        that is, for the person to see (``active_work``: its id, when it was put in place and where it came from, with
-        the project folder's name), and the numbered backups beside it (``backups``: each one's number and file name,
-        from one listing of ``Work/``, as ``get_backups`` lists them but for when each was saved; or why they could not
-        be listed); and whether the singing engine is ready on this computer, or why not (``engine_ready``,
-        ``engine_unavailable``: ``engine.vocal.readiness``), which changes with nothing of the song."""
+        that is (active_work), and whether the singing engine is ready on this computer, or why not."""
         state = self.store.state
         shown = self._project()
         assert self.store.work is not None
         active = {**self.store.work.to_dict(), "folder": self.ws.root.name}
-        try:
-            backups: Any = works.backups(self.ws)
-        except BandroomError as exc:
-            backups = {"unavailable": exc.to_dict()}
         with self.store.expecting(shown["work"]):
             try:
                 played: dict[str, Any] = {"performance": self._performance(state).id}
@@ -460,7 +454,7 @@ class Handling:
                 work: dict[str, Any] = dict(looked["changes"])
             except BandroomError as exc:  # a replaced folder or work included: nothing of it is read, and the rest is told as it is
                 work = {"unavailable": exc.to_dict()}
-            return {"project": shown, "revision": state["revision"], **played, "work": work, "active_work": active, "backups": backups, **vocal.readiness()}
+            return {"project": shown, "revision": state["revision"], **played, "work": work, "active_work": active, **vocal.readiness()}
 
     def _project(self) -> dict[str, Any]:
         """The project this server reads and the work it read last (``EventStore.shown``). Every answer that belongs to
@@ -482,18 +476,20 @@ class Handling:
             state = store.state_of(work.revision, work=work.work)
         except BandroomError as exc:  # a replaced folder too: the opened log's song, nothing of the folder's (``_performance``)
             work, state = exc, store.state
-        project = self._project()
+        assert store.work is not None
+        file = store.work.file
+        source = {"project": self._project(), "file": file, "downloads": {ext: export_name(file, ext) for ext in ("mid", "wav", "rmi")}}
         try:
             played = self._performance(state)  # decided once for the picture and the playback alike
         except BandroomError as exc:
-            return {"project": project, **timeline(state, await held(ws, state, exc), work), "playback": {"unavailable": exc.to_dict()}}
+            return {**source, **timeline(state, await held(ws, state, exc), work), "playback": {"unavailable": exc.to_dict()}}
         read = await held(ws, state, played)
         # Play with the tracks switched off as the work keeps them; when they cannot be read, as if none were. A
         # playback refused names its performance still, as the status does, so the page reads it again only when that
         # or what is switched off changes
         withheld = played.withheld(muted(state, work) if isinstance(work, Work) else (), read.needs)
         why = withheld.to_dict() if withheld is not None else read.refused
-        return {"project": project, **timeline(state, read, work),
+        return {**source, **timeline(state, read, work),
                 "playback": {"performance": played.id, "unavailable": why} if why else played.to_dict()}
 
     def _render(self, given: str | None) -> Answer:

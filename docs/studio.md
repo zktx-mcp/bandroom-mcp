@@ -15,7 +15,7 @@
 
 Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
 
-You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
+You can supply your own soundfonts in `resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
 
 A soundfont doesn't say whether it follows General MIDI, the common numbering of 128 instruments. The supplied one does. If yours does too, tell the assistant so. Sounds you choose from it after that are grouped by instrument family, answer to General MIDI names and start with a mix for their family. The drum names beside the keys of such a drum track are General MIDI's: a kit the track changes to later may have other sounds there. Until then Bandroom shows the file's own sound names and starts every pitched sound with the same neutral mix.
 
@@ -31,7 +31,7 @@ A crossed-out speaker means the track is muted. The top speaker controls all tra
 
 ## Add singing
 
-1. Put your voicebank and any pronunciation files inside `Resources/`: a Classic UTAU voicebank, or a DiffSinger one with a compatible vocoder. A song can use both types, one voicebank to a track. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
+1. Put your voicebank and any pronunciation files inside `resources/`: a Classic UTAU voicebank, or a DiffSinger one with a compatible vocoder. A song can use both types, one voicebank to a track. Bandroom supplies none of these files. Keep each folder's internal layout intact and avoid hidden names and links.
 2. Ask the assistant to check the available voices and matching vocoders with `get_voices`. Choose a voice, and for a DiffSinger one a vocoder, then ask it to create a vocal track, write the lyrics and fit them to a melody on an instrument track. That instrument is the guide. You can mute or lock it without stopping the vocal. For a choir, use separate vocal tracks.
 3. In **Track**, click the vocal track's name or choose its lyrics in the caption selector. Check the words and guide notes. A visible caption alone does not select a vocal for rendering. A current fit must include at least one sung note.
 4. Press **Sing** with the intended track's name. Keep Studio running while it renders the whole track. The progress dialog blocks Studio controls and the render cannot be paused or canceled. If the vocal inputs change during rendering, Studio discards the result. Only you can confirm changed synthesis files.
@@ -65,11 +65,11 @@ A failed download is not repeated while the server runs. Follow the reason shown
 
 | Format | How to save it | What you get |
 |---|---|---|
-| MIDI | **Download MIDI** or ask for `common.mid`. The assistant can also export a past revision to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
+| MIDI | **Download MIDI** or ask for a MIDI file. The assistant can also export a past revision to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
 | RMIDI | **Download RMIDI** in Studio. | MIDI with a sound bank. Even muted tracks need their soundfonts. Studio reports any bank or kit number changes. Check playback in your target player and the licenses before sharing. |
-| WAV | **Download WAV** or ask for `common.wav`. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
+| WAV | **Download WAV** or ask for a WAV file. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
 
-Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into the project. Only **Replace** in the local dialog permits overwriting an existing file. A switch of active work during confirmation stops that export.
+Both MIDI formats carry lyric events, without the recorded vocals. Neither has a place for bends of a single key or the Studio synthesizer's own settings, so other players play the song without them. The RMIDI report and the assistant's MIDI export list the ones a song uses. Studio downloads use your app's browser save controls. Assistant exports go into `exports/`, named after the work file. For `song.bandroom`, look for `song.mid` or `song.wav`. A past MIDI export goes under a revision subfolder such as `at-000003/`. Only **Replace** in the local dialog permits overwriting an existing file. A switch of active work during confirmation stops that export.
 
 Keep your original soundfonts. Other players may interpret pan and effects differently. Check the exported file in the player you intend to use, especially in these cases.
 

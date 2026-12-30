@@ -1,4 +1,4 @@
-// Choosing a track's sound: every soundfont under Resources/ (folders too) on
+// Choosing a track's sound: every soundfont under resources/ (folders too) on
 // the left, the chosen soundfont's sounds on the right, with search and a
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
@@ -75,7 +75,7 @@ studio.openSoundPicker = async (t, project) => {
     const current = picker.soundfonts.find((f) => font && f.soundfont === font) ?? picker.soundfonts.find((f) => f.default) ?? picker.soundfonts[0];
     renderSoundfonts();
     if (current) await showSoundfont(current.soundfont);
-    else $("sounds-list").textContent = "No soundfont in Resources/."; // listed whole: a folder not listed is a row
+    else $("sounds-list").textContent = "No soundfont in resources/."; // listed whole: a folder not listed is a row
     if (active(owner)) $("sounds-search").focus();
   } catch (err) {
     if (!active(owner)) return;
@@ -134,7 +134,7 @@ function renderSoundfonts() {
       folder = f.folder;
       const head = document.createElement("div");
       head.className = "sounds-folder";
-      head.textContent = folder ? `${folder}/` : "Resources/";
+      head.textContent = folder ? `${folder}/` : "resources/";
       list.append(head);
     }
     const item = document.createElement("button");

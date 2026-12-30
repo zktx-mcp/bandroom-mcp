@@ -171,4 +171,4 @@ Not in the package
 ------------------
 
 The default soundfont, MuseScore_General (MIT), is downloaded with its license
-into each project's Resources/ folder by bandroom-mcp init.
+into each project's resources/ folder by bandroom-mcp init.

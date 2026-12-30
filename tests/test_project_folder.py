@@ -60,5 +60,5 @@ def test_a_whole_session_stays_in_the_project_folder(tmp_path: Path, isolated_ho
     assert tree(tmp_path, folder) == before  # nothing outside the project folder was created or changed
     assert list(isolated_home.iterdir()) == []
     made = {str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()}
-    assert {"Work/work.bandroom", ".bandroom/cache/selection.json", "Resources/Default.sf3", "common.mid", "AGENTS.md"} <= made
-    assert any(name.startswith("exports/") for name in made) and not any(name.startswith(".bandroom/listening/") for name in made)
+    assert {"work/song.bandroom", ".bandroom/cache/selection.json", "resources/Default.sf3", "exports/song.mid", "AGENTS.md"} <= made
+    assert "exports/at-000003/song.mid" in made and "exports/at-000004/song.mid" in made and not any(name.startswith(".bandroom/listening/") for name in made)

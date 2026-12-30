@@ -157,8 +157,8 @@ async def check_all_routes_share_the_file_for_a_single_bank_without_collisions()
         await ask(empty, "set_track", track="Lead", instrument_changes=[{"section": "A", "bar":2, "instrument": 73}])
         made = await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60 + n, "duration": 480} for n in (1, 2)])
         latest = await ask(empty, "export_midi")
-        assert (latest["path"], latest["revision"]) == (str(empty["ws"].common_mid), made["revision"])
-        common = _file(empty["ws"].common_mid).read_bytes()
+        assert (latest["path"], latest["revision"]) == (str(empty["ws"].exports_dir / "song.mid"), made["revision"])
+        common = _file(empty["ws"].exports_dir / "song.mid").read_bytes()
         messages = events(common, "Lead")
         assert [(t, m.program) for t, m in messages if m.type == "program_change"] == [(0, 40), (BAR, 73)]
         assert [(t, m.note) for t, m in messages if m.type == "note_on"] == [(0, 61), (BAR, 62)]
@@ -171,7 +171,7 @@ async def check_all_routes_share_the_file_for_a_single_bank_without_collisions()
         past = await ask(empty, "export_midi", at_revision=made["revision"])
         assert past["revision"] == made["revision"] and Path(past["path"]).read_bytes() == common
         assert await download(empty, "song.mid") != common  # the song moved on
-        assert _file(empty["ws"].common_mid).read_bytes() == common  # and the file stays as exported until asked again
+        assert _file(empty["ws"].exports_dir / "song.mid").read_bytes() == common  # and the file stays as exported until asked again
 
 
 async def check_only_the_download_checks_setup_and_silent_changes():

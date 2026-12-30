@@ -40,7 +40,7 @@ def exported(session) -> MidiFile:
 
 
 def written(path: Path) -> MidiFile:
-    """A MIDI file on disk, such as common.mid."""
+    """A MIDI file on disk, such as exports/song.mid."""
     return read_midi(path.read_bytes())
 
 

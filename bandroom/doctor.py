@@ -55,7 +55,7 @@ def _project(folder: Any) -> list[Check]:
         checks.append(Check(
             "event log", FAIL,
             "Bandroom could not read the song of the active work, for a reason it does not recognize. Stop the work that "
-            "needs the song and tell the person what this check says; leave the files in Work/ as they are.",
+            "needs the song and tell the person what this check says; leave the files in work/ as they are.",
         ))
     checks.append(_soundfonts(ws))
     return checks
@@ -65,7 +65,7 @@ def _soundfonts(ws: Workspace) -> Check:
     """Whether the default soundfont, which a new sound is taken from when no soundfont is named, is there and its
     preset list readable. Only that list is read: neither whether the soundfont plays nor whether the song does, which
     is each track's own soundfont's and mute's to decide (``engine.performance``), is checked here."""
-    folder = soundfont_folder(ws)  # one look at Resources/ for the default and the count
+    folder = soundfont_folder(ws)  # one look at resources/ for the default and the count
     try:
         default, sounds = soundfont_sounds(ws, None, folder)
     except BandroomError as exc:

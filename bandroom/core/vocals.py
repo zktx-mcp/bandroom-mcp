@@ -65,7 +65,7 @@ class Work:
     requests: tuple[dict[str, Any], ...] = ()
     work: str | None = None
     known: dict[int, dict[str, str]] = field(default_factory=dict)
-    # the type of the voicebank in a folder of ``Resources/``, as it is there now (``core.resources.voice_type``)
+    # the type of the voicebank in a folder of ``resources/``, as it is there now (``core.resources.voice_type``)
     voice_type: Callable[[str], str | None] = field(default=lambda voice: None, compare=False)
 
 

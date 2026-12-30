@@ -21,7 +21,7 @@ function describe(entry) {
 // assessment is said to be that song's, not the one shown now. ``absent``: what the song asks of the studio's synthesizer
 // that no such file carries (``not_in_file``), by the fields that set it.
 function report(revision, lines, heading, earlier, absent) {
-  const of = earlier == null ? "" : ` · of "${earlier}", the song of a project served before`;
+  const of = earlier == null ? "" : ` · of "${earlier}", a previously open work`;
   const told = [[heading, lines?.map(describe)], ["Not in this file, which has no place for it", absent]]
     .flatMap(([what, rows]) => (rows?.length ? [`RMIDI · revision ${revision}${of} · ${what}`, ...rows] : []));
   result.hidden = !told.length;
@@ -50,8 +50,8 @@ button.addEventListener("click", async () => {
   try {
     const answer = new Uint8Array(await bytes(`/api/rmidi?${projectQuery(studio.song?.project)}`)); // the song shown
     const end = answer.indexOf(10); // the line's end: JSON keeps no line end of its own in it
-    const { title, moves, revision, not_in_file: absent } = JSON.parse(new TextDecoder().decode(answer.subarray(0, end)));
-    saveFile(answer.subarray(end + 1), "audio/rmid", `${title.replace(/[\\/:*?"<>|]/g, "_") || "song"}.rmi`);
+    const { moves, revision, not_in_file: absent } = JSON.parse(new TextDecoder().decode(answer.subarray(0, end)));
+    saveFile(answer.subarray(end + 1), "audio/rmid", asked.downloads.rmi);
     showError(null, "rmidi");
     report(revision, moves, "Numbers changed in this file only", asked.earlier(), absent);
   } catch (err) {

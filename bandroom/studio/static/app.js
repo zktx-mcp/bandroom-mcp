@@ -283,12 +283,13 @@ studio.projectsServed = () => projectsServed;
 // song shown now.
 export function askedOf(what) {
   const asked = projectsServed;
-  const title = studio.song?.info.title ?? "";
+  const title = `${studio.song.info.title} · ${studio.song.file}`;
   const earlier = () => (asked === projectsServed ? null : title);
   return {
     title,
+    downloads: studio.song.downloads,
     earlier,
-    failed: (err) => (earlier() == null ? err : { ...err, message: `${what} of "${title}", the song of a project served before: ${err.message ?? err}` }),
+    failed: (err) => (earlier() == null ? err : { ...err, message: `${what} of "${title}", a previously open work: ${err.message ?? err}` }),
   };
 }
 function serving(project) {
@@ -378,7 +379,7 @@ function offerDownload(why) {
     link.removeAttribute("download");
   } else {
     link.href = `/api/song.mid?${projectQuery(studio.song.project)}`;
-    link.download = "common.mid";
+    link.download = studio.song.downloads.mid;
   }
 }
 
@@ -388,43 +389,25 @@ let statusAsked = 0;
 // The newest status check whose outcome set ``checked``: an earlier one coming later says nothing.
 let decided = 0;
 
-// Which project folder and active work the server has open, where that work came from, and the numbered backups in Work/,
-// as the status says them (each one's number and file name; get_backups lists the same, with when each was saved): what
-// the person and the AI name when they back up, restore or start a new draft. The work is named by the start of its id, which changes whenever another work is put in place. It is
-// shown beside the title only for the song shown: from a status that names that very song's project and work
-// (``studio.isShown``), drawn again when a song is read (``load``); until the song of the work the status names is read,
-// none is shown, so the title and the work beside it are never of two works.
+// Never pair the current title with a status for another work.
 let statusWork = null;
-function showWork(project, active, backups) {
-  statusWork = { project, active, backups };
-  drawWork();
-}
 function drawWork() {
   const el = $("active-work");
-  const { project, active, backups } = statusWork ?? {};
-  if (!active || !studio.isShown(project)) {
+  if (!statusWork || !studio.isShown(statusWork.project)) {
     el.textContent = el.title = "";
     return;
   }
-  const origin = active.origin ?? {};
-  const from = origin.kind === "restored" ? `restored from ${origin.backup}` : origin.kind === "draft" ? "new draft" : "new work";
-  const listed = Array.isArray(backups) ? backups : [];
-  const number = (b) => String(b.number).padStart(3, "0");
-  // as many backups as there are, in a few words: each one is in the title
-  const numbers = !listed.length ? "no backups" : listed.length === 1 ? `backup ${number(listed[0])}` : `${listed.length} backups, ${number(listed[0])}–${number(listed.at(-1))}`;
-  el.textContent = `${active.folder} · work ${String(active.id).slice(0, 8)} (${from}) · ${Array.isArray(backups) ? numbers : "backups cannot be listed"}`;
-  el.title = [
-    `Project folder: ${active.folder}`,
-    `Active work ${active.id}, put in place ${active.made} (${from})`,
-    ...(Array.isArray(backups) ? listed.map((b) => b.file) : [`Backups: ${backups?.unavailable?.message ?? "not listed"}`]),
-  ].join("\n");
+  const { file, folder, made, origin } = statusWork.active;
+  const from = origin.kind === "copy" ? `Copied from ${origin.file}${origin.save_point ? ` at ${origin.save_point.name}` : ""}` : "New work";
+  el.textContent = `${folder} · ${file}`;
+  el.title = `${from} · ${made}`;
 }
 
 async function poll() {
   const asked = ++statusAsked;
   let statusRead = false;
   try {
-    const { project, revision, performance, unavailable, work, active_work, backups, engine_ready, engine_unavailable } = await api("/api/status");
+    const { project, revision, performance, unavailable, work, active_work, engine_ready, engine_unavailable } = await api("/api/status");
     statusRead = true;
     if (asked > decided) {
       decided = asked;
@@ -432,7 +415,8 @@ async function poll() {
       engine = { engine_ready, engine_unavailable }; // drawn as the project served is announced
     }
     serving(project); // announces
-    showWork(project, active_work, backups); // beside the title once the song shown is of that work
+    statusWork = { project, active: active_work };
+    drawWork();
     // the picture is of one project (another may be served at this address later, whatever its revision) and follows
     // its log's revision; the sound and the held values follow the performance, which a soundfont replaced with no
     // change to the song changes too, and so does why there is none: a refusal that is no longer the one shown (a

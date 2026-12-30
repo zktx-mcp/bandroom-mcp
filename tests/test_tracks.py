@@ -91,7 +91,7 @@ def test_studio_changes_an_instrument_as_the_person(studio: Studio, project) -> 
     assert (last.author, last.type) == ("human", "track_updated") and last.payload["library"][0]["item_id"] == "gm.violin"
     # The song's MIDI has the change, and the studio wrote no file for it.
     assert programs(read_midi(export_bytes(studio.store.state).data))[0] == 40
-    assert not Path(str(project.workspace.common_mid)).exists()
+    assert not Path(str(project.workspace.exports_dir / "song.mid")).exists()
     # An instrument is a name, a number or numbers, as the tools take it.
     status, body = post(studio, "/api/track", {"track": row_id(studio, "Piano"), "instrument": ["Flute"]})
     assert status == 400 and (body["error"]["code"], body["error"]["where"]) == ("BAD_INSTRUMENT", "instrument")

@@ -37,7 +37,7 @@ const chosenKey = () => (chosen && studio.isShown(chosen.project) ? chosen.key :
 let lines = [];
 let shown = { now: -1, next: -1 }; // the indexes in `lines` the two slots show; -1 for an empty slot
 
-// The voice and vocoder a vocal track names, as written (whether or not they are in Resources/), each said for what it is.
+// The voice and vocoder a vocal track names, as written (whether or not they are in resources/), each said for what it is.
 const sungBy = (l) => `${l.voice ? ` · voice ${l.voice}` : ""}${l.vocoder ? ` · vocoder ${l.vocoder}` : ""}`;
 
 function listSources(song) {

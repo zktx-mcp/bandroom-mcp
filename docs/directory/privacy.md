@@ -4,7 +4,7 @@ Bandroom is local software maintained by zktx.io. It does not require a Bandroom
 
 ## What stays in the project
 
-Bandroom reads and writes the project you open. Your song can contain personal information in lyrics, track names, tags, memos and other text. Local project data includes musical edits, author labels, resource choices, synthesized vocal renders, mix settings, mutes, selections and backups. Connected assistants share the label `ai.main`. Reading can advance a shared notification cursor. File paths and error details can appear in local diagnostics.
+Bandroom reads and writes the project you open. Your song can contain personal information in lyrics, track names, tags, memos and other text. Local project data includes musical edits, author labels, resource choices, synthesized vocal renders, mix settings, mutes, selections and save points. Connected assistants share the label `ai.main`. Reading can advance a shared notification cursor. File paths and error details can appear in local diagnostics.
 
 Studio runs on the loopback interface. Optional singing uses the voicebanks you provide and runs on your computer. Bandroom does not upload projects to a Bandroom service or use a hosted singing service.
 
@@ -16,6 +16,6 @@ Studio runs on the loopback interface. Optional singing uses the voicebanks you 
 
 ## Retention and choices
 
-Local files remain until replaced or removed. The active work keeps an edit history, so editing or deleting an item can leave earlier text in the history or backups. A successful new render replaces that track's stored audio. Backups and exports are separate copies. Close Bandroom before removing a project, and account for copies in backups, exports and synced storage. Uninstalling the plugin leaves song folders in place, and the singing engine in the `bandroom-mcp` folder of your user cache folder, which holds no song data. You can delete that folder while Bandroom is closed. Manage chat records and tool outputs in the host app.
+Local files remain until replaced or removed. Each work keeps an edit history, so editing or deleting an item can leave earlier text in the history or work copies. A successful new render replaces that track's stored audio. A save point stores no vocal recording. A full work copy includes saved recordings. Close Bandroom before removing a project, and account for copies in backups, exports and synced storage. Uninstalling the plugin leaves project folders in place, and the singing engine in the `bandroom-mcp` folder of your user cache folder, which holds no song data. You can delete that folder while Bandroom is closed. Manage chat records and tool outputs in the host app.
 
 [Contact the maintainers through GitHub Issues](https://github.com/zktx-mcp/bandroom-mcp/issues). Posts are public. Do not include private data, credentials or full logs.

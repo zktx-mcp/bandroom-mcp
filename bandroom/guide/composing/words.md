@@ -4,8 +4,11 @@ Use these definitions to match the terms in tool inputs, results and error messa
 
 | Word | Meaning |
 |---|---|
-| project | A folder for one active work, backups and resources. |
-| work file | The active song, history, mutes and renders in `Work/work.bandroom`. |
+| project | A folder where several works share resources and settings. |
+| work | One independent song and everything saved with it. |
+| active work | The work Studio and MCP have open together. |
+| save point | A named revision with the mutes and resource comparison facts saved at that moment. It keeps no vocal recordings. |
+| work file | A `.bandroom` file in `work/` containing one work, its history, points, mutes and recordings. |
 | song | The instrument and vocal tracks in a work. |
 | the person | The human you work with. They listen and select in the studio. |
 | song info | Song-wide metadata and starting values. |
@@ -47,8 +50,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | syllable | A piece of the lyrics' text, up to its end, with the notes that sing it: the first is its onset, the rest hold it. A note no syllable lists is not sung. |
 | performed note number | A note of a track's melody, counted from 1 in the order the song plays it (`detail="melody"`). Not a pitch. |
 | melody identity | The `melody` of a track as read: its notes' song ticks, lengths and pitches in order, and the track itself. A fit is written with it, and holds while it is the track's. |
-| voice | The voicebank that sings a vocal track, a Classic UTAU or a DiffSinger one, by its folder's path inside `Resources/`. `get_voices` lists them. |
-| vocoder | What turns a DiffSinger voicebank's output into sound, chosen per vocal track by its folder's path inside `Resources/`; none unless chosen. |
+| voice | The voicebank that sings a vocal track, a Classic UTAU or a DiffSinger one, by its folder's path inside `resources/`. `get_voices` lists them. |
+| vocoder | What turns a DiffSinger voicebank's output into sound, chosen per vocal track by its folder's path inside `resources/`; none unless chosen. |
 | marks | Ranges of the lyrics' text with their own `language` or a pronunciation `hint`. |
 | input | What a vocal track is rendered from while its fit is current: the sung notes with their seconds, the expression they are written with, what each sung span says and how, and what sings them, as `detail="lyrics"` gives it (`input`); it changes when any of these does. |
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note. Not lyrics: no voice sings it. |
@@ -59,7 +62,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | part | What a synthesizer plays a channel's messages with: a sound, its mix and settings. Usually the one of the channel's own number. |
 | mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers, local control. An instrument track’s `mode_messages`. |
 | channel message | One bank select, program change, parameter message or wheel position a track sends exactly as written: its `channel_messages`. |
-| sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): the sound at a program number, a variation (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
+| sound | What an instrument plays, from a soundfont in `resources/` (taken from the default one unless the instrument names another): the sound at a program number, a variation (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |
 | General MIDI soundfont | A soundfont whose programs 0–127 are the General MIDI instruments. The file does not say so; the person does, and the project keeps it (`set_soundfont`). General MIDI names, families and their mix count only for sounds chosen from one (see `instruments`). |
 | controller | A MIDI control change (CC; CC7 is control change number 7), such as volume, expression or the sustain pedal, by name or number. |
 | RMIDI | A MIDI file with its sound bank embedded (`.rmi`). The studio checks it on download and shows any number changes or the reason it cannot supply a file. |
@@ -89,7 +92,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | style | Text about how to play an instrument track. You and the person can read it. It has no effect on the sound. |
 | studio | The local page for playback, Track focus, Mix and editing. |
 | common audio output | The studio processor’s audio from the start, cut to the requested bars with the saved mix and mutes. `listen` returns it in its reply only (`listening`). |
-| WAV export | The whole common audio output as one file, on request only, refused while a vocal track switched on has no render: `export_wav` writes `common.wav`; the studio's **Download WAV** goes to the person's browser. |
+| WAV export | The whole common audio output as one file, on request only, refused while a vocal track switched on has no render: `export_wav` writes a WAV named for the work in `exports/`; the studio's **Download WAV** goes to the person's browser. |
 | tag | A name on a part of the song (tracks over bars) or on the whole song, with memos under it. Not in the MIDI file. |
 | memo | Text under a tag. Use `#name` to refer to a tag or `@agent_id` to mention an agent. |
 | selection | Track lanes and bars marked with Shift (`labels` such as `Piano@9-16`). Separate from Track focus and Mix picks. |

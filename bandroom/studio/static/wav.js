@@ -40,7 +40,7 @@ button.addEventListener("click", async () => {
   const asked = askedOf("WAV");
   const work = hold(`Making the WAV file of "${asked.title}"`);
   try {
-    saveFile(await bytes(`/api/song.wav?${projectQuery(studio.song?.project)}`), "audio/wav", "common.wav"); // the song shown
+    saveFile(await bytes(`/api/song.wav?${projectQuery(studio.song?.project)}`), "audio/wav", asked.downloads.wav); // the song shown
     showError(null, "wav");
   } catch (err) {
     showError(asked.failed(err), "wav");

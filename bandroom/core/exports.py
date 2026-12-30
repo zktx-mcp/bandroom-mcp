@@ -3,8 +3,8 @@ putting any export's file in the project (``install``: the MIDI file, and the fi
 ``bandroom.listening``).
 
 Nothing writes one otherwise. A file already at the destination is the person's: it is replaced only when they
-confirm it on this computer (``confirm_replace``), and stays as it was in every other case. The project's active work
-and its numbered backups are not replaced at all (``install``)."""
+confirm it on this computer (``confirm_replace``), and stays as it was in every other case. Work files
+and existing backups are not replaced at all (``install``)."""
 
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ OSASCRIPT = "/usr/bin/osascript"
 # part of it. Cancel is the default button, so only choosing Replace replaces the file.
 DIALOG_SCRIPT = (
     "on run argv",
-    "set {targetPath, revisionText, waitTime} to argv",
-    'set dialogReply to display dialog "Replace this file with the song at revision " & revisionText & "?" & return & return & targetPath'
+    "set {sourceFile, targetPath, revisionText, waitTime} to argv",
+    'set dialogReply to display dialog "Replace this file with the export of " & sourceFile & " at revision " & revisionText & "?" & return & return & targetPath'
     ' & return & return & "What it holds now will be lost." buttons {"Cancel", "Replace"} default button "Cancel"'
     ' cancel button "Cancel" with title "Bandroom export" with icon caution giving up after (waitTime as integer)',
     'if gave up of dialogReply then return "gave up"',
@@ -46,11 +46,16 @@ DIALOG_SCRIPT = (
 )
 
 
+def export_name(file: str, extension: str) -> str:
+    """The same work stem for project files and Studio downloads, independent of the song title."""
+    return file.removesuffix(works.WORK_SUFFIX) + "." + extension
+
+
 async def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Any = None) -> dict[str, Any]:
     """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
     once, so the file, its revision and its counts are of that state whatever is recorded meanwhile; it is put in place
     only while the work it was read from is still the active one (``install``). Without ``out`` the latest state goes
-    to common.mid and an earlier one to exports/at-NNNNNN.mid. What the song asks of Bandroom's synthesizer that no
+    to exports/ and an earlier one to exports/at-NNNNNN/. What the song asks of Bandroom's synthesizer that no
     MIDI file carries is named (``not_in_file``)."""
     deadline = monotonic() + CALL_SECONDS
     if at_revision is not None:
@@ -59,7 +64,7 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
             where="at_revision",
             hint="Leave it out to export the latest state.",
         )
-        # A restore or new draft can put a different work at the same revision between these two reads.
+        # A switch can select another work at the same revision between these two reads.
         checked = store.work
         assert checked is not None
         with store.expecting(checked.id):
@@ -70,24 +75,25 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
     work = store.work  # the work that state was read from
     assert work is not None
     if out is None:
-        out = ws.common_mid if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}.mid"
-    entry, left = await install(ws, store, PurePosixPath(str(out)), built.data, built.revision, deadline, work=work.id)
-    return {"path": str(entry), "revision": built.revision, "tracks": built.tracks, "notes": built.notes,
+        folder = ws.exports_dir if at_revision is None else ws.exports_dir / f"at-{built.revision:06d}"
+        out = folder / export_name(work.file, "mid")
+    entry, left = await install(ws, store, PurePosixPath(str(out)), built.data, built.revision, deadline, work=work.id, file=work.file)
+    return {"path": str(entry), "file": work.file, "work": work.id, "revision": built.revision, "tracks": built.tracks, "notes": built.notes,
             **({"not_in_file": built.not_in_file} if built.not_in_file else {}), "warnings": [*built.warnings, *left]}
 
 
 async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: bytes, revision: int, deadline: float, *,
-                  work: str) -> tuple[PurePosixPath, list[str]]:
+                  work: str, file: str) -> tuple[PurePosixPath, list[str]]:
     """Put the file ``data``, the song at ``revision``, at ``asked``: the file of that name in the folder the path
     actually leads to, which is inside the project. A new file is put there only if no other appeared meanwhile; a file
     already there is replaced only when the person confirms it before ``deadline``, and only if it is still the file
-    they were asked about. The active work and a numbered backup (``works.holds``) are never replaced by an export: they
+    they were asked about. All works and existing backups (``works.holds``) are never replaced by an export: they
     are not asked about.
     The project folder must hold the project ``store`` reads (``EventStore.project_here``) before anything is done in
     it, again before the file is staged (after the person's answer, which can take long) and again inside the project's
     gate when it is put in place, so a song is never written into another project's folder. Inside that gate the work
     ``data`` was made of (``work``: its id) must also still be the active work (``EventStore.require_work``,
-    WORK_REPLACED otherwise): a file of a song a restore or a new draft put away meanwhile is not put where the person
+    WORK_REPLACED otherwise): a file of a song a switch left behind meanwhile is not put where the person
     takes the song from; the same work's song moving on does not stop it. The folder is put to in the gate only while
     it is still the folder found, at the same path.
     Gives the file's path, and what was left over after it was written."""
@@ -114,11 +120,11 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
         if of_works:
             raise BandroomError(
                 "EXPORT_FAILED",
-                f"{entry} was not replaced: it is the project's active work or one of its numbered backups. The file there is as it was.",
+                f"{entry} was not replaced: it is a work file, the active choice or an existing backup. The file there is as it was.",
                 where=str(entry),
                 hint=f"Export to another name, for example {ws.exports_dir / 'song.mid'}.",
             )
-        refused = await confirm_replace(entry, revision, int(deadline - monotonic()) - ASK_MARGIN)
+        refused = await confirm_replace(file, entry, revision, int(deadline - monotonic()) - ASK_MARGIN)
         if refused is not None:
             raise BandroomError(
                 "EXPORT_FAILED",
@@ -169,14 +175,14 @@ async def install(ws: Workspace, store: EventStore, asked: PurePosixPath, data: 
     return entry, left
 
 
-async def confirm_replace(entry: Any, revision: int, seconds: int) -> str | None:
+async def confirm_replace(file: str, entry: Any, revision: int, seconds: int) -> str | None:
     """Ask the person on this computer whether to replace the file at ``entry`` with the song at ``revision``, waiting
     ``seconds`` at most. None when they chose Replace; otherwise why the file is not replaced. No argument of a tool
     or a command answers for them."""
     if seconds < 1:
         return "no time was left to ask the person"
     try:
-        done = await run_dialog(dialog_command(entry, revision, seconds), seconds + ASK_MARGIN / 2)
+        done = await run_dialog(dialog_command(file, entry, revision, seconds), seconds + ASK_MARGIN / 2)
     except OSError as exc:
         logging.getLogger(__name__).error("The replace dialog could not be shown", exc_info=exc)
         return "the person could not be asked on this computer"
@@ -193,8 +199,8 @@ async def confirm_replace(entry: Any, revision: int, seconds: int) -> str | None
     return "the person could not be asked on this computer"
 
 
-def dialog_command(entry: Any, revision: int, seconds: int) -> list[str]:
-    return [OSASCRIPT, *(part for line in DIALOG_SCRIPT for part in ("-e", line)), str(entry), str(revision), str(seconds)]
+def dialog_command(file: str, entry: Any, revision: int, seconds: int) -> list[str]:
+    return [OSASCRIPT, *(part for line in DIALOG_SCRIPT for part in ("-e", line)), file, str(entry), str(revision), str(seconds)]
 
 
 async def run_dialog(command: list[str], timeout: float) -> host.Ran:

@@ -66,7 +66,7 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "connect",
-        help="download Bandroom's default soundfont again if Resources/ has no default, and its license if that soundfont is "
+        help="download Bandroom's default soundfont again if resources/ has no default, and its license if that soundfont is "
              "there without it",
     )
     p.set_defaults(handler=_connect)
@@ -74,10 +74,10 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "export",
         help="write MIDI for the latest revision or an earlier one; a file already there is replaced only if you choose Replace in the dialog that asks, "
-             "and the active work and its numbered backups never are",
+             "and work files and existing backups never are",
     )
     p.add_argument("--at-revision", type=int, help="export the song as it was after this revision")
-    p.add_argument("-o", "--output", help="output file inside the project folder (default: common.mid, or exports/at-NNNNNN.mid with --at-revision)")
+    p.add_argument("-o", "--output", help="output file inside the project folder (default: named for the work in exports/, under at-NNNNNN/ with --at-revision)")
     p.set_defaults(handler=_export)
 
     p = sub.add_parser("doctor", help="check the environment and the project in this folder")
@@ -110,7 +110,7 @@ async def _connect(args: argparse.Namespace) -> int:
     installed = await download_if_missing(ws)
     _report_soundfonts(ws, installed, "error")
     if not (installed.written or installed.left or installed.failed):
-        print("Nothing to download: Resources/ has a default soundfont, with its license if it is Bandroom's.")
+        print("Nothing to download: resources/ has a default soundfont, with its license if it is Bandroom's.")
     return 1 if installed.failed else 0
 
 
@@ -152,7 +152,7 @@ async def _export(args: argparse.Namespace) -> int:
     ws = project_in(host.cwd())
     with EventStore.open(ws) as store:
         result = await export_project(store, ws, at_revision=args.at_revision, out=args.output)
-    print(f"Wrote {result['path']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
+    print(f"Wrote {result['path']} from {result['file']} (revision {result['revision']}, {result['tracks']} tracks, {result['notes']} notes)")
     if "not_in_file" in result:
         print(f"Not in the file, which has no place for it: {', '.join(result['not_in_file'])}")
     for warning in result["warnings"]:

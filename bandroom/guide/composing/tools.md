@@ -6,14 +6,14 @@ Read `words` first if a term here is new to you.
 
 | Tool | Use |
 |---|---|
-| `join` | Read your agent id, role, song summary and work ID first. |
+| `join` | Read your agent id, role, song summary and active file and opening ID first. |
 | `get_state` | Read the song, settings, clips, notes or performed bars. See “Reading the song”. |
 | `get_selection` | Tracks and bars marked with Shift. See `directions`. |
 | `get_guide` | This guide by topic, or every setting of one block of the synthesizer by `block` (and by `type` where its settings depend on its type): the effects, `gs`, `xg`, `synthesizer`, `generators`, `master`, `key_tuning`, `user_drum_set` and `drum_keys`. |
 | `set_structure` | Edit the sections and their order, and copy sections or some of their bars. See `structure`. |
 | `set_song_info` | Change the title, the starting tempo, key and time signature, what the song sends to the whole synthesizer, and what else the MIDI file carries. See `song_info`. |
 | `set_effects` | Choose the song's effects: reverb, chorus, delay and equalizer (see `mix`), and the insertion and XG effects (see `effects`). |
-| `get_sounds`, `get_voices` | The soundfonts and one's sounds, with `keys` the keys each has a zone for (see `instruments`); the voicebanks and vocoders in `Resources/` (see `lyrics`). |
+| `get_sounds`, `get_voices` | The soundfonts and one's sounds, with `keys` the keys each has a zone for (see `instruments`); the voicebanks and vocoders in `resources/` (see `lyrics`). |
 | `set_soundfont` | Write down the person's answer whether a soundfont follows General MIDI (`general_midi`). See `instruments`. |
 | `create_track` | Give an `instrument`, with a `port` and `channel` to choose its MIDI channel (see `channel`), or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
 | `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, `port`, `channel`, `setup_channels` and `instrument_at_start` (`channel`), style, bend range, tuning, `gs`, `xg`, `synthesizer`, `mode_messages`, `channel_messages` and `track_end` (`channel`), its names and texts (below), `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
@@ -27,11 +27,12 @@ Read `words` first if a term here is new to you.
 | `create_tag`, `set_tag`, `delete_tag`, `restore_tag`, `write_memo`, `delete_memo`, `restore_memo`, `get_tags` | Tags on parts of the song and memos under them, for the person and the agents to talk about the music. See `tags`. |
 | `get_history` | The latest changes: who changed what, and when. See `history`. |
 | `export_midi` | When the person asks for a MIDI file. See “MIDI files”. |
-| `export_wav` | When the person asks for the finished song as audio: the whole common audio output written to `common.wav`. See `listening`. |
+| `export_wav` | When the person asks for the finished song as audio: the whole common audio output written under the work’s name in `exports/`. See `listening`. |
 | `listen` | The common audio output of song `bars`, as WAV audio after the JSON; the person can play the same in the studio. See `listening`. |
-| `get_backups`, `backup`, `restore`, `new_draft` | List backups. Main agent on request only for backup, restore or a new draft. See `history`. |
+| `get_works`, `get_save_points` | List work files or inspect one work’s save points without switching. |
+| `create_work`, `open_work`, `save_point`, `copy_work` | Main agent on request only. Create a song, switch works, mark a moment or copy the active work in full or from a point. See `history`. |
 
-A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `Work/`.
+A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep changes inside the tools. Never edit `.bandroom/` or `work/`.
 
 **Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
@@ -67,7 +68,7 @@ See `errors` for refusals and next steps.
 
 ## MIDI files
 
-Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes the latest state to `common.mid`, or with `at_revision` the song after that revision to `exports/at-NNNNNN.mid`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
+Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes MIDI named for the active work in `exports/`, or with `at_revision` that revision in `exports/at-NNNNNN/`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
 A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain`, `Lead.system_exclusive.synthesizer.gain` (one an entry places) or `Lead.key_bend`: tell the person that the file plays without them.
 

@@ -81,7 +81,7 @@ function kindOf(entry: { isFile(): boolean; isDirectory(): boolean; isSymbolicLi
 /** A file's identity, size, times and kind, the large numbers as decimal text (nothing rounded). */
 function statOf(found: fs.BigIntStats) {
   return {
-    dev: String(found.dev), ino: String(found.ino), size: Number(found.size), mtime_ns: String(found.mtimeNs),
+    dev: String(found.dev), ino: String(found.ino), links: Number(found.nlink), size: Number(found.size), mtime_ns: String(found.mtimeNs),
     ctime_ns: String(found.ctimeNs), mode: Number(found.mode), kind: kindOf(found),
   };
 }
@@ -118,7 +118,7 @@ function bound(params: unknown): unknown[] {
 let gate: { file: string; db: DatabaseSync; depth: number } | null = null;
 
 /** The engine files the host runs in its own process, loaded with it: the work's own store (bandroom/engine/work.mjs)
- * and the reader of Resources/ (resources.mjs); and which build of the singing engine is this computer's
+ * and the reader of resources/ (resources.mjs); and which build of the singing engine is this computer's
  * (engine/vocal/system.mjs). */
 interface Engine {
   vocal: System;

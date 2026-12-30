@@ -1,6 +1,6 @@
 # Bandroom
 
-Write a song with your assistant, listen in Bandroom Studio and mark the bars you want to change. Bandroom keeps one song in the project folder you open on your Mac.
+Write a song with your assistant, listen in Bandroom Studio and mark the bars you want to change. The project folder you open on your Mac can hold several independent songs.
 
 ## Install in Claude Code
 
@@ -24,7 +24,7 @@ Try these prompts in order.
 3. “Make the last bar softer and let the final chord ring.”
 4. “Save the song as a WAV file in this project.”
 
-A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `Resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `Resources/`. You can write lyrics without these files.
+A new project tries to download the default soundfont and its license. If either fails, tell your assistant, “Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives.” If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own. For optional local singing, supply a Classic UTAU voicebank, or a DiffSinger one and a matching vocoder, and any required pronunciation files in `resources/`. You can write lyrics without these files.
 
 ## Shape the music
 

@@ -423,7 +423,7 @@ _BUILT: dict[str, ExportResult] = {}  # the last build, by the state it is of (`
 def last_build(state: dict[str, Any]) -> ExportResult:
     """The song's build (``export_bytes``), for the performance and the reads that need all of it. The same state gives the
     same bytes, so the last one is kept by the state it is of, and what is asked again on every poll costs no build: a
-    state of another work at the same revision (a backup restored, a new draft) is another state."""
+    state of another work at the same revision is another state."""
     key = state_hash(state)
     if key not in _BUILT:
         built = export_bytes(state)

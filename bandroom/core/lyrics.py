@@ -11,17 +11,17 @@ and cleared the same way (``WORDS``):
 
 Its settings (``set_track``, ``VOCAL_SETTINGS``) say what sings them:
 
-- ``voice``: optional, the voicebank, by its folder's path inside the project's ``Resources/`` folder, as written (in
+- ``voice``: optional, the voicebank, by its folder's path inside the project's ``resources/`` folder, as written (in
   a subfolder or not);
 - ``voice_color``: optional, one of the voicebank's colors, by its name there. Left out, the voicebank's first;
-- ``vocoder``: optional, the vocoder a DiffSinger voicebank is sung with, by its folder's path inside ``Resources/``,
+- ``vocoder``: optional, the vocoder a DiffSinger voicebank is sung with, by its folder's path inside ``resources/``,
   as written. Left out, none is chosen: no vocoder is taken for one, the voicebank's own included. A Classic UTAU
   voicebank is sung without one, and one named stays as written;
 - ``pronunciation``: optional, how the words of a language are said, by language tag: the engine's ``method`` by its
-  name, and the file of pronunciation ``data`` it needs, by its path inside ``Resources/``, that the project supplies.
+  name, and the file of pronunciation ``data`` it needs, by its path inside ``resources/``, that the project supplies.
   With no method named, the engine takes the voicebank's own, or the only one it has for the language;
 - ``lexicons``: optional, a pronunciation lexicon for words of a language, by language tag: a file's path inside
-  ``Resources/``, as written, that the project supplies (the common lexicon format: ``engine/vocal/Words.cs``). A
+  ``resources/``, as written, that the project supplies (the common lexicon format: ``engine/vocal/Words.cs``). A
   language with none named has none: none is looked for or guessed.
 
 Its ``mix`` (the levels an instrument track has, ``export.mix.MIX_LEVELS``, each 0-127, only those set: ``VOCAL_MIX``
@@ -29,7 +29,7 @@ for the rest) is the track's place in the mix, not what is sung: it is no part o
 the words changes neither the settings nor the mix, and none of them changes the audio kept for the track.
 
 A voice, a vocoder and a lexicon are references whose form is checked (``is_visible_path``), not whether anything is
-there: a write never reads ``Resources/``. What is known of the ones a track names is read apart
+there: a write never reads ``resources/``. What is known of the ones a track names is read apart
 (``core.resources``, ``core.singing``). How the text is read as words and sung as phrases is ``core.phrases``.
 
 A place in the text is counted in code points, as the text's characters are counted when it is sliced: a letter
@@ -72,7 +72,7 @@ LYRICS_FIELDS = ("track", *WORDS)
 # does to the line is decided where the song plays (``studio/static/engine/worklet.js`` ``SungLines``): the volume there,
 # the pan and the sends by the synthesizer, as it does an instrument's.
 VOCAL_MIX = {"volume": 100, "pan": 64, "reverb": 40, "chorus": 0, "delay": 0}
-# What sings lyrics, as a vocal track names it: each by its folder inside Resources/ (``resource_path``).
+# What sings lyrics, as a vocal track names it: each by its folder inside resources/ (``resource_path``).
 SUNG_BY = (("voice", "voicebank"), ("vocoder", "vocoder"))
 # What a vocal track holds besides its fit: the words, their languages, what sings them and how their words are said.
 WRITTEN = ("text", "language", "marks", *VOCAL_SETTINGS)
@@ -289,7 +289,7 @@ def vocal_mix(record: dict[str, Any]) -> dict[str, int]:
 
 def vocal_setting(key: str, value: Any) -> Any:
     """A vocal track's setting (``VOCAL_SETTINGS``) as written: a voice or vocoder by its folder's path inside
-    Resources/, a voice color by its name, pronunciation and lexicons by language tag (BAD_VOCAL_SETTING)."""
+    resources/, a voice color by its name, pronunciation and lexicons by language tag (BAD_VOCAL_SETTING)."""
     if key == "lexicons":
         return _lexicons(value)
     if key == "pronunciation":
@@ -300,14 +300,14 @@ def vocal_setting(key: str, value: Any) -> Any:
         return value
     what = dict(SUNG_BY)[key]
     require(isinstance(value, str) and is_visible_path(value), "BAD_VOCAL_SETTING", f"Invalid {key} {value!r}", where=key,
-            hint=f"A {what} by its folder's path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'; get_voices lists them.")
+            hint=f"A {what} by its folder's path inside the project's resources/ folder, with '/' between folders, no part empty or starting with '.'; get_voices lists them.")
     return value
 
 
 def _lexicons(value: Any) -> dict[str, str]:
-    """Lexicons as written: by language tag, each a file's path inside Resources/ by its form (``is_visible_path``)."""
+    """Lexicons as written: by language tag, each a file's path inside resources/ by its form (``is_visible_path``)."""
     require(isinstance(value, dict) and value, "BAD_VOCAL_SETTING", "'lexicons' must name a lexicon file for one language or more", where="lexicons",
-            hint='By language tag, a file\'s path inside the project\'s Resources/ folder: {"en": "lexicons/en.dict"}.')
+            hint='By language tag, a file\'s path inside the project\'s resources/ folder: {"en": "lexicons/en.dict"}.')
     for language, path in value.items():
         _for_language(language, where=f"lexicons.{language}")
         _file(path, f"lexicon for {language}", where=f"lexicons.{language}")
@@ -316,7 +316,7 @@ def _lexicons(value: Any) -> dict[str, str]:
 
 def _pronunciation(value: Any) -> dict[str, dict[str, str]]:
     """How each language is pronounced, as written: by language tag, the engine's ``method`` by its name and/or the
-    pronunciation ``data`` it reads, a file or folder by its path inside Resources/. Whether the engine has the method is not checked."""
+    pronunciation ``data`` it reads, a file or folder by its path inside resources/. Whether the engine has the method is not checked."""
     require(isinstance(value, dict) and value, "BAD_VOCAL_SETTING", "'pronunciation' must say how one language or more is pronounced", where="pronunciation",
             hint='By language tag, a method and the data it reads:{"en": {"method": "...", "data": "pronunciation/..."}}; get_voices lists the methods.')
     out = {}
@@ -342,7 +342,7 @@ def _for_language(language: Any, *, where: str) -> None:
 
 def _file(path: Any, what: str, *, where: str) -> None:
     require(isinstance(path, str) and is_visible_path(path), "BAD_VOCAL_SETTING", f"Invalid {what}: {path!r}", where=where,
-            hint="A path inside the project's Resources/ folder, with '/' between folders, no part empty or starting with '.'.")
+            hint="A path inside the project's resources/ folder, with '/' between folders, no part empty or starting with '.'.")
 
 
 def is_language(value: Any) -> bool:

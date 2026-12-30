@@ -56,7 +56,7 @@ def _program(given: InstrumentText) -> int:
 
 
 # What a soundfont offers: given None, the default soundfont's path, sounds, content (SHA-256) and whether it is a General
-# MIDI one (``soundfont.general_midi``); given a path inside Resources/, that soundfont's. It raises NO_SOUNDFONT when
+# MIDI one (``soundfont.general_midi``); given a path inside resources/, that soundfont's. It raises NO_SOUNDFONT when
 # there is no default, SOUNDFONT_MISSING for a path that is not one (also one gone since the folder was seen),
 # SOUNDFONT_CHANGED for a file that changed while it was read, and BAD_SOUNDFONT for a file that is not a soundfont or
 # cannot be read on this computer.
@@ -100,7 +100,7 @@ def _instrument_item(
 
     An instrument is a program (its number, or its General MIDI name in a General MIDI soundfont), the standard drum kit
     ("drums"), or a sound the default soundfont names: a variation of a program (kept with its bank) or another drum
-    kit. With ``soundfont`` (a path inside Resources/ other than the default one) it is that soundfont's sound of that
+    kit. With ``soundfont`` (a path inside resources/ other than the default one) it is that soundfont's sound of that
     name, or its sound at that program, and the instrument keeps the soundfont's path. It may also be given by its
     numbers: ``{"program", "bank", "bank_lsb", "drums"}``; numbers at which the soundfont has a sound, with bank LSB 0,
     are that sound, and any other numbers are kept as they are, for a synthesizer that has a sound there. A choice from
@@ -121,7 +121,7 @@ def _instrument_item(
             hint="For example 'Flute', 73, or " + _NUMBERS_HINT.removeprefix("For example "),
         )
     if soundfont is not None and not isinstance(soundfont, str):  # compared and looked up as a path below
-        raise BandroomError("BAD_ARGUMENT", f"A soundfont is a path inside Resources/, got {soundfont!r}", where="soundfont",
+        raise BandroomError("BAD_ARGUMENT", f"A soundfont is a path inside resources/, got {soundfont!r}", where="soundfont",
                             hint="get_sounds() lists the project's soundfonts by path, such as 'piano/Grand.sf2'.")
     offer = _default_sounds(sounds)
     other = soundfont if soundfont is not None and soundfont != offer.soundfont else None
@@ -130,7 +130,7 @@ def _instrument_item(
         offer = _other_sounds(sounds, other)
     if offered is not None and offer.sha256 != offered:
         raise BandroomError(
-            "SOUNDFONT_CHANGED", f"Resources/{offer.soundfont or ''} is not the file the sound was offered from: it changed since the list was read",
+            "SOUNDFONT_CHANGED", f"resources/{offer.soundfont or ''} is not the file the sound was offered from: it changed since the list was read",
             where="soundfont", hint="Nothing was changed. Open the list of sounds again: it shows the sounds of the file there now.",
         )
     given = None if isinstance(instrument, dict) else instrument_text(instrument)

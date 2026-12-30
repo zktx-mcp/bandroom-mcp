@@ -147,7 +147,7 @@ class Calls:
         """The tool's own work, before it is answered: every read and write of it is of the work the current call
         expects (``made_by``; WORK_REPLACED otherwise), and of whichever work is there for a call that expects none.
         The list holds the work it was made from once done (``EventStore.reads``), empty for work that read none (the
-        guide, the backups' list, the soundfonts)."""
+        guide, work listings, soundfonts)."""
         with self.store.expecting(self._calling.get()[2]), self.store.reads() as read:
             yield read
 
@@ -161,7 +161,7 @@ class Calls:
 
     def context(self) -> str | None:
         """The work this server's caller decides from after the last answer made (``answer``): a call queued from then on
-        that changes the work (or backs it up, restores a backup or starts a new draft) is made only while that work is
+        that changes or copies the active work is made only while that work is
         the active one (``BandroomServer.call_tool``, ``EventStore.expecting``, ``works``). None before this server's first answer made from the work: whichever work
         is there is then the one the call reads first."""
         return self._read
@@ -181,7 +181,7 @@ class Calls:
         per work: ``bandroom.works``).
 
         The work this server's caller decides from (``context``) is the one its first answer made from the work was made
-        from, and then changes only as it reads the song anew: after a restore or a new draft put another work in place,
+        from, and then changes only as it reads the song anew: after a work switch,
         its changes are refused until then. No other read moves it, whatever it was made from, so an edit decided from
         the work before never becomes one of the work there now because a clip or a tag was read in between. When the
         active work is another than that one (before there is one: than the one the agent was last answered in), or than
@@ -215,6 +215,8 @@ class Calls:
         made: dict[str, Any] | None = None
         try:
             with seen_revisions(self.ws) as seen:
+                if read is None and host.lstat(self.ws.active_path) is None:
+                    return made_of(body)  # a lookup must not select a work just to get its news
                 state = self.store.state  # the work there now
                 work = self.store.work
                 assert work is not None
@@ -226,7 +228,7 @@ class Calls:
                 if (decides is not None and decides != work.id) or (read is not None and read.id != work.id):
                     told = {**told, "work_replaced": _replaced_news(work)}
                 if others:
-                    told = {**told, "changes_by_others": others}
+                    told = {**told, "changes_by_others": {**others, "file": work.file}}
                 made = made_of(told)
                 if not (is_error and was is not None and was != work.id):
                     keep_seen(self.ws, seen, agent, work.id, state["revision"])
@@ -276,7 +278,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Check the active song and your role",
         "Confirm who you are in this project (agent id and role) and get a short summary of the song, with the active work it is the song of "
-        "(work: its id, when it was put in place and where it came from, as get_backups gives it). Call this first."
+        "(work: its file, current opening id, creation time and origin). Call this first."
     )
     def join() -> SongRead:
         agent_id = caller()
@@ -288,8 +290,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Read the song",
         "Read the song. detail='summary' (default): the opening tempo, key and time signature, the sections in order with the song bar each starts at, tracks in order (each instrument track's "
-        "instrument, each vocal track's kind) and owners, agents and counts, with the id of the work it is of (work). After a restore or a new draft put "
-        "another work in place, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
+        "instrument, each vocal track's kind) and owners, agents and counts, with the file and opening id (work). After a switch to "
+        "another work, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
         "detail='track': one track whole, with where its MIDI goes (port, channel) and which tracks share it (shares_channel), its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
@@ -307,7 +309,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "and beside, what only Bandroom's synthesizer takes there (get_guide('performed')). "
         "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
-        "vocoder, what is known of them in Resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
+        "vocoder, what is known of them in resources/ (resources); its mix; and its line, the studio's render of the whole track: rendered (it keeps one, "
         "and plays it whatever changed since: words, fit, voice, notes or tempo), none, or unreadable; the render it plays (current: its place, and given: the voice, "
         "vocoder (null for a Classic voicebank's), methods and color it was made with, the engine's remarks, each phoneme with its time and pitch as the engine's score had them, and "
         "the expression it was sung with and what the engine made of it, not what is heard, or given_unavailable: why that could not be read); the newest sing request and its last step (request); "
@@ -342,7 +344,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         named = [given[name] for name in takes]
         if reads == _HELD:
             return view(state, await engine_held(ws, state, deadline=calls.deadline()), *named, track=track, conductor=bool(conductor))
-        if reads == _RESOURCES:  # Resources/ read only if the view needs it: a vocal track that names a voice or vocoder
+        if reads == _RESOURCES:  # resources/ read only if the view needs it: a vocal track that names a voice or vocoder
             work: Work | BandroomError
             try:  # the work's rows are told with the state of the revision they were read at
                 work = work_read(ws, store, calls.deadline())
@@ -353,7 +355,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                         evidence=functools.partial(render_evidence, ws, store, calls.deadline()))
         if detail == "summary":
             assert store.work is not None  # the work this state was read from
-            return SongRead({**view(state), "work": store.work.id})
+            return SongRead({**view(state), "work": store.work.id, "file": store.work.file})
         return view(state, *named)
 
     @tool(
@@ -703,11 +705,11 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "The notes stay as they are. "
         f"A vocal track takes only new_name, mix (as above; its defaults: {', '.join(f'{name} {level}' for name, level in VOCAL_MIX.items())}; "
         "no part of what is rendered, for the whole song: no curve moves it) and what sings it: voice, the voicebank, and vocoder, each by its folder's path inside the "
-        "project's Resources/ folder as get_voices lists them (kept as given, whether or not it is there; a DiffSinger voicebank is sung with a vocoder, and none is chosen unless you give one; "
+        "project's resources/ folder as get_voices lists them (kept as given, whether or not it is there; a DiffSinger voicebank is sung with a vocoder, and none is chosen unless you give one; "
         "a Classic UTAU one is sung without); "
         "voice_color: one of the voicebank's voice_colors (its first when left out); pronunciation: by language tag, the singing engine's method that says the "
-        "language, one for the voicebank's type, and the pronunciation data the method reads, a file or a folder inside Resources/ ({'en': {'method': '...', 'data': '...'}}, as get_voices lists the methods); "
-        "lexicons: pronunciation lexicons the project supplies, by language tag, each a file's path inside Resources/ ({'en': 'lexicons/en.dict'}), "
+        "language, one for the voicebank's type, and the pronunciation data the method reads, a file or a folder inside resources/ ({'en': {'method': '...', 'data': '...'}}, as get_voices lists the methods); "
+        "lexicons: pronunciation lexicons the project supplies, by language tag, each a file's path inside resources/ ({'en': 'lexicons/en.dict'}), "
         "looked up before the method. pronunciation and lexicons are each written whole; a method left out is the voicebank's own or the only one there is for "
         "the language, and no file is guessed; "
         f"unset: any of {either(VOCAL_SETTINGS)}. "
@@ -771,10 +773,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Browse soundfonts and sounds",
-        "List the soundfonts in the project's Resources/ folder (subfolders too) "
+        "List the soundfonts in the project's resources/ folder (subfolders too) "
         "and the sounds one of them offers, by its own names: one at a program number, variations of it "
         "(another sound at the same program number, chosen with a bank) and drum kits. The default one, which a sound chosen without naming one is taken from, "
-        "is the first by name directly in Resources/, listed first and marked default; with soundfonts only in subfolders there is none. "
+        "is the first by name directly in resources/, listed first and marked default; with soundfonts only in subfolders there is none. "
         "general_midi on a soundfont: whether the project has it as a General MIDI one (Bandroom's own is, null: not decided, which counts as not). Only in one that is do General MIDI names "
         f"choose its {DATA_BYTE_VALUES} programs and supply a default mix by General MIDI family when instrument_at_start is true; the file itself does not say, so set_soundfont keeps what the person says. "
         "A track keeps the soundfont its sound was taken from, by path and content (its instrument's resource): files added, renamed or put in its "
@@ -789,7 +791,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     )
     async def get_sounds(soundfont: str | None = None, program: int | None = None, search: str | None = None, keys: bool = False) -> dict[str, Any]:
         require(not keys or program is not None or bool(search), "BAD_ARGUMENT", "keys are given for the sounds of a program or a search", where="keys", hint="Give program or search too.")
-        folder = soundfont_folder(ws)  # one look at Resources/ for the sounds and the list
+        folder = soundfont_folder(ws)  # one look at resources/ for the sounds and the list
         name, listed = soundfont_sounds(ws, soundfont, folder)
         fonts = soundfont_list(ws, folder)
         told = await sound_keys(ws, name, soundfont_digest(ws, folder, name), matching(listed, program, search), deadline=calls.deadline()) if keys else None
@@ -798,7 +800,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Say what a soundfont is",
-        "Keep what the person says of a soundfont in Resources/: whether it is a General MIDI one, whose programs 0-127 are the General MIDI instruments and whose kits have the General MIDI drum keys. "
+        "Keep what the person says of a soundfont in resources/: whether it is a General MIDI one, whose programs 0-127 are the General MIDI instruments and whose kits have the General MIDI drum keys. "
         "soundfont: its path (default: the default one). general_midi: true or false. The person decides it and you write it down: the file has nothing that tells, and its sounds' names only suggest it (get_sounds), so show them those and ask. "
         "It is kept for this project and for that file's content, wherever the file is put. Sounds chosen from then on follow it, by name and in the mix a track starts with; tracks keep the sound, name and mix they have "
         "until their instrument is chosen again (set_track). Main agent only."
@@ -809,7 +811,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "List voicebanks and vocoders",
-        "List the voicebanks and vocoders in the project's Resources/ folder (subfolders too), each by its folder's path there, as a vocal track "
+        "List the voicebanks and vocoders in the project's resources/ folder (subfolders too), each by its folder's path there, as a vocal track "
         "takes them for voice and vocoder (create_track, set_track). A voicebank is a folder with a character.txt, of one type (type): 'utau', a Classic UTAU one, sung from its recordings "
         "with no vocoder; or 'diffsinger', whose dsconfig.yaml declares an acoustic model, sung with a vocoder, a folder with a vocoder.yaml. "
         "Each voicebank gives whether its character.txt is there (character: 'file', or why not; the singing engine takes none without it), the voice_colors it names, and which controls of write_expression it takes, as far as its files say "
@@ -957,8 +959,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Save a MIDI file",
-        "Export MIDI when the person asks for a file. Without at_revision, writes the latest state to common.mid in the project folder. "
-        "With at_revision, writes the song as it was after that revision to exports/at-NNNNNN.mid. The answer's revision is the one the file holds. "
+        "Export MIDI when the person asks for a file. Without at_revision, writes the latest state to exports/ under the work’s name with .mid. "
+        "With at_revision, writes the song as it was after that revision to the same name in exports/at-NNNNNN/. The answer's revision is the one the file holds. "
         "not_in_file: what the song sets that no MIDI message carries (key_bend curves, synthesizer settings, the reverb type spessa1), so other players play the file without it. "
         "A file already there is replaced only when the person chooses Replace in a dialog on this computer; otherwise it stays as it was and the answer is EXPORT_FAILED."
     )
@@ -969,7 +971,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "Save the mix as a WAV file",
         "Export the finished song as a WAV file when the person asks for one: the whole song as the studio plays it (the common audio output: "
         "from its beginning to its end, with the render each vocal track keeps and without the tracks switched off), 48 kHz stereo 16-bit "
-        "PCM, written to common.wav in the project folder. The file is not in the answer: the answer gives its path and what it was made of, as "
+        "PCM, written to exports/ under the work’s name with .wav. The file is not in the answer: the answer gives its path and what it was made of, as "
         "listen says it (work, revision, seconds, muted, vocals, sung). Refused while vocal tracks switched on have no render "
         "(VOCALS_NOT_RENDERED, naming them: each needs a render, by sing or the person's Sing, or the person's mute in the studio; asking for the file "
         "asks for neither, so render with sing when the person asked for that or left it to you, and otherwise ask them); "
@@ -980,60 +982,63 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         return await listening.export_wav(ws, store)
 
     @tool(
-        "List work backups",
-        "List the backups of the project's work, in Work/: each by its number (the file NNN.name.bak; the person may rename the part between "
-        "the number and .bak), its file name and when it was saved; and the active work (work): when it was put in place and where it came from "
-        "(origin: new, a new draft, or restored from a backup), or null when there is none. Changes nothing."
+        "List works",
+        "List direct work filenames in this project, including unreadable entries, and the active choice. "
+        "Does not open a work. Check the selected song with join before editing."
     )
-    def get_backups() -> dict[str, Any]:
-        current = works.current(ws)
-        return {"work": None if current is None else current.to_dict(), "backups": works.backups(ws, saved=True)}
+    def get_works() -> dict[str, Any]:
+        return works.get_works(ws)
 
     @tool(
-        "Back up the active work",
-        "Back up the active work, only when the person asks for it: the song, its history, tags and memos, the render each vocal track keeps and the "
-        "mutes, frozen as the next numbered file in Work/ (NNN.work.bak), checked to read back as the song; sing requests are not part of it. The work itself does not change. As every change, "
-        "it is made only on the active work you last read the song of (WORK_REPLACED otherwise: read it again with join or get_state's summary). A backup in place whose "
-        "completion failed is told as such (WORK_UNCONFIRMED). Main agent only.",
+        "List save points",
+        "Read save points for one work without switching. Give file from get_works or omit it for the active work. "
+        "Each point has a name, saved time, revision and id. Names may repeat."
+    )
+    def get_save_points(file: str | None = None) -> dict[str, Any]:
+        return works.get_save_points(ws, file)
+
+    @tool(
+        "Open a work",
+        "Only on request, select file (a .bandroom filename from get_works) for Studio and all agents. Switching "
+        "discards unfinished renders. Wait for join or the default get_state summary before editing. Main agent only."
+    )
+    def open_work(file: str) -> dict[str, Any]:
+        _main_only(caller(), "open a work")
+        return works.open_work(ws, file)
+
+    @tool(
+        "Create a work",
+        "On request, make an empty song in a new file (a .bandroom filename). Only the first work opens automatically. "
+        f"Give title (default the filename stem), key, bpm and time_sig (defaults {NEW_SONG['key']}, {NEW_SONG['bpm']}, {NEW_SONG['time_sig']}). "
+        "Carry a draft’s intent in conversation. Main agent only.",
         additive=True,
     )
-    def backup() -> dict[str, Any]:
-        _main_only(caller(), "back up the work")
-        return works.backup(ws, expect=calls.expected())
+    def create_work(file: str, title: str | None = None, key: str = NEW_SONG["key"], bpm: float = NEW_SONG["bpm"],
+                    time_sig: str = NEW_SONG["time_sig"]) -> dict[str, Any]:
+        _main_only(caller(), "create a work")
+        song = {"title": title or file.removesuffix(works.WORK_SUFFIX), "key": key, "bpm": json_number(bpm), "time_sig": time_sig, "main_app": MAIN_APP}
+        return works.new_work(ws, file, song)
 
     @tool(
-        "Restore a work backup",
-        "Restore a backup, only when the person asks for that one: number, its number from get_backups. The work there now is backed up first "
-        "(backup in the answer), then a copy of the backup becomes the active work, as it was when it was backed up; the backup stays as it is. "
-        "A backup a newer Bandroom saved (WORK_NEWER: the person updates Bandroom) or an older one saved (WORK_OLDER) is not restored. "
-        "Nothing is replaced when the backup or the copy cannot be made and read "
-        "back as a song, or when the work there is not the one you last read the song of (WORK_REPLACED). Once the copy is "
-        "in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before are refused "
-        "(WORK_REPLACED) until you read the song again with join or get_state's summary. Main agent only."
+        "Mark a save point",
+        "On request, mark the active work’s current revision with name, time, mutes and resource comparison facts. "
+        "This keeps no vocal recordings and creates no separate backup. Main agent only.",
+        additive=True,
     )
-    def restore(number: int) -> dict[str, Any]:
-        _main_only(caller(), "restore a backup")
-        return works.restore(ws, number, expect=calls.expected())
+    def save_point(name: str) -> dict[str, Any]:
+        _main_only(caller(), "mark a save point")
+        return works.save_point(ws, name, expect=calls.expected())
 
     @tool(
-        "Start a new draft",
-        "Start a new draft, only when the person asks for one: a new song (title, default the project folder's name; key, bpm and time_sig, "
-        f"default {NEW_SONG['key']}, {NEW_SONG['bpm']} and {NEW_SONG['time_sig']}) becomes the active work, with this project's soundfonts, "
-        "voicebanks and settings. The work there now is backed up first (backup in the answer): nothing of it is "
-        "carried into the new song, and what the person wants to keep from it is yours to carry on in the conversation. Nothing is replaced "
-        "when the work there cannot be backed up and read back as a song, or when it is not the one you last read the song of (WORK_REPLACED). "
-        "Once the new song is in place it stays: a failure after that is told with it (WORK_UNCONFIRMED). Changes decided from the work before "
-        "are refused (WORK_REPLACED) until you read the song again with join or get_state's summary. Main agent only."
+        "Copy a work",
+        "On request, copy the active work to a new file (a .bandroom filename) without switching. Omit save_point for a whole "
+        "copy including recordings and points. Give save_point (id from get_save_points) for an independent arrangement with history "
+        "through that point and its mutes, without recordings or points. Locks apply in both. Main agent only.",
+        additive=True,
     )
-    def new_draft(
-        title: str | None = None,
-        key: str = NEW_SONG["key"],
-        bpm: float = NEW_SONG["bpm"],
-        time_sig: str = NEW_SONG["time_sig"],
-    ) -> dict[str, Any]:
-        _main_only(caller(), "start a new draft")
-        song = {"title": title or ws.root.name, "key": key, "bpm": json_number(bpm), "time_sig": time_sig, "main_app": MAIN_APP}
-        return works.new_work(ws, song, expect=calls.expected())
+    def copy_work(file: str, save_point: str | None = None) -> dict[str, Any]:
+        _main_only(caller(), "copy a work")
+        return works.copy_work(ws, file, save_point, expect=calls.expected())
 
     @tool(
         "Request audio of song bars",
@@ -1107,10 +1112,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
                 await asyncio.sleep(SING_POLL_S)
                 told = sing_steps(ws, store, deadline, number)
         except BandroomError as exc:
-            if exc.code == "NO_SUCH_REQUEST":  # let go with its track, deleted meanwhile: no page can take it
+            if exc.code == "NO_SUCH_REQUEST":
                 raise BandroomError(
-                    exc.code, f"Sing request {number} for {name} was kept, then removed with the track: nothing will be rendered for it", where="track",
-                    hint="The track was deleted meanwhile, and its name may now be another track's. Read the song again before asking again.",
+                    exc.code, f"Sing request {number} for {name} is no longer available in this opening", where="track",
+                    hint="Read the song again before asking again. Check the work, track and current recording.",
                 ) from exc
             # A request is of the work it was asked in, by an id of that work alone: with that work gone, no read gives it
             gone = exc.code in ("WORK_REPLACED", "PROJECT_REPLACED", "NO_WORK")
@@ -1205,7 +1210,7 @@ def guide(topic: str | None) -> dict[str, Any]:
 
 
 def _main_only(agent: str, action: str) -> None:
-    """Only the main agent backs up the work or puts another in place (NOT_MAIN, as the write rules refuse a change
+    """Only the main agent manages works and save points (NOT_MAIN, as the write rules refuse a change
     that is the main agent's): known by its id (``workspace.MAIN_AGENT_ID``), since there may be no work to read its
     role from."""
     require(agent == MAIN_AGENT_ID, "NOT_MAIN", f"{agent} may not {action}", hint="Ask the main agent to do this.")
@@ -1215,16 +1220,14 @@ def _replaced_news(work: works.WorkFile) -> dict[str, Any]:
     """What an answer says when the active work is another than the one its caller decides from (``Calls.answer``)."""
     return {
         "work": work.to_dict(),
-        "hint": "The project's active work is another one than the one you read the song of: a restore or a new draft put it in place. What you "
-                "decided before is for the work that was there then. Read the song again with join or get_state's default summary, whose answer names "
-                "the work it is of, and decide from it: until one has answered from this work, calls that change the work are refused (WORK_REPLACED), "
-                "whatever else you read.",
+        "hint": "The active work changed. Before editing, wait for join or the default get_state summary for this opening, "
+                "then check the intended material again. Other reads do not change the target of edits.",
     }
 
 
 _HELD, _RESOURCES = "held", "resources"
 # Each level of get_state: its view, what it is read with beside detail (passed to the view in this order), and what
-# else the view reads, if anything: the engine's held state (``_HELD``, passed before them), or Resources/ and the work
+# else the view reads, if anything: the engine's held state (``_HELD``, passed before them), or resources/ and the work
 # (``_RESOURCES``: ``resources`` and ``evidence``, readers the view calls only when it needs them, and ``work``).
 _GET_STATE: dict[str, tuple[Callable[..., dict[str, Any]], tuple[str, ...], str | None]] = {
     "summary": (views.summary, (), None),
@@ -1467,8 +1470,8 @@ class _Tool:
     def listed(self) -> dict[str, Any]:
         """The tool as the server lists it (an MCP Tool, as JSON)."""
         # Reads can advance the shared notification cursor (Calls.answer) without editing the work or writing
-        # an export or backup. All tools stay within Bandroom and the project. Only setup can download sounds.
-        read_only = self.name not in WORK_WRITES and self.name != "set_soundfont"  # which keeps something of the project, not of the work
+        # an export. All tools stay within Bandroom and the project. Only setup can download sounds.
+        read_only = self.name not in WORK_WRITES and self.name not in PROJECT_WRITES
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.arguments.schema,
             "annotations": {
@@ -1480,16 +1483,13 @@ class _Tool:
         }
 
 
-# The tools that change the work, or put another in its place: each is decided from the work this server's caller had
-# last read the song of as the call was queued (``BandroomServer.call_tool``), so it is made only while that one is the
-# active work (``EventStore.expecting``; for a backup, a restore or a new draft, checked inside the project's gate by
-# ``works``): after a restore or a new draft it is refused (WORK_REPLACED), never applied to the work there now, until
-# the caller has read the song anew (``SongRead``). Being told of the replacement, or reading a clip, a tag or any other
-# part of the work there now, is not that.
+# Opening and creating work with no active song must remain possible. Only active-work writes
+# depend on the work the client last read when the call was queued.
+PROJECT_WRITES = frozenset({"set_soundfont", "open_work", "create_work"})
 WORK_WRITES = frozenset({
     "set_structure", "set_song_info", "set_effects", "create_track", "write_clips", "patch_midi", "write_lyrics", "write_expression", "set_track", "delete_track",
     "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "export_midi", "export_wav", "sing",
-    "backup", "restore", "new_draft",
+    "copy_work", "save_point",
 })
 
 

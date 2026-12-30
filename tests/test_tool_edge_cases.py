@@ -552,7 +552,10 @@ def test_results_tell_what_others_changed_since_the_last_call(empty) -> None:
     store = empty["store"]
     store.append("human", "track_updated", {"track": "Lead", "style": "airy"})  # the person, in the studio
     first = payload(tool(empty, "get_state"))
-    assert first["changes_by_others"] == {"changes": [{"revision": store.latest_revision(), "author": "human", "type": "track_updated", "target": "Lead"}]}
+    assert first["changes_by_others"] == {
+        "file": "song.bandroom",
+        "changes": [{"revision": store.latest_revision(), "author": "human", "type": "track_updated", "target": "Lead"}],
+    }
     assert "changes_by_others" not in payload(tool(empty, "get_state"))  # told once
     err = error(tool(empty, "set_track", {"track": "Lead", "style": "airy"}))
     assert err["code"] == "NO_CHANGE"

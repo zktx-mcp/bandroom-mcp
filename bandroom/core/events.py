@@ -8,7 +8,7 @@ Appending validates the event against the current state, records it in a ``BEGIN
 ``revision = max + 1`` and applies it to the cached state. Rejected events are never recorded. A track's deletion takes
 the work's rows of that track with it, in the same transaction (``_TRACK_ROWS``).
 
-The cached state is of one work (``WorkFile``: its id and file): another work found there is read from its start. An
+The cached state is of one work (``WorkFile``: its active identity): another work found there is read from its start. An
 action decided for one work is kept to it (``expecting``), and a call's reads to the first work they open (``reads``):
 when another work is there, it is refused (WORK_REPLACED), never applied to or read from that one.
 """
@@ -174,8 +174,8 @@ class EventStore:
         assert self.ws is not None
         pinned = self._reads[0].id if self._reads else None  # the work this call's reads are of (``reads``)
         with works.opened(self.ws, expect=self._expect if self._expect is not None else pinned) as (conn, work):
-            if self._work is None or (self._work.id, self._work.file) != (work.id, work.file):
-                self._load(conn, f"Work/{works.ACTIVE}")
+            if self._work is None or self._work.id != work.id:
+                self._load(conn, f"work/{work.file}")
                 self._work = work
             if self._reads is not None and not self._reads:
                 self._reads.append(work)
@@ -233,7 +233,8 @@ class EventStore:
         """One action of the work's own store (``engine/work.mjs``, ``host.Db.work``) on the file this log is read
         from, in the same look as its reads: the work it acted on is ``work`` after it."""
         with self._opened() as conn:
-            return conn.work(job, data)
+            assert self._work is not None
+            return conn.work({**job, "opening": self._work.id}, data)
 
     def latest_revision(self) -> int:
         with self._opened() as conn:

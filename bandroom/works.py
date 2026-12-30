@@ -1,139 +1,111 @@
-"""The project's active work and its backups, directly in its ``Work/`` folder.
+"""Independent works in one project. The project gate protects both the choice and file operations.
 
-The active work is the one Bandroom work file directly in ``Work/``, named ``work.bandroom``: the song, its history,
-the render each vocal track keeps and what each was rendered with, the mutes, and the sing requests while they are
-of use (``db/schema.sql``). Each
-file put in place as the active work is stamped with a work of its own (``WorkFile``: a random id, when, and where it
-came from: new, a new draft, or restored from a backup), so whatever was decided for one work is never applied to
-another put at the same path. A backup is the work file frozen beside it as ``NNN.<name>.bak``, all of it but its sing
-requests (a request belongs to the work it was asked in, never to a backup or a work put in place from one): numbered
-one past the highest number there, named ``work``; the person may rename the part between the number and ``.bak``, and
-a backup is found by its number alone.
-
-Everything here happens inside the project's gate (``workspace.gate``), opened before the active file is looked for and
-held until every connection to it is closed: no other Bandroom process reads or writes the work meanwhile, and a file
-is replaced only while no one has it open. No work file is ever removed or written over in place: a backup is a copy
-made with ``VACUUM INTO``, checked to read back as the song, its sing requests then let go, written to the disk, and
-linked at its new name (never over another); a restore copies the backup it names (which stays as it is) to a private file, checks it, stamps it,
-backs up the work there and only then renames the copy over the active path; a new draft does the same with a new work.
-So a work that does not read back as a song is never replaced. When anything fails before that rename, the active work
-and every backup are as they were; once a backup or a work is in place, a failure after it (``Work/`` written to the
-disk, the work read back) is told with what was put there (``_published``: WORK_UNCONFIRMED), and nothing is undone. With no active work, a new work or a restored copy is put in place by a link, never
-over a file put there meanwhile. A backup, a restore or a new draft an agent decided from one work is made only while
-that work is the active one (``expect``). No link is followed: ``Work/`` itself as a link is refused, and a backup's
-name that is not a plain file is not restored.
-
-Folders in ``Work/`` and any file not named as a work file or a backup are left to the person. More than one work file
-directly there (WORK_AMBIGUOUS), one named otherwise or not a plain file (WORK_MISNAMED), or one that cannot be read as
-a work (BAD_EVENT_LOG) stops everything that needs the work, and Bandroom changes none of them: only a new draft or a
-restore, with no work file there at all, makes one.
-
-A work file of another work format than this Bandroom's (``db.open_existing``: a higher one, WORK_NEWER, or a lower one,
-WORK_OLDER; what is said of WORK_NEWER below holds for both) is a song, and is told apart from all of those: once its
-format is read, nothing of its song is read and nothing is written to it. Only what needs that file is refused. As
-the active work it stops every read and write of the song and is not backed up, restored over or replaced by a new
-draft; as a backup it is not restored, while the work there and the other backups are used as before. The work and every
-backup stay as they were.
+The identity used for active-work checks lasts for one opening. Reopening the current file changes nothing.
+The work row travels with a file, so its ID alone cannot distinguish two filesystem copies. A switch away
+and back must also retire actions still waiting on the original opening.
 """
 
 from __future__ import annotations
 
 import json
-import re
+import logging
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
 
 from bandroom import db, host
-from bandroom.errors import BandroomError
-from bandroom.host import Db, DbError, WorkExit
-from bandroom.jsonutil import canonical_json
-from bandroom.workspace import Workspace, drop, gate, put_new
+from bandroom.errors import BandroomError, require
+from bandroom.host import Db, DbError
+from bandroom.jsonutil import canonical_json, sha256_hex
+from bandroom.workspace import Workspace, drop, gate, put_new, read_json, write_json
 
-ACTIVE = "work.bandroom"
 WORK_SUFFIX = ".bandroom"
-BACKUP_NAME = "work"
-_BACKUP = re.compile(r"([0-9]+)\.(.+)\.bak")
+FIRST_FILE = "song" + WORK_SUFFIX
 
 
 @dataclass(frozen=True)
 class WorkFile:
-    """The active work as one look found it: its id, when it was put in place, where it came from (``origin``), and
-    the file it is in (device, inode)."""
-
     id: str
+    file: str
     made: str
     origin: dict[str, Any]
-    file: tuple[str, str]
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "made": self.made, "origin": self.origin}
+        return {"id": self.id, "file": self.file, "made": self.made, "origin": self.origin}
 
 
-# --- what Work/ holds ------------------------------------------------------------------------------------------------
-
-
-def _entries(ws: Workspace) -> list[tuple[str, str]]:
-    """What ``Work/`` holds directly, each (name, kind), when it is a folder of the project itself: one that is a link
-    to another place is not followed (WORK_MISNAMED), so no work is read or written outside the project; none there
-    holds nothing."""
+def _folder(ws: Workspace) -> bool:
     found = host.lstat(ws.work_dir)
     if found is None:
-        return []
-    if found.kind != "dir":
-        raise BandroomError(
-            "WORK_MISNAMED", "Work/ is not a folder of the project: " + ("it is a link to another place" if found.kind == "link" else "it is not a folder"),
-            where="work", hint="Bandroom reads and changes nothing through it. Ask the person to make Work/ a plain folder in the project folder.",
-        )
-    try:
-        return sorted(host.list_dir(ws.work_dir))
-    except FileNotFoundError:
-        return []
+        return False
+    require(found.kind == "dir", "WORK_MISNAMED", "work/ is not a plain folder of the project", where="work",
+            hint="Bandroom follows no links here. Ask the person to check the work folder.")
+    return True
 
 
-def active_path(ws: Workspace) -> PurePosixPath | None:
-    """The active work file, inside the gate; None when ``Work/`` holds no Bandroom work file. Refused when it holds
-    more than one (WORK_AMBIGUOUS), or one not named ``work.bandroom`` or not a plain file (WORK_MISNAMED)."""
-    found = [(name, kind) for name, kind in _entries(ws) if name.endswith(WORK_SUFFIX)]
-    if len(found) > 1:
-        names = ", ".join(name for name, _ in found)
-        raise BandroomError(
-            "WORK_AMBIGUOUS", f"Work/ holds more than one Bandroom work file: {names}", where="work",
-            hint="Bandroom reads and changes none of them until the person sorts them out: the active work is the one work.bandroom "
-                 "directly in Work/. Ask the person to move the others out of Work/ or to keep them as numbered backups (NNN.name.bak).",
-        )
-    if not found:
+def entries(ws: Workspace) -> list[str]:
+    """Direct work filenames, including unreadable entries. Subfolders are the person's."""
+    if not _folder(ws):
+        return []
+    return sorted(name for name, kind in host.list_dir(ws.work_dir) if name.endswith(WORK_SUFFIX) and kind != "dir")
+
+
+def _path(ws: Workspace, file: str) -> PurePosixPath:
+    require(file.endswith(WORK_SUFFIX) and file.removesuffix(WORK_SUFFIX).strip() and "/" not in file and "\\" not in file and "\0" not in file,
+            "BAD_ARGUMENT", "Give a single filename ending in .bandroom", where="file", hint="Use a filename inside work/, without the folder.")
+    if not _folder(ws):
+        raise BandroomError("NO_WORK", "The project has no work/ folder", where="work", hint="Ask the person to check the project folder.")
+    return ws.work_dir / file
+
+
+def _choice(ws: Workspace) -> tuple[str, str] | None:
+    """Only absence allows an implicit first opening. Never substitute another file for a lost choice."""
+    found = host.lstat(ws.active_path)
+    if found is None:
         return None
-    name, kind = found[0]
-    if name != ACTIVE or kind != "file":
-        why = f"is named {name}, not {ACTIVE}" if name != ACTIVE else "is not a plain file"
-        raise BandroomError(
-            "WORK_MISNAMED", f"The Bandroom work file in Work/ {why}", where="work",
-            hint="Bandroom does not rename it, replace it or take it for no work. Ask the person to put the work at Work/work.bandroom "
-                 "as a plain file, or to move it out of Work/.",
-        )
-    return ws.work_dir / ACTIVE
+    if found.kind == "file":
+        try:
+            value = read_json(ws.active_path)
+            if isinstance(value, dict) and all(isinstance(value.get(k), str) and value[k] for k in ("file", "opening")):
+                return value["file"], value["opening"]
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).error("Could not read the active work choice", exc_info=exc)
+    raise BandroomError("NO_WORK", "The project's active choice cannot be read", where="work",
+                        hint="Use get_works. Open a file with open_work only on the person's request. No other work was chosen.")
 
 
-def _no_work() -> BandroomError:
-    return BandroomError(
-        "NO_WORK", f"The project holds no active work: Work/ has no {ACTIVE}", where="work",
-        hint="Only the person decides what comes next: ask whether to start a new draft (new_draft) or to restore a backup "
-             "(restore; get_backups lists them).",
-    )
+def _active(ws: Workspace) -> tuple[str, str | None]:
+    choice = _choice(ws)
+    if choice is not None:
+        return choice
+    files = entries(ws)
+    if not files:
+        raise BandroomError("NO_WORK", "There is no work in work/", where="work",
+                            hint="The main agent can use create_work when the person asks for a new song.")
+    require(len(files) == 1, "WORK_AMBIGUOUS", "Several works are present and none is open", where="work",
+            hint="Use get_works and open only the requested file with open_work. Ask which one if unclear.")
+    return files[0], None
 
 
 def _not_a_work(path: Any, why: str) -> BandroomError:
-    """BAD_EVENT_LOG: the active work file (or a backup) holds no Bandroom song."""
+    """BAD_EVENT_LOG: the work file holds no Bandroom song."""
     return BandroomError(
         "BAD_EVENT_LOG", f"{path} is not a Bandroom work: {why}", where="work",
-        hint="Bandroom left the file as it is and opened nothing. It is not taken for no work: ask the person to check it, "
-             "and to move it out of Work/ if it is not this song's work.",
+        hint="Bandroom left the file as it is and opened nothing. Check the file with the person, "
+             "or use get_works to find another work.",
     )
+
+
+def _cause(exc: OSError | DbError | BandroomError) -> str:
+    """Only the system description, SQLite result name or an already public Bandroom message may reach the caller."""
+    if isinstance(exc, OSError):
+        return exc.strerror or "file system error"
+    if isinstance(exc, DbError):
+        return exc.name or "database error"
+    return exc.message
 
 
 def not_read(path: Any, exc: OSError | DbError) -> BandroomError:
@@ -144,269 +116,145 @@ def not_read(path: Any, exc: OSError | DbError) -> BandroomError:
         return _not_a_work(path, "it is not an SQLite database")
     if isinstance(exc, DbError) and "no such table" in exc.message:
         return _not_a_work(path, "it holds no Bandroom work")
-    cause = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+    logging.getLogger(__name__).error("Reading %s failed", path, exc_info=exc)
     return BandroomError(
-        "BAD_EVENT_LOG", f"{path} cannot be read: {cause}", where="work",
+        "BAD_EVENT_LOG", f"{path} cannot be read: {_cause(exc)}", where="work",
         hint="Bandroom left the file as it is and opened nothing. Check that this computer lets the person read and write the "
              "file and its folder (permissions, disk), and that this is the song's own project folder.",
     )
 
 
-def _work_of(conn: Db, path: Any) -> WorkFile:
-    found = host.lstat(path)
-    rows = conn.execute("SELECT id, made, origin FROM work")
-    if found is None or len(rows) != 1:
-        raise _not_a_work(path, "it names no work")
-    row = rows[0]
-    return WorkFile(row["id"], row["made"], json.loads(row["origin"]), found.identity)
-
-
 @contextmanager
-def opened(ws: Workspace, *, expect: str | None = None) -> Iterator[tuple[Db, WorkFile]]:
-    """The active work file, open (autocommit: the caller begins its own transactions), with the work it is, inside
-    the project's gate until it is closed. NO_WORK without one; WORK_NEWER when a newer Bandroom saved the one there
-    (``db.open_existing``, on every opening: a work read before is refused once its format is higher); WORK_REPLACED
-    when ``expect`` is given and the work there is another; refused as ``active_path`` and ``not_read`` say."""
-    with gate(ws):
-        path = active_path(ws)
-        if path is None:
-            raise _no_work()
+def _file(ws: Workspace, file: str, *, readonly: bool = False) -> Iterator[tuple[Db, host.Stat, dict[str, Any]]]:
+    path = _path(ws, file)
+    try:
+        found = host.lstat(path)
+        if found is None:
+            raise BandroomError("NO_WORK", f"{file} is missing from work/", where="file",
+                                hint="Use get_works. Only on request, open another file with open_work or start a song with create_work.")
+        require(found.kind == "file", "WORK_MISNAMED", f"{file} is not a plain work file", where="file",
+                hint="Leave it untouched. Use get_works to find the intended file.")
+        require(found.links == 1, "WORK_MISNAMED", f"{file} has another name pointing to the same file", where="file",
+                hint="Ask the person to check for a hard link, possibly a hidden temporary file left in work/. "
+                     "Only the person should remove a verified extra link. If unsure, leave all names in place.")
+        conn = db.open_existing(path, readonly=readonly)
+    except (OSError, DbError) as exc:
+        raise not_read(file, exc) from exc
+    with conn:
         try:
-            conn = db.open_existing(path)
-        except (OSError, DbError) as exc:
-            raise not_read(path, exc) from exc
-        try:
-            try:
-                work = _work_of(conn, path)
-            except (OSError, DbError) as exc:
-                raise not_read(path, exc) from exc
-            if expect is not None and work.id != expect:
-                raise replaced_work()
-            yield conn, work
-        finally:
-            conn.close()
+            rows = conn.execute("SELECT id, made, origin FROM work")
+            if len(rows) != 1:
+                raise _not_a_work(path, "it names no work")
+            stamp = dict(rows[0])
+            stamp["origin"] = json.loads(stamp["origin"])
+        except (DbError, OSError) as exc:
+            raise not_read(file, exc) from exc
+        except (TypeError, ValueError) as exc:
+            raise _not_a_work(path, "its origin cannot be read") from exc
+        yield conn, found, stamp
 
 
 def replaced_work() -> BandroomError:
     return BandroomError(
-        "WORK_REPLACED", "The active work is no longer the one this was made for", where="work",
-        hint="Another work was put in place since (a restore or a new draft). Nothing was read from or changed in it for this. "
-             "Read the song again (join, or get_state's default summary) and decide from it.",
+        "WORK_REPLACED", "The work this action was for is no longer open", where="work",
+        hint="Read the active work with join or the default get_state summary and decide again from that answer.",
     )
-
-
-def current(ws: Workspace) -> WorkFile | None:
-    """The active work now, or None when there is none."""
-    with gate(ws):
-        if active_path(ws) is None:
-            return None
-        with opened(ws) as (_, work):
-            return work
-
-
-# --- backups ---------------------------------------------------------------------------------------------------------
-
-
-def _numbered(ws: Workspace) -> list[tuple[int, str]]:
-    """Every name in ``Work/`` numbered as a backup, whatever it is (a link or a folder holds its number too, so no new
-    backup takes it; ``_backup_numbered`` restores only a plain file)."""
-    return [(int(match.group(1)), name) for name, _ in _entries(ws) if (match := _BACKUP.fullmatch(name))]
-
-
-def backups(ws: Workspace, *, saved: bool = False) -> list[dict[str, Any]]:
-    """Every backup directly in ``Work/``, by number then name: its number and file name, from one listing of the
-    folder; with ``saved``, also when each file was written (one look at each, so only when asked: ``get_backups``)."""
-    with gate(ws):
-        listed = []
-        for number, name in sorted(_numbered(ws)):
-            if not saved:
-                listed.append({"number": number, "file": name})
-                continue
-            found = host.lstat(ws.work_dir / name)
-            if found is not None:
-                when = datetime.fromtimestamp(int(found.mtime_ns) / 1e9, timezone.utc)
-                listed.append({"number": number, "file": name, "saved": when.isoformat(timespec="seconds").replace("+00:00", "Z")})
-        return listed
-
-
-def holds(ws: Workspace, folder: host.Stat | None, file: host.Stat) -> bool:
-    """Whether ``file``, found in ``folder``, is the active work or a numbered backup: known by the file itself, not by
-    the path it was found at, which can spell its name another way (the case of a letter on a Mac)."""
-    work_dir = host.stat(ws.work_dir)
-    if folder is None or work_dir is None or folder.identity != work_dir.identity:
-        return False
-    with gate(ws):
-        kept = [name for name, kind in _entries(ws) if kind == "file" and (name == ACTIVE or _BACKUP.fullmatch(name))]
-        return any((found := host.lstat(ws.work_dir / name)) is not None and found.identity == file.identity for name in kept)
-
-
-def _not_backed_up(why: str) -> BandroomError:
-    return BandroomError(
-        "BACKUP_FAILED", f"The work could not be backed up: {why}", where="work",
-        hint="Nothing was replaced: the work and every backup are as they were. Check that Work/ can be written to (permissions, "
-             "disk space), then ask again.",
-    )
-
-
-def _backup(ws: Workspace, path: Any) -> str:
-    """The work file at ``path`` frozen as the next numbered backup (``NNN.work.bak``), inside the gate: copied with
-    ``VACUUM INTO`` to a file of its own, checked to read as the song (``_readable``) before anything of it is changed,
-    its sing requests let go there (``engine/work.mjs`` unasked), written to the disk, then linked at its name, never
-    over a file there. Its file name; BACKUP_FAILED when it was not made, BAD_EVENT_LOG when the work there does not
-    read as a song, or WORK_NEWER when a newer Bandroom saved it (refused as it is opened, before anything is staged):
-    then nothing is left of it, and nothing that waits for the backup (a restore, a new draft) replaces that work. Once
-    it is linked it is made (``_published``)."""
-    number = max((n for n, _ in _numbered(ws)), default=0) + 1
-    name = f"{number:03d}.{BACKUP_NAME}.bak"
-    try:
-        with db.open_existing(path) as conn:
-            staged = host.stage(ws.work_dir, name)
-            try:
-                conn.run("VACUUM INTO ?", [staged])
-            except BaseException:
-                drop(staged)
-                raise
-    except (OSError, DbError) as exc:
-        raise _not_backed_up(getattr(exc, "strerror", None) or str(exc)) from exc
-    try:
-        _readable(staged, f"Work/{ACTIVE}")
-    except BaseException:
-        drop(staged)
-        raise
-    try:
-        with db.open_existing(staged) as conn:
-            conn.work({"action": "unasked"})
-        host.sync(staged)
-    except (OSError, DbError, WorkExit) as exc:
-        drop(staged)
-        raise _not_backed_up(getattr(exc, "strerror", None) or str(exc)) from exc
-    try:
-        put_new(staged, ws.work_dir / name)
-    except FileExistsError as exc:
-        raise _not_backed_up(f"a file named {name} was put in Work/ meanwhile") from exc
-    except OSError as exc:
-        raise _not_backed_up(exc.strerror or str(exc)) from exc
-    with _published(f"Work/{name} was made"):
-        host.sync(ws.work_dir)
-    return name
-
-
-def _outgoing(ws: Workspace, expect: str | None) -> PurePosixPath | None:
-    """The active work file a backup, a restore or a new draft acts on, inside the gate, and only while it is the work
-    ``expect`` (its id) when one is expected (WORK_REPLACED otherwise: the call was decided from another work); None
-    when there is none."""
-    path = active_path(ws)
-    if path is not None and expect is not None:
-        with opened(ws, expect=expect):
-            pass
-    return path
-
-
-def backup(ws: Workspace, *, expect: str | None = None) -> dict[str, Any]:
-    """Back up the active work (``_backup``), only while it is the work ``expect`` when given (``_outgoing``): {backup:
-    its file name, work: the work it is of}."""
-    with gate(ws):
-        path = _outgoing(ws, expect)
-        if path is None:
-            raise _no_work()
-        with opened(ws) as (_, work):
-            pass
-        return {"backup": _backup(ws, path), "work": work.to_dict()}
-
-
-def _backup_numbered(ws: Workspace, number: int) -> PurePosixPath:
-    found = [name for n, name in sorted(_numbered(ws)) if n == number]
-    if not found:
-        listed = ", ".join(name for _, name in sorted(_numbered(ws))) or "none"
-        raise BandroomError("NO_SUCH_BACKUP", f"Work/ holds no backup numbered {number}", where="backup",
-                            hint=f"Backups: {listed}. Ask the person which one they mean.")
-    if len(found) > 1:
-        raise BandroomError(
-            "BACKUP_AMBIGUOUS", f"Work/ holds more than one backup numbered {number}: {', '.join(found)}", where="backup",
-            hint="Bandroom does not choose between them. Ask the person which one to restore, and to give the others numbers of their own.",
-        )
-    path = ws.work_dir / found[0]
-    there = host.lstat(path)
-    if there is None or there.kind != "file":  # a link is not followed, to another place or to another file of the project
-        raise _not_restored(found[0], "it is not a plain file in Work/" + (" (it is a link)" if there is not None and there.kind == "link" else ""))
-    return path
-
-
-# --- putting a work in place -------------------------------------------------------------------------------------------
-
-
-def _stamp(path: Any, origin: dict[str, Any]) -> None:
-    """The work file at ``path`` (private to the caller) stamped as a work of its own."""
-    from bandroom.core.events import utc_now
-
-    made = utc_now()
-    with db.open_existing(path) as conn:
-        conn.script("BEGIN IMMEDIATE")
-        try:
-            conn.run("DELETE FROM work")
-            conn.run("INSERT INTO work (one, id, made, origin) VALUES (1, ?, ?, ?)", [secrets.token_hex(16), made, canonical_json(origin)])
-            conn.script("COMMIT")
-        except BaseException:
-            try:
-                conn.script("ROLLBACK")
-            except DbError:
-                pass  # the first failure is the one told
-            raise
 
 
 def _readable(path: Any, name: str) -> None:
-    """BAD_EVENT_LOG unless the work file at ``path`` (a copy private to the caller, told as the file ``name`` it is a
-    copy of) holds a song made by ``bandroom-mcp init``: its events read and applied, with the song and its main agent."""
     from bandroom.core.events import EventStore
 
-    EventStore.private(path, name=name).state  # noqa: B018 (read for what it refuses)
+    EventStore.private(path, name=name).state  # noqa: B018 (requires a replayable song and main agent)
 
 
 @contextmanager
 def _published(done: str) -> Iterator[None]:
-    """What follows putting a file in place in ``Work/`` (``done``: a backup made, a work put in place as the active
-    one): from then on that is the outcome. A failure after it (``Work/`` written to the disk, the work read back) is
-    told with it (WORK_UNCONFIRMED), never as nothing done, and nothing is undone: what is there is what the next read
-    finds."""
+    """Once the file or choice is in place, a later failure cannot be reported as a refusal."""
     try:
         yield
     except (OSError, DbError, BandroomError) as exc:
-        why = exc.message if isinstance(exc, (BandroomError, DbError)) else exc.strerror or str(exc)
-        raise BandroomError(
-            "WORK_UNCONFIRMED", f"{done}, but what came after it failed: {why}", where="work",
-            hint="It stays as it is: Bandroom does not undo it. Read the song (get_state) and the backups (get_backups) to see "
-                 "what is there now, and tell the person what the message says.",
-        ) from exc
+        logging.getLogger(__name__).error("Finishing work publication failed", exc_info=exc)
+        raise BandroomError("WORK_UNCONFIRMED", f"{done}, but the following step failed: {_cause(exc)}", where="work",
+                            hint="Use get_works and join to check the file and active work before trying again.") from exc
 
 
-def _install(ws: Workspace, staged: Any, *, replacing: bool) -> None:
-    """The private work file ``staged`` put in place as the active work: renamed over the one there (``replacing``:
-    backed up already), or linked at the active path where there is none, never over a file put there meanwhile. A
-    journal SQLite left beside the active file (a write cut off) stops it: the file it belongs to stays. Once it is in
-    place, what follows is the caller's (``_published``)."""
-    target = ws.work_dir / ACTIVE
-    if replacing:
-        if host.lstat(ws.work_dir / f"{ACTIVE}-journal") is not None:
-            raise BandroomError(
-                "WORK_BUSY", f"Work/{ACTIVE}-journal is there: a write to the work was cut off", where="work",
-                hint="Nothing was replaced. Opening the song again (get_state, or the studio) finishes or undoes that write; then ask again.",
-            )
-        host.rename(staged, target)
-    else:
+@contextmanager
+def opened(ws: Workspace, *, expect: str | None = None, choose: str | None = None) -> Iterator[tuple[Db, WorkFile]]:
+    """One active file, inside the project gate. Only an explicit open may change the choice."""
+    with gate(ws):
+        if choose is None:
+            file, opening = _active(ws)
+        else:
+            file = choose
+            try:
+                choice = _choice(ws)
+            except BandroomError:
+                choice = None  # an explicit, checked choice can replace an unreadable one
+        with _file(ws, file) as (conn, found, stamp):
+            if choose is not None:
+                # Use the directory entry's spelling even on case-insensitive volumes.
+                file = PurePosixPath(host.realpath(conn.path)).name
+                opening = choice[1] if choice and choice[0] == file else None
+            if opening is None and expect is not None:
+                raise replaced_work()
+            if choose is not None or opening is None:
+                _readable(conn.path, file)
+            if opening is None:
+                opening = secrets.token_hex(16)
+                try:
+                    write_json(ws.active_path, {"file": file, "opening": opening})
+                except OSError as exc:
+                    logging.getLogger(__name__).error("Selecting %s failed", file, exc_info=exc)
+                    raise BandroomError("WORK_FAILED", f"Could not select {file}: {_cause(exc)}", where="file",
+                                        hint="Check the project storage and permissions. Use get_works to check what is open.") from exc
+                with _published(f"{file} was selected"):
+                    host.sync(ws.dot)
+            identity = sha256_hex([ws.project, opening, file, found.identity, stamp["id"]])[:32]
+            if expect is not None and identity != expect:
+                raise replaced_work()
+            yield conn, WorkFile(identity, file, stamp["made"], stamp["origin"])
+
+
+def open_work(ws: Workspace, file: str) -> dict[str, Any]:
+    with opened(ws, choose=file) as (_, work):
+        return {"work": work.to_dict(), "hint": "Read this song with join or get_state before editing."}
+
+
+def get_works(ws: Workspace) -> dict[str, Any]:
+    """Check headers only. An unavailable sibling cannot hide the other works."""
+    with gate(ws):
+        files = entries(ws)
+        result: dict[str, Any] = {"works": [], "active": None}
         try:
-            put_new(staged, target)
-        except FileExistsError as exc:
-            raise BandroomError("WORK_MISNAMED", f"A file was put at Work/{ACTIVE} meanwhile", where="work",
-                                hint="It was left as it is and nothing was put in its place. Read the song again.") from exc
+            choice = _choice(ws)
+            if choice:
+                result["active"] = choice[0]
+                if choice[0] not in files:
+                    files.append(choice[0])
+        except BandroomError as exc:
+            result["unavailable"] = exc.to_dict()
+        for file in files:
+            row = {"file": file}
+            try:
+                with _file(ws, file, readonly=True):
+                    pass
+            except BandroomError as exc:
+                row["unavailable"] = exc.to_dict()
+            result["works"].append(row)
+        return result
 
 
-def _in_place(ws: Workspace, done: str) -> WorkFile:
-    """The work ``_install`` just put in place (``done`` says what it is), with ``Work/`` written to the disk and the
-    work read back as Bandroom opens it (``_published``)."""
-    with _published(done):
-        host.sync(ws.work_dir)
-        with opened(ws) as (_, work):
-            return work
+def holds(ws: Workspace, folder: host.Stat | None, file: host.Stat) -> bool:
+    """Protect every work and any existing backups through directory aliases and case variants."""
+    if folder is not None and folder.identity == ws.project:
+        choice = host.lstat(ws.active_path)
+        return choice is not None and choice.identity == file.identity
+    work_dir = host.lstat(ws.work_dir)
+    if folder is None or work_dir is None or folder.identity != work_dir.identity:
+        return False
+    with gate(ws):
+        return any((found := host.lstat(ws.work_dir / name)) is not None and found.identity == file.identity
+                   for name, kind in host.list_dir(ws.work_dir) if kind == "file" and name.endswith((WORK_SUFFIX, ".bak")))
 
 
 def _first(*, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -426,7 +274,7 @@ def _first(*, title: str, key: str, bpm: float, time_sig: str, main_app: str) ->
 
 
 def first_events(store: Any, **song: Any) -> None:
-    """Record a new song and its main agent (``bandroom-mcp init``, a new draft; ``song``: its title, key, bpm, time
+    """Record a new song and its main agent (``bandroom-mcp init``, create_work; ``song``: its title, key, bpm, time
     signature and main agent's app)."""
     for author, type_, payload in _first(**song):
         store.append(author, type_, payload)
@@ -444,80 +292,132 @@ def check_song(song: dict[str, Any]) -> None:
         state = prepare(state, author, type_, payload).after
 
 
-def _fresh(ws: Workspace, origin: dict[str, Any], song: dict[str, Any]) -> str:
-    """A new work file of its own in ``Work/``, private to the caller: the schema, the song and its main agent
-    (``first_events`` with ``song``), stamped with ``origin``."""
+def _publish(ws: Workspace, file: str, origin: dict[str, Any], populate: Callable[[str], None]) -> None:
+    """Create or copy into a private file, validate it and link it exclusively at a new name."""
+    from bandroom.core.events import utc_now
+
+    path = _path(ws, file)
+    try:
+        staged = host.stage(ws.work_dir, "work")
+        try:
+            with db.create(staged) as conn:
+                conn.run("INSERT INTO work (one, id, made, origin) VALUES (1, ?, ?, ?)",
+                         [secrets.token_hex(16), utc_now(), canonical_json(origin)])
+            populate(staged)
+            _readable(staged, file)
+            host.sync(staged)
+        except BaseException:
+            drop(staged)
+            raise
+        put_new(staged, path)
+    except FileExistsError as exc:
+        raise BandroomError("WORK_EXISTS", f"{file} is already taken in work/", where="file",
+                            hint="Choose a new filename. Nothing was replaced.") from exc
+    except (OSError, DbError) as exc:
+        logging.getLogger(__name__).error("Creating %s failed", file, exc_info=exc)
+        raise BandroomError("WORK_FAILED", f"Could not create {file}: {_cause(exc)}", where="file",
+                            hint="Check the filename, disk space and permissions. Nothing was replaced.") from exc
+    with _published(f"{file} was created"):
+        host.sync(ws.work_dir)
+
+
+def new_work(ws: Workspace, file: str, song: dict[str, Any]) -> dict[str, Any]:
     from bandroom.core.events import EventStore
 
-    staged = host.stage(ws.work_dir, ACTIVE)
-    try:
-        db.create(staged).close()
-        first_events(EventStore.private(staged, song=False), **song)
-        _stamp(staged, origin)
-        host.sync(staged)
-    except BaseException:
-        drop(staged)
-        raise
-    return staged
-
-
-def new_work(ws: Workspace, song: dict[str, Any], *, expect: str | None = None) -> dict[str, Any]:
-    """A new draft (``song``: its title, key, bpm, time signature and main agent's app, as ``first_events`` takes them):
-    the work there backed up first (``_backup``), when there is one, and only while it is the work ``expect`` when given
-    (``_outgoing``), then the new work put in its place (``_in_place``). {work, backup: the backup made, or None}."""
     with gate(ws):
-        current_path = _outgoing(ws, expect)
-        staged = _fresh(ws, {"kind": "draft" if current_path is not None else "new"}, song)
         try:
-            made = None if current_path is None else _backup(ws, current_path)
-            _install(ws, staged, replacing=current_path is not None)
-        except BaseException:
-            drop(staged)
-            raise
-        put = ("A new draft was put in place as the active work after the work there was backed up as Work/" + made if made
-               else "A new work was put in place as the active work")
-        return {"work": _in_place(ws, put).to_dict(), "backup": made}
+            choice = _choice(ws)
+        except BandroomError as exc:
+            choice = None
+            unavailable = exc.to_dict()
+        else:
+            unavailable = None
+        first = not entries(ws) and not choice and not unavailable
+        _publish(ws, file, {"kind": "new"}, lambda staged: first_events(EventStore.private(staged, song=False), **song))
+        with _published(f"{file} was created"):
+            if first:
+                open_work(ws, file)
+                return {"created": file, "active": file}
+            return {"created": file, "active": choice[0] if choice else None,
+                    **({"unavailable": unavailable} if unavailable else {})}
 
 
-def _not_restored(source: Any, why: str) -> BandroomError:
-    return BandroomError(
-        "RESTORE_FAILED", f"{source} could not be restored: {why}", where="backup",
-        hint="Nothing was replaced: the work and every backup are as they were.",
-    )
+def save_point(ws: Workspace, name: str, *, expect: str | None) -> dict[str, Any]:
+    """One statement captures the revision and both sets of facts that can change between song edits."""
+    from bandroom.core.events import utc_now
+
+    require(bool(name.strip()), "BAD_ARGUMENT", "Give the save point a name", where="name")
+    with opened(ws, expect=expect) as (conn, work):
+        point = secrets.token_hex(16)
+        saving = False
+        try:
+            conn.script("BEGIN IMMEDIATE")
+            saved = utc_now()
+            conn.run("""
+                INSERT INTO save_points (id, name, saved, revision, mutes, rendered_with)
+                SELECT ?, ?, ?, MAX(revision),
+                    (SELECT json_group_array(json_array(track, muted, revision)) FROM mutes),
+                    (SELECT json_group_array(json_array(track, fact, value)) FROM rendered_with)
+                FROM events
+            """, (point, name, saved))
+            row = conn.execute("SELECT id, name, saved, revision FROM save_points WHERE id = ?", (point,))[0]
+            saving = True
+            conn.script("COMMIT")
+        except (OSError, DbError) as exc:
+            logging.getLogger(__name__).error("Saving a point failed", exc_info=exc)
+            if saving:
+                raise BandroomError("WORK_UNCONFIRMED", f"Could not confirm save point {point} in {work.file}: {_cause(exc)}", where="work",
+                                    hint="Check get_save_points before trying again.") from exc
+            raise BandroomError("WORK_FAILED", f"No save point was kept in {work.file}: {_cause(exc)}", where="work",
+                                hint="Check the project storage and permissions.") from exc
+        return {"work": work.to_dict(), "save_point": dict(row),
+                "hint": "This point is inside the work. It keeps no vocal recordings and provides no external backup."}
 
 
-def restore(ws: Workspace, number: int, *, expect: str | None = None) -> dict[str, Any]:
-    """Restore the backup numbered ``number`` (``_backup_numbered``: found before anything is made): a copy of it,
-    checked (``_readable``) and stamped as a work of its own (``_stamp``), put in place of the work there after that work
-    is backed up (``_backup``), or where there is none; only while the work there is the work ``expect`` when given
-    (``_outgoing``). The backup stays as it is, and holds no sing request to take up again. A backup a newer Bandroom
-    saved is refused as it is opened (WORK_NEWER, not RESTORE_FAILED: the file is a song), and so is such a work there
-    (``_backup``); either way nothing is replaced. {work, restored: the backup's file name, backup: the backup made of
-    the work replaced, or None}."""
+def get_save_points(ws: Workspace, file: str | None) -> dict[str, Any]:
+    """A targeted read needs neither a switch nor a score replay."""
     with gate(ws):
-        source = _backup_numbered(ws, number)
-        current_path = _outgoing(ws, expect)
-        try:
-            staged = host.stage(ws.work_dir, ACTIVE)
-        except OSError as exc:
-            raise _not_restored(source.name, exc.strerror or str(exc)) from exc
-        try:
+        if file is None:
+            file, _ = _active(ws)
+        with _file(ws, file, readonly=True) as (conn, _, _):
             try:
-                with db.open_existing(source, readonly=True) as conn:
-                    conn.run("VACUUM INTO ?", [staged])
-                _readable(staged, source.name)
-                _stamp(staged, {"kind": "restored", "backup": source.name})
-                host.sync(staged)
-            except BandroomError as exc:
-                if exc.code == "BAD_EVENT_LOG":
-                    raise _not_restored(source.name, exc.message) from exc
-                raise
-            except (OSError, DbError) as exc:
-                raise _not_restored(source.name, getattr(exc, "strerror", None) or str(exc)) from exc
-            made = None if current_path is None else _backup(ws, current_path)
-            _install(ws, staged, replacing=current_path is not None)
-        except BaseException:
-            drop(staged)
-            raise
-        put = f"A copy of {source.name} was put in place as the active work" + (f" after the work there was backed up as Work/{made}" if made else "")
-        return {"work": _in_place(ws, put).to_dict(), "restored": source.name, "backup": made}
+                rows = conn.execute("SELECT id, name, saved, revision FROM save_points ORDER BY rowid")
+            except DbError as exc:
+                raise not_read(file, exc) from exc
+            return {"file": PurePosixPath(host.realpath(conn.path)).name, "save_points": [dict(row) for row in rows]}
+
+
+def copy_work(ws: Workspace, file: str, save_point: str | None, *, expect: str | None) -> dict[str, Any]:
+    """Copy raw events, never write them as new edits. The source stays active throughout."""
+    with opened(ws, expect=expect) as (source, work):
+        origin = {"kind": "copy", "file": work.file}
+        point = None
+        if save_point is not None:
+            point = source.execute("SELECT id, name, saved, revision FROM save_points WHERE id = ?", (save_point,)).fetchone()
+            if point is None:
+                raise BandroomError("NO_SUCH_SAVE_POINT", f"No such save point in {work.file}", where="save_point",
+                                    hint="Check the source with join and use an id from get_save_points for that work.")
+            origin["save_point"] = dict(point)
+
+        def populate(staged: str) -> None:
+            # SQLite copies the rows directly, including the whole render BLOBs only for a current copy.
+            with db.open_existing(staged) as conn:
+                conn.run("ATTACH DATABASE ? AS original", (source.path,))
+                conn.script("BEGIN")
+                if point is None:
+                    for table in ("events", "mutes", "rendered_with", "renders", "save_points"):
+                        conn.run(f"INSERT INTO main.{table} SELECT * FROM original.{table}")
+                else:
+                    conn.run("INSERT INTO main.events SELECT * FROM original.events WHERE revision <= ?", (point["revision"],))
+                    for table, fields in (("mutes", "track, muted, revision"), ("rendered_with", "track, fact, value")):
+                        conn.run(f"""
+                            INSERT INTO main.{table} ({fields})
+                            SELECT item.value ->> 0, item.value ->> 1, item.value ->> 2
+                            FROM original.save_points AS p, json_each(p.{table}) AS item WHERE p.id = ?
+                        """, (save_point,))
+                conn.script("COMMIT")
+
+        _publish(ws, file, origin, populate)
+        return {"created": file, "active": work.file, "origin": origin,
+                "hint": ("The new arrangement starts without save points or vocal recordings. The source is unchanged."
+                         if point is not None else "The copy includes any saved recordings and save points.")}

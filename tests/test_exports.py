@@ -28,7 +28,7 @@ def _file(path) -> Path:
 
 
 def exported(session) -> dict:
-    """An export of the latest state to common.mid (``export_project``), run to its end."""
+    """An export of the latest state to exports/song.mid (``export_project``), run to its end."""
     return finished(export_project(session["store"], session["ws"]))
 
 
@@ -49,7 +49,7 @@ def refused(session, **kwargs) -> dict:
     return exc.value.to_dict()
 
 
-def leftovers(folder, name="common.mid") -> list[str]:
+def leftovers(folder, name="song.mid") -> list[str]:
     return [p.name for p in _file(folder).iterdir() if p.name.startswith(f".{name}.")]
 
 
@@ -69,31 +69,31 @@ def leftovers(folder, name="common.mid") -> list[str]:
 )
 def test_only_the_person_choosing_replace_allows_it(project, monkeypatch, dialogs, returncode, stdout, stderr, reason):
     person_answers(monkeypatch, dialogs, stdout=stdout, returncode=returncode, stderr=stderr)
-    assert finished(exports.confirm_replace(project.workspace.common_mid, 7, 30)) == reason
+    assert finished(exports.confirm_replace("song.bandroom", project.workspace.exports_dir / "song.mid", 7, 30)) == reason
     assert len(dialogs) == 1
 
 
 def test_no_answer_and_no_dialog_are_refusals(project, monkeypatch, dialogs):
-    entry = project.workspace.common_mid
-    assert finished(exports.confirm_replace(entry, 7, 30)) == "the person could not be asked on this computer"  # osascript fails to start
+    entry = project.workspace.exports_dir / "song.mid"
+    assert finished(exports.confirm_replace("song.bandroom", entry, 7, 30)) == "the person could not be asked on this computer"  # osascript fails to start
 
     async def waits(command, timeout):  # the dialog still up when its time ran out: the host stops it
         dialogs.append(command)
         return host.Ran(None, "SIGTERM", True, b"", "")
 
     monkeypatch.setattr(exports, "run_dialog", waits)
-    assert finished(exports.confirm_replace(entry, 7, 30)) == "the person did not answer in time"
+    assert finished(exports.confirm_replace("song.bandroom", entry, 7, 30)) == "the person did not answer in time"
     shown = len(dialogs)
-    assert finished(exports.confirm_replace(entry, 7, 0)) == "no time was left to ask the person" and len(dialogs) == shown
+    assert finished(exports.confirm_replace("song.bandroom", entry, 7, 0)) == "no time was left to ask the person" and len(dialogs) == shown
 
 
 def test_the_dialog_names_the_file_only_as_an_argument(project):
     entry = project.workspace.root / 'a" & (do shell script "touch x") & ".mid'
-    command = exports.dialog_command(entry, 12, 30)
+    command = exports.dialog_command("take.bandroom", entry, 12, 30)
     assert command[0] == exports.OSASCRIPT == "/usr/bin/osascript"
-    script = command[1:-3]
+    script = command[1:-4]
     assert script == [part for line in exports.DIALOG_SCRIPT for part in ("-e", line)]  # the script is fixed
-    assert command[-3:] == [str(entry), "12", "30"]
+    assert command[-4:] == ["take.bandroom", str(entry), "12", "30"]
     assert 'default button "Cancel"' in "".join(exports.DIALOG_SCRIPT) and 'cancel button "Cancel"' in "".join(exports.DIALOG_SCRIPT)
 
 
@@ -101,7 +101,7 @@ def test_the_dialog_names_the_file_only_as_an_argument(project):
 
 
 def test_a_free_name_is_written_without_asking_and_a_file_there_is_kept_unless_replaced(song, monkeypatch, dialogs):
-    common = _file(song["ws"].common_mid)
+    common = _file(song["ws"].exports_dir / "song.mid")
     first = payload(tool(song, "export_midi"))
     assert not dialogs and common.read_bytes() == export_bytes(song["store"].state_at(first["revision"])).data
     song["store"].append("human", "track_updated", {"track": "Piano", "mix": {"volume": 30}})
@@ -114,12 +114,13 @@ def test_a_free_name_is_written_without_asking_and_a_file_there_is_kept_unless_r
     assert "the person chose Cancel" in error(tool(song, "export_midi"))["message"] and common.read_bytes() == kept
     person_answers(monkeypatch, dialogs)
     done = payload(tool(song, "export_midi"))
-    assert done["revision"] == song["store"].latest_revision() and dialogs[-1][-2] == str(done["revision"])
+    assert done["revision"] == song["store"].latest_revision()
+    assert dialogs[-1][-4:-1] == ["song.bandroom", str(common), str(done["revision"])]
     assert common.read_bytes() == export_bytes(song["store"].state).data != kept and not leftovers(common.parent)
 
 
 def test_a_folder_at_the_name_is_refused_without_asking(song, dialogs):
-    common = _file(song["ws"].common_mid)
+    common = _file(song["ws"].exports_dir / "song.mid")
     common.mkdir()
     assert "is a folder" in refused(song)["message"] and not dialogs and common.is_dir()
 
@@ -128,24 +129,25 @@ def test_the_active_work_and_a_numbered_backup_are_never_replaced_nor_asked_abou
     ws, store = song["ws"], song["store"]
     person_answers(monkeypatch, dialogs)  # whoever is asked would choose Replace
     folder = _file(ws.work_dir)
-    backup = works.backup(ws)["backup"]
-    (folder / backup).rename(folder / "001.before the bridge.bak")  # the person renames the part between
+    works.copy_work(ws, "second.bandroom", None, expect=None)
+    (folder / "001.before the bridge.bak").write_bytes(b"saved earlier")
     (_file(ws.root) / "linked").symlink_to(folder, target_is_directory=True)
-    names = [works.ACTIVE, "001.before the bridge.bak", *([works.ACTIVE.upper()] if (folder / works.ACTIVE.upper()).exists() else [])]
+    names = [works.FIRST_FILE, "second.bandroom", "001.before the bridge.bak", *([works.FIRST_FILE.upper()] if (folder / works.FIRST_FILE.upper()).exists() else [])]
     held = {name: (folder / name).read_bytes() for name in names}
     for name in names:
         for out in (ws.work_dir / name, ws.root / "linked" / name):
             no = refused(song, out=out)
-            assert no["code"] == "EXPORT_FAILED" and "active work or one of its numbered backups" in no["message"], out
+            assert no["code"] == "EXPORT_FAILED" and "was not replaced" in no["message"], out
+    assert refused(song, out=ws.active_path)["code"] == "EXPORT_FAILED"
     assert not dialogs and {name: (folder / name).read_bytes() for name in names} == held
-    # Another file the person keeps in Work/ is asked about, as anywhere else.
+    # Another file the person keeps in work/ is asked about, as anywhere else.
     (folder / "sketch.mid").write_bytes(b"theirs")
     finished(export_project(store, ws, out=ws.work_dir / "sketch.mid"))
     assert len(dialogs) == 1 and (folder / "sketch.mid").read_bytes() == export_bytes(store.state).data
 
 
 def test_a_file_put_at_a_free_name_meanwhile_is_kept(song, monkeypatch, dialogs):
-    common = _file(song["ws"].common_mid)
+    common = _file(song["ws"].exports_dir / "song.mid")
     stage = exports.staged_bytes
 
     def staged_then_taken(folder, name, data, **options):
@@ -160,7 +162,7 @@ def test_a_file_put_at_a_free_name_meanwhile_is_kept(song, monkeypatch, dialogs)
 
 
 def test_a_file_changed_while_the_person_was_asked_is_left_as_it_is_now(song, monkeypatch, dialogs):
-    common = _file(song["ws"].common_mid)
+    common = _file(song["ws"].exports_dir / "song.mid")
     exported(song)
     answered_after(monkeypatch, dialogs, lambda: common.write_bytes(b"edited while the dialog was up"))
     assert "changed while the person was asked" in refused(song)["message"]
@@ -174,7 +176,7 @@ def test_a_folder_that_holds_another_project_once_the_person_answers_gets_no_fil
     exported(song)
     copy = tmp_path / "copy"
     shutil.copytree(root, copy)
-    (copy / "common.mid").write_bytes(b"the other project's export")
+    (copy / "exports/song.mid").write_bytes(b"the other project's export")
 
     def swapped():
         root.rename(tmp_path / "aside")
@@ -184,12 +186,12 @@ def test_a_folder_that_holds_another_project_once_the_person_answers_gets_no_fil
     monkeypatch.setattr(exports, "staged_bytes", lambda *args, **kwargs: pytest.fail("this song's bytes staged in another project's folder"))
     out = refused(song)
     assert out["code"] == "PROJECT_REPLACED" and out["where"] == "project" and len(dialogs) == 1
-    assert (root / "common.mid").read_bytes() == b"the other project's export" and not leftovers(root)
+    assert (root / "exports/song.mid").read_bytes() == b"the other project's export" and not leftovers(root / "exports")
 
 
 def test_of_two_exports_asked_about_one_file_the_one_answered_second_does_not_replace_the_first(song, monkeypatch, dialogs):
     store, ws = song["store"], song["ws"]
-    common = _file(ws.common_mid)
+    common = _file(ws.exports_dir / "song.mid")
     exported(song)
     store.append("human", "track_updated", {"track": "Piano", "mix": {"volume": 30}})
 
@@ -219,12 +221,12 @@ def test_the_answer_gives_the_revision_the_file_holds(song, monkeypatch, dialogs
     answered_after(monkeypatch, dialogs, lambda: store.append("human", "track_updated", {"track": "Piano", "mix": {"volume": 30}}))
     done = payload(tool(song, "export_midi"))
     assert done["revision"] == asked_at < store.latest_revision() and dialogs[-1][-2] == str(asked_at)
-    assert _file(song["ws"].common_mid).read_bytes() == export_bytes(store.state_at(asked_at)).data != export_bytes(store.state).data
+    assert _file(song["ws"].exports_dir / "song.mid").read_bytes() == export_bytes(store.state_at(asked_at)).data != export_bytes(store.state).data
 
 
 def test_exports_stay_in_the_project_through_a_linked_folder_and_a_linked_file(song, monkeypatch, dialogs, tmp_path):
     ws = song["ws"]
-    root, common = _file(ws.root), _file(ws.common_mid)
+    root, common = _file(ws.root), _file(ws.exports_dir / "song.mid")
     outside = tmp_path / "outside"
     outside.mkdir()
     (root / "linked").symlink_to(outside)

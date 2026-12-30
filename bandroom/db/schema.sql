@@ -1,16 +1,15 @@
--- One database per work file: the project's active work (Work/work.bandroom) and each of its backups.
+-- One database per work file: one song and its own history, points and current settings.
 --
 -- The file's work format is its SQLite user_version: one number for everything here, the tables, the events' payloads
 -- and the JSON kept in the rows. It is not set in this file: bandroom/db/__init__.py names the number (FORMAT), gives
 -- it to a work being made (create) and refuses a higher version or a lower one with an events table (open_existing).
 
--- Which work this file is: one row, stamped when the file is put in place as the active work (bandroom/works.py).
--- A backup keeps the row of the work it was made of; a copy put in place again gets a new one.
+-- A creation stamp stays with the work across openings. A copy gets a new stamp.
 CREATE TABLE work (
   one    INTEGER PRIMARY KEY CHECK (one = 1),
-  id     TEXT    NOT NULL,         -- random, new each time a file is put in place
+  id     TEXT    NOT NULL,         -- random, assigned on creation
   made   TEXT    NOT NULL,         -- UTC, ISO-8601: when it was put in place
-  origin TEXT    NOT NULL          -- canonical JSON: {"kind": "new"}, {"kind": "draft"} or {"kind": "restored", "backup": file name}
+  origin TEXT    NOT NULL          -- canonical JSON: new or copied, with the source filename and chosen point when applicable
 );
 
 -- The source of truth. Rows are only ever inserted.
@@ -35,8 +34,18 @@ BEGIN
   SELECT RAISE(ABORT, 'events are append-only');
 END;
 
--- What the work keeps beside its events is its current value only, written only by engine/work.mjs (but for a deleted
--- track's rows, below): no history of it.
+-- Only the facts a replay cannot supply are captured beside each named revision. They remain
+-- independent of current rows when a track is deleted or a render or mute changes.
+CREATE TABLE save_points (
+  id            TEXT PRIMARY KEY NOT NULL,
+  name          TEXT NOT NULL,
+  saved         TEXT NOT NULL,
+  revision      INTEGER NOT NULL REFERENCES events (revision),
+  mutes         TEXT NOT NULL,  -- [track, muted, revision] rows
+  rendered_with TEXT NOT NULL   -- [track, fact, value] rows
+);
+
+-- The current track rows are maintained by engine/work.mjs, except during copying and track deletion.
 -- Every row id is new (AUTOINCREMENT, never used again), so a row put in place of another changes the newest id a poll
 -- compares, and an id names one row as it was kept. Each row is of a track by its id (the revision that created it,
 -- never another track's); deleting the track deletes its rows with its event (core/events.py `EventStore.append`).
@@ -76,12 +85,12 @@ CREATE TABLE rendered_with (
 -- the revision it was asked at, and who asked. A studio page claims it, or the asking call withdraws it; once only
 -- (sing_steps). The newest of each vocal track is kept; an older one only while the call that asked it may still wait
 -- for it, or while it is the track's newest claimed one and not finished (a page may be rendering it): the next request
--- for the track lets go of the others (engine/work.mjs `ask`). None is in a backup (bandroom/works.py): no request
--- outlives its work or is taken up in another.
+-- for the track lets go of the others (engine/work.mjs `ask`). Requests belong to one opening of the work only.
 CREATE TABLE sing_requests (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   track    INTEGER NOT NULL,          -- the vocal track's id
   input    TEXT    NOT NULL,          -- what the track was to be rendered from when asked (core.phrases.line_input)
+  opening  TEXT    NOT NULL,           -- the active work identity at the time of the request
   agent    TEXT    NOT NULL,          -- the asking agent's id
   made     TEXT    NOT NULL,          -- UTC, ISO-8601
   revision INTEGER NOT NULL           -- the events revision it was asked at

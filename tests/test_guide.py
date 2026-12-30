@@ -72,7 +72,7 @@ def test_server_instructions_point_to_the_guide():
     assert "`get_guide`" in INSTRUCTIONS
 
 
-TOOL_LISTS = ("WORK_WRITES",)  # the code's own lists of tools by name (``mcp_tools``): references to tools, not words of the code
+TOOL_LISTS = ("WORK_WRITES", "PROJECT_WRITES")  # the code's own lists of tools by name (``mcp_tools``): references to tools, not words of the code
 CS_STRING = re.compile(r'//.*|"((?:[^"\\\n]|\\.)*)"')  # a string C# code writes; a comment is passed over whole, quotes included
 
 
@@ -107,7 +107,7 @@ def test_every_text_an_ai_reads_names_only_what_there_is(song):
     topic, a JSON literal, a word Bandroom's code uses, or the command Bandroom's plugin starts it with
     (``plugins/bandroom/.mcp.json``). The code's lists of tools name only tools there are, and are not taken for its
     words: a tool renamed or removed leaves its old name unknown wherever it is still written, the code's lists
-    included, unless the code also writes that word for something else (an answer's field: the backup a restore made)."""
+    included, unless the code also writes that word for something else (such as a field in an answer)."""
     root = Path(__file__).parent.parent
     tools = registered_tools(song)
     names = {t["name"] for t in tools}

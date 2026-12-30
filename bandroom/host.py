@@ -124,6 +124,7 @@ class Stat:
 
     dev: str
     ino: str
+    links: int
     size: int
     mtime_ns: str
     ctime_ns: str
@@ -362,8 +363,8 @@ def serve(kind: str, settings: dict[str, Any]) -> None:
 
 
 def engine_read(reader: str, job: dict[str, Any]) -> Any:
-    """One job of the reader of Resources/ the host runs in its own process: ``resources`` (``engine/resources.mjs``
-    observe), ``soundfonts`` (its walk of Resources/ for soundfonts) or ``voice`` (what one voicebank's type is taken
+    """One job of the reader of resources/ the host runs in its own process: ``resources`` (``engine/resources.mjs``
+    observe), ``soundfonts`` (its walk of resources/ for soundfonts) or ``voice`` (what one voicebank's type is taken
     from): what it gave, as JSON."""
     return _call(reader, {"job": job})
 

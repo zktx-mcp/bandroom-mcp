@@ -1,4 +1,4 @@
-"""The project's active work and its backups (bandroom/works.py) and the log read from it (core/events.py), through
+"""Independent work files, save points (bandroom/works.py) and the log read from it (core/events.py), through
 the Node host: run under Pyodide (tests/pyodide.mjs), skipped elsewhere."""
 
 from __future__ import annotations
@@ -10,14 +10,14 @@ import pytest
 pytest.importorskip("bandroom_host")
 
 from bandroom import db, host, works  # noqa: E402
-from bandroom.core import exports  # noqa: E402
+from bandroom.core import exports, tagging  # noqa: E402
 from bandroom.core.events import EventStore  # noqa: E402
 from bandroom.core.lyrics import vocal_mix  # noqa: E402
 from bandroom.core.state import NEW_SONG, SONG_INFO_SET  # noqa: E402
 from bandroom.errors import BandroomError  # noqa: E402
 from bandroom.workspace import Workspace  # noqa: E402
 
-from .support import finished  # noqa: E402
+from .conftest import error, finished, payload, tool  # noqa: E402
 
 SONG = {"title": "Song", **NEW_SONG, "main_app": "mcp-client"}
 MADE = "2026-01-01T00:00:00.000Z"
@@ -27,7 +27,7 @@ MADE = "2026-01-01T00:00:00.000Z"
 def ws(tmp_path):
     root = PurePosixPath(str(tmp_path))
     host.make_dir(root / ".bandroom")
-    host.make_dir(root / "Work")
+    host.make_dir(root / "work")
     return Workspace(root).found()
 
 
@@ -64,66 +64,47 @@ def saved_by_another_bandroom(path, number: int) -> bytes:
 
 
 def test_a_project_without_a_work_says_so_and_starts_one(ws):
-    assert works.current(ws) is None
+    assert works.get_works(ws) == {"active": None, "works": []}
     refused("NO_WORK", lambda: EventStore.open(ws).state)
-    made = works.new_work(ws, SONG)
-    assert made["backup"] is None and made["work"]["origin"] == {"kind": "new"}
-    assert names(ws) == ["work.bandroom"]
+    made = works.new_work(ws, "first.bandroom", SONG)
+    assert made == {"active": "first.bandroom", "created": "first.bandroom"}
+    assert names(ws) == ["first.bandroom"]
     store = EventStore.open(ws)
     assert title(store) == "Song" and store.latest_revision() == 2
-    assert works.current(ws).id == made["work"]["id"] == store.work.id
-    assert store.shown == {"project": list(ws.project), "work": made["work"]["id"]}
+    assert works.open_work(ws, "first.bandroom")["work"] == store.work.to_dict()
+    assert store.shown == {"project": list(ws.project), "work": store.work.id}
 
 
-def test_backups_are_whole_copies_numbered_past_the_highest(ws):
-    works.new_work(ws, SONG)
-    store = EventStore.open(ws)
-    store.append("human", SONG_INFO_SET, {"title": "Second"})
-    assert works.backup(ws)["backup"] == "001.work.bak"
-    host.rename(ws.work_dir / "001.work.bak", ws.work_dir / "001.first take.bak")
-    made = works.backup(ws)
-    assert made["backup"] == "002.work.bak" and made["work"]["id"] == store.work.id
-    listed = works.backups(ws)  # as the studio's status lists them: numbers and names, from one listing
-    assert listed == [{"number": 1, "file": "001.first take.bak"}, {"number": 2, "file": "002.work.bak"}]
-    saved = works.backups(ws, saved=True)  # as get_backups lists them, with when each was saved
-    assert [(b["number"], b["file"]) for b in saved] == [(1, "001.first take.bak"), (2, "002.work.bak")]
-    assert all(b["saved"].endswith("Z") for b in saved)
-    assert title(EventStore.private(ws.work_dir / "001.first take.bak")) == "Second"
-    assert names(ws) == ["001.first take.bak", "002.work.bak", "work.bandroom"]
-
-
-def test_a_restore_puts_a_stamped_copy_in_place_after_backing_up_the_work(ws):
-    works.new_work(ws, SONG)
-    store = EventStore.open(ws)
-    store.append("human", SONG_INFO_SET, {"title": "Kept"})
-    before = store.work
-    saved = ws.work_dir / works.backup(ws)["backup"]
-    source = host.read_bytes(saved)
-    store.append("human", SONG_INFO_SET, {"title": "Later"})
-    done = works.restore(ws, 1)
-    assert done["restored"] == "001.work.bak" and done["backup"] == "002.work.bak"
-    assert done["work"]["origin"] == {"kind": "restored", "backup": "001.work.bak"}
-    assert done["work"]["id"] != before.id
-    assert host.read_bytes(saved) == source  # the backup stays as it is
-    assert title(store) == "Kept" and store.work.id == done["work"]["id"]
-    assert title(EventStore.private(ws.work_dir / "002.work.bak")) == "Later"
-
-
-def test_a_vocal_tracks_sends_are_kept_through_a_reopening_a_backup_and_a_restore(ws):
-    works.new_work(ws, SONG)
-    store = EventStore.open(ws)
+def test_named_point_replays_exact_history_locks_annotations_and_mix(song):
+    ws, store = song["ws"], song["store"]
+    tagging.create_tag(store, "human", text="Keep this", tag="hook", tracks=["Piano"], from_bar=1)
+    store.append("human", "track_updated", {"track": "Piano", "owner": "human"})
     store.append("ai.main", "track_created", {"track": "lead", "kind": "vocal", "mix": {"reverb": 0, "delay": 70}})
-
-    def mix(opened: EventStore) -> dict[str, int]:
-        return vocal_mix(opened.state["tracks"]["lead"])
-
-    kept = {"volume": 100, "pan": 64, "reverb": 0, "chorus": 0, "delay": 70}
-    assert mix(store) == mix(EventStore.open(ws)) == kept
-    works.backup(ws)
+    before = store.events()
+    point = payload(tool(song, "save_point", {"name": "First arrangement"}))["save_point"]
+    assert point["revision"] == len(before) and point["saved"].endswith("Z")
+    assert names(ws) == ["song.bandroom"] and store.events() == before
     store.append("human", "mix_set", {"tracks": {"lead": {"reverb": 90, "delay": None}}})
-    assert mix(store) == mix(EventStore.open(ws)) == {**kept, "reverb": 90, "delay": 0}
-    works.restore(ws, 1)
-    assert mix(EventStore.open(ws)) == kept
+    later = store.state
+    source = host.read_bytes(ws.work_dir / "song.bandroom")
+    result = payload(tool(song, "copy_work", {"file": "take.bandroom", "save_point": point["id"]}))
+    assert result["active"] == "song.bandroom" and result["origin"]["save_point"] == point
+    assert host.read_bytes(ws.work_dir / "song.bandroom") == source
+    payload(tool(song, "open_work", {"file": "take.bandroom"}))
+    assert payload(tool(song, "join"))["work"]["file"] == "take.bandroom"
+    assert store.events() == before and EventStore.open(ws).state == store.state
+    assert vocal_mix(store.state["tracks"]["lead"]) == {"volume": 100, "pan": 64, "reverb": 0, "delay": 70, "chorus": 0}
+    assert error(tool(song, "delete_tag", {"tag": "hook"}))["code"] == "NOT_AUTHOR"
+    assert error(tool(song, "delete_track", {"track": "Piano"}))["code"] == "NOT_OWNER"
+    assert payload(tool(song, "get_save_points"))["save_points"] == []
+    payload(tool(song, "set_song_info", {"title": "Second"}))
+    other = payload(tool(song, "save_point", {"name": point["name"]}))["save_point"]
+    assert other["id"] != point["id"]
+    assert payload(tool(song, "get_save_points", {"file": "song.bandroom"}))["save_points"] == [point]
+    assert error(tool(song, "copy_work", {"file": "wrong.bandroom", "save_point": point["id"]}))["code"] == "NO_SUCH_SAVE_POINT"
+    assert names(ws) == ["song.bandroom", "take.bandroom"] and title(store) == "Second"
+    payload(tool(song, "open_work", {"file": "song.bandroom"}))
+    assert store.state == later and work_format(ws.work_dir / "take.bandroom") == db.FORMAT
 
 
 def _sing_rows(conn) -> list[int]:
@@ -135,23 +116,23 @@ def test_sing_requests_belong_to_their_work_alone(ws):
     """A request is of use only in the work it was asked in, and only while it is: the next request for its vocal track
     lets go of the others but those a call may still wait for (made at ``before`` or later: ended or not, the call that
     asked may still read how it stands) and the track's newest claimed one while it is not finished (a page may still be
-    rendering it). None is in a backup, so a work put in place from one takes none up."""
-    works.new_work(ws, SONG)
+    rendering it). No copy takes over pending requests."""
+    works.new_work(ws, "first.bandroom", SONG)
     later = "2026-01-01T00:05:00.000Z"  # when no call that asked at MADE waits any more
     track_ids = {"A": 3, "B": 4}  # two vocal tracks, by id
 
     def ask(conn, part, made=MADE):
-        job = {"action": "ask", "revision": 2, "before": made, "request": {"track": track_ids[part], "input": "x", "agent": "ai.main", "made": made}}
+        job = {"action": "ask", "opening": active.id, "revision": 2, "before": made, "request": {"track": track_ids[part], "input": "x", "agent": "ai.main", "made": made}}
         return conn.work(job)["request"]
 
     def step(conn, request, *names):
         for name in names:
-            conn.work({"action": "step", "request": request, "step": name, "detail": "{}", "made": MADE, "needs": [], "unless": [name]})
+            conn.work({"action": "step", "opening": active.id, "request": request, "step": name, "detail": "{}", "made": MADE, "needs": [], "unless": [name]})
 
     def kept(conn):
         return [row["id"] for row in conn.execute("SELECT id FROM sing_requests ORDER BY id")]
 
-    with works.opened(ws) as (conn, _):
+    with works.opened(ws) as (conn, active):
         withdrawn, ended, taken_over, claimed, pending = (ask(conn, "A") for _ in range(5))
         other = ask(conn, "B")
         step(conn, withdrawn, "withdrawn")
@@ -165,159 +146,172 @@ def test_sing_requests_belong_to_their_work_alone(ws):
         assert kept(conn) == [claimed, other, newest]  # track A's newest claimed one, not finished, and track B's stay
         assert [(row["request"], row["step"]) for row in conn.execute("SELECT request, step FROM sing_steps ORDER BY id")] == [(claimed, "claimed"), (other, "claimed")]
         assert newest > recent > other  # an id is never used again
-    works.backup(ws)
-    with host.Db.open(ws.work_dir / "001.work.bak", readonly=True) as conn:
+    works.copy_work(ws, "copy.bandroom", None, expect=active.id)
+    with host.Db.open(ws.work_dir / "copy.bandroom", readonly=True) as conn:
         assert _sing_rows(conn) == [0, 0]
     with works.opened(ws) as (conn, _):
-        assert _sing_rows(conn) == [3, 2]  # the work backed up keeps its own
-    works.restore(ws, 1)
-    with works.opened(ws) as (conn, _):
-        assert _sing_rows(conn) == [0, 0]
+        assert _sing_rows(conn) == [3, 2]
+    works.open_work(ws, "copy.bandroom")
+    works.open_work(ws, "first.bandroom")
+    store = EventStore.open(ws)
+    assert store.work_job({"action": "read"})["requests"] == []
+    with pytest.raises(host.WorkExit) as stopped:
+        store.work_job({"action": "steps", "request": claimed})
+    assert stopped.value.status == 6  # MISSING
 
 
 def test_the_work_keeps_each_mute_as_it_is_now(ws):
     """One setting per track, with no history of it: a setting put in place of another is a new row, so the newest id a
     poll compares changes with it."""
-    works.new_work(ws, SONG)
-    with works.opened(ws) as (conn, _):
+    works.new_work(ws, "first.bandroom", SONG)
+    with works.opened(ws) as (conn, active):
         mute = lambda *rows: conn.work({"action": "mute", "revision": 2, "mutes": [dict(zip(("track", "muted"), row)) for row in rows]})["mutes"]  # noqa: E731
         first = mute((3, True), (4, True))
         again = mute((3, False))
-        read = conn.work({"action": "read"})
+        read = conn.work({"action": "read", "opening": active.id})
     assert again > first and read["changes"]["mutes"] == again
     assert read["mutes"] == [{"track": 4, "muted": True}, {"track": 3, "muted": False}]
 
 
-def test_a_new_draft_backs_up_the_work_and_starts_over(ws):
-    works.new_work(ws, SONG)
+def test_opening_survives_a_duplicate_and_rejects_actions_from_an_earlier_opening(ws):
+    works.new_work(ws, "first.bandroom", SONG)
+    # No choice yet in a folder holding a single work. Listing is not opening.
+    host.unlink(ws.active_path)
     store = EventStore.open(ws)
-    store.append("human", SONG_INFO_SET, {"title": "Old"})
-    first = store.work.id
-    made = works.new_work(ws, SONG)
-    assert made["backup"] == "001.work.bak" and made["work"]["origin"] == {"kind": "draft"} and made["work"]["id"] != first
-    assert title(store) == "Song" and store.latest_revision() == 2
-    assert title(EventStore.private(ws.work_dir / "001.work.bak")) == "Old"
+    assert works.get_works(ws)["active"] is None
+    assert title(store) == "Song"
+    first = store.work
+    source = host.read_bytes(ws.work_dir / first.file)
+    path = Path(str(ws.work_dir))
+    (path / "other.bandroom").write_bytes(source)
+    assert works.get_works(ws)["active"] == first.file
+    assert works.open_work(ws, first.file)["work"]["id"] == first.id
+    with store.reads():
+        assert title(store) == "Song"
+        second = works.open_work(ws, "other.bandroom")["work"]
+        assert second["id"] != first.id
+        refused("WORK_REPLACED", store.latest_revision)
+    assert title(store) == "Song" and store.work.id == second["id"]
+    works.open_work(ws, first.file)
+    with store.expecting(first.id):
+        refused("WORK_REPLACED", store.append, "human", SONG_INFO_SET, {"title": "Lost"})
+    assert title(store) == "Song" and store.work.id != first.id
+    assert (path / first.file).read_bytes() == (path / "other.bandroom").read_bytes() == source
 
 
-def test_an_action_for_one_work_is_refused_on_another(ws):
-    first = works.new_work(ws, SONG)["work"]["id"]
+def test_missing_or_unreadable_selection_is_never_replaced_with_a_sibling(ws):
+    works.new_work(ws, "first.bandroom", SONG)
+    works.new_work(ws, "second.bandroom", SONG)
+    path = Path(str(ws.work_dir))
+    (path / "first.bandroom").rename(path / "aside")
+    refused("NO_WORK", lambda: EventStore.open(ws).state)
+    (path / "first.bandroom").write_bytes(b"not a database")
+    refused("BAD_EVENT_LOG", lambda: EventStore.open(ws).state)
+    listed = works.get_works(ws)
+    assert listed["works"][0]["unavailable"]["code"] == "BAD_EVENT_LOG"
+    assert listed["works"][1] == {"file": "second.bandroom"}
+    works.new_work(ws, "third.bandroom", SONG)
+    works.open_work(ws, "second.bandroom")
+    refused("BAD_EVENT_LOG", works.open_work, ws, "first.bandroom")
+    assert works.get_works(ws)["active"] == "second.bandroom"
+    assert (path / "first.bandroom").read_bytes() == b"not a database"
+    (path / "first.bandroom").unlink()
+    (path / "third.bandroom").unlink()
+    Path(str(ws.active_path)).write_bytes(b"{")
+    refused("NO_WORK", lambda: EventStore.open(ws).state)
+    assert "unavailable" in works.get_works(ws)
+    works.open_work(ws, "second.bandroom")
+    assert title(EventStore.open(ws)) == "Song"
+
+
+@OTHERS
+def test_an_incompatible_work_is_left_intact_and_other_works_can_open(ws, code, number):
+    works.new_work(ws, "first.bandroom", SONG)
     store = EventStore.open(ws)
     assert title(store) == "Song"
-    works.new_work(ws, SONG)
-    with store.expecting(first):
-        refused("WORK_REPLACED", store.append, "human", SONG_INFO_SET, {"title": "Lost"})
-    assert title(store) == "Song" and store.latest_revision() == 2
-
-
-def test_the_reads_of_one_call_are_of_one_work(ws):
-    first = works.new_work(ws, SONG)["work"]["id"]
-    store = EventStore.open(ws)
-    with store.reads() as read:
-        store.state  # noqa: B018 (the call's first read)
-        works.new_work(ws, SONG)
-        refused("WORK_REPLACED", lambda: store.latest_revision())  # a later read of the same call: not of the new work
-    assert [work.id for work in read] == [first]
-    assert title(store) == "Song" and store.work.id != first  # the next call reads the work there now
-
-
-def test_work_files_it_cannot_tell_apart_stop_everything(ws):
-    works.new_work(ws, SONG)
-    host.link(ws.work_dir / "work.bandroom", ws.work_dir / "other.bandroom")
-    refused("WORK_AMBIGUOUS", lambda: EventStore.open(ws).state)
-    refused("WORK_AMBIGUOUS", works.new_work, ws, SONG)
-    host.unlink(ws.work_dir / "work.bandroom")
-    refused("WORK_MISNAMED", lambda: EventStore.open(ws).state)
-    refused("WORK_MISNAMED", works.new_work, ws, SONG)
-    assert names(ws) == ["other.bandroom"]
-
-
-def test_a_backup_is_found_by_its_number_alone(ws):
-    works.new_work(ws, SONG)
-    works.backup(ws)
-    refused("NO_SUCH_BACKUP", works.restore, ws, 2)
-    host.link(ws.work_dir / "001.work.bak", ws.work_dir / "1.again.bak")
-    refused("BACKUP_AMBIGUOUS", works.restore, ws, 1)
-    host.rename(host.stage(ws.work_dir, "broken", b"not a database"), ws.work_dir / "003.broken.bak")
-    refused("RESTORE_FAILED", works.restore, ws, 3)
-    assert names(ws) == ["001.work.bak", "003.broken.bak", "1.again.bak", "work.bandroom"]
-
-
-def test_a_work_that_does_not_read_back_as_a_song_is_never_replaced(ws):
-    works.new_work(ws, SONG)
-    works.backup(ws)
-    host.unlink(ws.work_dir / "work.bandroom")
-    host.Db.open(ws.work_dir / "work.bandroom").close()  # an SQLite file at the active path, holding no song
-    for action, args in ((works.new_work, (ws, SONG)), (works.restore, (ws, 1)), (works.backup, (ws,))):
-        refused("BAD_EVENT_LOG", action, *args)
-    assert names(ws) == ["001.work.bak", "work.bandroom"]  # no backup of it, nothing put in its place, nothing left over
-
-
-def test_a_work_is_made_with_this_bandrooms_work_format_and_its_copies_carry_it(ws):
-    """Only making a work sets the number (``db.create``). A backup and the copy a restore puts in place are copies of
-    the file, its number included, and each was opened by the same check on the way."""
-    works.new_work(ws, SONG)
-    works.backup(ws)
-    works.restore(ws, 1)
-    assert names(ws) == ["001.work.bak", "002.work.bak", "work.bandroom"]
-    assert [work_format(ws.work_dir / name) for name in names(ws)] == [db.FORMAT] * 3
-
-
-@OTHERS
-def test_a_work_another_bandroom_saved_is_refused_at_every_opening_and_left_as_it_is(ws, code, number):
-    """The work format is checked each time the file is opened (``db.open_existing``): a store that read the work
-    before is refused like one that opens it first. What backs up the work there before replacing it (a restore, a new
-    draft) makes nothing: the file keeps every byte, and Work/ holds what it held."""
-    works.new_work(ws, SONG)
-    works.backup(ws)
-    store = EventStore.open(ws)
-    assert title(store) == "Song"  # read, and its state kept, while the work was this Bandroom's
-    saved = saved_by_another_bandroom(ws.work_dir / "work.bandroom", number)
-    told = refused(code, lambda: store.state)
-    assert told.where == "work" and "do not move, rename or replace it" in told.hint
+    path = ws.work_dir / "first.bandroom"
+    saved = saved_by_another_bandroom(path, number)
+    refused(code, lambda: store.state)
     refused(code, store.append, "human", SONG_INFO_SET, {"title": "Lost"})
-    refused(code, lambda: EventStore.open(ws).state)
-    for action, args in ((works.current, (ws,)), (works.backup, (ws,)), (works.new_work, (ws, SONG)), (works.restore, (ws, 1))):
-        refused(code, action, *args)
-    assert host.read_bytes(ws.work_dir / "work.bandroom") == saved
-    assert names(ws) == ["001.work.bak", "work.bandroom"]
+    refused(code, lambda: works.copy_work(ws, "lost.bandroom", None, expect=None))
+    refused(code, works.get_save_points, ws, "first.bandroom")
+    works.new_work(ws, "second.bandroom", SONG)
+    works.open_work(ws, "second.bandroom")
+    refused(code, works.open_work, ws, "first.bandroom")
+    assert host.read_bytes(path) == saved and names(ws) == ["first.bandroom", "second.bandroom"]
+    assert title(store) == "Song" and store.work.file == "second.bandroom"
 
 
-@OTHERS
-def test_a_backup_another_bandroom_saved_is_not_restored(ws, code, number):
-    first = works.new_work(ws, SONG)["work"]["id"]
-    works.backup(ws)
-    saved = saved_by_another_bandroom(ws.work_dir / "001.work.bak", number)
-    told = refused(code, works.restore, ws, 1)  # not RESTORE_FAILED: the backup is a song, and stays one
-    assert "001.work.bak" in told.message
-    assert host.read_bytes(ws.work_dir / "001.work.bak") == saved
-    assert names(ws) == ["001.work.bak", "work.bandroom"] and works.current(ws).id == first
-    assert title(EventStore.open(ws)) == "Song" and works.backup(ws)["backup"] == "002.work.bak"  # the work there is as usable as before
-
-
-def test_what_is_put_in_place_stays_and_a_failure_after_it_says_so(ws, monkeypatch):
-    """Once a work or a backup is in Work/, that is the outcome: a failure after it (here Work/ not written to the disk)
-    is told with what was put there, never as nothing done, and nothing is undone."""
+def test_work_folder_sync_failure_reports_the_published_file_and_cause(ws, monkeypatch, caplog):
     sync = host.sync
 
-    def failing(path):
-        if str(path) == str(ws.work_dir):
-            raise OSError(5, "Input/output error")
+    def failed(path):
+        if path == ws.work_dir:
+            raise OSError(5, "Input/output error", "private-path")
         sync(path)
 
-    monkeypatch.setattr(host, "sync", failing)
-    told = refused("WORK_UNCONFIRMED", works.new_work, ws, SONG)
-    assert "put in place as the active work" in told.message and "Input/output error" in told.message
-    assert names(ws) == ["work.bandroom"]
-    told = refused("WORK_UNCONFIRMED", works.backup, ws)
-    assert "Work/001.work.bak was made" in told.message and names(ws) == ["001.work.bak", "work.bandroom"]
-    monkeypatch.setattr(host, "sync", sync)
-    assert title(EventStore.open(ws)) == "Song" and works.current(ws).origin == {"kind": "new"}
+    with monkeypatch.context() as publishing:
+        publishing.setattr(host, "sync", failed)
+        why = refused("WORK_UNCONFIRMED", works.new_work, ws, "first.bandroom", SONG)
+    assert "first.bandroom was created" in why.message and "Input/output error" in why.message
+    assert "private-path" in caplog.text and "private-path" not in str(why.to_dict())
+    assert names(ws) == ["first.bandroom"] and works.get_works(ws)["active"] is None
+    store = EventStore.open(ws)
+    assert title(store) == "Song" and store.work.origin == {"kind": "new"}
+
+
+def test_failure_to_publish_the_choice_reports_the_file_already_created(ws, monkeypatch):
+    def failed(*args):
+        raise OSError(5, "Input/output error", "private-path")
+
+    monkeypatch.setattr(works, "write_json", failed)
+    why = refused("WORK_UNCONFIRMED", works.new_work, ws, "first.bandroom", SONG)
+    assert "first.bandroom was created" in why.message and names(ws) == ["first.bandroom"]
+    assert "Input/output error" in why.message and "private-path" not in str(why.to_dict())
+    assert works.get_works(ws)["active"] is None
+
+
+def test_failure_before_publication_reports_the_cause_and_leaves_only_the_source(ws, monkeypatch, caplog):
+    works.new_work(ws, "first.bandroom", SONG)
+    source = host.read_bytes(ws.work_dir / "first.bandroom")
+
+    def failed(path):
+        raise OSError(28, "No space left on device", "private-path")
+
+    monkeypatch.setattr(host, "sync", failed)
+    why = refused("WORK_FAILED", lambda: works.copy_work(ws, "other.bandroom", None, expect=None))
+    assert "other.bandroom" in why.message and "No space left on device" in why.message
+    assert "private-path" in caplog.text and "private-path" not in str(why.to_dict())
+    assert names(ws) == ["first.bandroom"] and host.read_bytes(ws.work_dir / "first.bandroom") == source
+
+
+@pytest.mark.parametrize(("committed", "code"), [(False, "WORK_FAILED"), (True, "WORK_UNCONFIRMED")])
+def test_save_point_failure_reports_the_sqlite_result_and_distinguishes_a_lost_commit_reply(song, monkeypatch, caplog, committed, code):
+    script = host.Db.script
+
+    def failed(conn, sql):
+        if sql == ("COMMIT" if committed else "BEGIN IMMEDIATE"):
+            if committed:
+                script(conn, sql)
+            raise host.DbError("SQLITE_IOERR", "private database details")
+        script(conn, sql)
+
+    with monkeypatch.context() as saving:
+        saving.setattr(host.Db, "script", failed)
+        why = error(tool(song, "save_point", {"name": "First mix"}))
+    assert why["code"] == code and "SQLITE_IOERR" in why["message"]
+    assert "private database details" in caplog.text and "private database details" not in str(why)
+    points = payload(tool(song, "get_save_points"))["save_points"]
+    if committed:
+        assert len(points) == 1 and points[0]["id"] in why["message"] and "get_save_points" in why["hint"]
+    else:
+        assert points == []
 
 
 def test_an_export_goes_in_place_only_while_its_work_is_the_active_one(ws, monkeypatch):
     """The person is asked before a file there is replaced; meanwhile the song may move on, or another work may be put
     in place. A revision of the same work is still written as it was read; the song of a work put away is not."""
-    works.new_work(ws, SONG)
+    works.new_work(ws, "first.bandroom", SONG)
     store = EventStore.open(ws)
     store.append("human", SONG_INFO_SET, {"title": "Snapshot"})
     out = Path(str(ws.root)) / "song.mid"
@@ -334,38 +328,50 @@ def test_an_export_goes_in_place_only_while_its_work_is_the_active_one(ws, monke
     assert done["revision"] == 3 and out.read_bytes() != b"the person's file"
 
     out.write_bytes(b"the person's file")
-    meanwhile.append(lambda: works.new_work(ws, SONG))
+    works.new_work(ws, "other.bandroom", SONG)
+    meanwhile.append(lambda: works.open_work(ws, "other.bandroom"))
     refused("WORK_REPLACED", lambda: finished(exports.export_project(store, ws, out=out)))
     assert out.read_bytes() == b"the person's file" and sorted(p.name for p in out.parent.iterdir() if p.name.endswith(".tmp")) == []
 
 
-def test_a_change_of_the_work_decided_from_another_is_refused(ws):
-    first = works.new_work(ws, SONG)["work"]["id"]
-    works.backup(ws)
-    for action, args in ((works.new_work, (ws, SONG)), (works.restore, (ws, 1)), (works.backup, (ws,))):
-        refused("WORK_REPLACED", lambda: action(*args, expect="another work"))
-    assert names(ws) == ["001.work.bak", "work.bandroom"] and works.current(ws).id == first
-    assert works.restore(ws, 1, expect=first)["backup"] == "002.work.bak"
+def test_a_leftover_temporary_link_is_explained_without_repairing_the_work(ws, monkeypatch):
+    def failed(path):
+        raise OSError(5, "Input/output error")
+
+    with monkeypatch.context() as during_creation:
+        during_creation.setattr(host, "unlink", failed)
+        refused("WORK_UNCONFIRMED", works.new_work, ws, "first.bandroom", SONG)
+    before = names(ws)
+    assert len(before) == 2 and before[0].endswith(".tmp") and before[1] == "first.bandroom"
+    why = works.get_works(ws)["works"][0]["unavailable"]
+    assert why["code"] == "WORK_MISNAMED" and "hidden temporary file" in why["hint"]
+    assert names(ws) == before
+    host.unlink(ws.work_dir / before[0])  # release the extra test link
+    assert title(EventStore.open(ws)) == "Song"
 
 
-def test_no_link_is_followed_in_or_to_work(ws):
-    from pathlib import Path
-
-    works.new_work(ws, SONG)
-    works.backup(ws)
-    work = Path(str(ws.work_dir))
-    (work / "002.linked.bak").symlink_to(work / "001.work.bak")
-    refused("RESTORE_FAILED", works.restore, ws, 2)
-    assert works.backup(ws)["backup"] == "003.work.bak"  # the link keeps its number
+def test_work_names_are_exclusive_direct_files_and_never_links(ws):
+    works.new_work(ws, "first.bandroom", SONG)
+    path = Path(str(ws.work_dir))
+    host.link(path / "first.bandroom", path / "alias.bandroom")
+    refused("WORK_MISNAMED", works.open_work, ws, "alias.bandroom")
+    host.unlink(path / "alias.bandroom")
+    (path / "subfolder").mkdir()
+    (path / "alias.bandroom").symlink_to(path / "first.bandroom")
+    for name in ("../other.bandroom", "subfolder/new.bandroom", "/other.bandroom", "other", ".bandroom"):
+        refused("BAD_ARGUMENT", works.new_work, ws, name, SONG)
+    refused("WORK_MISNAMED", works.open_work, ws, "alias.bandroom")
+    refused("WORK_EXISTS", works.new_work, ws, "first.bandroom", SONG)
+    assert names(ws) == ["alias.bandroom", "first.bandroom", "subfolder"]
     elsewhere = Path(str(ws.root)) / "Elsewhere"
-    work.rename(elsewhere)
-    work.symlink_to(elsewhere)
+    path.rename(elsewhere)
+    path.symlink_to(elsewhere)
     refused("WORK_MISNAMED", lambda: EventStore.open(ws).state)
-    refused("WORK_MISNAMED", works.backups, ws)
+    refused("WORK_MISNAMED", works.get_works, ws)
 
 
 def test_another_project_put_in_the_folder_is_not_read(ws):
-    works.new_work(ws, SONG)
+    works.new_work(ws, "first.bandroom", SONG)
     host.rename(ws.dot, ws.root / ".old")
     host.make_dir(ws.dot)
     refused("PROJECT_REPLACED", lambda: EventStore.open(ws).state)

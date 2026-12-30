@@ -1,4 +1,4 @@
-"""Voicebanks and vocoders in a project's Resources/ folder, read by the server's Node reader and judged in Python, as
+"""Voicebanks and vocoders in a project's resources/ folder, read by the server's Node reader and judged in Python, as
 the tools give them: `get_voices`, and `get_state(detail="lyrics")` for the voice and vocoder a vocal track names."""
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ def put(root: Path, path: str, text: str = "model bytes") -> None:
 
 @pytest.fixture
 def banks(song: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
-    """Resources/ as people fill it: a voicebank with its own vocoder, a duration model inside it and a language table
-    it shares with it; a second voicebank whose model path leaves Resources/; a vocoder shared by folders and one
+    """resources/ as people fill it: a voicebank with its own vocoder, a duration model inside it and a language table
+    it shares with it; a second voicebank whose model path leaves resources/; a vocoder shared by folders and one
     written for another hop size; a broken config with a good voicebank inside its folder; and a link to a bank
     elsewhere. The engine is one that says ``ABOUT``, whether or not one is built here."""
     monkeypatch.setattr(vocal, "about", lambda: ABOUT)
@@ -73,7 +73,7 @@ def banks(song: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ses
     put(root, "choir/soprano/dsvocoder/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE}))
     put(root, "choir/soprano/dsvocoder/model.onnx")
     put(root, "choir/alto/dsconfig.yaml", yaml({"acoustic": "../../../song.onnx", **ALIKE}))
-    put(root.parent, "song.onnx")  # in the project, outside Resources/: not looked at
+    put(root.parent, "song.onnx")  # in the project, outside resources/: not looked at
     put(root, "shared/vocoder.yaml", yaml({"model": "model.onnx", **{k: v for k, v in ALIKE.items() if k != "mel_scale"}}))  # its model is not there
     put(root, "wide/vocoder.yaml", yaml({"model": "model.onnx", **ALIKE, "hop_size": 256}))
     put(root, "wide/model.onnx")
@@ -96,7 +96,7 @@ def test_get_voices_lists_what_each_bank_says_and_what_it_could_not_read(banks: 
         "type": "diffsinger", "acoustic": "file", "character": "file", "voice_colors": ["", "Power", "Soft"], "voice_colors_without_speaker": [""], "language_ids": ["en", "ko", "ja"], "dictionaries": ["en", "ko", "ar"], "num_lang": 2, "use_lang_id": True,
         "vocoder_name": "nsf_hifigan", "bundled_vocoder": "choir/soprano/dsvocoder", "matching_vocoders": ["choir/soprano/dsvocoder"],
     }  # fmt: skip
-    # a model path that leaves Resources/ is not looked at, so nothing agrees with it
+    # a model path that leaves resources/ is not looked at, so nothing agrees with it
     assert (voices["choir/alto"]["acoustic"], voices["choir/alto"]["matching_vocoders"]) == ("outside", [])
     assert listed["vocoders"] == [{"vocoder": "choir/soprano/dsvocoder", "model": "file"}, {"vocoder": "shared", "model": "missing", "settings_defaulted": ["mel_scale"]},
                                   {"vocoder": "wide", "model": "file"}]
@@ -361,7 +361,7 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
             shutil.rmtree(dot)
             os.replace(kept, dot)
 
-    # replaced as Resources/ is read (the host's reader): the lyrics of the opened log are told, nothing the reader found
+    # replaced as resources/ is read (the host's reader): the lyrics of the opened log are told, nothing the reader found
     engine_read = host.engine_read
 
     def reading(reader, job):
@@ -378,7 +378,7 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
     assert swapped_at == ["resources"] and read["line"] == "none"
     assert (read["text"], read["voice"], read["resources_unavailable"]["code"]) == ("abc def\n", "choir/soprano", "PROJECT_REPLACED")
     assert "resources" not in read
-    # replaced as the work is read (its own store), before: neither the folder's work nor its Resources/ is told, the
+    # replaced as the work is read (its own store), before: neither the folder's work nor its resources/ is told, the
     # lyrics still are
     swapped_at.clear()
     work_job = EventStore.work_job
@@ -400,7 +400,7 @@ def test_a_project_put_in_the_folder_while_resources_are_read_is_not_read_for_th
 def test_a_reader_that_fails_takes_nothing_from_the_lyrics(banks: Session, monkeypatch: pytest.MonkeyPatch, child: str) -> None:
     write(banks, "lead", voice="choir/soprano")
 
-    def failed(reader, job):  # the host's reader of Resources/: not started, or its answer not one the host reads
+    def failed(reader, job):  # the host's reader of resources/: not started, or its answer not one the host reads
         if child == "not launched":
             raise OSError(errno.ENOEXEC, "Exec format error")
         raise host.HostError("The reader's answer is not JSON")

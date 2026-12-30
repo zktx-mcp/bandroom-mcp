@@ -23,7 +23,7 @@ To render vocals, bring your own voicebank and any required vocoder and pronunci
 - **Protect a part.** Lock a track to prevent AI edits to its contents. Arrangement changes can still affect how it plays.
 - **Leave a memo.** Shift+drag across bars and tracks, then save a note in **Memos**.
 - **Compare ideas.** Put alternate parts on separate tracks and use the mute buttons to switch between them.
-- **Keep a draft.** Ask for a numbered backup before trying a new direction. You can restore it later.
+- **Keep a draft.** Ask to mark a save point, then start a separate arrangement from it. To keep the current vocal recordings too, ask for a full work copy.
 
 ## Getting Started
 
@@ -32,7 +32,7 @@ Make a four-bar piano piece and play it in your AI app. You can do this without 
 ### 1. Check your setup
 
 - Use **macOS** with [Node.js](https://nodejs.org/) **22.14.0 or later**, npm and [Git](https://git-scm.com/install/mac). Rendering vocals on a Mac requires **Apple silicon** and an arm64 Node.js installation. Connect to the internet for installation, the singing engine and the instrument download in each new project.
-- Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Backups keep the same format as the song.
+- Already working on a song? Check [work format compatibility before updating](https://github.com/zktx-mcp/bandroom-mcp/blob/main/docs/projects.md#update-bandroom). Keep a separate backup of your project.
 - For Studio, use the **Code** tab in **Claude Desktop** or **Codex desktop**. Choose a local session on your Mac with an **embedded browser**. Availability varies by session. Before installing, you can ask your assistant, “Can this session open a local web page inside the app?” A terminal session can write music and export files, but it cannot open Studio for playback, mixing or vocal rendering.
 
 ### 2. Install one plugin
@@ -69,11 +69,11 @@ In **Claude Desktop (Code tab)** or **Codex desktop**, open that folder and star
 
 If prompted, check the folder before trusting it. Allow the `bandroom` server and its tools for this song. The assistant runs Bandroom's commands for you. Approve only the actions you expect in this folder, such as `bandroom-mcp/dist/main.mjs` followed by `init` to create the project or `studio` to start Studio. If the folder is wrong, stop and reopen the intended one.
 
-The assistant opens an existing song or creates a project here. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If either download fails**, the project still exists. Send this message before composing.
+The assistant reads the active song or creates a project here. You can keep several songs in one project. Ask to list them or to open a specific work. A new project tries to download a soundfont (about 40 MB of instrument sounds) and its license. **If either download fails**, the project still exists. Send this message before composing.
 
 > Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives. Then check that a piano sound is available.
 
-If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `Resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
+If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
 

@@ -44,7 +44,7 @@ def test_ai_builds_a_song_from_nothing(empty) -> None:
     notes = payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]
     assert notes[0] == ["1:1:7", "C4", 444, 82]
     # The song's MIDI has every write: both tracks, the flute's program, the drum channel. No file was written for it.
-    assert not Path(str(empty["ws"].common_mid)).exists()
+    assert not Path(str(empty["ws"].exports_dir / "song.mid")).exists()
     midi = exported(empty)
     lead, drums = named(midi, "Lead"), named(midi, "Drums")
     assert midi.track_count == 3 and [m.program for _, m in lead if m.type == "program_change"] == [73]

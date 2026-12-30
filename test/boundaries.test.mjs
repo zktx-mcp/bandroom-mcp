@@ -6,7 +6,7 @@
 // run, the RMIDI check's child) keep the event loop serving, that a call waiting behind another is made on the work it was
 // decided from, and that writers in separate processes keep one log.
 //
-// Offline: the default soundfont's two files are put in Resources/ before init, so init downloads nothing. They are the
+// Offline: the default soundfont's two files are put in resources/ before init, so init downloads nothing. They are the
 // stand-in server's files (tests/support.py FAKE_SERVER) under the default's names: the Python tests' own definitions,
 // written by their Python as the tests load it (tests/python.mjs), so each is defined once. No voice is sung: the project
 // has no voicebank.
@@ -60,14 +60,14 @@ let folder;
 let song;
 let env;
 
-/** The default soundfont's two files, as the stand-in server has them, put in ``project``'s Resources/ for its init
+/** The default soundfont's two files, as the stand-in server has them, put in ``project``'s resources/ for its init
  * to find (made with its folder). */
 function offlineSoundfont(project) {
   return python(`
 from pathlib import Path
 from bandroom import soundfont
 from tests.support import FAKE_SERVER
-resources = Path(${JSON.stringify(path.join(project, "Resources"))})
+resources = Path(${JSON.stringify(path.join(project, "resources"))})
 resources.mkdir(parents=True)
 for download, data in zip(soundfont.DEFAULT, FAKE_SERVER.values()):
     (resources / download.name).write_bytes(data)
@@ -111,13 +111,13 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     const { tools } = await client.listTools();
     const named = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     const reads = [
-      "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_backups", "listen",
+      "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "get_works", "get_save_points", "listen",
       "check_midi",
     ];
-    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "backup"];
+    const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work"];
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
-      "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "restore", "new_draft",
+      "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "open_work",
       "patch_midi", "set_soundfont",
     ];
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());
@@ -142,8 +142,8 @@ test("an MCP client lists the tools and writes a song through them", async () =>
   } finally {
     await client.close();
   }
-  // init made the person's folders: Library/ for reference material, Resources/ with the soundfont, Work/ with the work
-  for (const name of ["Library", "Resources", "Work"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
+  // init made the person's folders: references/ for reference material, resources/ with the soundfont, work/ with the work
+  for (const name of ["references", "resources", "work"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
 });
 
 test("a server started in a folder with no project says how to make one there, then serves the project made there", async () => {
@@ -420,7 +420,7 @@ test("listen answers over MCP with the bars' WAV audio after the text that names
     const { work } = told(await client.callTool({ name: "join" }));
     assert.deepEqual([audio.length, said.bars, said.work], [said.bytes, "1", work.id]);
     assert.deepEqual([audio.subarray(0, 4).toString("latin1"), audio.subarray(8, 12).toString("latin1")], ["RIFF", "WAVE"]);
-    for (const kept of [path.join(song, ".bandroom", "listening"), path.join(song, "common.wav")]) await assert.rejects(fs.access(kept)); // nothing of it is kept
+    for (const kept of [path.join(song, ".bandroom", "listening"), path.join(song, "exports", "song.wav")]) await assert.rejects(fs.access(kept)); // nothing of it is kept
   } finally {
     await client.close();
   }
@@ -448,7 +448,7 @@ test("get_voices tells the ways of the built singing engine to say a language, f
 });
 
 test("sing over MCP waits for a studio page to claim its request, and answers how its render ended", async () => {
-  // Resources/ has no voicebank: the singing engine refuses the voice, which ends the render the page asks for, and
+  // resources/ has no voicebank: the singing engine refuses the voice, which ends the render the page asks for, and
   // answers the agent
   const main = await singing();
   const client = await connected(song, main);
@@ -504,12 +504,13 @@ test("a queued edit is made on the work its caller had read as it was queued, wh
     const edit = { name: "set_song_info", arguments: { title: "Decided before" } }; // valid in every work
     const refused = (result) => assert.equal(result.isError && JSON.parse(result.content[0].text).code, "WORK_REPLACED", result.content[0].text);
     told(await client.callTool({ name: "join" }));
+    told(await other.callTool({ name: "create_work", arguments: { file: "Second.bandroom" } }));
     // no studio page is open for this folder, so sing waits; the read and the edit queue behind it
     const asking = client.callTool({ name: "sing", arguments: { track: "lead" } });
     const reading = client.callTool({ name: "get_state" });
     const editing = client.callTool(edit);
     await client.ping(); // answered beside the calls: the server has all three, with the first work still in place
-    const { work: second } = told(await other.callTool({ name: "new_draft", arguments: { title: "Second" } }));
+    const { work: second } = told(await other.callTool({ name: "open_work", arguments: { file: "Second.bandroom" } }));
     const asked = await asking;
     refused(asked); // what it waited on is no longer the active work
     assert.doesNotMatch(JSON.parse(asked.content[0].text).hint, /detail='lyrics'/); // no read of the new work gives that request

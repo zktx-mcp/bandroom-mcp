@@ -411,8 +411,8 @@ def lyrics_view(state: dict[str, Any], track: str, resources: Callable[[list[str
     now (``expression``: ``core.expression.told``) is told whatever its render, and with ``resources`` what of it the
     voice named does not take (``not_taken``: a render is refused for it, unless its value asks for what the voice does
     without it). With a voice or vocoder named
-    and ``resources`` (what reads ``Resources/``, asked about those folders, called only then), what is known of them
-    (``core.resources.chosen``), or why ``Resources/`` could not be read at all (``resources_unavailable``): the words
+    and ``resources`` (what reads ``resources/``, asked about those folders, called only then), what is known of them
+    (``core.resources.chosen``), or why ``resources/`` could not be read at all (``resources_unavailable``): the words
     and their fit are told either way. With ``work`` (one read of the work at this very state's revision, or why it
     could not be read), how its line stands (``line``: ``core.vocals``), the render it plays (``current``), what it
     needs before it can be rendered (``needs``), and its newest sing request with how it stands (``request``); with
