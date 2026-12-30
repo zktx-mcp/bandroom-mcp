@@ -132,6 +132,45 @@ async def check_data_entry_is_told_with_the_selection_it_takes_wherever_that_sta
         assert [(row["at"], row["parameter"], {one["at"] for one in row["selected_by"]}) for row in rows] == [("2:1:0", "NRPN 1/8", {"1:1:0"}), ("3:1:0", "NRPN 1/8", {"1:1:0"})]
 
 
+async def check_drum_values_reach_only_the_held_rhythm_key():
+    async with project() as empty:
+        await install(empty)
+        await two_sections(empty)
+        await ask(empty, "create_track", track="Kit", instrument="drums")
+        for track in ("Lead", "Kit"):
+            await write(empty, track, notes=[{"position": "2:4:0", "pitch": 38, "duration": 1440}])
+            await ask(empty, "set_track", track=track, channel_messages=[
+                {"section": "B", "bar": 1, "tick": tick, "controller": number, "value": value}
+                for tick, number, value in [(0, 99, 26), (0, 98, 38), (0, 6, 55), (12, 6, 55), (24, 98, 42), (36, 6, 55), (48, 98, 38), (60, 6, 70)]])
+        await ask(empty, "create_track", track="Bus", channel=10, instrument=73, instrument_at_start=False)
+        await write(empty, "Bus", section="B", notes=[], parameters=[{"nrpn": [26, 38], "points": [["1:1:80", 80]]}])
+        found = (await ask(empty, "check_midi"))["findings"]
+        assert [(row["at"], row["part"]) for row in found["reaches_held_note"]["found"]] == [("3:1:0", 9), ("3:1:60", 9), ("3:1:80", 9)]
+        assert [(row["at"], row["changed"]) for row in found["data_entry"]["found"] if row["part"] == 9] == [("3:1:12", False), ("3:1:36", True), ("3:1:60", True)]
+
+
+async def check_parameter_sources_expire_when_the_receiver_resets():
+    for reset in ("reset_all_controllers", "gs_reset", None):
+        async with project() as empty:
+            await install(empty)
+            await two_sections(empty)
+            await ask(empty, "set_track", track="Lead", bend_range=12)
+            await ask(empty, "create_track", track="Bus", channel=1, instrument=73, instrument_at_start=False)
+            if reset == "gs_reset":
+                await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar": 2, "message": reset}])
+            elif reset:
+                await ask(empty, "set_track", track="Lead", mode_messages=[{"section": "A", "bar": 2, "message": reset}])
+            await ask(empty, "set_track", track="Bus", channel_messages=[
+                {"section": "B", "bar": 1, "tick": tick, "controller": number, "value": value}
+                for tick, number, value in [(0, 6, 3), (12, 100, 5), (24, 6, 5), (36, 101, 0), (48, 6, 7)]])
+            rows = (await ask(empty, "check_midi", bars="3"))["findings"]["data_entry"]["found"]
+            assert [row["parameter"] for row in rows] == [None, "RPN 127/5", "RPN 0/5"]
+            sources = [[one["at"] for one in row.get("selected_by", [])] for row in rows]
+            assert sources == ([[], ["3:1:12"]] if reset else [["1:1:0", "1:1:0"], ["1:1:0", "3:1:12"]]) + [["3:1:36", "3:1:12"]]
+            if reset:
+                assert "data_entry" not in (await ask(empty, "check_midi", track="Lead", bars="3"))["findings"]
+
+
 async def check_the_bars_asked_and_first_reach_every_occurrence():
     async with project() as empty:
         await install(empty, generators=RANGE)

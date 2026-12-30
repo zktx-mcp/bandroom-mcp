@@ -118,9 +118,9 @@ Equalizer, one for all the instrument tracks:
 
 ## What the export adds by itself
 
-You do not write these; the MIDI file and the studio's playback get them.
+The MIDI file and studio playback get the following setup on the track's channel and its `setup_channels`. With `instrument_at_start: false`, the track skips the starting instrument and default mix. Explicit mix levels and tuning still go out.
 
-- **Starting mix**. Each assigned channel gets volume (CC7), pan (CC10) and reverb send (CC91). The initial mix sends chorus (CC93) and delay (CC94) when set. Automation can also send these controllers.
-- **Instrument and channel**. Assigned tracks get an instrument name, bank selects (CC0, CC32), program changes and any explicit tuning. See `channel` for bend range and `tools` for channel allocation and the names you can write yourself.
+- **Starting mix**. The default mix sends volume (CC7), pan (CC10) and reverb send (CC91). The initial mix sends chorus (CC93) and delay (CC94) when set. Automation can also send these controllers.
+- **Instrument and channel**. The starting instrument sends bank selects (CC0, CC32) and a program change. See `channel` for bend range and `tools` for channel allocation and the names you can write yourself.
 
-Nothing else is added: no sustain pedal, and no value returned at a section's end or start (see `automation`). These are ordinary MIDI data; the person can change or delete them in a DAW.
+The export adds no sustain pedal. Write one where you need it. A section's end or start restores no value (see `automation`). These are ordinary MIDI data; the person can change or delete them in a DAW.

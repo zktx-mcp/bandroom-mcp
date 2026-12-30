@@ -2,7 +2,7 @@
 --
 -- The file's work format is its SQLite user_version: one number for everything here, the tables, the events' payloads
 -- and the JSON kept in the rows. It is not set in this file: bandroom/db/__init__.py names the number (FORMAT), gives
--- it to a work being made (create) and refuses a work that holds a higher one (open_existing).
+-- it to a work being made (create) and refuses a higher version or a lower one with an events table (open_existing).
 
 -- Which work this file is: one row, stamped when the file is put in place as the active work (bandroom/works.py).
 -- A backup keeps the row of the work it was made of; a copy put in place again gets a new one.

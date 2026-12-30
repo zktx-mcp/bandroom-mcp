@@ -296,13 +296,14 @@ const REGISTERS = new Set([0, 32, 84, ...DATA, ...SELECTORS]);
 const NULL_NUMBER = 127 * 128 + 127;
 const heldNote = (note) => note.ended === undefined && note.transferredTo === undefined; // the engine's isHeldNote
 
-// The values a part holds that a controller, pressure or bend message can change: all but its keys' own pressures as one
-// text, and those. Poly or mono is a mode, not a value. Only data entry reaches the drum keys (`entry`).
-function valuesOf(c, entry) {
+// A part's shared values and each key's own pressure. Data entry can also change a drum key's settings.
+// Keep the full drum table for the part's data-entry finding, only the held rhythm keys otherwise.
+function valuesOf(c, over, entry) {
   const { polyMode, ...parameters } = c.midiParameters;
   return {
-    all: json([Array.from(c.midiControllers).filter((_, number) => !REGISTERS.has(number)), parameters, c.customVibrato, c.generators.offsets, c.generators.overrides, entry ? c.drumParams : null]),
+    all: json([Array.from(c.midiControllers).filter((_, number) => !REGISTERS.has(number)), parameters, c.customVibrato, c.generators.offsets, c.generators.overrides]),
     keys: Array.from(c.polyPressures),
+    drums: entry ? c.drumParams.map(json) : Object.fromEntries(over.filter((note) => note.drum).map(({ key }) => [key, json(c.drumParams[key])])),
   };
 }
 
@@ -336,31 +337,35 @@ async function readCheck(job, banks) {
         waiting.delete(at);
         if (t.data2 > 0 && !c.notes.some((note) => heldNote(note) && note.key === t.data1)) waiting.set(at, { index, part, value: t.data2 });
       }
-      const over = c.notes.filter((note) => accepted.has(note.id) && heldNote(note) && messages[accepted.get(note.id)].tick < job.boundaries[section]).map(({ id, key }) => ({ id, key }));
+      const data = t.status === CC && DATA.has(t.data1);
+      const over = c.notes.filter((note) => accepted.has(note.id) && heldNote(note) && messages[accepted.get(note.id)].tick < job.boundaries[section])
+        .map(({ id, key, rhythm }) => ({ id, key, drum: data && rhythm }));
       let entry;
       if (t.status === CC && SELECTORS.has(t.data1)) chosen.set(`${part}/${t.data1}`, index);
-      else if (t.status === CC && DATA.has(t.data1)) {
+      else if (data) {
         const registered = c.lastParameterIsRegistered;
         const pair = registered ? REGISTERED : NONREGISTERED;
         const bytes = pair.map((number) => c.midiControllers[number] >> 7);
         const number = bytes[0] * 128 + bytes[1];
-        // a selector the part no longer holds the value of (a reset came since) selected nothing here
+        // Only credit a selector whose byte the part still holds.
         const from = pair.map((selector, i) => ({ index: chosen.get(`${part}/${selector}`), byte: bytes[i] })).filter(({ index: at, byte }) => at !== undefined && messages[at].data[2] === byte).map(({ index: at }) => at);
         const selected = from.filter((at) => messages[at].tick !== tick || messages[at].origin !== origin);
         const step = STEPS.has(t.data1);
         if (step || number === NULL_NUMBER || selected.length) entry = { by: index, part, registered, number: number === NULL_NUMBER ? null : number, selected, step };
       }
-      if (over.length || entry) pending.push({ part, over, entry, before: valuesOf(c, !!entry) });
+      if (over.length || entry) pending.push({ part, over, entry, before: valuesOf(c, over, entry) });
     }
   }
 
   // What the message left other than it was, once its parts have acted on it
   function acted(synth, index) {
     for (const { part, over, entry, before } of pending) {
-      const now = valuesOf(synth.midiChannels[part], !!entry);
+      const now = valuesOf(synth.midiChannels[part], over, entry);
       const all = now.all !== before.all;
-      for (const { id, key } of over) if (all || now.keys[key] !== before.keys[key]) reached.push({ note: accepted.get(id), by: index, part });
-      if (entry) entered.push({ ...entry, changed: all });
+      for (const { id, key, drum } of over) {
+        if (all || now.keys[key] !== before.keys[key] || (drum && now.drums[key] !== before.drums[key])) reached.push({ note: accepted.get(id), by: index, part });
+      }
+      if (entry) entered.push({ ...entry, changed: all || now.drums.some((value, key) => value !== before.drums[key]) });
     }
     pending = [];
   }
@@ -401,6 +406,13 @@ async function readCheck(job, banks) {
   await run(job, banks, {
     selected: () => {},
     start: (synth) => {
+      // A reset replaces the selection even where it leaves the same bytes.
+      synth.onEventCall = ({ type, data }) => {
+        if (type === "reset") chosen.clear();
+        else if (type === CC && data.controller === 121) {
+          for (const selector of SELECTORS) chosen.delete(`${data.channel}/${selector}`);
+        }
+      };
       // The lookup itself, unchanged: only what it was asked and how many zones it gave is noted, for the operation that asked
       const lookup = synth.getVoicesForPreset;
       synth.getVoicesForPreset = function (preset, key, velocity) {

@@ -1,4 +1,4 @@
-// Choosing a track's sound: every soundfont under soundfonts/ (folders too) on
+// Choosing a track's sound: every soundfont under Resources/ (folders too) on
 // the left, the chosen soundfont's sounds on the right, with search and a
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.

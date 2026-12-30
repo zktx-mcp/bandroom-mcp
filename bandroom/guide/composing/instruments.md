@@ -79,7 +79,7 @@ To send exact numbers, for a synthesizer or device that has other sounds at them
 
 ## In the MIDI file
 
-A track with a channel sends bank select (CC0 and CC32) followed by a program change. The instrument name includes the soundfont path when the instrument names another file. An external player may choose a different sound if the requested one is missing. The studio’s RMIDI download (`.rmi`) embeds a sound bank. Check it separately in the intended player.
+A track sends bank select (CC0 and CC32) followed by a program change at the start unless `instrument_at_start` is `false`. The instrument name includes the soundfont path when the instrument names another file. An external player may choose a different sound if the requested one is missing. The studio’s RMIDI download (`.rmi`) embeds a sound bank. Check it separately in the intended player.
 
 ## Preview and download
 
@@ -105,9 +105,9 @@ A track may switch instrument at positions in the song: `set_track(track, instru
 [{"section": "B", "bar": 1, "instrument": "String Ensemble 1"}, {"section": "C", "bar": 1, "beat": 3, "instrument": "Mellow Grand Piano"}]
 ```
 
-- `section`, the `bar` in it, and optional `beat` and `tick` say where (see Addresses in `structure`). The track's own `instrument` is set at the song's start. Changes may share a place, also the song's start: they are sent in the order given, and the last one plays.
+- `section`, the `bar` in it, and optional `beat` and `tick` say where (see Addresses in `structure`). The track sets its own `instrument` at the song's start unless `instrument_at_start` is `false`. Changes may share a place, also the song's start: they are sent in the order given, and the last one plays.
 - `program_name` and `midi_instrument_name` are the names the MIDI file gives the program and the instrument from there on; left out, the change is named by its sound.
 - An instrument is anything `instrument` takes: a program number, a General MIDI name from a General MIDI soundfont, or a soundfont sound's name, with `soundfont` for another soundfont. A drum track changes only to drum kits.
 - An empty list removes the changes that play; one kept but not played stays. `unset=["instrument_changes"]` takes the list away whole. `get_state` with `detail="track"` shows them.
-- Each change in the MIDI file sends both bank selects and a program change on the track's channel.
+- Each change sends both bank selects and a program change. Its `port` and `channel` each default to the track's own.
 - Changes move with their section when the order changes; one whose place the song does not have now is kept but not played (see `song_info`). Move them with `set_track`.

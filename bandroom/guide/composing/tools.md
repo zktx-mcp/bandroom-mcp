@@ -111,7 +111,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 
 ## What the export adds by itself
 
-A starting mix per instrument, program changes, channels and names. No pedal and no return to an earlier value. See `mix`.
+A starting instrument and mix, channels and names. With `instrument_at_start: false`, the track skips the starting instrument and sends only explicit mix levels. See `mix`.
 
 ## Checking your work
 
