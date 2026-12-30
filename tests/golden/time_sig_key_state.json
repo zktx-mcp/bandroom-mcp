@@ -159,9 +159,11 @@
  },
  "tracks": {
   "Keys": {
+   "channel": 1,
    "id": 6,
    "instrument": "gm.acoustic_grand_piano@1",
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   }
  }

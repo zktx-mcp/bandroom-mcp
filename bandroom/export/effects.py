@@ -148,7 +148,7 @@ def _parameter_data(block: str, parameter: EffectParameter, value: Any) -> list[
     return _data(block, address, [number] if size == 1 else list(split_14_bit(number)))
 
 
-def _typed_messages(block: str, settings: dict[str, Any], channels: Mapping[int, int]) -> list[list[int]]:
+def _typed_messages(block: str, settings: dict[str, Any], parts: Mapping[int, int]) -> list[list[int]]:
     """A typed block's messages: its type, when it chooses one (it sets the block's parameters to that type's), then the
     parameters of that type or of the one it names without choosing it (``of_type``), then what the block has whatever
     its type, then the track it plays on."""
@@ -160,14 +160,23 @@ def _typed_messages(block: str, settings: dict[str, Any], channels: Mapping[int,
         out += [_parameter_data(block, parameter, chosen[name]) for name, parameter in kind.parameters.items() if name in chosen]
     out += table_messages(FIELDS[block], settings)
     if "track" in settings:
-        # a track that is gone, or has no channel to be found on, leaves the effect on none, as an entry's None does; the
-        # song still names it
-        out.append(TARGETS[block].message(channels.get(settings["track"], NO_PART)))
+        # a track that is gone leaves the effect on none, as an entry's None does; the song still names it
+        out.append(TARGETS[block].message(parts.get(settings["track"], NO_PART)))
     return out
 
 
-def effect_messages(effects: dict[str, Any] | None, channels: Mapping[int, int]) -> list[list[int]]:
-    """System exclusive data for effect settings, in the order they must be sent. ``channels``: each track's channel,
-    by the track's id, for the effects that play on one track."""
+def effect_messages(effects: dict[str, Any] | None, parts: Mapping[int, int]) -> list[list[int]]:
+    """System exclusive data for effect settings, in the order they must be sent. ``parts``: the part of the synthesizer
+    each track's own channel is, over all its ports and counted from 0, by the track's id, for the effects that play on
+    one track. Their message has one number for it, below ``NO_PART`` (``rules._check_targets``)."""
     return [message for effect in EFFECTS if (settings := (effects or {}).get(effect))
-            for message in (table_messages(SETTINGS[effect], settings) if effect in SETTINGS else _typed_messages(effect, settings, channels))]
+            for message in (table_messages(SETTINGS[effect], settings) if effect in SETTINGS else _typed_messages(effect, settings, parts))]
+
+
+def targeted(effects: dict[str, Any] | None) -> dict[int, str]:
+    """The tracks that effects name to play on, by their ids, each with the first effect that names it."""
+    out: dict[int, str] = {}
+    for effect, settings in (effects or {}).items():
+        if effect in TARGETS and settings.get("track") is not None:
+            out.setdefault(settings["track"], effect)
+    return out

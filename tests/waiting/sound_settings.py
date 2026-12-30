@@ -17,6 +17,13 @@ from .harness import DEFAULT, SOUNDS, Q, ask, bank, close, install, performed, p
 from .song_processor import accepted, apart, peak, pool_at, realized, scene
 
 
+def part_of(song, track):
+    """The synthesizer's part of a track on the first port, from 0, by its row in the studio's song."""
+    row = track_row(song, track)
+    assert row["port"] == 1
+    return row["channel"] - 1
+
+
 async def check_one_key_of_a_chord_bends_alone_wherever_the_song_plays_and_no_file_claims_it():
     async with project() as empty:
         await install(empty)
@@ -71,7 +78,7 @@ async def check_the_synthesizers_own_settings_outlast_a_reset_and_reach_the_soun
 
         held = (await performed(empty, 1))["synthesizer_settings"]
         assert held["song"]["gain"] == 0.5 and held["song"]["interpolation"] == "hermite"
-        assert held["tracks"] == {"Lead": {"key_shift": 2, "interpolation": "linear"}}
+        assert held["tracks"] == {"Lead": {"0": {"key_shift": 2, "interpolation": "linear"}}}  # by the part it plays on
         absent = (await ask(empty, "export_midi"))["not_in_file"]
         assert sorted(absent) == ["Lead.synthesizer.interpolation", "Lead.synthesizer.key_shift", "synthesizer.gain"]
         await ask(empty, "set_song_info", synthesizer={"interpolation": "nearest"})  # the one the engine names otherwise
@@ -84,15 +91,14 @@ async def check_xg_effects_run_in_xg_and_an_insertion_effect_plays_on_the_track_
         await start(empty, 1, bpm=120)
         await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": "xg_on"}])
         await ask(empty, "create_track", track="Low", instrument=0)
-        await ask(empty, "create_track", track="Lead", instrument=73)
+        await ask(empty, "create_track", track="Lead", instrument=73, port=2, channel=1)  # the same channel as Low's, of the next port
         await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
         await ask(empty, "set_effects", xg_reverb={"type": "hall1"}, xg_variation={"type": "delay_lcr", "connection": "system"},
                   xg_insertion1={"type": "auto_wah", "track": "Lead"})
-        channel = track_row(await studio(empty))["channel"]
         song = (await bar(empty, 1))["synthesizer"]
         assert (song["system"], song["effects run"]) == ("xg", "xg")
         assert (song["xg_reverb type"], song["xg_variation type"], song["xg_variation connection"]) == ("hall1", "delay_lcr", "system")
-        assert (song["xg_insertion1 type"], song["xg_insertion1 channel"]) == ("auto_wah", channel + 1)
+        assert (song["xg_insertion1 type"], song["xg_insertion1 part"]) == ("auto_wah", 16)
 
         async def played(name):
             _, out, samples = await scene(empty, name, lambda page: [page.prepare(1, 0), {"supply": True}, {"quanta": 100}])
@@ -101,7 +107,7 @@ async def check_xg_effects_run_in_xg_and_an_insertion_effect_plays_on_the_track_
 
         through = await played("xg-insertion")
         await ask(empty, "set_effects", xg_insertion1={"track": "Low"})
-        assert (await bar(empty, 1))["synthesizer"]["xg_insertion1 channel"] == track_row(await studio(empty), "Low")["channel"] + 1
+        assert (await bar(empty, 1))["synthesizer"]["xg_insertion1 part"] == 0
         assert apart(through, await played("xg-insertion-elsewhere"), 0, 100) > 1e-4
 
 
@@ -172,7 +178,7 @@ async def check_random_pan_the_bend_range_octave_tuning_and_own_settings_change_
         await install(empty)
         await start(empty, 3, bpm=120)
         await ask(empty, "create_track", track="Lead", instrument=73, mix={"pan": 40})
-        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"shape": "step", "points": [["1:1:0", 1]]})
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend=[{"shape": "step", "points": [["1:1:0", 1]]}])
         tuning = [-14, 99, -100, *[0] * 9]
         await ask(empty, "set_track", track="Lead", system_exclusive=[
             {"section": "A", "bar":2, "settings": {"bend_range": 4, "octave_tuning": tuning, "gs": {"pan": "random"}, "synthesizer": {"gain": 0.5}}}, {"section": "A", "bar":3, "settings": {}},
@@ -196,7 +202,7 @@ async def check_a_reset_given_as_bytes_is_one_the_engine_takes_and_leaves_it_in_
         await install(empty)
         await start(empty, 3, bpm=120)
         await ask(empty, "create_track", track="Lead", instrument=73, bend_range=12, mix={"pan": 40})
-        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend={"points": [["1:1:0", 5]]},
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": 3 * 4 * Q}], bend=[{"points": [["1:1:0", 5]]}],
                     key_bend=[{"pitch": 64, "points": [["1:1:0", -3]]}])
         await ask(empty, "set_track", track="Lead", system_exclusive=[{"section": "A", "bar":3, "settings": {"bend_range": 8, "gs": {"pan": "random"}}}])
         for data in ([126, 16, 9, 1], [126, 127, 9, 2], [126, 16, 9, 3], gs_data((0x40, 0x00, 0x7F), 0x7F), gs_data((0x00, 0x00, 0x7F), 0x00),
@@ -290,7 +296,7 @@ async def check_a_kit_two_soundfonts_number_alike_is_each_tracks_own_and_a_user_
         for track, expected in selected.items():
             row = sound(view, track)
             assert (row["name"], row["soundfont"]) == expected, track
-            alone = (await play(empty, channel=track_row(song, track)["channel"]))[0]["sound"]
+            alone = (await play(empty, channel=part_of(song, track)))[0]["sound"]
             assert (alone["name"], alone["soundfont"]) == expected, track
         own = sound(view, "Set")
         assert own["program"] == 64 and own["drums"] is True and "soundfont" not in own
@@ -310,7 +316,7 @@ async def check_a_kit_two_soundfonts_number_alike_is_each_tracks_own_and_a_user_
         assert both["Set"] == struck["Set"]
         (key,), row = both["Moved"], track_row(await studio(empty), "Moved")
         assert (key["position"], key["struck"], key["key"], key["sound"]["name"], key["source_key"], key["zones"]) == ("1:1:0", 36, 38, "Main Dance", 40, True)
-        assert row["user_drum_keys"] == [{"name": "user drum set 1 key 36 as key 38", "part": row["channel"], "points": [[0, f"Main Dance key 40 of {DEFAULT}"]]}]
+        assert row["user_drum_keys"] == [{"name": "user drum set 1 key 36 as key 38", "part": row["channel"] - 1, "points": [[0, f"Main Dance key 40 of {DEFAULT}"]]}]
 
         # In XG a kit is asked for by bank 127. Kits the soundfonts keep at that bank are each track's own, and the RMIDI
         # file, one soundfont, moves one of the two. Kits kept at SF2's drum bank are what the engine falls back to,
@@ -352,7 +358,7 @@ async def check_a_kit_chosen_by_name_is_its_own_files_in_every_system_and_no_fil
             await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":1, "message": system}])
             view, song = await bar(empty, 1), await studio(empty)
             read = [(row["name"], row["soundfont"], row["drums"]) for row in (sound(view, track) for track in tracks)]
-            alone = [(await play(empty, channel=track_row(song, track)["channel"]))[0]["sound"] for track in tracks]
+            alone = [(await play(empty, channel=part_of(song, track)))[0]["sound"] for track in tracks]
             assert [(row["name"], row["soundfont"]) for row in alone] == [row[:2] for row in read]
             return read
 

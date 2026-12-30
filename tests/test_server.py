@@ -508,7 +508,7 @@ def test_what_the_summary_leaves_out_is_read_one_level_down(empty):
         whole = payload(tool(empty, "get_state", {"detail": "track", "track": row["track"]}))
         assert {**whole, **row} == whole  # everything the summary says of a track, and more
     lead = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
-    assert lead["style"].startswith("singing melody") and lead["mix"]["pan"] == 20 and lead["bend_range"] == 2
+    assert lead["style"].startswith("singing melody") and lead["mix"]["pan"] == 20 and "bend_range" not in lead  # it sets none
     needs = error(tool(empty, "get_state", {"detail": "track"}))
     assert (needs["code"], needs["where"], needs["message"]) == ("BAD_ARGUMENT", "track", "detail='track' needs track")
     takes_no = error(tool(empty, "get_state", {"detail": "track", "track": "Lead", "section": "Verse"}))

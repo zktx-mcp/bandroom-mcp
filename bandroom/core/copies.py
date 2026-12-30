@@ -34,7 +34,7 @@ from bandroom.core.lyrics import CURRENT, FIRST_NOTE, STALE, Fitted, fitted, mel
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.signature import positioned_lists
 from bandroom.core.state import TRACK_END, hold, is_drums, is_vocal, ordered_tracks, track_names_by_id
-from bandroom.dsl.automation import curve_number, curve_shape, cut_moves, written_cut
+from bandroom.dsl.automation import curve_shape, cut_moves, written_cut
 from bandroom.dsl.clip_fields import CURVES, FINE, clip_curves, point_at, point_position
 from bandroom.dsl.compile import clip_positions
 from bandroom.dsl.compile_notes import Place
@@ -241,13 +241,13 @@ def _clip(layout: Layout, clip: dict[str, Any], stretch: Stretch, name: str, gri
     notes = [(n, note) for n, note in enumerate(clip["notes"]) if stretch.has_position(note["position"])]
     out = {**clip, "section": name, "notes": [{**note, "position": stretch.moved(note["position"], grid)} for _, note in notes]}
     if stretch.last is not None:
-        curves = {(curve.kind, curve.number): curve for curve in layout.compile_clip(clip, where=where).curves}
-        for field_name, form in CURVES.items():
+        curves = {curve.place: curve for curve in layout.compile_clip(clip, where=where).curves}
+        for field_name in CURVES:
             if clip.get(field_name) is None:
                 continue
             kept = []
             for i, source in clip_curves(clip, field_name):
-                compiled = curves.get((form.kind, curve_number(field_name, source, where=Place(field_name, i).path)))
+                compiled = curves.get(Place(field_name, i))
                 entering, leaving = cut_moves(compiled, stretch.start, stretch.end) if compiled is not None else (None, {})  # type: ignore[arg-type]
                 shape = curve_shape(source)
                 points = [written_cut(entering, SECTION_START, shape)] if entering is not None else []
@@ -257,10 +257,8 @@ def _clip(layout: Layout, clip: dict[str, Any], stretch: Stretch, name: str, gri
                         points.append(written_cut(leaving[n], at, shape) if n in leaving else point_at(point, at))
                 if points:  # what made the whole curve fine may be outside the bars copied
                     kept.append({**source, "points": points, **({FINE: True} if compiled is not None and compiled.fine else {})})
-            if form.key is not None and kept:
+            if kept:
                 out[field_name] = kept
-            elif form.key is None and kept:
-                out[field_name] = kept[0]
             else:
                 out.pop(field_name)
     return (deepcopy(out) if clip_positions(out) else None), {n: at for at, (n, _) in enumerate(notes)}

@@ -93,5 +93,6 @@ SONG_SYNTHESIZER: dict[str, Setting] = {
 
 
 def synthesizer_settings(song: Mapping[str, Any] | None, parts: Mapping[int, Mapping[str, Any] | None]) -> dict[str, dict[str, Any]]:
-    """The settings as the engine is given them: the song's, and each part's that sets any, by its channel (0-15)."""
-    return {"song": dict(song or {}), "parts": {str(channel): dict(settings) for channel, settings in sorted(parts.items()) if settings}}
+    """The settings as the engine is given them: the song's, and each part's that has any, by its number among all of the
+    synthesizer's (from 0)."""
+    return {"song": dict(song or {}), "parts": {str(part): dict(settings) for part, settings in sorted(parts.items()) if settings}}

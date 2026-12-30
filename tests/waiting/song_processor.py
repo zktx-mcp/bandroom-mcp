@@ -331,14 +331,18 @@ async def check_a_mix_saved_while_playing_is_heard_from_where_the_song_is_withou
         quiet = (await studio(empty))["playback"]
         await ask(empty, "set_track", track="Lead", mix={"volume": None})  # the instrument's own volume again: the song the scene's page plays first
         origin = track_row(await studio(empty))["id"]
-        song, out, samples = await scene(empty, "mix-adopted", lambda page: [
-            page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200},
-            {"send": {"type": "adopt", "generation": 2, "from": page.song["playback"]["performance"], "performance": quiet["performance"],
-                      "schedule": quiet["schedule"], "vocals": []}},
-            {"quanta": 100},
-            {"send": {"type": "mix", "tracks": {str(origin): {"7": 127}}, "vocals": {}}}, {"quanta": 100},
-            {"send": {"type": "mix", "tracks": {}, "vocals": {}}}, {"quanta": 100},
-        ])
+
+        def steps(page, *, adopts=True, previews=True):
+            adopt = {"type": "adopt", "generation": 2, "from": page.song["playback"]["performance"], "performance": quiet["performance"],
+                     "schedule": quiet["schedule"], "vocals": []}
+            mix = lambda tracks: [{"send": {"type": "mix", "tracks": tracks, "vocals": {}}}] if previews else []
+            return [page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 200},
+                    *([{"send": adopt}] if adopts else []), {"quanta": 100},
+                    *mix({str(origin): {"7": 127}}), {"quanta": 100}, *mix({}), {"quanta": 100}]
+
+        song, out, samples = await scene(empty, "mix-adopted", steps)
+        _, _, unpreviewed = await scene(empty, "mix-adopted-alone", lambda page: steps(page, previews=False))
+        _, _, before = await scene(empty, "mix-not-adopted", lambda page: steps(page, adopts=False, previews=False))
         assert quiet["performance"] != song["playback"]["performance"]
         adopted = reply(out, 2, "playing")
         played = [a for a in out["answers"] if a["type"] == "position" and a["generation"] == 1]
@@ -346,12 +350,45 @@ async def check_a_mix_saved_while_playing_is_heard_from_where_the_song_is_withou
         assert not [a for a in out["answers"] if a["type"] in ("need", "failed") and a["generation"] == 2]
         assert len(out["banks"]) == 1  # the one instance prepared: the adoption made none
         at = adopted["quantum"]
-        loud, adopted_level = window(samples, at - 100, at), window(samples, at + 10, at + 100)
-        previewed, ended = window(samples, at + 110, at + 200), window(samples, at + 210, at + 300)
-        assert 0 < adopted_level < loud / 2, (loud, adopted_level)
-        assert previewed > loud, (loud, previewed)
-        assert close(ended, adopted_level, rel=0.05), (adopted_level, ended)
+        # each level against the same quanta of the song without the change: the held note's own level moves as it sounds
+        level = lambda output, n: window(output, at + n * 100 + 10, at + (n + 1) * 100)
+        assert 0 < level(samples, 0) < level(before, 0) / 2, (level(samples, 0), level(before, 0))
+        assert level(samples, 1) > level(before, 1), (level(samples, 1), level(before, 1))
+        assert close(level(samples, 2), level(unpreviewed, 2), rel=0.05), (level(samples, 2), level(unpreviewed, 2))
         assert all(window(samples, q, q + 1) > 0 for q in range(at, at + 300))  # it played on, no quantum silent
+
+
+async def check_a_mix_previewed_on_a_shared_channel_is_the_later_track_s_where_both_give_a_level():
+    # Low and Lead play on channel 1 of the second port. Low's mix lowers the volume and Lead, after it in the file, sends
+    # none, so Lead's note plays at Low's. A preview of Lead's is heard where the song would send it, after Low's, so one
+    # of Low's beside it changes nothing; and with Lead's gone, Low's level is what Lead plays at again, previewed or not.
+    # A held note's own level moves as it sounds, so a level is only compared with the same quanta of another output.
+    async with project() as empty:
+        await install(empty)
+        await start(empty, 1, bpm=120)
+        await ask(empty, "create_track", track="Low", instrument=73, port=2, channel=1, mix={"volume": 40, "reverb": 0})
+        await ask(empty, "create_track", track="Lead", instrument=73, port=2, channel=1, instrument_at_start=False)  # nor a mix with it
+        await write(empty, notes=[{"position": "1:1:0", "pitch": 64, "duration": "1n"}])
+        song = await studio(empty)
+        low, lead = (str(track_row(song, name)["id"]) for name in ("Low", "Lead"))
+
+        async def heard(name, previews):
+            """The first quantum of the first preview, and the output: 100 quanta played on, then 100 for each preview."""
+            _, out, samples = await scene(empty, name, lambda page: [
+                page.prepare(1, 0), {"supply": True}, {"until": "playing", "limit": 100}, {"quanta": 100},
+                *(step for tracks in previews for step in ({"send": {"type": "mix", "tracks": tracks, "vocals": {}}}, {"quanta": 100})),
+            ])
+            return reply(out, 1, "playing")["quantum"] + 101, samples
+
+        loud = {lead: {"7": 127}}
+        first, samples = await heard("mix-shared-channel", ({}, loud, {**loud, low: {"7": 10}}, {}, {low: {"7": 127}}, {}))
+        # each preview against the one level it is to be heard at, given alone; and against the song with none
+        same, alone = await heard("mix-shared-channel-alone", ({}, loud, loud, {}, loud, {}))
+        still, unpreviewed = await heard("mix-shared-channel-none", ({},) * 6)
+        assert first == same == still and apart(samples, alone, 0, first + 600) == 0
+        for n, previewed in enumerate((False, True, True, False, True, False)):
+            level, held = (window(one, first + n * 100 + 10, first + n * 100 + 100) for one in (samples, unpreviewed))
+            assert held > 0 and (level > 3 * held if previewed else close(level, held, rel=0.05)), (n, level, held)
 
 
 def apart(samples, control, first_quantum, last_quantum):

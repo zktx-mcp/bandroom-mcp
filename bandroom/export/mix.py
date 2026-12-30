@@ -81,6 +81,12 @@ def mix_for(instrument: dict[str, Any]) -> Mix:
     return _PROGRAMS.get(program) or _FAMILIES[family(program)]
 
 
+def start_levels(instrument: dict[str, Any], own: dict[str, int] | None, *, selected: bool) -> dict[int, int]:
+    """The levels a track sends at its start, by controller: its own ones, and, where it sends its instrument there too
+    (``selected``), the instrument's defaults for the others. The ones it leaves out stay whatever the channel has."""
+    return track_mix(instrument, own).levels() if selected else {number: own[name] for name, number in MIX_LEVELS.items() if name in (own or {})}  # type: ignore[index]
+
+
 def track_mix(instrument: dict[str, Any], own: dict[str, int] | None) -> Mix:
     """The instrument's default mix with the track's own levels on top."""
     base = mix_for(instrument)

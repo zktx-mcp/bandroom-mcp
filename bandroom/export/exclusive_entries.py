@@ -6,7 +6,7 @@ the MIDI file and in what the studio plays as any other message does. One entry 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from math import floor
 from typing import Any
@@ -155,28 +155,29 @@ def written_drum_map(kind: str, number: int) -> int:
     return drum_map_number(GS, number) if kind == "gs_map" else drum_map_number(XG, XG_PART_MODES[number])
 
 
-def drum_maps(channel: int | None, track: dict[str, Any], *, xg_on: bool) -> set[int]:
-    """The drum maps a drum track on ``channel`` can play from as it is written, by the same numbers: the ones its
-    settings choose, its entries' too, and where its own settings choose none, the one its part starts on: map 1, which
-    channel 10 has and another channel is given (``system_exclusive.drum_part_messages``), and on channel 10 also drum
-    setup 1, which an XG System On puts it on (``xg_on``: the song sends one by name). What a reset later in the song
-    puts a part with a choice of its own back on is not among them: the performed read has that."""
+def drum_maps(channels: Collection[int], track: dict[str, Any], *, xg_on: bool) -> set[int]:
+    """The drum maps a drum track that sends to ``channels`` can play from as it is written, by the same numbers: the ones
+    its settings choose, its entries' too, and where its own settings choose none, the one its part starts on: map 1,
+    which channel 10 has and another channel is given (``system_exclusive.drum_part_messages``), and on channel 10 also
+    drum setup 1, which an XG System On puts it on (``xg_on``: the song sends one by name). What a reset later in the song
+    puts a part with a choice of its own back on, and what another track sends to the same channel, is not among them: the
+    performed read has that."""
     own, *entries = [[drum_map_number(system, settings[system][name]) for system, table in DRUM_PART_SETTINGS.items() for name in table if name in settings.get(system, {})]
                      for settings in (track, *(entry["settings"] for entry in track.get("system_exclusive", []) if "settings" in entry))]
-    starts = own or [drum_map_number(GS, 1), *([drum_map_number(XG, XG_PART_MODES[1])] if xg_on and channel == DRUM_CHANNEL else [])]
-    return {*starts, *(number for chosen in entries for number in chosen)}
+    starts = own or [drum_map_number(GS, 1), *([drum_map_number(XG, XG_PART_MODES[1])] if xg_on and DRUM_CHANNEL in channels else [])]
+    return {*starts, *(number for chosen in entries for number in chosen)} - {0}  # 0: an instrument's part, which plays from none
 
 
-def entry_messages(entry: dict[str, Any], channels: Mapping[int, int]) -> list[list[int]]:
-    """The bytes between F0 and F7 of each message an entry sends, in order. ``channels``: each track's channel, by the
-    track's id, for the effects that play on one track. A track's ``settings`` are more than system exclusive, so
-    ``smf.settings_messages`` makes them."""
+def entry_messages(entry: dict[str, Any], parts: Mapping[int, int]) -> list[list[int]]:
+    """The bytes between F0 and F7 of each message an entry sends, in order. ``parts``: the part each track's own channel
+    is, by the track's id, for the effects that play on one track. A track's ``settings`` are more than system exclusive,
+    so ``messages.settings_messages`` makes them."""
     if "synthesizer" in entry:
         return []
     if "message" in entry:
         return [list(RESET_MESSAGES[entry["message"]])]
     if "effects" in entry:
-        return effect_messages(entry["effects"], channels)
+        return effect_messages(entry["effects"], parts)
     if "master" in entry:
         return _master_messages(entry["master"])
     if "key_tuning" in entry:

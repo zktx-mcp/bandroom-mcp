@@ -1,6 +1,54 @@
-# Channel settings: tuning, GS and XG part settings, drum parts, single messages, order and track ends
+# Channels: ports and channels, tuning, GS and XG part settings, drum parts, single messages, order and track ends
 
-Only instrument tracks use MIDI channels. Vocal tracks do not count toward the channel limit (see `tools`). Besides the instrument, mix and bend range (see `mix`), an instrument track can set channel tuning, GS and XG part settings, what the studio's synthesizer alone has, channel mode messages, single channel messages and where its MIDI track ends. All are `set_track` settings, and all but the lists of placed messages can also be given to `create_track`. Every placed entry has an address: `section`, the `bar` counted in it, optional `beat` and `tick` (see Addresses in `structure`).
+An instrument track sends its MIDI to a port and a channel of it, and you choose both. Vocal tracks use none. Besides the instrument, mix and bend range (see `mix`), an instrument track can set channel tuning, GS and XG part settings, what the studio's synthesizer alone has, channel mode messages, single channel messages and where its MIDI track ends. All are `set_track` settings, and all but the lists of placed messages can also be given to `create_track`. Every placed entry has an address: `section`, the `bar` counted in it, optional `beat` and `tick` (see Addresses in `structure`).
+
+## Ports and channels
+
+A MIDI port has 16 channels, both counted from 1. A song can name ports 1 to 256, so it is not held to 16 channels. How many parts a player can play at once is its own: a port's number promises none. A track, a channel and the sound a channel plays are three things: several tracks can send to one channel, and one track to several.
+
+```json set_track
+{"track": "Strings", "port": 2, "channel": 1, "setup_channels": [{"channel": 2}, {"channel": 3}]}
+```
+
+| Setting | Meaning |
+|---|---|
+| `port` 1–256, `channel` 1–16 | Where the track's MIDI goes. It stays there whatever is added, deleted or moved, until you change it. |
+| `setup_channels` | Further channels that get the track's setup at the start of the song too: the instrument, the mix, tuning, `bend_range`, `gs`, `xg` and `synthesizer`. The whole list each time, each a `channel` with a `port` when it is another. One without a `port` is on the track's and moves with it; one with a `port` stays there. Reads give the list as you wrote it. |
+| `instrument_at_start` | `false`: the track sends no instrument, no kind of part (drums or pitched) and no default mix at the start. What it sets itself (a `mix` level of its own, tuning, `bend_range`, `gs` with a `drum_map`, `xg` with a `part_mode`) still goes out. `true` is the default. |
+
+- **A new track** given no `port` or `channel` takes the first channel nothing in the song names, port by port. A drum kit takes channel 10 first, and a pitched instrument leaves channel 10 free. With `port` alone it is the first free one of that port, with `channel` alone that channel of port 1.
+- **One note, curve or entry elsewhere.** A note, a curve of a clip, and an entry of `instrument_changes`, `mode_messages`, `channel_messages` or `settings` can give a `channel`, a `port` or both. What it leaves out is the track's own, and follows the track when the track moves. Any other `system_exclusive` entry can give a `port`: it carries its own addresses, so it takes no channel.
+- **The kind of part.** Where a track sends its instrument at the start, its channel is made what the instrument needs there, unless the track names a `drum_map` or `part_mode` itself: a drum part for a kit on any channel but 10, a pitched part for an instrument on channel 10. With `instrument_at_start: false`, on a channel only a note or an entry names, and at an `instrument_changes` entry, nothing does that by itself: the channel stays the kind it is (see Drums and a pitched sound on one channel below). What is sent is a Roland GS message: the studio's synthesizer takes it in every system but General MIDI 1, a device only when it follows GS. In General MIDI 1 keep kits on channel 10 of a port and pitched instruments off it. In XG (`xg_on`) keep pitched instruments off channel 10 of every port too: the studio's synthesizer keeps that part a drum part there, whatever asks otherwise, `xg` `part_mode` `normal` included, so the track plays a kit (`sound` in `detail="performed"` names it). The message still goes out for a device that takes it. For an XG device give `xg` `part_mode` (see Drum parts below), for a General MIDI 2 one the instrument's bank, 120 for a kit and 121 for a pitched sound (see An instrument by its numbers in `instruments`).
+- `detail="track"` gives `port`, `channel`, `setup_channels`, `other_channels` (those its notes, curves and entries name) and `shares_channel` (which tracks name the same channel). `channels` in `detail="performed"` gives each track's channels with the synthesizer's part each one is, counted from 0.
+
+### What each arrangement needs
+
+**A part whose notes bend apart**, such as a guitar with one channel for each string: put the channels in `setup_channels`, then name the channel on the notes and the bend of each string. In a clip, two bends then move two notes of one chord differently, in the MIDI file too:
+
+```json write_clips clip
+{"section": "A", "kind": "notes",
+ "notes": [{"position": "1:1:0", "pitch": "E4", "duration": "2n"}, {"position": "1:1:0", "pitch": "B4", "duration": "2n", "channel": 2}],
+ "bend": [{"points": [["1:1:0", 0], ["1:2:0", 2]]}, {"channel": 2, "points": [["1:1:0", 0], ["1:2:0", 1]]}]}
+```
+
+**Several tracks on one channel**, such as a right and a left hand of one piano, or a track of controllers alone beside the notes: give them the same `port` and `channel`. One track sets the channel up; give the others `instrument_at_start: false`, so that they do not send an instrument or a mix of their own over it. A channel has one instrument, one mix, one bend and one pedal at a time: whatever any of its tracks sends holds for all of them, the later message over the earlier (the tracks go out in the order they were created at one tick). Two tracks that play the same pitch at the same time there cannot be told apart by a note's end.
+
+**Drums and a pitched sound on one channel**, one after the other: a drum track stays a drum track and a pitched one pitched, so take one of each on the same `port` and `channel`. One of them sets the channel up; give the other `instrument_at_start: false`. Where one takes over, its own track says the kind of part and then selects the sound, both at one place. This is the pitched track, taking over at B:
+
+```json set_track
+{"track": "Keys", "system_exclusive": [{"section": "B", "bar": 1, "settings": {"gs": {"drum_map": 0}}}], "instrument_changes": [{"section": "B", "bar": 1, "instrument": "Acoustic Grand Piano"}]}
+```
+
+Where the drum track takes over, it does the same with `drum_map` 1 (or 2) and its kit. The kind of part goes out before the selection at the same place by itself. End the other track's notes before that place, and give the mix as curve points where the two differ. General MIDI 1 does not take the message, and in XG channel 10 of a port stays drums in the studio. A device that follows neither GS nor XG may keep the kind its channel has. Read `sound` in `detail="performed"` at both places: its `drums` says what the part really took.
+
+**A second port's synthesizer.** Ports set nothing up by themselves. A reset message, `effects`, `master` and the like can go to a port with `"port": 2` on the entry, which is what a second device needs. The studio plays every port on one synthesizer, so there a reset, the effects, drum maps, user drum sets, `master` values and voices are shared by all of them, whichever port the message went to, and one such message counts for the whole song.
+
+### How it goes into the MIDI file
+
+- Each track names its port with a MIDI Port event (FF 21) before what it sends, and again wherever something goes to another port. No current standard defines this event, so programs differ in what they do with it: some ignore it, some take one port for a whole track, and one may pass it over on a track that has no notes.
+- **A player that does not read it plays every port on the same 16 channels**: tracks of port 2 then take over the channels of port 1. Where a song must also play in another program, listen to the file there. Tell the person when a song uses more than one port. For a player that has one port, keep the song on port 1, sharing channels where the music allows it.
+- In the file `channel_prefixes` entries, on a track or the song, say which channel the texts after them are about (FF 20): `[{"section": "A", "bar": 1, "channel": 3}]`. The channel is of the track's port (the song's: port 1), or of the `port` the entry gives. A prefix holds until the next channel message or prefix of the same MIDI track, and changes no sound.
+- `device_name` (FF 09) names the device a track is meant for. It is a name only: `port` is what decides the channel here.
 
 ## Tuning
 
@@ -16,7 +64,7 @@ Only instrument tracks use MIDI channels. Vocal tracks do not count toward the c
 
 - A setting you never set is not sent, and the synthesizer uses its own (in tune, and its own vibrato depth). `unset: ["fine_tuning"]` (or the others) takes a setting away again.
 - `get_state` with `detail="track"` shows them.
-- In the MIDI file, explicit settings are sent at the start of the track as registered parameters. Fine tuning uses RPN 1, coarse tuning RPN 2 and modulation depth range RPN 5. The export sends bend range (RPN 0) when it differs from 2 semitones. Fine tuning uses 14 bits, so 100 cents comes out just under 100.
+- In the MIDI file, explicit settings are sent at the start of the track as registered parameters. Fine tuning uses RPN 1, coarse tuning RPN 2 and modulation depth range RPN 5. The export sends bend range (RPN 0) when the track sets one. Fine tuning uses 14 bits, so 100 cents comes out just under 100.
 - Check the performed values after a system reset. Bandroom does not resend these settings after a reset.
 - They hold from the start until a `settings` entry of the track or a reset changes them (see Settings from a bar on below). A `bend` curve glides, a `modulation` curve moves the vibrato within the `modulation_depth_range`, `transpose` moves a whole section (see `structure`), and a `master` entry tunes every track but drums (see `song_info`).
 - Drum channels commonly ignore channel tuning. To tune one drum, use the drum pitch NRPNs (`[24, n]`, `[25, n]`; see `automation`).
@@ -32,9 +80,10 @@ A `settings` entry in the track's `system_exclusive` changes settings at a place
 - It takes `bend_range`, `fine_tuning`, `coarse_tuning`, `modulation_depth_range`, `gs`, `xg` and `synthesizer`, with values as `set_track` takes them, and `octave_tuning`, which only an entry takes.
 - `{}` sends the track's own settings again: what the track itself sets of tuning, `bend_range`, `gs`, `xg` and `synthesizer`. Of what entries before it set and the track does not, it takes back four things, each only while it still holds: `bend_range` to 2, `octave_tuning` to 0, the `synthesizer` settings to their defaults, and a part `pan` to the mix. A pan a curve has set since then stays, and so does a `gs` `scale_tuning` given after the `octave_tuning`. The mix's pan goes out on the track's channel, as the whole mix does, so it does not reach the track's part while `data` has that part listen to another channel or none: end a part `pan` there by a number, for example `{"gs": {"pan": 64}}`.
 - Anything else an earlier entry set stays until something else sets it, as `scale_tuning` does in B above: give its value to take it back (all 0), or `{}` where the track has one of its own.
-- It works while notes and key bends hold. `fine_tuning`, `coarse_tuning`, `modulation_depth_range` and `bend_range` reach every part that receives the track's channel; `octave_tuning`, `gs`, `xg` and `synthesizer` reach only the track's own part (see the last section).
+- It works while notes and key bends hold. `fine_tuning`, `coarse_tuning`, `modulation_depth_range` and `bend_range` reach every part that receives the channel it goes to; `octave_tuning`, `gs`, `xg` and `synthesizer` reach only that channel's own part (see the last section).
+- It goes to the track's channel, or to the `channel` and `port` it gives: one entry for each further channel that should change. On a channel that several tracks share it changes the channel for all of them.
 - `octave_tuning` is twelve whole numbers from −100 to 99 cents, C to B, for example `{"octave_tuning": [0, 0, 0, 0, -14, 0, 0, 0, 0, 0, 0, -12]}`. It tunes the same table as `gs` `scale_tuning`, over a wider span and in General MIDI too, and the later of the two holds.
-- `bend_range` changes how far a full bend reaches from there on. Bends stay the semitones you wrote: each one is sent for the range in force where it plays, and a bend that still holds is sent again so its pitch does not jump. A new bend wider than the range in force anywhere it plays is refused, and so is a new range narrower than a bend that plays in it; what the track gives at other places does not matter. A point the song does not play is held to the widest range the track gives. A bend already written that a change of structure or a reset message leaves too wide is kept, plays as far as the range goes, and is listed while its track has a channel (`TOO_MANY_TRACKS` in `errors`): `tracks_beyond_bend_range` in write answers, `bends_beyond_range` in `detail="track"`, and a note on the track in the studio.
+- `bend_range` changes how far a full bend reaches from there on. Bends stay the semitones you wrote: each one is sent for the range in force on its channel where it plays, whichever track gave that range, and a bend that still holds is sent again so its pitch does not jump. A new bend wider than the range in force anywhere it plays is refused, and so is a new range narrower than a bend that plays in it; what is given at other places does not matter. A point the song does not play is held to the widest range the song gives its channel. A channel no track sets up has 2 semitones until an entry gives another, so name a string's channel in `setup_channels`. A bend already written that a change of structure, a move to another channel or a reset message leaves too wide is kept, plays as far as the range goes, and is listed: `tracks_beyond_bend_range` in write answers, `bends_beyond_range` in `detail="track"`, and a note on the track in the studio.
 - `synthesizer` takes the settings of the last table below, a value for each; `null` only for `interpolation` and `retrigger`, which then follow the song's. A changed `key_shift` ends the notes the track is sounding (a drum track's go on), so place it where they have ended.
 - After a reset in the middle of the song, put `{}` at the same place to give the track its settings back. A reset takes the instrument and the mix too: select the instrument again with an `instrument_changes` entry there, and give the mix as `controllers` points of the clip. With that entry beside it, `{}` also makes a drum track's channel its drum part again.
 - After a reset message, General MIDI System Off given as `data` included (see `song_info`), the bend range is the studio synthesizer's 2 semitones until an entry gives another, whatever the track's own is. Bends that held end there and do not come back.
@@ -42,7 +91,7 @@ A `settings` entry in the track's `system_exclusive` changes settings at a place
 
 ## GS part settings
 
-A Roland GS synthesizer keeps settings for each part (channel) that no channel message reaches. `gs` sets them for the track's part; Bandroom addresses them to whichever channel the track plays on. `unset: ["gs"]` takes them all away.
+A Roland GS synthesizer keeps settings for each part (channel) that no channel message reaches. `gs` sets them for the part of the track's channel, and of each of its `setup_channels`; Bandroom writes the address. `unset: ["gs"]` takes them all away.
 
 What a channel message already sets is set that way instead (instrument, `mix`, tuning, `bend_range`), but `pan`, for the random placement no channel message has, and `poly`. The receive channel, tone map and part key shift have no name here: send them as `data` (see the last section).
 
@@ -62,7 +111,7 @@ What a channel message already sets is set that way instead (instrument, `mix`, 
 | `<source>_to_<destination>` | see below | How far a controller moves a part of the sound. |
 | `eq` | `true`, `false` | Whether the song's equalizer (see `mix`) works on this track; on by default. |
 | `efx` | `true`, `false` | Whether the track goes through the GS insertion effect; off by default. `set_effects` chooses the effect as `gs_insertion` (see `effects`), which every track with this on shares. |
-| `drum_map` | 1, 2 | Drum tracks only: the drum map the track plays from (see Drum parts below). |
+| `drum_map` | 0, 1, 2 | The drum map a drum track plays from (see Drum parts below); 0 makes the part a pitched one, the only value a pitched track takes. |
 
 Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure`, `cc1` or `cc2`; a destination is `pitch` (semitones, −24 to 24), `filter_cutoff`, `amplitude`, `lfo1_rate`, `lfo2_rate` (−64 to 63, 0 is no change) or `lfo1_pitch`, `lfo1_filter`, `lfo1_amplitude`, `lfo2_pitch`, `lfo2_filter`, `lfo2_amplitude` (vibrato, wah and tremolo depth: 0–127, 0 is none). For example `channel_pressure_to_lfo1_pitch: 40` brings in vibrato as the player presses harder, and `cc1_to_filter_cutoff: 36` opens the filter with controller 16. Bend to pitch is the track's own `bend_range` instead. `modulation_to_lfo1_pitch` is GS's own vibrato depth for the modulation wheel, beside the track's `modulation_depth_range`; set one of them.
 
@@ -99,19 +148,19 @@ Controllers: a source is `modulation`, `bend`, `channel_pressure`, `key_pressure
 | `dry_level` | 0–127 | How loud the track sounds beside its effects; 127 is full. It works only in XG while `xg_variation` is connected as `system` (see `effects`). |
 | `cc1_controller`, `cc2_controller` | 0–95 | As in GS. |
 | `<source>_to_<destination>` | as in GS | The same six sources; the destinations are `pitch`, `filter_cutoff`, `amplitude`, `lfo1_pitch`, `lfo1_filter` and `lfo1_amplitude`. `bend` to `pitch` is the track's `bend_range` and `modulation` to `lfo1_pitch` its `modulation_depth_range`. |
-| `part_mode` | `drum`, `drum_setup1` to `drum_setup16` | Drum tracks only (see Drum parts below). |
+| `part_mode` | `normal`, `drum`, `drum_setup1` to `drum_setup16` | What a drum track plays as (see Drum parts below); `normal` asks for a pitched part, the only value a pitched track takes. In XG the studio's synthesizer does not take it on channel 10 of a port. |
 
 - Set controller depths (`<source>_to_<destination>`) in `gs` or in `xg`, not in both: the synthesizer keeps one table of them, and an XG message clears what GS messages set there. `xg` is sent last.
 - XG scale tuning is not offered, because the studio's synthesizer does not play it; `gs` `scale_tuning` and an entry's `octave_tuning` work in XG too.
 
 ## Drum parts
 
-A drum track plays as a drum part from the start: the first on channel 10, the others by a GS message. Choose the part yourself when single keys of its kit are to change, or when the song plays in XG:
+A drum track that sends its instrument at the start plays as a drum part from there: on channel 10 of a port as it is, on any other channel by a GS message (see Ports and channels above). One that does not plays on what its channel is. Choose the part yourself when single keys of its kit are to change, or when the song plays in XG:
 
 - `gs` `drum_map`: drum map 1 or 2 (GS).
 - `xg` `part_mode`: `drum`, which no `xg_setup` reaches, or `drum_setup1` to `drum_setup16`, whose keys `xg_setup` changes. An XG device asks for the kit itself by a drum bank, which can change the kit you hear in the studio (see `instruments`).
 
-`drum_keys` reaches every track on that map or setup, so tracks on the same one share what it sets. The studio's synthesizer keeps one number for GS and XG together: `gs_map` 1 is `part_mode` `drum`, `gs_map` 2 is `xg_setup` 1, and `xg_setup` 2 to 16 have no GS map. Give a track one of its own to keep its keys to itself, which holds until a reset. One that chooses none starts on `gs_map` 1; in XG the track on MIDI channel 10 starts on `xg_setup` 1. `shared_addresses` in `get_state` names the tracks that can be on one as the song is written, so it is no proof that a key is a track's alone: it does not follow messages given as `data`, nor any reset, `gs_reset`, `gm_on`, `gm2_on` and `xg_on` included. A reset puts every part back on what the system starts it with, and from there `drum_keys` can reach a track the list does not name. Give each drum track its kit and map back there (an `instrument_changes` entry and a `settings` entry of `{}`; see Settings from a bar on), and look at the performed read after the reset: `drumMap` is the number each part holds, `gs_map` as it is and `xg_setup` plus 1, and values such as `drum 38 level` are what it holds for a key.
+`drum_keys` reaches every track on that map or setup, so tracks on the same one share what it sets. The studio's synthesizer keeps one number for GS and XG together: `gs_map` 1 is `part_mode` `drum`, `gs_map` 2 is `xg_setup` 1, and `xg_setup` 2 to 16 have no GS map. Give a track one of its own to keep its keys to itself, which holds until a reset. One that chooses none starts on `gs_map` 1; in XG a track on channel 10 of a port starts on `xg_setup` 1. The maps and setups are the whole synthesizer's: tracks of different ports on one share it in the studio, where two devices would each have their own. `shared_addresses` in `get_state` names the tracks that can be on one as the song is written, so it is no proof that a key is a track's alone: it does not follow messages given as `data`, nor any reset, `gs_reset`, `gm_on`, `gm2_on` and `xg_on` included. A reset puts every part back on what the system starts it with, and from there `drum_keys` can reach a track the list does not name. Give each drum track its kit and map back there (an `instrument_changes` entry and a `settings` entry of `{}`; see Settings from a bar on), and look at the performed read after the reset: `drumMap` is the number each part holds, `gs_map` as it is and `xg_setup` plus 1, and values such as `drum 38 level` are what it holds for a key.
 
 What a key does goes in the track's `system_exclusive` as `drum_keys`, with the map or setup the track plays from, for example `{"section": "Intro", "bar": 1, "drum_keys": {"gs_map": 1, "keys": [{"key": 46, "assign_group": 1}, {"key": 42, "assign_group": 1}]}}` (or `"xg_setup": 1`):
 
@@ -133,7 +182,7 @@ What a key does goes in the track's `system_exclusive` as `drum_keys`, with the 
 
 ## The studio synthesizer's settings of a track
 
-`synthesizer` sets what no MIDI message carries for the track's channel, from the start of the song until a `settings` entry changes it:
+`synthesizer` sets what no MIDI message carries for the track's channel and its `setup_channels`, from the start of the song until a `settings` entry changes it. Where tracks that share a channel both set one, the later track's holds:
 
 ```json set_track synthesizer
 {"key_shift": 12, "pan": -0.3, "interpolation": "sinc32"}
@@ -229,7 +278,7 @@ Every track of a MIDI file has an end (its End of Track), after its last event. 
 
 ## Two parts on one channel, or a part on none
 
-A track sends on its MIDI channel, and the synthesizer's part of the same number plays it. For two sounds on the same notes, a second track with a copy of the clips is enough and keeps a mix of its own. To have a part listen to another channel, or to none, from a bar on, send the message as `data`:
+A track sends on its MIDI channel, and the synthesizer's part of the same number on that port plays it. This section counts channels and parts within one port. The song's own entries go to port 1, and an entry on a track to the track's port; give the entry a `port` for the parts of another. For two sounds on the same notes, a second track with a copy of the clips on a channel of its own is enough and keeps a mix of its own. To have a part listen to another channel, or to none, from a bar on, send the message as `data`:
 
 ```json set_song_info system_exclusive
 [{"section": "A", "bar": 1, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]}, {"section": "B", "bar": 1, "data": [65, 16, 66, 18, 64, 18, 2, 1, 43]}]
@@ -239,7 +288,8 @@ From A the part of channel 2 plays channel 1 beside channel 1's own part, and fr
 
 - GS: `[65, 16, 66, 18, 64, P, 2, C, S]`. `P` is 16 plus the part's number: the channel itself for channels 1–9, 0 for channel 10, the channel less 1 for 11–16. `C` is the channel to receive, less 1, or 16 for none. `S` is 128 less the remainder of 66 + `P` + `C` divided by 128, and 0 when that gives 128.
 - XG: `[67, 16, 76, 8, N, 4, C]`. `N` is the part's channel less 1, `C` the channel to receive less 1, or 127 for none.
-- The first drum track is on channel 10; the others take 1–9 and 11–16 in track order. `receivers` in `detail="performed"` gives each track's parts, counted from 0: part 1 is channel 2's. Read it again after adding or deleting tracks, since the channels can move.
+- `detail="track"` gives a track's `port` and `channel`. In `detail="performed"`, `receivers` gives each track's parts, counted from 0, 16 to a port and port 1 first: part 1 is channel 2 of port 1. The ports the MIDI file sends to come before those that get only what the file cannot carry (see Which part an XG effect plays on in `effects`). For a track that sends to several channels, `receivers_by_channel` gives the parts of each. `channels` there gives the part each channel is.
+- The bytes are sent as you write them. They can reach another track's part, and even another port's: the studio's synthesizer reads a GS block B address (80 in place of 64) as the part 16 further on, which is the same channel of the next port in that order, not always the next higher number. Before you write such an address, read which part each channel is in `channels`. Read the performed values after such a message.
 - The part starts with the sound, mix and settings it has at that bar. From there it takes every message of the channel it listens to: notes, curves and pedals, and also an instrument change, mix values and tuning sent later. `gs`, `xg` and `synthesizer` settings go to one part, the one with the number of the track's channel. A track whose channel no part receives is not heard.
 - A reset gives every part its own channel back. General MIDI 1 ignores these messages.
 
@@ -256,10 +306,10 @@ A part that listens to another part's channel can still be set by itself, by mes
 ]
 ```
 
-1. **Choose the part.** Read `detail="performed"`: a part in no track's `receivers` is free. One a track plays on loses that track's own notes to it while it listens elsewhere.
+1. **Choose the part.** Read `detail="performed"`: a part in no track's `receivers` is free. A later track with no channel given can take its channel, so give new tracks theirs. A part a track plays on loses that track's own notes to it while it listens elsewhere.
 2. **Make the bytes.** GS: `[65, 16, 66, 18, 64, Q, A, V, S]`, with `Q` (16, 32 or 64 plus the part's number, counted as `P` above), address `A` and value `V` from the table. `S` is 128 less the remainder of 64 + `Q` + `A` + every value divided by 128, and 0 when that gives 128: above, 64 + 18 + 25 + 60 = 167, remainder 39, so 89. XG: `[67, 16, 76, 8, N, A, V]`, with no check byte.
 3. **Place them.** Among what is sent at one tick, `data` goes before the instrument, the mix, tuning and curves, and the layer takes those from the channel it listens to. So where the track sends an instrument or a value too (the start of the song, an `instrument_changes` entry, `{}`, a point of a curve), put the layer's messages on that track, as here, with `tick_order` 1, and give the notes that start there `tick_order` 2 (see Order at one tick). Nothing has to move in time. In the song's own list they would go before all that the track sends there. Later instruments and values of the track replace the layer's again.
-4. **Check.** The performed read lists the part in that track's `receivers`, and its `parts` give the sound and values it holds from there. Moving, adding or deleting tracks can move the channels, so read it again after that.
+4. **Check.** The performed read lists the part in that track's `receivers`, and its `parts` give the sound and values it holds from there. When you give the track another port or channel, change the bytes to match and read it again.
 
 | What | GS `Q`, `A` | GS `V` | XG `A` | XG `V` |
 |---|---|---|---|---|

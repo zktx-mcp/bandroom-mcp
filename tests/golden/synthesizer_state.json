@@ -359,6 +359,7 @@
  "tracks": {
   "Air": {
    "bend_range": 12,
+   "channel": 1,
    "fine_tuning": -25,
    "gs": {
     "velocity_sense_depth": 80
@@ -366,6 +367,7 @@
    "id": 4,
    "instrument": "gm.flute@1",
    "owner": "ai.main",
+   "port": 1,
    "style": "",
    "synthesizer": {
     "gain": 0.8,
@@ -416,12 +418,14 @@
    }
   },
   "Kit": {
+   "channel": 10,
    "gs": {
     "drum_map": 2
    },
    "id": 5,
    "instrument": "gm.drum_kit@1",
    "owner": "ai.main",
+   "port": 1,
    "style": "",
    "system_exclusive": [
     {

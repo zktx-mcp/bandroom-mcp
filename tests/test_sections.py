@@ -23,7 +23,7 @@ LEAD = {
     "section": "A", "kind": "notes",
     "notes": [{"position": "1:4:0", "pitch": "C5", "duration": "1n"}, {"position": "2:1:0", "pitch": "D5", "duration": "4n", "lyric": "la "}, {"position": "3:4:0", "pitch": "E5", "duration": "1n"}],
     "controllers": [{"controller": "expression", "points": [["1:1:0", 20], ["4:1:0", 110]], "shape": "smooth"}, {"controller": "pan", "points": [["1:1:0", 30]]}],
-    "bend": {"points": [["2:3:0", 0], ["4:3:0", 1.5]]},
+    "bend": [{"points": [["2:3:0", 0], ["4:3:0", 1.5]]}],
 }
 
 
@@ -109,7 +109,7 @@ def test_a_cut_move_reads_back_as_written_and_can_be_changed(written) -> None:
     payload(copy(written, name="Mid", copy_bars=[2, 3]))
     lead = clip(written, "Lead", "Mid")
     assert lead["controllers"][0]["points"] == [{"position": "1:1:0", "from": [-BAR, 20], "to": [2 * BAR, 110], "ticks": 2 * BAR}]
-    assert lead["bend"]["points"] == [{"position": "1:3:0", "from": [0, 0], "to": [2 * BAR, 1.5], "ticks": 2 * BAR - 960}]
+    assert lead["bend"][0]["points"] == [{"position": "1:3:0", "from": [0, 0], "to": [2 * BAR, 1.5], "ticks": 2 * BAR - 960}]
     assert error(tool(written, "write_clips", {"track": "Lead", "clips": [lead]}))["code"] == "NO_CHANGE"
     section = payload(tool(written, "get_state", {"detail": "section", "section": "Mid"}))
     assert section["tempo_map"] == [{"bar": 1, "from": [-BAR, 100], "to": [2 * BAR, 60], "ticks": 2 * BAR}]

@@ -67,23 +67,38 @@
    "A": {
     "author": "ai.main",
     "clip": {
-     "bend": {
-      "points": [
-       [
-        "1:2:0",
-        0
-       ],
-       [
-        "1:2:240",
-        -1.5,
-        "smooth"
-       ],
-       [
-        "1:3:0",
-        0
+     "bend": [
+      {
+       "points": [
+        [
+         "1:2:0",
+         0
+        ],
+        [
+         "1:2:240",
+         -1.5,
+         "smooth"
+        ],
+        [
+         "1:3:0",
+         0
+        ]
        ]
-      ]
-     },
+      },
+      {
+       "channel": 3,
+       "points": [
+        [
+         "1:3:0",
+         0
+        ],
+        [
+         "2:1:0",
+         5
+        ]
+       ]
+      }
+     ],
      "controllers": [
       {
        "controller": "expression",
@@ -188,23 +203,38 @@
    "A2": {
     "author": "ai.main",
     "clip": {
-     "bend": {
-      "points": [
-       [
-        "1:2:0",
-        0
-       ],
-       [
-        "1:2:240",
-        -1.5,
-        "smooth"
-       ],
-       [
-        "1:3:0",
-        0
+     "bend": [
+      {
+       "points": [
+        [
+         "1:2:0",
+         0
+        ],
+        [
+         "1:2:240",
+         -1.5,
+         "smooth"
+        ],
+        [
+         "1:3:0",
+         0
+        ]
        ]
-      ]
-     },
+      },
+      {
+       "channel": 3,
+       "points": [
+        [
+         "1:3:0",
+         0
+        ],
+        [
+         "2:1:0",
+         5
+        ]
+       ]
+      }
+     ],
      "controllers": [
       {
        "controller": "expression",
@@ -239,11 +269,20 @@
        "velocity": 90
       },
       {
+       "channel": 3,
        "duration": 1440,
        "end_tick_order": 1,
        "pitch": "D5",
        "position": "1:3:0",
        "velocity": 84
+      },
+      {
+       "channel": 1,
+       "duration": "4n",
+       "pitch": "D4",
+       "port": 2,
+       "position": "1:3:0",
+       "velocity": 70
       }
      ],
      "parameters": [
@@ -267,7 +306,7 @@
      ],
      "section": "A2"
     },
-    "compiled_hash": "48110197c8fd9aadc9291855ffe2ca980857500a922cee6c0e0a01264a6a71f4",
+    "compiled_hash": "d92f192e392b2a9a93ffd906055685ba756cde17d7c2592cf08fe3ad5456d598",
     "compiler": "notes/1",
     "revision": 8
    }
@@ -376,6 +415,7 @@
  },
  "tracks": {
   "Kit": {
+   "channel": 10,
    "gs": {
     "eq": false
    },
@@ -389,6 +429,7 @@
     }
    ],
    "owner": "ai.main",
+   "port": 1,
    "style": "",
    "track_end": {
     "bar": 2,
@@ -397,6 +438,7 @@
   },
   "Lead": {
    "bend_range": 7,
+   "channel": 1,
    "channel_messages": [
     {
      "bar": 1,
@@ -424,6 +466,13 @@
      "pitch_bend": -2048,
      "section": "3.2",
      "tick_order": 1
+    }
+   ],
+   "channel_prefixes": [
+    {
+     "bar": 1,
+     "channel": 3,
+     "section": "3.1"
     }
    ],
    "coarse_tuning": -12,
@@ -500,6 +549,16 @@
    ],
    "modulation_depth_range": 0.75,
    "owner": "ai.main",
+   "port": 1,
+   "setup_channels": [
+    {
+     "channel": 3
+    },
+    {
+     "channel": 1,
+     "port": 2
+    }
+   ],
    "style": "saw lead",
    "texts": [
     {

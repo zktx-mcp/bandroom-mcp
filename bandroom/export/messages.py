@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 import mido
 
 from bandroom.core.gm import instrument_name
-from bandroom.dsl.automation import DEFAULT_BEND_RANGE, bend_range_of
+from bandroom.dsl.automation import bend_range_of
 from bandroom.export.effects import OWN_REVERB_DATA
 from bandroom.export.exclusive_entries import octave_tuning_message
 from bandroom.export.system_exclusive import part_messages
@@ -86,12 +86,11 @@ def program_messages(channel: int, patch: Patch) -> list[mido.Message]:
 def rpn_values(track: dict[str, Any], *, ranged: bool = False) -> list[tuple[int, int, int]]:
     """The registered parameters a track sets, as (parameter, data entry MSB, LSB): bend range (semitones and cents),
     fine tuning (cents as 14 bits, 8192 in tune), coarse tuning (semitones, 64 in tune) and modulation depth range
-    (semitones and 128ths of one). ``ranged``: the bend range also where it is the default every channel starts with,
-    for a place where the channel may hold another."""
+    (semitones and 128ths of one). ``ranged``: the bend range also where the track sets none, the default every channel
+    starts with, for a place where the channel may hold another."""
     out: list[tuple[int, int, int]] = []
-    bend_range = bend_range_of(track)
-    if ranged or bend_range != DEFAULT_BEND_RANGE:
-        out.append((RPN_BEND_RANGE, *divmod(whole_cents(bend_range), CENTS_PER_SEMITONE)))
+    if ranged or "bend_range" in track:
+        out.append((RPN_BEND_RANGE, *divmod(whole_cents(bend_range_of(track)), CENTS_PER_SEMITONE)))
     if "fine_tuning" in track:
         out.append((RPN_FINE_TUNING, *data_entry(CENTER_14_BIT + track["fine_tuning"] * CENTER_14_BIT / CENTS_PER_SEMITONE)))
     if "coarse_tuning" in track:
@@ -146,7 +145,7 @@ def channel_message(channel: int, entry: dict[str, Any]) -> mido.Message:
 
 def settings_messages(channel: int, settings: dict[str, Any], *, ranged: bool = False, in_tune: bool = False) -> list[mido.Message]:
     """What sets ``settings`` (a track's, or an entry's of it) on its channel: the bend range and tuning among them,
-    then the GS and XG part settings. ``ranged``: the bend range also where it is the default (``rpn_values``);
+    then the GS and XG part settings. ``ranged``: the bend range also where they give none (``rpn_values``);
     ``in_tune``: the octave's keys back in tune, before the part settings, whose scale tuning is to stand."""
     out = rpn_messages(channel, rpn_values(settings, ranged=ranged))
     if in_tune:

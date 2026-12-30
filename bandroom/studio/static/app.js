@@ -671,16 +671,16 @@ function renderHeads() {
   offerHeads();
 }
 
-// What the track sets on its channel besides the sound's name: bank numbers that are not 0, tuning, modulation depth range,
-// GS part settings, and its system exclusive and sequencer-specific events.
+// Where the track goes and what it sets there besides the sound's name: its port and channel, the further ones it sets up
+// at its start (on its own port where one names none), the others it sends to, the tracks that share them, bank numbers
+// that are not 0, tuning, modulation depth range, GS part settings, and its system exclusive and sequencer-specific events.
 function channelNote(t) {
-  const parts = [];
-  if (t.channel == null)
-    parts.push(
-      t.plays
-        ? "finds no channel: the song has more playing tracks than a MIDI file carries, so the file is not rewritten until tracks are emptied, deleted or combined"
-        : "plays nothing, so it gave its channel up: its sound settings are not sent",
-    );
+  const parts = [`Port ${t.port}, channel ${t.channel}`];
+  const places = (channels) => channels.map((c) => `port ${c.port ?? t.port} channel ${c.channel}`).join(", ");
+  if (t.setup_channels) parts.push(`also sets up ${places(t.setup_channels)}`);
+  if (t.other_channels) parts.push(`also sends to ${places(t.other_channels)}`);
+  if (t.shares_channel) parts.push(...Object.entries(t.shares_channel).map(([where, tracks]) => `shares ${where} with ${tracks.join(", ")}`));
+  if (t.instrument_at_start === false) parts.push("sends no instrument at its start");
   if (t.bank || t.bank_lsb) parts.push(`Written at start: program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
@@ -852,11 +852,11 @@ async function setOwner(track, owner, project) {
 
 // What a track's parts have selected where the playhead is, as the synthesizer holds it, for every display of it (the
 // head's button and hover text, the piano roll's title, the picker's current mark): each part that receives the
-// track's channel there, with its sound (a chosen preset or null with a sound_reason distinguishing a miss from
-// an unobserved selection). The list is empty where no part receives the channel. Null when the track has
-// no channel or what the synthesizer holds cannot be read.
+// track's channels there, with its sound (a chosen preset, or null with a sound_reason distinguishing a miss, an
+// unobserved selection and a sound that cannot be played). The list is empty where no part receives one. Null when what
+// the synthesizer holds cannot be read.
 export function soundsHere(t) {
-  if (t.channel == null || studio.song.held_unavailable) return null;
+  if (studio.song.held_unavailable) return null;
   return spanAt(t.sounds, studio.playhead ?? 0)?.[1] ?? [];
 }
 
@@ -867,22 +867,20 @@ export function soundsHere(t) {
 // (``held_limit``, the last line). A preset is given by where its soundfont files it: a kit of the drum bank by its
 // program, any other preset by its program and bank, and whether the synthesizer takes it as a drum kit.
 // The written starting instrument stays in the editing information even without a selection, with the soundfont it
-// plays from as the work keeps it (``resource``), whichever soundfont is the default now. A track whose sound cannot be
-// played (``lacking``) sends the synthesizer nothing: its head says why.
+// plays from as the work keeps it (``resource``), whichever soundfont is the default now. A track with notes that need a
+// sound that cannot be played (``lacking``, `needed`), its own or that of a track it shares a channel with, is not
+// played: its head says why. `needed` is null when the synthesizer's read failed, which alone tells whose notes need it.
 function soundText(t) {
   const here = soundsHere(t);
   const kept = t.resource ? `plays from ${t.resource.soundfont}` : "keeps no soundfont, so it plays nothing until its sound is chosen again";
   const written = `Written at start: ${t.instrument_name}; ${kept}`;
-  if (t.lacking?.length)
-    return { name: "cannot be played", file: null, lines: [...t.lacking.map((e) => `${e.soundfont ?? "No soundfont"}: ${e.message}`), "It is not played: switch it off to play the rest.", written] };
-  if (!here) {
-    // what the file sends of a track without a channel (none when the song cannot be sent)
-    const still = t.exclusive_played?.length ? " Its exclusive events are still sent." : "";
-    if (t.channel == null) return { name: "no channel", file: null, lines: [`The track has no channel, so no part receives its channel messages.${still}`, written] };
-    return { name: "read unavailable", file: null, lines: ["What the synthesizer holds cannot be read.", written] };
-  }
+  const lacks = (t.lacking ?? []).map((e) => `${e.track === t.track ? "" : `${e.track}'s sound, `}${e.soundfont ?? "No soundfont"}: ${e.message}`);
+  if (t.lacking?.some((e) => e.needed))
+    return { name: "cannot be played", file: null, lines: [...lacks, "It is not played: switch it off to play the rest.", written] };
+  const unread = lacks.length ? ["Whose notes need that sound is not known, so the song is not played unless every instrument track is switched off."] : [];
+  if (!here) return { name: "read unavailable", file: null, lines: ["What the synthesizer holds cannot be read.", ...lacks, ...unread, written] };
   const limit = studio.song.held_limit;
-  if (!here.length) return { name: "not received", file: null, lines: [`No part receives channel ${t.channel + 1} here.`, written, limit] };
+  if (!here.length) return { name: "not received", file: null, lines: [`No part receives ${t.receivers_by_channel ? "a channel it sends to" : `port ${t.port} channel ${t.channel}`} here.`, written, limit] };
   const numbers = (s) =>
     `program ${s.program}, bank ${s.bank}, bank LSB ${s.bank_lsb}${s.drum_bank ? " in the drum bank" : s.drums ? ", a drum kit to the synthesizer" : ""}`;
   const parts = here.map(({ part, sound, sound_reason }) => {
@@ -891,6 +889,8 @@ function soundText(t) {
       if (sound_reason.code === "no_preset") {
         return { name: "no preset", file: null, line: `${who} found no preset for ${numbers(sound_reason.requested)}` };
       }
+      if (sound_reason.message)
+        return { name: "cannot be played", file: null, line: `${who} has a sound selected that cannot be played. ${sound_reason.soundfont ?? "No soundfont"}: ${sound_reason.message}` };
       return { name: "selection unknown", file: null, line: `${who} has no recorded selection here.` };
     }
     const file = sound.soundfont ?? null; // the file the preset came from, the default one too
@@ -1203,15 +1203,23 @@ function drawCurves() {
 // The synthesizer's own settings, of the song or of a track: each the same over the whole song.
 const settingLanes = (settings) => Object.entries(settings ?? {}).map(([name, value]) => ({ name: `synthesizer ${name}`, points: [[0, value]] }));
 
-// A track's lanes as the panel lists them: which parts receive its channel ("none" where no part does), then the
-// values of each of those parts and where the keys of a user drum set it struck were taken from, with the part in the
-// name when there are several, then the synthesizer's own settings of the track.
+// A track's lanes as the panel lists them: which parts receive the channel it sends to ("none" where no part does), a lane
+// for each channel when it sends to several (``receivers_by_channel``), then the values of each of those parts, where the keys of a user drum set it struck were taken from and the synthesizer's own
+// settings of each part, with the part in the name when there are several.
 function trackLanes(track) {
   if (!track?.receivers.length) return [];
-  const receiving = { name: "receiving parts", points: track.receivers.map(([tick, parts]) => [tick, parts.length ? parts.map((p) => p + 1).join(", ") : "none"]) };
-  const held = [...track.lanes, ...(track.user_drum_keys ?? [])];
+  const named = (parts) => (parts.length ? parts.map((p) => p + 1).join(", ") : "none");
+  const byChannel = track.receivers_by_channel;
+  const receiving = byChannel
+    ? Object.keys(byChannel[0][1]).map((channel) => ({
+        name: `parts receiving ${channel}`,
+        points: byChannel.map(([tick, parts]) => [tick, named(parts[channel])]).filter(([, now], n, all) => !n || all[n - 1][1] !== now),
+      }))
+    : [{ name: "receiving parts", points: track.receivers.map(([tick, parts]) => [tick, named(parts)]) }];
+  const own = Object.entries(track.synthesizer_settings ?? {}).flatMap(([part, settings]) => settingLanes(settings).map((c) => ({ ...c, part: Number(part) })));
+  const held = [...track.lanes, ...(track.user_drum_keys ?? []), ...own];
   const several = new Set(held.map((c) => c.part)).size > 1;
-  return [receiving, ...held.map((c) => (several ? { ...c, label: `part ${c.part + 1} ${c.name}` } : c)), ...settingLanes(track.synthesizer_settings)];
+  return [...receiving, ...held.map((c) => (several ? { ...c, label: `part ${c.part + 1} ${c.name}` } : c))];
 }
 
 // What switches a lane off in a panel: its owner, its part (when it is a part's) and its name.

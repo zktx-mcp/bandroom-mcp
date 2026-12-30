@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from bandroom.core.tags import authors as tag_authors, describe_location, listing as tag_listing, live_tags, shown as tag_shown
+from bandroom.core.destinations import Destination, own_destination, setup_destinations, users
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import (
     SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, named_entry, place_tick, section_names_by_id, song_layout,
@@ -16,16 +17,16 @@ from bandroom.core.inputs import in_song, require_kind, track_of
 from bandroom.core.matching import OneForOne
 from bandroom.core.signature import entry_label
 from bandroom.core.state import (
-    SONG_PLACED, SONG_UNSETTABLE, TRACK_END, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
+    INSTRUMENT_AT_START, SETUP_CHANNELS, SONG_PLACED, SONG_UNSETTABLE, TRACK_END, TRACK_EXTRAS, TRACK_PLACED, VOCAL, VOCAL_SETTINGS, agents, body_drums, instrument_tracks, is_drums, is_vocal,
     latest_version, library_body, library_ref, main_agent, ordered_tracks, patch_numbers, track_names_by_id, vocal_tracks, written_entry, written_patch,
 )
 from bandroom.core.sound_settings import shown_effects, shown_entry
 from bandroom.dsl.compile import Compiled, clip_positions, curve_at, part_of
 from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pitch_name, shifted
-from bandroom.dsl.automation import bend_range_of, curve_name
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE
-from bandroom.export.automation import Sent, played_entries
+from bandroom.dsl.automation import curve_name
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE, ROUTE_FIELDS, Route
+from bandroom.export.automation import CARRIED, Sent
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_SETS, drum_maps, shared_address, written_drum_map
 from bandroom.export.messages import in_file
@@ -34,7 +35,7 @@ from bandroom.export.synthesizer import PART_SYNTHESIZER
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 from bandroom.midi.read import TEXT_FIELDS, message_event, text_of
 from bandroom.export.smf import (
-    LYRICS, NOTE_LYRIC, Sending, bends_beyond, bends_beyond_range, beyond_places, last_build, lyric_events, sending, track_channels, unmet_ends,
+    LYRICS, NOTE_LYRIC, Scheduled, Sending, TrackSending, bends_beyond, bends_beyond_range, beyond_places, last_build, lyric_events, sending, sends_exclusive_data, unmet_ends,
 )
 from bandroom.core.lyrics import (
     CURRENT, FIRST_NOTE, STALE, SUNG_BY, WRITTEN, Fitted, fitted, melody_identity, pieces, sung_on, vocal_mix, vocal_named, with_line_ends,
@@ -252,7 +253,7 @@ def _same(item: dict[str, Any]) -> str:
 
 def _numbered(place: Place) -> tuple[str, int]:
     """A note or point as a numbered entry: ("notes", 4), ("controllers[0].points", 2)."""
-    return (place.field, place.index or 0) if place.point is None else (f"{place._replace(point=None).path}.points", place.point)
+    return (place.field, place.index) if place.point is None else (f"{place._replace(point=None).path}.points", place.point)
 
 
 def _lines(items: Iterable[NotPlayed], *, prefixed: bool) -> list[str]:
@@ -613,11 +614,29 @@ def effects_view(state: dict[str, Any]) -> dict[str, Any]:
     return {effect: chosen.get(effect, {}) for effect in EFFECTS}
 
 
-def describe_track(state: dict[str, Any], track_name: str, decided: Sending | None = None) -> dict[str, Any]:
-    """A track as written: its instrument, its mix settings (``track_mix``: its own where set, the instrument's defaults
-    otherwise), its bend range, tuning and the rest of its settings. The messages the song sends are the build's
-    (``decided``, given by a caller that has it), and what the synthesizer holds at a bar is the performed read's. A
-    vocal track: its kind, owner, mix and what sings it."""
+def _goes_to(track_name: str, track: dict[str, Any], named: dict[Destination, list[str]]) -> dict[str, Any]:
+    """Where a track goes, as it is written (``named``: ``destinations.users``): its port and channel; the further channels
+    it sets up at its start, each as it is held, so one that names no port still says that it follows the track's; every
+    other channel something it holds names (``other_channels``); and the other tracks that name a channel it does
+    (``shares_channel``, by the channel), whose messages go to the same channel as its own."""
+    own, setup = own_destination(track), setup_destinations(track)
+    mine = sorted(to for to, names in named.items() if track_name in names)
+    others = [to.shown for to in mine if to not in setup]
+    shared = {str(to): rest for to in mine if (rest := [name for name in named[to] if name != track_name])}
+    return {
+        **own.shown,
+        **({SETUP_CHANNELS: track[SETUP_CHANNELS]} if SETUP_CHANNELS in track else {}),
+        **({"other_channels": others} if others else {}),
+        **({"shares_channel": shared} if shared else {}),
+    }
+
+
+def describe_track(state: dict[str, Any], track_name: str, decided: Sending | None = None, named: dict[Destination, list[str]] | None = None) -> dict[str, Any]:
+    """A track as written: its instrument, where it goes (``_goes_to``), its mix settings (``track_mix``: its own where set,
+    the instrument's defaults otherwise; a track that leaves its instrument out at its start sends its own alone, and lists
+    the rest: ``unsent_mix``), and the rest of its settings, each only where it gives it (``TRACK_EXTRAS``). The messages the song sends are the
+    build's (``decided``, and the channels its tracks name, ``named``, each given by a caller that has it), and what the
+    synthesizer holds at a bar is the performed read's. A vocal track: its kind, owner, mix and what sings it."""
     current = state["tracks"][track_name]
     if is_vocal(current):
         return {"track": track_name, "kind": VOCAL, "owner": current["owner"], "mix": vocal_mix(current), "own_mix": sorted(current.get("mix", {})),
@@ -632,12 +651,14 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
         # the soundfont the instrument plays from, as it was chosen (path and SHA-256); none kept: it plays nothing
         **({"resource": body["resource"]} if "resource" in body else {}),
         "drums": body_drums(body),
+        **_goes_to(track_name, current, users(state) if named is None else named),
         "owner": current["owner"],
         "style": current["style"],
         "mix": track_mix(body, current.get("mix")).settings(),
         "own_mix": sorted(current.get("mix", {})),
+        # held only as false: the levels it does not set itself are then not sent, and stay what the channel has
+        **({INSTRUMENT_AT_START: False, "unsent_mix": sorted(MIX_LEVELS.keys() - current.get("mix", {}).keys())} if INSTRUMENT_AT_START in current else {}),
         **{field: body[field] for field in ("bank", "bank_lsb") if body.get(field)},
-        "bend_range": bend_range_of(current),
         **{field: current[field] for field in TRACK_EXTRAS if field in current},
         **{field: [named_entry(item, names) for item in current[field]] for field in TRACK_PLACED if field in current},
         **({TRACK_END: named_entry(current[TRACK_END], names), **_end_unmet(state, track_name, decided)} if TRACK_END in current else {}),
@@ -647,10 +668,8 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
 
 def beyond_range(state: dict[str, Any], layout: Layout) -> dict[str, dict[str, Any]]:
     """What ``smf.bends_beyond_range`` tells of the tracks, where the song is not built whole: each track's bends beyond
-    (``smf.bends_beyond``), of the tracks that have a channel to send them on (``smf.track_channels``)."""
-    beyond = {name: found for name, _ in instrument_tracks(state) if (found := bends_beyond(state, layout, name))}
-    channels = track_channels(state, layout) if beyond else {}
-    return {name: beyond_places(found, layout) for name, found in beyond.items() if channels[name] is not None}
+    (``smf.bends_beyond``)."""
+    return {name: beyond_places(found, layout) for name, found in bends_beyond(state).items()}
 
 
 def _shared_addresses(state: dict[str, Any], owner: dict[str, Any], decided: Sending | None = None) -> dict[str, dict[str, list[str]]]:
@@ -669,7 +688,8 @@ def _shared_addresses(state: dict[str, Any], owner: dict[str, Any], decided: Sen
 
     def plays_from(name: str, track: dict[str, Any], kind: str, number: int) -> bool:
         if kind in DRUM_KEY:
-            return is_drums(state, track["instrument"]) and written_drum_map(kind, number) in drum_maps(decided.tracks[name].channel, track, xg_on=xg_on)
+            channels = {to.channel for to in decided.tracks[name].reaches}
+            return is_drums(state, track["instrument"]) and written_drum_map(kind, number) in drum_maps(channels, track, xg_on=xg_on)
         if kind == "user_drum_set" and not is_drums(state, track["instrument"]):  # a track changes only to instruments of its own kind
             return False
         program = USER_DRUM_SETS[number] if kind == "user_drum_set" else number
@@ -701,9 +721,9 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
     song = state["song"] or {}
     played = held_series(held)
     settings = _settings_held(held, decided)
-    sent_at_all = decided.refused is None  # a song that cannot be sent sends nothing, a track's exclusive events included
     singing = sung_on(state, decided)
     beyond = bends_beyond_range(decided)
+    named = users(state)
     tracks = []
     for track_name, track in instrument_tracks(state):
         body = library_body(state, track["instrument"])
@@ -713,41 +733,35 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # the lyric events the file sends, in its order (``LyricEvent.key``), which the page keeps: each source apart
         sung = singing.get(track_name, [])
         sent_lyrics = sorted(lyric_events(sent, sung), key=lambda event: event.key)
-        # what the synthesizer holds for the track over the song (``track_held``): the parts that receive its channel,
-        # and on each, where it receives it, the values the performed read shows, each as a lane, and the sound it
-        # plays. A track whose sound cannot be played sends the synthesizer nothing: nothing held is its own, and it
-        # says why (``lacking``)
-        lacking = held.lacking_of(track["id"])
-        if lacking:
-            held_rows: dict[str, Any] = {"receivers": [], "lanes": [], "sounds": [], "lacking": lacking}
-        elif played is not None and sent.channel is not None:
-            held_rows = _track_rows(played, sent.channel)
+        # what the synthesizer holds for the track over the song (``track_held``): the parts that receive a channel it
+        # sends to, and on each, where it receives one, the values the performed read shows, each as a lane, and the
+        # sound it plays; beside them the sounds that cannot be played which it selects or its notes need (``lacking``)
+        if played is not None:
+            held_rows = _track_rows(played, decided, sent)
             # beside the lanes, what the performed read gives beside its bars, by its names there
             held_rows |= {"synthesizer_settings": settings["tracks"].get(track_name, {}), "user_drum_keys": _key_lanes(played, track["id"])}
         else:
             held_rows = {"receivers": [], "lanes": [], "sounds": []}
+        if lacking := held.lacking_of(track["id"]):
+            held_rows["lacking"] = lacking
         tracks.append(
             {
                 "id": track["id"],  # what the studio holds the track by, from the row to the edit
-                **describe_track(state, track_name, decided),
+                **describe_track(state, track_name, decided, named),
                 **({"bends_beyond_range": beyond[track_name]} if track_name in beyond else {}),
                 # the written instrument's program, bank and bank LSB (``written_patch``), each given, a bank it leaves out
                 # as 0; the track's reads give the banks only when they are not 0
                 **patch_numbers(written_patch(body)),
-                # every soundfont the track's instrument uses play from, as each keeps it (``resource``: its path; none
-                # without a channel); null for a use that keeps none, which plays nothing
+                # every soundfont the track's instrument uses play from, as each keeps it (``resource``: its path); null for
+                # a use that keeps none, which plays nothing
                 "soundfonts": sorted({_kept_soundfont(state, row.use.instrument) for row in sent.rows if row.use is not None}, key=lambda f: f or ""),
-                "channel": sent.channel,
-                # whether it plays (notes, automation or channel messages): without a channel, one that plays has none left, one that does not gave its channel up
-                "plays": sent.plays,
+                "plays": sent.plays,  # whether it plays: notes, automation or channel messages
                 # the channel mode messages sent, as a series (``bandroom.spans``): [tick, the messages sent there] from
-                # each tick they are sent at, [0, null] before the first; empty without a channel, and when the song
-                # cannot be sent (``sending_error``)
-                "mode_messages_played": _mode_spans(track, sent.rows) if sent_at_all and sent.channel is not None else [],
+                # each tick they are sent at, [0, null] before the first
+                "mode_messages_played": _mode_spans(track, sent.rows),
                 # its system exclusive and sequencer-specific entries where the file sends them (one may send several
-                # messages), as [tick, the field each is in]: with or without a channel, and none when the song cannot
-                # be sent
-                "exclusive_played": [[at, source[0]] for source, at in _first_sent(sent.rows, ("system_exclusive", "sequencer_specific")).items()] if sent_at_all else [],
+                # messages), as [tick, the field each is in]
+                "exclusive_played": [[at, source[0]] for source, at in _first_sent(sent.rows, ("system_exclusive", "sequencer_specific")).items()],
                 "clips": {name: {"author": e["author"], "revision": e["revision"]} for name, e in sorted(clips.items())},
                 "notes": sorted(notes),
                 # its note lyrics, and the syllables of each vocal track it guides (by its name and id), each as
@@ -765,8 +779,6 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
     off = muted(state, read) if read is not None else None
     return {
         "revision": state["revision"],
-        # why the song cannot be sent, and so not played (a track that plays found no channel); null when it can be
-        "sending_error": decided.refused.to_dict() if decided.refused else None,
         # the performance the held values are of, and why there are none when there are none
         "performance": held.performance,
         "held_unavailable": held.unavailable,
@@ -818,8 +830,8 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # which of the song's effects each send reaches (``held.SEND_REACHES``), as [tick, effect] where it changes;
         # null when the held values are not known (``held_unavailable``)
         "sends_reach": {send: [list(point) for point in played.song[name]] for send, name in SEND_REACHES.items()} if played is not None else None,
-        # whether the song sends a system exclusive message given as its bytes (``_sends_exclusive_data``)
-        "exclusive_data": sent_at_all and _sends_exclusive_data(state, layout),
+        # whether the song sends a system exclusive message given as its bytes (``smf.sends_exclusive_data``)
+        "exclusive_data": sends_exclusive_data(state, layout),
         "pitch_names": [pitch_name(number) for number in DATA_BYTES],  # the name of each MIDI note number, as the reads give it
         "main_agent": main_agent(state),  # who a track goes back to when the person unlocks it
         # every tag, the deleted ones too, with whose it is as get_tags filters by author and whether get_tags shows it,
@@ -871,33 +883,38 @@ def _first_sent(rows: list[Sent], fields: tuple[str, ...]) -> dict[tuple[Any, ..
 
 
 def _mode_spans(track: dict[str, Any], rows: list[Sent]) -> list[list[Any]]:
-    """The channel mode messages of a track with a channel as a series: the messages sent at each tick, in the order
-    sent, and nothing before the first."""
+    """The channel mode messages of a track as a series: the messages sent at each tick, in the order sent, and nothing
+    before the first."""
     sent: dict[int, list[str]] = {}
     for (_, n), at in _first_sent(rows, ("mode_messages",)).items():
         sent.setdefault(at, []).append(track["mode_messages"][n]["message"])
     return [list(span) for span in from_start(sorted(sent.items()), None)]
 
 
-def _sends_exclusive_data(state: dict[str, Any], layout: Layout) -> bool:
-    """Whether the song sends a system exclusive message given as its bytes (a ``data`` entry of the song's or a
-    track's ``system_exclusive``, where it plays), not something by name: bytes whose effect on the parts (which
-    channel each receives, its controllers) only the synthesizer decides, at the moment it takes them. Every other
-    message the build sends leaves each part receiving its own channel and sets a part's controllers only by channel
-    messages, resets and the pan given to the part itself (the studio's song processor follows those: playback.js
-    ``studio.mixesLive``)."""
-    owners = [state.get("song") or {}, *(track for _, track in instrument_tracks(state))]
-    return any("data" in entry for owner in owners for _, _, entry in played_entries(layout, owner.get("system_exclusive")))
+def _parts_sent_to(decided: Sending, sent: TrackSending) -> tuple[int, ...]:
+    """The channels a track sends to (``TrackSending.reaches``), each among all of the synthesizer's."""
+    return tuple(map(decided.part, sent.reaches))
 
 
-def _track_rows(played: HeldSeries, channel: int) -> dict[str, Any]:
+def _received_by(played: HeldSeries, decided: Sending, sent: TrackSending) -> list[Point]:
+    """Which parts receive each channel a track sends to, for one that sends to several: {the channel, as
+    ``shares_channel`` names it: [part, ...]} from tick 0 and at every tick any of them changes, though the parts that
+    receive one stay the same together. Empty for a track that sends to one, whose receivers say it."""
+    if len(sent.reaches) < 2:
+        return []
+    by = {str(to): played.receivers((decided.part(to),)) for to in sent.reaches}
+    return [(tick, {name: list(value_at(points, tick)) for name, points in by.items()}) for tick in sorted({tick for points in by.values() for tick, _ in points})]
+
+
+def _track_rows(played: HeldSeries, decided: Sending, sent: TrackSending) -> dict[str, Any]:
     """What the synthesizer holds for a track (``track_held``), as the studio draws it: ``receivers``, the parts that
-    receive its channel as [tick, [part, ...]] from each tick they change (an empty list: none does); ``lanes``, the
-    values the reads show on each of those parts where it receives the channel, each with its ``part`` and those
-    stretches (``spans``); and ``sounds``, each of those parts' sound from each tick on, as [tick, [{part, sound},
-    ...]] in the order of ``receivers``, with the reason for a null sound or the mark of a file preset
-    (``HeldSeries.sound``)."""
-    receivers, stretches = track_held(played, channel)
+    receive a channel it sends to as [tick, [part, ...]] from each tick they change (an empty list: none does), and where it
+    sends to several, ``receivers_by_channel``, those of each (``_received_by``), as [tick, {channel: [part, ...]}]; ``lanes``,
+    the values the reads show on each of those parts where it receives one, each with its ``part`` and those stretches
+    (``spans``); and ``sounds``, each of those parts' sound from each tick on, as [tick, [{part, sound}, ...]] in the order
+    of ``receivers``, with the reason for a null sound or the mark of a file preset (``HeldSeries.sound``)."""
+    receivers, stretches = track_held(played, _parts_sent_to(decided, sent))
+    by_channel = _received_by(played, decided, sent)
     sounds = {part: played.sounds(part, marked=True) for part in stretches}
     changes = sorted({tick for tick, _ in receivers} | {tick for points in sounds.values() for tick, _ in points})
     sounding: list[list[Any]] = []
@@ -907,19 +924,21 @@ def _track_rows(played: HeldSeries, channel: int) -> dict[str, Any]:
             sounding.append([tick, now])
     return {
         "receivers": [[tick, list(parts_there)] for tick, parts_there in receivers],
+        **({"receivers_by_channel": [list(point) for point in by_channel]} if by_channel else {}),
         "lanes": [{**lane, "part": part} for part, runs in stretches.items() for lane in _lanes(played, part, within=runs)],
         "sounds": sounding,
     }
 
 
-def track_held(played: HeldSeries, channel: int) -> tuple[list[Point], dict[int, list[Stretch]]]:
-    """What the synthesizer holds for a track whose channel is ``channel``, the one decision both reads take: the
-    parts that receive the channel over the song (``HeldSeries.receivers``), and for each part that receives it at some
-    point, in order, the stretches it does, as [start, end) ticks (the last one ends past the song's end when the part
-    still receives the channel there, so its last group is inside). What a part holds is its own; it is the track's
-    only within those stretches (``owned``): in a gap it is another track's, or nobody's, and from where the part
-    receives the channel again it is the track's again, as it is then."""
-    receivers = played.receivers(channel)
+def track_held(played: HeldSeries, channels: Collection[int]) -> tuple[list[Point], dict[int, list[Stretch]]]:
+    """What the synthesizer holds for what is sent to ``channels`` (each counted over all of the synthesizer's), a track's
+    or a note's, the one decision both reads take: the parts that receive one of them over the song
+    (``HeldSeries.receivers``), and for each part that does at some point, in order, the stretches it does, as [start, end)
+    ticks (the last one ends past the song's end when the part still receives one there, so its last group is inside).
+    What a part holds is its own, whichever tracks sent it; it is the track's only within those stretches (``owned``): in a
+    gap it is another track's, or nobody's, and from where the part receives a channel of the track's again it is the
+    track's again, as it is then."""
+    receivers = played.receivers(channels)
     stretches: dict[int, list[Stretch]] = {}
     for n, (tick, parts) in enumerate(receivers):
         until = receivers[n + 1][0] if n + 1 < len(receivers) else played.end + 1
@@ -968,19 +987,21 @@ _CONTROLLER_NAMES = frozenset(curve_name(CONTROLLER, number, drums=False) for nu
 def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str | None = None, conductor: bool = False) -> dict[str, Any]:
     """What plays, bar by bar, over the song bars ``bars`` ("9" or "9-12"). For each bar: its written address (section and
     the section's bar), whether a transition begins it, its time signature,
-    start in seconds, tempo and key, and what the synthesizer holds: song-wide, and for each track with a channel the
-    parts that receive it (``track_held``) and, on each of them, its sound and values where it receives the channel
-    (``owned``). The first bar gives every value; a later bar only what differs from where the bar before it ends, and a
-    part that starts receiving the channel again gives every value there. A value that changes inside a bar is listed as
-    [position, value] from the bar's start (for a part that starts receiving the channel inside the bar, from there) and
-    at each change; a value a part no longer holds is null. The song's last bar also gives ``end``: what the song's last
-    group (its End of Track) changes at the song's end, its tempo included, whether or not anything is held. Time, tempo
-    and key are the time map's, tempo at each tick a tempo is sent at; held values are the engine's for the song as the
-    studio performs it, within ``held_limit``. What holds over the whole song is beside the bars: the synthesizer's own
-    settings (``_settings_held``). So is where each key of a GS user drum set came from as the song struck it
-    (``_keys_struck``). A track whose sound cannot be played sends the synthesizer nothing: it is left out of the bars
-    and listed with why (``lacking``). ``track`` or ``conductor``: also what the MIDI file's track for that track, or for
-    the song itself, sends in those bars (``_sent_view``), whether or not the synthesizer is given it."""
+    start in seconds, tempo and key, and what the synthesizer holds: song-wide, and for each track the parts that receive a
+    channel it sends to (``track_held``), which of them receives which where it sends to several (``_received_by``), and, on
+    each of them, its sound and values where it receives one (``owned``): a
+    part that takes several tracks' messages holds the same for each. The first bar gives every value; a later bar only what
+    differs from where the bar before it ends, and a part that starts receiving the channel again gives every value there. A
+    value that changes inside a bar is listed as [position, value] from the bar's start (for a part that starts receiving
+    the channel inside the bar, from there) and at each change; a value a part no longer holds is null. The song's last bar
+    also gives ``end``: what the song's last group (its End of Track) changes at the song's end, its tempo included, whether
+    or not anything is held. Time, tempo and key are the time map's, tempo at each tick a tempo is sent at; held values are
+    the engine's for the song as the studio performs it, within ``held_limit``. Beside the bars is what holds over the whole
+    song: every channel each track sends to, by its port and channel and the synthesizer's part whose own it is
+    (``channels``); the synthesizer's own settings (``_settings_held``); and where each key of a GS user drum set came from
+    as the song struck it (``_keys_struck``). So are the sounds that cannot be played, with why (``lacking``): a part one
+    was selected on gives no sound there, and the rest of what was sent to it holds. ``track`` or ``conductor``: also what
+    the MIDI file's track for that track, or for the song itself, sends in those bars (``_sent_view``)."""
     require(track is None or not conductor, "BAD_ARGUMENT", "Give a track or conductor=true, not both", where="conductor", hint="The conductor track is the song's own: its tempo, signatures, markers and system exclusive.")
     layout = song_layout(state)
     first, last = _bar_range(bars, layout.total_bars)
@@ -1017,17 +1038,16 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
         return _UNSAID if said.get((owner, name), _UNSAID) == value else value
 
     # The held series every bar reads, decided once for this read and dropped with it: the song-wide values shown, and
-    # for each track with a channel its receivers and, on each part that receives the channel somewhere, the stretches
-    # it does and its sound and values shown within them (``track_held``, ``owned``). A bar only picks its stretch.
+    # for each track its receivers and, on each part that receives a channel it sends to somewhere, the stretches it does
+    # and its sound and values shown within them (``track_held``, ``owned``). A bar only picks its stretch.
     song_shown: dict[str, list[Point]] = {}
-    held_tracks: list[tuple[str, list[Point], list[tuple[int, list[Stretch], dict[str, list[Point]]]]]] = []
+    held_tracks: list[tuple[str, dict[str, list[Point]], list[tuple[int, list[Stretch], dict[str, list[Point]]]]]] = []
     if played is not None:
         song_shown = played.shown()
         for track_name, sent in decided.tracks.items():
-            if sent.channel is None or held.lacking_of(state["tracks"][track_name]["id"]):
-                continue  # no part receives its channel messages, or none are sent (``lacking``)
-            receivers, stretches = track_held(played, sent.channel)
-            held_tracks.append((track_name, [(tick, list(p)) for tick, p in receivers],
+            receivers, stretches = track_held(played, _parts_sent_to(decided, sent))
+            by_channel = _received_by(played, decided, sent)
+            held_tracks.append((track_name, {"receivers": [(tick, list(p)) for tick, p in receivers], **({"receivers_by_channel": by_channel} if by_channel else {})},
                                 [(part, runs, {**played.sound_fields(part, runs), **played.shown(part, within=runs)})
                                  for part, runs in stretches.items()]))
 
@@ -1038,10 +1058,8 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
         ``start`` gives every value again."""
         song_values = {name: value for name, points in song_shown.items() if (value := values_of(None, name, points)) is not _UNSAID}
         tracks: dict[str, Any] = {}
-        for track_name, receivers, on_stretches in held_tracks:
-            values: dict[str, Any] = {}
-            if (now := values_of((track_name, None), "receivers", receivers)) is not _UNSAID:
-                values["receivers"] = now
+        for track_name, reception, on_stretches in held_tracks:
+            values: dict[str, Any] = {name: now for name, points in reception.items() if (now := values_of((track_name, None), name, points)) is not _UNSAID}
             on_parts: dict[str, Any] = {}
             for part, runs, series_there in on_stretches:
                 if not any(s < end and e > start for s, e in runs):
@@ -1100,15 +1118,15 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
         begins, ends = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
         if struck := {name: rows for name, track in instrument_tracks(state) if (rows := _keys_struck(played, track["id"], begins, ends, grid))}:
             out["user_drum_keys"] = struck
-    silent = [name for name, sent in decided.tracks.items() if sent.channel is None]
-    if silent:
-        # tracks without a channel: no part receives channel messages from them (their exclusive events are sent
-        # with the song, when it can be sent)
-        out["no_channel"] = silent
+    out["channels"] = {name: [{**to.shown, "part": decided.part(to)} for to in sent.reaches] for name, sent in decided.tracks.items()}
     if held.lacking:
-        # tracks whose sound cannot be played now, and why, whether or not the engine ran: their channel messages are not
-        # sent, so nothing held is theirs
-        out["lacking"] = [{key: entry[key] for key in ("track", "soundfont", "code", "message")} for entry in held.lacking]
+        # the sounds that cannot be played now, and why, whether or not the engine ran, each with the track that selects it
+        # and the tracks whose notes need it: with one of those switched on, the song is not played (null: the engine did
+        # not run, which alone tells them)
+        names = track_names_by_id(state)
+        out["lacking"] = [{**{key: entry[key] for key in ("track", "soundfont", "code", "message")},
+                           "needed_by": None if held.needs is None else [names[id_] for number, id_ in sorted(held.needs) if number == n and id_ in names]}
+                          for n, entry in enumerate(held.lacking)]
     if track is not None or conductor:
         out["sent"] = _sent_view(state, layout, track, first, last)
     return out
@@ -1117,7 +1135,9 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
 def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, first: int, last: int) -> dict[str, Any]:
     """What the MIDI file's track for ``track`` (None: the conductor track, the song's own) sends over the song bars
     ``first``-``last``, in the order of the file, and where it ends: the messages of the build, as a reading of the file
-    gives them (``message_event``). The song's last bar has what is sent at the song's end too."""
+    gives them (``message_event``), each with the port and channel it goes to. A bend the track sends again for the bend
+    range it changed is told with the track that wrote it (``bend_of``). The song's last bar has what is sent at the song's
+    end too."""
     out: dict[str, Any] = {"conductor": True}
     origin = None
     if track is not None:
@@ -1128,40 +1148,51 @@ def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, first: 
         built = last_build(state)
     except BandroomError as exc:
         return {**out, "unavailable": exc.to_dict()}
-    if origin not in built.origins:  # it plays nothing and gave its channel up, so the file has no track of it
-        return {**out, "messages": [], "end": None}
     sent = [message for message in built.schedule if message.origin == origin]
     grid = layout.song_grid
     start, end = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
-    events = [message_event(message.data, message.tick) for message in sent if start <= message.tick and (message.tick < end or last == layout.total_bars)]
+    names = track_names_by_id(state)
 
     def value(name: str, given: Any, text: str | None) -> Any:
         return text if name in TEXT_FIELDS else list(given) if isinstance(given, tuple) else given
 
+    def row(message: Scheduled) -> list[Any]:
+        """A message with where it goes, both counted from 1: the port in force, or the one a port event names; and its
+        channel, or the one a channel prefix names."""
+        event = message_event(message.data, message.tick)
+        return [format_position(event.tick, grid), event.kind, {
+            **{name: value(name, given, text_of(event)) for name, given in event.values},
+            **({"port": message.port} if message.port is not None else {}),
+            **({"channel": event.channel + 1} if event.channel is not None else {}),
+            **({"bend_of": names[message.source[1]]} if message.source is not None and message.source[0] == CARRIED else {}),
+        }]
+
     return {
         **out,
-        "channel": next((message.data[0] & 0x0F for message in sent if message.data[0] < 0xF0), None),
         "end": format_position(sent[-1].tick, grid),  # its End of Track is its last
-        "format": ["position (bar:beat:tick over the song)", "message", "its values"],
-        "messages": [[format_position(event.tick, grid), event.kind, {name: value(name, given, text_of(event)) for name, given in event.values}] for event in events],
+        "format": ["position (bar:beat:tick over the song)", "message", "its values, with the port and channel it goes to"],
+        "messages": [row(message) for message in sent if start <= message.tick and (message.tick < end or last == layout.total_bars)],
     }
 
 
 def _settings_held(held: Held, decided: Sending) -> dict[str, Any]:
-    """The synthesizer's own settings that the engine holds alike over the whole song: the song's, and those of each
-    track's part that are not what a part starts with (none: it is left out). One the song changes on its bars is
-    among the held values instead (``held.SYNTHESIZER``), with where it changes."""
+    """The synthesizer's own settings that the engine holds alike over the whole song: the song's, and for each track, by
+    each part whose channel it sends to, those that are not what a part starts with (none: it is left out). One the song
+    changes on its bars is among the held values instead (``held.SYNTHESIZER``), with where it changes."""
     settings = held.synthesizer or {}
-    parts = settings.get("parts", [])
+    held_parts = settings.get("parts", [])
     played = held_series(held)
 
     def constant(part: int | None, own: dict[str, Any]) -> dict[str, Any]:
         moved = set(played.moved(part)) if played is not None else set()
         return {key: value for key, value in own.items() if SYNTHESIZER + key not in moved}
 
-    tracks = {name: {key: value for key, value in constant(sent.channel, parts[sent.channel]).items() if value != PART_SYNTHESIZER[key].default}
-              for name, sent in decided.tracks.items() if sent.channel is not None and sent.channel < len(parts)}
-    return {"song": constant(None, settings.get("song", {})), "tracks": {name: own for name, own in tracks.items() if own}}
+    def of_track(sent: TrackSending) -> dict[str, dict[str, Any]]:
+        found = {str(part): {key: value for key, value in constant(part, held_parts[part]).items() if value != PART_SYNTHESIZER[key].default}
+                 for part in _parts_sent_to(decided, sent) if part < len(held_parts)}
+        return {part: own for part, own in found.items() if own}
+
+    return {"song": constant(None, settings.get("song", {})), "tracks": {name: own for name, sent in decided.tracks.items() if (own := of_track(sent))}}
 
 
 def _keys_struck(played: HeldSeries, track: int, start: int, end: int, grid: Any) -> list[dict[str, Any]]:
@@ -1271,8 +1302,15 @@ def clip_brief(state: dict[str, Any], layout: Layout, track_name: str, clip: dic
 
 def curve_names(layout: Layout, section: str, compiled: Compiled, *, drums: bool) -> list[str]:
     """Which automation a compiled clip plays, by the names the studio shows, in the order the clip lists its curves:
-    those that send something where the section plays (``Standing.plays``)."""
-    return [curve_name(curve.kind, curve.number, drums=drums) for here in layout.standing({section: compiled}, drums=drums) for curve in compiled.curves if here.plays(curve)]
+    those that send something where the section plays (``Standing.plays``). One that names a port or a channel says it:
+    "bend (channel 2)"."""
+    return [curve_name(curve.kind, curve.number, drums=drums) + _named_route(curve.route)
+            for here in layout.standing({section: compiled}, drums=drums) for curve in compiled.curves if here.plays(curve)]
+
+
+def _named_route(route: Route) -> str:
+    named = " ".join(f"{field} {value}" for field, value in zip(ROUTE_FIELDS, route, strict=True) if value is not None)
+    return f" ({named})" if named else ""
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:

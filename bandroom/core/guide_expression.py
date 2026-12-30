@@ -3,9 +3,10 @@ it is then written with.
 
 It is read once, when it is written: what is kept is the values, each as any other is (``core.expression``), and none
 says where it came from. What the guide plays is what the reads show of it: a note's velocity as the melody has it, and
-the values the engine holds for the guide's track over the note sung (``core.held``, the read
-``get_state(detail='performed')``), so what the curves of a clip, a reset or a message of the song or the track left it
-at is what is read. A value held steps where it changes, and is kept so: no line is guessed between two steps.
+the values the engine holds over the note sung on the channel that note goes to (``core.held``, the read
+``get_state(detail='performed')``), so what the curves of a clip, a reset or a message of the song, the guide or another
+track of that channel left it at is what is read. A value held steps where it changes, and is kept so: no line is guessed
+between two steps.
 
 A source is named as the reads name it: ``velocity``; ``bend``, the key's own while it has one and the channel's else;
 ``pressure``; ``key_pressure``, of the key the note plays; or a controller. The levels of the track's mix are none: they
@@ -13,8 +14,8 @@ are the guide's place in the mix, not its playing. What a source's values are fo
 (``map``: [value held, value written] pairs, straight between them, the ends held); a bend alone needs no map for
 ``bend``, being the same pitch. Two sources of one line are added.
 
-Where the engine holds no one value to read (the guide has no channel, its sound cannot be played, no part receives it,
-or parts that do hold different values), the write is refused with why: nothing is taken for the value.
+Where the engine holds no one value to read (no part receives the note's channel, or parts that do hold different values),
+the write is refused with why: nothing is taken for the value.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from bandroom.core.destinations import sent_to
 from bandroom.core.expression import CLEAR, COLOR, COLORS, CURVES, EACH, LEVELS, NAMING, SOURCE, Range, SungNotes, as_kept, items_of, named, sung_notes
 from bandroom.core.held import Held, HeldSeries, Point, owned
 from bandroom.core.placed import PlacedNote
@@ -188,9 +190,9 @@ class _Guide:
         """A source's values over a note, from its start and wherever they change before its end."""
         if name == VELOCITY:
             return [(note.start, note.note.velocity)]
-        played, channel = self._played(where=where)
+        played, channel = self._played(note, where=where)
         over = [(note.start, note.end)]
-        receivers = owned(track_held(played, channel)[0], over)
+        receivers = owned(track_held(played, (channel,))[0], over)
         series = {part: [owned(points, over) for points in self._series(played, part, name, note.pitch)] for _, there in receivers for part in there}
         out: list[Point] = []
         for tick in sorted({tick for points in (receivers, *(points for of_part in series.values() for points in of_part)) for tick, _ in points}):
@@ -211,21 +213,17 @@ class _Guide:
         held = played.parts.get(part, {})
         return [held[one] for one in (*names, *([name] if name != KEY_PRESSURE else [])) if one in held]
 
-    def _played(self, *, where: str) -> tuple[HeldSeries, int]:
-        """What the engine holds over the song and the guide's channel, or why nothing it holds is the guide's."""
+    def _played(self, note: PlacedNote, *, where: str) -> tuple[HeldSeries, int]:
+        """What the engine holds over the song, and the channel a note goes to among all of the synthesizer's (the one the
+        note names, or the guide's), or why it holds nothing."""
         guide = track_names_by_id(self.state)[self.sings.guide]
         held = self.held
         if held is None or held.unavailable is not None:
             because = f": {held.unavailable['message']}" if held is not None else ""
             raise self._unread(f"What the engine holds for {guide} could not be read{because}", where=where)
-        if lacking := held.lacking_of(self.sings.guide):
-            raise self._unread(f"{guide} plays nothing the engine holds: {lacking[0]['message']}", where=where)
-        channel = self.decided.tracks[guide].channel
-        if channel is None:
-            raise self._unread(f"{guide} has no channel, so the engine holds nothing for it", where=where)
         played = held_series(held)
         assert played is not None  # there is a held state
-        return played, channel
+        return played, self.decided.part(sent_to(self.state["tracks"][guide], note.note.route))
 
     @staticmethod
     def _unread(message: str, *, where: str) -> BandroomError:

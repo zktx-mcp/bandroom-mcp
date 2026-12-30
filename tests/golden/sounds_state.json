@@ -200,12 +200,15 @@
  },
  "tracks": {
   "Drums": {
+   "channel": 10,
    "id": 5,
    "instrument": "sound.brush@1",
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   },
   "Keys": {
+   "channel": 1,
    "id": 4,
    "instrument": "sound.mellow_grand_piano@1",
    "instrument_changes": [
@@ -223,9 +226,11 @@
     }
    ],
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   },
   "Perc": {
+   "channel": 2,
    "id": 6,
    "instrument": "gm.drum_kit@1",
    "instrument_changes": [
@@ -236,6 +241,7 @@
     }
    ],
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   }
  }

@@ -50,8 +50,15 @@ def test_a_track_without_its_own_settings_plays_its_instruments(empty) -> None:
     assert payload(tool(empty, "create_track", {"track": "Piano", "instrument": 0}))["own_mix"] == []
     before = state_hash(empty["store"].state)
     assert error(tool(empty, "set_track", {"track": "Piano", "mix": {"volume": None}}))["code"] == "NO_CHANGE"  # already the instrument's
-    assert error(tool(empty, "set_track", {"track": "Piano", "bend_range": 2}))["code"] == "NO_CHANGE"  # already the standard range
     assert state_hash(empty["store"].state) == before
+    # The standard range written is a range of the track's own: it is sent, over what another track gave the channel.
+    ranges = lambda: [m.value for _, m in messages(empty) if m.type == "control_change" and m.control == 6]  # noqa: E731
+    read = lambda: payload(tool(empty, "get_state", {"detail": "track", "track": "Piano"}))  # noqa: E731
+    assert ranges() == [] and "bend_range" not in read()
+    assert payload(tool(empty, "set_track", {"track": "Piano", "bend_range": 2}))["bend_range"] == read()["bend_range"] == 2 and ranges() == [2]
+    assert error(tool(empty, "set_track", {"track": "Piano", "bend_range": 2}))["code"] == "NO_CHANGE"
+    payload(tool(empty, "set_track", {"track": "Piano", "unset": ["bend_range"]}))  # and it is taken away again
+    assert ranges() == [] and "bend_range" not in read()
 
 
 def test_a_mix_curve_leaves_its_last_value_where_it_ends(empty) -> None:
@@ -66,9 +73,9 @@ def test_a_mix_curve_leaves_its_last_value_where_it_ends(empty) -> None:
 def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin"}))
-    dive = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": {"points": [["1:1:0", 0], ["1:3:0", -7]]}}
+    dive = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": [{"points": [["1:1:0", 0], ["1:3:0", -7]]}]}
     too_wide = error(tool(empty, "write_clips", {"track": "Lead", "clips": [dive]}))
-    assert (too_wide["code"], too_wide["where"]) == ("BEND_TOO_WIDE", "Lead@A.bend")
+    assert (too_wide["code"], too_wide["where"]) == ("BEND_TOO_WIDE", "Lead@A.bend[0]")
     assert "set_track" in too_wide["hint"] and "bend_range" in too_wide["hint"]  # how to widen it
     widened = payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))["bend_range"]
     assert widened == 12 and type(widened) is int  # a number is recorded as it was sent
@@ -86,20 +93,22 @@ def test_bend_range_widens_bends_and_is_sent_to_the_synth(empty) -> None:
     err = error(tool(empty, "set_track", {"track": "Lead", "bend_range": 5}))
     assert err["code"] == "BEND_TOO_WIDE" and "Lead@A" in err["message"]
     assert payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 7}))["bend_range"] == 7
+    gone = error(tool(empty, "set_track", {"track": "Lead", "unset": ["bend_range"]}))  # nor go, which leaves 2 semitones
+    assert (gone["code"], gone["where"]) == ("BEND_TOO_WIDE", "bend_range") and "Lead@A" in gone["message"]
 
 
 def test_any_bend_range_a_midi_file_sets_is_sent(empty) -> None:
     """RPN 0 carries semitones (MSB, 0-127) and cents (LSB): 48 is the usual range of MPE notes; 0 turns bending off."""
     build(empty)
     payload(tool(empty, "create_track", {"track": "Lead", "instrument": "Violin", "bend_range": 48.5}))
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0], ["2:1:0", 36]]}}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": [{"points": [["1:1:0", 0], ["2:1:0", 36]]}]}]}))
     rpn = [(m.control, m.value) for t, m in messages(empty) if t == 0 and m.type == "control_change" and m.control in (6, 38)][:2]
     assert rpn == [(6, 48), (38, 50)]
     assert max(m.pitch for _, m in messages(empty) if m.type == "pitchwheel") == round(36 / 48.5 * 8192)
     assert error(tool(empty, "set_track", {"track": "Lead", "bend_range": 0}))["code"] == "BEND_TOO_WIDE"  # the bend is written
     payload(tool(empty, "create_track", {"track": "Flat", "instrument": "Flute", "bend_range": 0}))
-    payload(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0]]}}]}))
-    assert error(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 0.5]]}}]}))["code"] == "BEND_TOO_WIDE"
+    payload(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": [{"points": [["1:1:0", 0]]}]}]}))
+    assert error(tool(empty, "write_clips", {"track": "Flat", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": [{"points": [["1:1:0", 0.5]]}]}]}))["code"] == "BEND_TOO_WIDE"
 
 
 @pytest.mark.usefixtures("engine_not_run")

@@ -223,9 +223,11 @@
  },
  "tracks": {
   "Lead": {
+   "channel": 1,
    "id": 5,
    "instrument": "gm.flute@1",
    "owner": "ai.main",
+   "port": 1,
    "program_name": "Airy Flute",
    "sequencer_specific": [
     {

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from bandroom.core.destinations import FIRST_PORT, Destination, free_destination, routed, setup_destinations
 from bandroom.core.expression import EXPRESSION_FIELDS, written as expression_written
 from bandroom.core.fields import UNSET_LISTS, bpm_value, given_name, key_value, metronome, one_of, require_role, taken_back, text_value, unset_names
 from bandroom.core.inputs import find_name, require_kind, require_new_track_name, require_owner, track_of
@@ -23,23 +24,23 @@ from bandroom.core.sound_settings import bend_range, changed_effect, changed_set
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.core.state import (
     ANNOTATION_KEYS, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIX_SET,
-    PATCH_FIELDS, PATCH_NUMBERS, PROJECT_CREATED, SONG_ALWAYS_SET, SONG_INFO_SET, SONG_PLACED, SONG_UNSETTABLE, SPECIAL_AUTHORS, STRUCTURE_SET, TRACK_CREATED,
-    TRACK_DELETED, TRACK_END, TRACK_GROUPS, TRACK_NAMES_HELD, TRACK_PLACED, TRACK_UNSETTABLE, TRACK_UPDATED, TUNING_SETTINGS, VOCAL, VOCAL_SETTINGS,
-    add_to_library, agents, apply_event, clone, is_drums, is_vocal, latest_version, library_body, library_ref, main_agent, next_revision, require_project,
-    resolve_ref, role_of, track_names_by_id,
+    INSTRUMENT_AT_START, PATCH_FIELDS, PATCH_NUMBERS, PROJECT_CREATED, SETUP_CHANNELS, SONG_ALWAYS_SET, SONG_INFO_SET, SONG_PLACED, SONG_UNSETTABLE,
+    SPECIAL_AUTHORS, STRUCTURE_SET, TRACK_CREATED, TRACK_DELETED, TRACK_DESTINATION, TRACK_END, TRACK_GROUPS, TRACK_NAMES_HELD, TRACK_PLACED, TRACK_UNSETTABLE,
+    TRACK_UPDATED, TUNING_SETTINGS, VOCAL, VOCAL_SETTINGS, add_to_library, agents, apply_event, clone, instrument_tracks, is_drums, is_vocal, latest_version,
+    library_body, library_ref, main_agent, next_revision, require_project, resolve_ref, role_of, track_names_by_id,
 )
 from bandroom.core.structure import compiled_clip, structure_set
 from bandroom.core.tags import PREPARERS as TAG_PREPARERS
 from bandroom.core.tool_input import check_argument_names, refuse_unknown, unknown_names
 from bandroom.core.views import NotPlayed, carried, lines
-from bandroom.dsl.automation import MAX_BEND_RANGE, bend_range_of, curve_number, curve_shape
-from bandroom.dsl.clip_fields import BENDS, CURVE_FIELDS, CURVES, FINE, point_position, written_bends
+from bandroom.dsl.automation import DEFAULT_BEND_RANGE, MAX_BEND_RANGE, bend_range_of, curve_identity, curve_shape
+from bandroom.dsl.clip_fields import BENDS, CURVE_FIELDS, CURVES, FINE, ROUTE_FIELDS, point_position, written_bends, written_route
 from bandroom.dsl.compile import curve_at, part_at, part_of
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.parse import format_position, parse_pitch, parse_tick_order, parse_time_sig
+from bandroom.dsl.parse import ROUTE_NUMBERS, format_position, parse_pitch, parse_route, parse_tick_order, parse_time_sig
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.export.automation import TEXT_KINDS
-from bandroom.export.effects import EFFECTS
+from bandroom.export.effects import EFFECTS, NO_PART, targeted
 from bandroom.export.exclusive_entries import SONG_ENTRIES, TRACK_ENTRIES
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.export.smf import bends_beyond, newly_past_end, sending, unmet_ends
@@ -88,11 +89,32 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
     if type_ in _CHANGES_SONG and _song_content(after) == _song_content(state):
         # the hint reads what the song keeps, so it is made only for the refusal
         raise BandroomError("NO_CHANGE", "This would change nothing in the song", hint=_unchanged_hint(state, within))
-    if type_ in (CLIPS_WRITTEN, TRACK_UPDATED):
+    if type_ in _CHANGES_SONG or type_ == TRACK_CREATED:
+        _check_targets(after)  # before anything reads what the conductor track sends, which has the number of each target
+    if type_ in (CLIPS_WRITTEN, TRACK_CREATED, TRACK_UPDATED):
         _check_bends(state, after, normalized)
     if type_ in (CLIPS_WRITTEN, TRACK_CREATED, TRACK_UPDATED, SONG_INFO_SET):
         _check_end(state, after, normalized)
     return Prepared(target, normalized, recorded, after, within)
+
+
+def _check_targets(after: dict[str, Any]) -> None:
+    """Every track an effect plays on can be named in the effect's message: XG gives the part one number, which the
+    engine takes over all its parts, whichever port the message goes to, and the last number (``NO_PART``) means no part
+    at all. A write that would put such a track there or past it is refused, whichever way it does (another port the
+    file sends to moves the parts of those above it): nothing sends the effect elsewhere."""
+    named = targeted(after.get("effects"))
+    for entry in after["song"].get("system_exclusive", []):
+        named = {**targeted(entry.get("effects")), **named}
+    if not named:
+        return
+    names, parts = track_names_by_id(after), sending(after).own_parts
+    for id_, effect in named.items():
+        if (part := parts.get(id_, 0)) >= NO_PART:
+            raise BandroomError("PART_OUT_OF_REACH", f"{effect} plays on {names[id_]}, whose channel would be part {part} of the studio's synthesizer, counted from 0, and the effect's message "
+                                f"names parts 0-{NO_PART - 1}: {NO_PART} stands for none",
+                                where=effect, hint="Nothing was written. Parts are counted 16 to a port, first over the ports the MIDI file sends to, lowest first: give the track a channel with fewer parts before it, "
+                                "or take the effect off it first.")
 
 
 def _unchanged_hint(state: dict[str, Any], within: Callable[[tuple[Any, ...]], bool] | None) -> str:
@@ -212,7 +234,7 @@ def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[st
     for field in ("markers", "cue_points", "texts"):
         if p.get(field) is not None:
             out[field] = _timed_texts(layout, p[field], field)
-    out.update(_placed_exclusive(state, layout, p, takes=SONG_ENTRIES, drums=False))
+    out.update(_placed_events(state, layout, p, takes=SONG_ENTRIES, drums=False))
     out = _written_whole(layout, song, out, SONG_PLACED)
     if p.get("synthesizer") is not None and (changed := song_synthesizer(song, p["synthesizer"])):
         out["synthesizer"] = changed
@@ -259,27 +281,43 @@ def _timed_texts(layout: Layout, value: Any, field: str, *, kinds: bool = False)
     return out
 
 
-def _placed_exclusive(state: dict[str, Any], layout: Layout, p: dict[str, Any], *, takes: tuple[str, ...], drums: bool) -> dict[str, list[dict[str, Any]]]:
-    """The song's or a track's system exclusive and sequencer-specific events, where given. ``takes``: what an entry of
-    the owner's list may be; ``drums``: whether the owner is a drum track."""
+def _placed_events(state: dict[str, Any], layout: Layout, p: dict[str, Any], *, takes: tuple[str, ...], drums: bool) -> dict[str, list[dict[str, Any]]]:
+    """The song's or a track's system exclusive and sequencer-specific events and channel prefixes, where given.
+    ``takes``: what an entry of the owner's list may be; ``drums``: whether the owner is a drum track."""
     out = {}
     if p.get("system_exclusive") is not None:
         out["system_exclusive"] = _system_exclusive(state, layout, p["system_exclusive"], takes=takes, drums=drums)
     if p.get("sequencer_specific") is not None:
         out["sequencer_specific"] = _sequencer_specific(layout, p["sequencer_specific"])
+    if p.get("channel_prefixes") is not None:
+        out["channel_prefixes"] = _channel_prefixes(layout, p["channel_prefixes"])
     return out
 
 
 def _system_exclusive(state: dict[str, Any], layout: Layout, value: Any, *, takes: tuple[str, ...], drums: bool) -> list[dict[str, Any]]:
-    """System exclusive messages placed in the sections: [{section, bar, beat?, tick?, ...}] with what each sends, by name
-    or as the bytes between F0 and F7 (each 0-127), sent as given (``exclusive_entry``).
+    """System exclusive messages placed in the sections: [{section, bar, beat?, tick?, port?, ...}] with what each sends,
+    by name or as the bytes between F0 and F7 (each 0-127), sent as given (``exclusive_entry``). Only a track's
+    ``settings`` are a channel's; every other one goes to a port as a whole.
 
     MIDI and SMF let a file carry any system exclusive anywhere, reset messages included, so none is refused for
     where it sits; the guide says what one does to what was sent before it."""
-    return [
-        {**at, **exclusive_entry(state, item, where, takes=takes, drums=drums, sent=_exclusive_bytes)}
-        for where, item, at in _positioned(layout, value, "system_exclusive", code="BAD_SYSTEM_EXCLUSIVE", takes=tuple(dict.fromkeys((*takes, *SONG_ENTRIES, *TRACK_ENTRIES))))
-    ]
+    out = []
+    for where, item, at in _positioned(layout, value, "system_exclusive", code="BAD_SYSTEM_EXCLUSIVE", takes=tuple(dict.fromkeys((*takes, *SONG_ENTRIES, *TRACK_ENTRIES))), routes=ROUTE_FIELDS):
+        require("channel" not in at or "settings" in item, "BAD_SYSTEM_EXCLUSIVE", "Only settings go to a channel; other system exclusive goes to a port", where=f"{where}.channel",
+                hint="Leave channel out. Bytes name the part they reach themselves.")
+        out.append({**at, **exclusive_entry(state, item, where, takes=takes, drums=drums, sent=_exclusive_bytes)})
+    return out
+
+
+def _channel_prefixes(layout: Layout, value: Any) -> list[dict[str, Any]]:
+    """Channel prefixes (FF 20) placed in the sections: [{section, bar, ..., channel, port?}], the channel, counted from 1,
+    that the texts and other events without one that follow in the same track are about, and the port it is of where it
+    names one (a track's own otherwise, port 1 for the song)."""
+    out = []
+    for where, item, at in _positioned(layout, value, "channel_prefixes", code="BAD_META", takes=("channel",), routes=("port",)):
+        require_whole(item.get("channel"), *ROUTE_NUMBERS["channel"], "BAD_META", f"{where}.channel", where=f"{where}.channel", hint="Channels are counted from 1.")
+        out.append({**at, "channel": item["channel"]})
+    return out
 
 
 def _exclusive_bytes(value: Any, where: str) -> list[int]:
@@ -311,13 +349,14 @@ def _bytes(value: Any, low: int, top: int, where: str, code: str, hint: str) -> 
 # --- what the song and its tracks place in the sections ------------------------
 
 
-def _positioned(layout: Layout, value: Any, field: str, *, code: str, takes: tuple[str, ...]) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+def _positioned(layout: Layout, value: Any, field: str, *, code: str, takes: tuple[str, ...], routes: tuple[str, ...] = ()) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
     """A list of things placed in the sections, each {section, bar, beat?, tick?, tick_order?, ...}, in any order: each
-    item's path, input and address as it is stored, with its ``tick_order`` where that is not the one of leaving it out."""
+    item's path, input and address as it is stored, with its ``tick_order`` where that is not the one of leaving it out,
+    and the port and channel it names (``routes``: which of them it may), kept only where it names them."""
     example = f'{{"section": "{next(iter(layout.by_name), "Verse")}", "bar": 1, "{takes[0]}": ...}}'
     require(isinstance(value, list), code, f"'{field}' must be a list", where=field, hint=f"For example [{example}]; an empty list removes them.")
     require(layout.total_bars > 0 or not value, "NO_STRUCTURE", f"'{field}' needs the song's structure", where=field, hint="Nothing was written. set_structure writes the song's sections.")
-    fields = (*ADDRESS_FIELDS, "tick_order", *takes)
+    fields = (*ADDRESS_FIELDS, "tick_order", *routes, *takes)
     out: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for i, item in enumerate(value):
         if item is SENT_BACK:
@@ -336,6 +375,9 @@ def _positioned(layout: Layout, value: Any, field: str, *, code: str, takes: tup
         at = _address(layout, item, where=where, code=code)
         if order := parse_tick_order(item.get("tick_order"), code=code, where=f"{where}.tick_order"):
             at["tick_order"] = order
+        if routes:
+            parse_route(item, code=code, where=where)
+            at.update({name: item[name] for name in routes if name in item})
         out.append((where, item, at))
     return out
 
@@ -636,6 +678,11 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         return track_name, out
     out.update({"instrument": _track_instrument(state, p, where="instrument"), "style": _string(p, "style", where="style", required=False),
                 **({"library": library} if library else {})})
+    out.update(_new_destination(state, p, drums=is_drums(state, out["instrument"])))
+    if p.get(SETUP_CHANNELS) is not None and (further := _setup_channels(p[SETUP_CHANNELS])):
+        out[SETUP_CHANNELS] = further
+    if _instrument_at_start(p) is False:
+        out[INSTRUMENT_AT_START] = False
     if p.get("bend_range") is not None:
         out["bend_range"] = bend_range(p["bend_range"])
     for setting in TUNING_SETTINGS:
@@ -646,6 +693,46 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         out[TRACK_END] = _track_end(song_layout(state), p[TRACK_END], None)
     out.update(group_changes({}, p, drums=is_drums(state, out["instrument"])))
     return track_name, out
+
+
+def _given_route(p: dict[str, Any]) -> dict[str, int]:
+    """The port and channel a track's creation or change gives, checked."""
+    given = {field: p[field] for field in TRACK_DESTINATION if p.get(field) is not None}
+    parse_route(given, code="BAD_CHANNEL", where="")
+    return given
+
+
+def _new_destination(state: dict[str, Any], p: dict[str, Any], *, drums: bool) -> dict[str, int]:
+    """Where a new track goes, kept from then on: the channel it gives, on port 1 where it gives no port, whether another
+    track goes there or not; with no channel, a free one (``free_destination``)."""
+    given = _given_route(p)
+    if "channel" in given:
+        return {"port": FIRST_PORT, **given}
+    return free_destination(state, drums=drums, port=given.get("port")).shown
+
+
+def _setup_channels(value: Any) -> list[dict[str, int]]:
+    """The further channels a track sets up at its start: [{channel, port?}], each once."""
+    hint = 'For example [{"channel": 2}, {"channel": 3, "port": 2}]; with no port it is on the track\'s own. An empty list takes them away.'
+    require(isinstance(value, list), "BAD_CHANNEL", f"'{SETUP_CHANNELS}' must be a list", where=SETUP_CHANNELS, hint=hint)
+    out: list[dict[str, int]] = []
+    for i, item in enumerate(value):
+        where = f"{SETUP_CHANNELS}[{i}]"
+        require(isinstance(item, dict) and "channel" in item, "BAD_CHANNEL", f"'{where}' must be an object with its channel", where=where, hint=hint)
+        refuse_unknown(item, ROUTE_FIELDS, "BAD_CHANNEL", "fields", where=where, hint=hint)
+        parse_route(item, code="BAD_CHANNEL", where=where)
+        if item not in out:
+            out.append(dict(item))
+    return out
+
+
+def _instrument_at_start(p: dict[str, Any]) -> bool | None:
+    """Whether a track's creation or change has it send its instrument at its start (``INSTRUMENT_AT_START``); None where
+    it does not say."""
+    value = p.get(INSTRUMENT_AT_START)
+    require(value is None or isinstance(value, bool), "BAD_PAYLOAD", f"'{INSTRUMENT_AT_START}' must be true or false, got {value!r}", where=INSTRUMENT_AT_START,
+            hint="false sends no instrument, default mix or drum part at the start: the track plays what its channel has there.")
+    return value
 
 
 MIX_KEYS = tuple(MIX_LEVELS)
@@ -675,7 +762,7 @@ _MODE_TAKES = {"mono_on": "channels", "local_control": "on"}
 def _mode_messages(layout: Layout, value: Any) -> list[dict[str, Any]]:
     """Channel mode messages placed in the sections: [{section, bar, beat?, tick?, message, channels?, on?}]."""
     out = []
-    for where, item, at in _positioned(layout, value, "mode_messages", code="BAD_MODE_MESSAGE", takes=("message", *_MODE_TAKES.values())):
+    for where, item, at in _positioned(layout, value, "mode_messages", code="BAD_MODE_MESSAGE", takes=("message", *_MODE_TAKES.values()), routes=ROUTE_FIELDS):
         message = item.get("message")
         require(one_of(message, MODE_MESSAGES), "BAD_MODE_MESSAGE", f"Unknown mode message {message!r}", where=f"{where}.message", hint=f"Use one of: {', '.join(MODE_MESSAGES)}.")
         for name, field in _MODE_TAKES.items():
@@ -699,7 +786,7 @@ def _channel_messages(layout: Layout, value: Any) -> list[dict[str, Any]]:
     kinds = ("controller", "program", "pitch_bend")
     low, high = -CENTER_14_BIT, CENTER_14_BIT - 1
     out = []
-    for where, item, at in _positioned(layout, value, "channel_messages", code="BAD_CHANNEL_MESSAGE", takes=(*kinds, "value", "program_name")):
+    for where, item, at in _positioned(layout, value, "channel_messages", code="BAD_CHANNEL_MESSAGE", takes=(*kinds, "value", "program_name"), routes=ROUTE_FIELDS):
         given = [kind for kind in kinds if kind in item]
         require(len(given) == 1, "BAD_CHANNEL_MESSAGE", f"An entry of 'channel_messages' sends one message: {', '.join(kinds)}", where=where,
                 hint='For example {"controller": 101, "value": 0}, {"program": 5} or {"pitch_bend": -4096}, with its section and bar.')
@@ -754,7 +841,12 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
         out["mix"] = changed
     layout = song_layout(state)
     p = _sent_back(state, layout, track, p, TRACK_PLACED)
-    if p.get("bend_range") is not None and (own_range := bend_range(p["bend_range"])) != bend_range_of(track):
+    out.update({field: number for field, number in _given_route(p).items() if number != track[field]})
+    if p.get(SETUP_CHANNELS) is not None and (further := _setup_channels(p[SETUP_CHANNELS])) != track.get(SETUP_CHANNELS, []):
+        out[SETUP_CHANNELS] = further
+    if (starts := _instrument_at_start(p)) is not None and starts != track.get(INSTRUMENT_AT_START, True):
+        out[INSTRUMENT_AT_START] = starts
+    if p.get("bend_range") is not None and (own_range := bend_range(p["bend_range"])) != track.get("bend_range"):
         out["bend_range"] = own_range
     placed: dict[str, list[dict[str, Any]]] = {}  # whole lists of things placed in the sections, as written
     if p.get("instrument_changes") is not None:
@@ -778,7 +870,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
         placed["channel_messages"] = _channel_messages(layout, p["channel_messages"])
     drums = is_drums(state, track["instrument"])
     out.update(group_changes(track, p, drums=drums))
-    placed.update(_placed_exclusive(state, layout, p, takes=TRACK_ENTRIES, drums=drums))
+    placed.update(_placed_events(state, layout, p, takes=TRACK_ENTRIES, drums=drums))
     if p.get("texts") is not None:
         placed["texts"] = _timed_texts(layout, p["texts"], "texts", kinds=True)
     out.update(_written_whole(layout, track, placed, TRACK_PLACED))
@@ -791,7 +883,7 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 # What an instrument track has and a vocal track has not: each a field a track's creation or change may give
 # (``create_track``, ``set_track``).
-_INSTRUMENT_ONLY = ("instrument", "style", "bend_range", *TRACK_PLACED, *TRACK_GROUPS, *TRACK_NAMES_HELD, TRACK_END, *TUNING_SETTINGS)
+_INSTRUMENT_ONLY = ("instrument", "style", "bend_range", *TRACK_DESTINATION, SETUP_CHANNELS, INSTRUMENT_AT_START, *TRACK_PLACED, *TRACK_GROUPS, *TRACK_NAMES_HELD, TRACK_END, *TUNING_SETTINGS)
 
 
 def _own_kind(track_name: str, track: dict[str, Any], p: dict[str, Any]) -> None:
@@ -861,7 +953,7 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
     drums = is_drums(state, track["instrument"])
     names = ("midi_instrument_name", "program_name")
     out = []
-    for where, item, at in _positioned(layout, changes, "instrument_changes", code="BAD_INSTRUMENT_CHANGE", takes=("instrument", *names)):
+    for where, item, at in _positioned(layout, changes, "instrument_changes", code="BAD_INSTRUMENT_CHANGE", takes=("instrument", *names), routes=ROUTE_FIELDS):
         instrument = _track_instrument(state, item, where=f"{where}.instrument", kind=(
             drums, "A drum track changes only to another drum kit, and a pitched track only to a pitched instrument", None,
         ))
@@ -870,39 +962,61 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
 
 
 class _TooWide(NamedTuple):
-    """A written bend wider than its bend range: what it is, where and in which range, told apart from how its curve is
-    written (``same``); its curve in the clip; how far it bends and the range, in semitones; the song tick it plays at,
-    None for a point that plays nowhere; and whether the track gives that range (``Beyond.given``)."""
+    """A written bend wider than its bend range: what it is, whose, where and in which range, told apart from how its
+    curve is written (``same``); its curve in the clip; the channel it goes to; how far it bends and the range, in
+    semitones; the song tick it plays at, None for a point that plays nowhere; and whether a track gives that range
+    (``Beyond.given``)."""
 
     same: tuple[Any, ...]
     curve: str
+    to: Destination
     semitones: float
     bend_range: int | float
     tick: int | None
     given: bool
 
 
-def _bends_too_wide(state: dict[str, Any], layout: Layout, track_name: str) -> list[_TooWide]:
-    """A track's bends wider than their range, each held to one range: a bend that plays to the one in force where it
-    plays (``smf.bends_beyond``), whatever the track gives elsewhere; a point that plays nowhere, which no place gives a
-    range, to the widest the track gives (any, where its channel messages enter data themselves)."""
+def _bends_too_wide(state: dict[str, Any], layout: Layout) -> list[_TooWide]:
+    """The song's bends wider than their range, each held to one range: a bend that plays to the one in force on its
+    channel where it plays (``smf.bends_beyond``), whichever track gave it and whatever is given elsewhere; a point that
+    plays nowhere, which no place gives a range, to the widest any track gives its channel (``_widest_range``)."""
     out = []
-    for bend in bends_beyond(state, layout, track_name):
-        _, section, kind, number, curve, _ = bend.source  # the channel's bend, or the key's as its curve names it
-        at = f"{clip_label(track_name, layout.names[section])}.{(curve or Place(kind, None)).path}"
-        out.append(_TooWide((bend.tick, kind, number, bend.semitones, bend.bend_range), at, abs(bend.semitones), bend.bend_range, bend.tick, bend.given))
-    track = state["tracks"][track_name]
-    entered = any(entry.get("controller") in (DATA_ENTRY, DATA_ENTRY_LSB) for entry in track.get("channel_messages", []))
-    widest = MAX_BEND_RANGE if entered else max(bend_range_of(track), *(entry.get("settings", {}).get("bend_range", 0) for entry in track.get("system_exclusive", [])), 0)
-    for section, entry in sorted(state["clips"].get(track_name, {}).items()):
-        clip, label = entry["clip"], clip_label(track_name, section)
-        wide = [(reach, Place(field, i, n)) for reach, field, i, n in written_bends(clip) if reach > widest]
-        plays = _bend_points_played(layout, clip, label, drums=is_drums(state, track["instrument"])) if wide else set()
-        for reach, place in wide:
-            if place not in plays:
-                number = curve_number(place.field, curve_at(clip, place), where=label)
-                out.append(_TooWide((section, place.field, number, point_position(part_at(clip, place)), reach, widest), f"{label}.{place._replace(point=None).path}", reach, widest, None, True))
+    for track_name, beyond in bends_beyond(state).items():
+        track, clips = state["tracks"][track_name], state["clips"][track_name]
+        for bend in beyond:
+            _, section, kind, number, place, _ = bend.source  # the channel's bend, or the key's as its curve names it
+            name = layout.names[section]
+            route = written_route(curve_at(clips[name]["clip"], place))
+            out.append(_TooWide((track["id"], bend.tick, kind, number, route, bend.semitones, bend.bend_range), f"{clip_label(track_name, name)}.{place.path}",
+                                bend.to, abs(bend.semitones), bend.bend_range, bend.tick, bend.given))
+    ranges: dict[Destination, int | float] = {}
+    for track_name, track in instrument_tracks(state):
+        for section, entry in sorted(state["clips"].get(track_name, {}).items()):
+            clip, label = entry["clip"], clip_label(track_name, section)
+            wide = []
+            for reach, field, i, n in written_bends(clip):
+                place = Place(field, i, n)
+                to = routed(track, curve_at(clip, place))
+                if to not in ranges:
+                    ranges[to] = _widest_range(state, to)
+                if reach > ranges[to]:
+                    wide.append((reach, place, to))
+            plays = _bend_points_played(layout, clip, label, drums=is_drums(state, track["instrument"])) if wide else set()
+            out += [_TooWide((track["id"], section, *curve_identity(place.field, curve_at(clip, place), where=label), point_position(part_at(clip, place)), reach, ranges[to]),
+                             f"{label}.{place._replace(point=None).path}", to, reach, ranges[to], None, True) for reach, place, to in wide if place not in plays]
     return out
+
+
+def _widest_range(state: dict[str, Any], to: Destination) -> int | float:
+    """The widest bend range the song's tracks give a channel anywhere: their own where they set it up, those of their
+    entries, and any at all where their channel messages enter data there. A channel none gives one has the synthesizer's."""
+    ranges: list[int | float] = []
+    for _, track in instrument_tracks(state):
+        if any(entry.get("controller") in (DATA_ENTRY, DATA_ENTRY_LSB) and routed(track, entry) == to for entry in track.get("channel_messages", [])):
+            return MAX_BEND_RANGE
+        ranges += [bend_range_of(track)] if to in setup_destinations(track) else []
+        ranges += [entry["settings"]["bend_range"] for entry in track.get("system_exclusive", []) if "bend_range" in entry.get("settings", {}) and routed(track, entry) == to]
+    return max(ranges, default=DEFAULT_BEND_RANGE)
 
 
 def _bend_points_played(layout: Layout, clip: dict[str, Any], label: str, *, drums: bool) -> set[Place]:
@@ -911,37 +1025,43 @@ def _bend_points_played(layout: Layout, clip: dict[str, Any], label: str, *, dru
     if clip["section"] not in layout.by_name:
         return set()
     return {
-        (curve.place or Place(curve.kind, None))._replace(point=laid.point)
+        curve.place._replace(point=laid.point)
         for here in layout.standing({clip["section"]: layout.compile_clip(clip, where=label)}, drums=drums)
-        for curve, _, outside in here.curves if curve.kind in BENDS and not outside
+        for curve, _, outside in here.curves if curve.kind in BENDS and not outside and curve.place is not None
         for _, _, laid in curve_events(curve, here.section)
     }
 
 
+# What of a track gives a channel its bend range or moves which channel that is.
+_RANGE_GIVEN = ("bend_range", "system_exclusive", "channel_messages", SETUP_CHANNELS, "channel", "port")
+
+
 def _check_bends(state: dict[str, Any], after: dict[str, Any], given: dict[str, Any]) -> None:
-    """No bend newly written (``given`` has clips) is wider than its bend range, and no range newly given to the track is
-    narrower than a bend held to it (``_bends_too_wide``). One that was so before is no reason to refuse a write that
-    leaves it so; nor is a range a reset message takes from bends already written. The reads tell of those that play
-    (``views.beyond_range``)."""
+    """No bend newly written (``given`` has clips) is wider than its bend range, and no range newly given to a channel, by
+    a track made or changed, is narrower than a bend held to it, whichever track's (``_bends_too_wide``). One that was so
+    before is no reason to refuse a write that leaves it so; nor is a range a reset message takes from bends already
+    written. The reads tell of those that play (``views.beyond_range``)."""
     clips = "clips" in given
-    ranged = next((name for name in ("bend_range", "system_exclusive", "channel_messages") if name in given or name in given.get("unset", [])), None)
+    ranged = next((name for name in _RANGE_GIVEN if name in given or name in given.get("unset", [])), None)
     if not clips and ranged is None:
         return
-    track_name, layout = given.get("new_name", given["track"]), song_layout(after)
-    found = [bend for bend in _bends_too_wide(after, layout, track_name) if clips or bend.given]
-    before = {bend.same for bend in _bends_too_wide(state, song_layout(state), given["track"])} if found else set()
+    layout = song_layout(after)
+    found = [bend for bend in _bends_too_wide(after, layout) if clips or bend.given]
+    before = {bend.same for bend in _bends_too_wide(state, song_layout(state))} if found else set()
     bend = next((bend for bend in found if bend.same not in before), None)
     if bend is None:
         return
     bends = f"{bend.curve} bends by {round(bend.semitones, 2)} semitones"
-    widen = f"set_track(track, bend_range=N), up to {MAX_BEND_RANGE}, widens the track's own range"
+    widen = f"set_track(track, bend_range=N), up to {MAX_BEND_RANGE}, widens the range a track gives the channels it sets up"
     if bend.tick is None:
-        message = f"{bends} at a point the song does not play, more than the widest bend range {track_name} gives, {bend.bend_range}"
+        message = f"{bends} at a point the song does not play, more than the widest bend range the song gives {bend.to}, {bend.bend_range}"
         hint = f"{widen}. Bends a clip keeps but does not play count too, since they play again."
     else:
-        message = f"{bends} at {format_position(bend.tick, layout.song_grid)} of the song, where {track_name}'s bend range is {bend.bend_range}"
-        hint = (f"The track, an entry of its system_exclusive or data entry among its channel_messages sets the range there: {widen}, and an entry the range from its place on." if bend.given else
-                "A reset message before it leaves the synthesizer's own range: put an entry of the track's system_exclusive at the reset, {'settings': {}} for its own range or one with a bend_range.")
+        message = f"{bends} at {format_position(bend.tick, layout.song_grid)} of the song, where the bend range of {bend.to} is {bend.bend_range}"
+        hint = (f"A track that sets up the channel, an entry of a track's system_exclusive or data entry among its channel_messages sets the range there, for every track on the channel: {widen}, "
+                "and an entry the range from its place on." if bend.given else
+                "Nothing gives the channel a range there, or a reset message before it left the synthesizer's own: name the channel in a track's setup_channels, or put an entry of a track's "
+                "system_exclusive before the bend or at the reset, {'settings': {}} for the track's own range or one with a bend_range.")
     raise BandroomError("BEND_TOO_WIDE", message, where=bend.curve if clips else ranged, hint=f"Nothing was written. {hint}")
 
 
@@ -990,8 +1110,10 @@ def _clips_written(state: dict[str, Any], revision: int, author: str, p: dict[st
         clip = {**clip, "section": section}  # recorded by the section's name as the song keeps it
         cleared = unset_names(clip.pop("unset", None), CLIP_UNSETTABLE, code="BAD_PAYLOAD", given=clip, where=f"{where}.unset",
                               hint="unset takes a whole automation field away, the points kept but not played included.")
+        # null for the curves of the whole channel (``bend``, ``pressure``) gives none, as leaving the field out does
+        clip = {field: value for field, value in clip.items() if value is not None or field not in CURVES or CURVES[field].key is not None}
         before = state["clips"].get(track_name, {}).get(section)
-        previous = {field: value for field, value in before["clip"].items() if field not in cleared} if before else {}
+        previous ={field: value for field, value in before["clip"].items() if field not in cleared} if before else {}
         clip = _with_not_played_parts(layout, clip, previous, where=clip_label(track_name, section))
         out.append(compiled_clip(layout, clip, where=clip_label(track_name, section)))
     target = clip_label(track_name, ",".join(c["clip"]["section"] for c in out))
@@ -1060,7 +1182,7 @@ def require_sings(state: dict[str, Any], author: str, name: Any) -> tuple[str, d
 def _empty_curve(source: dict[str, Any]) -> dict[str, Any]:
     """A curve with no points yet, moving and sent as ``source`` is: the curve a kept point of ``source`` joins when the
     clip written has none of it."""
-    return {"points": [], **{field: source[field] for field in ("shape", FINE) if field in source}}
+    return {"points": [], **{field: source[field] for field in ("shape", FINE, *ROUTE_FIELDS) if field in source}}
 
 
 def _shaped(point: Any, shape: Any) -> Any:
@@ -1079,8 +1201,8 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
     The kept parts are the stored ones, lane by lane (the notes; each curve, by its field and what it moves): one sent
     back as read marks a place in the lane, and the lane's kept parts fill those places in the order they were kept;
     the ones left over go after the lane's written parts. A kept note left over goes after the written notes; a kept
-    point joins the curve of its controller, pitch or parameter, or a curve of its own. A kept point moves on with the
-    shape it had wherever it is placed."""
+    point joins the curve of what it moves on the same port and channel (``curve_identity``), or a curve of its own. A
+    kept point moves on with the shape it had wherever it is placed."""
     given = layout.compile_clip(clip, where=where)
     kept = [place for place, _ in layout.compile_clip(before, where=where).not_played] if before else []
     kept_parts = [part_of(before, place) for place in kept]
@@ -1116,13 +1238,11 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
             out["notes"][place.index] = placed(stored, None)
             continue
         if (place.field, place.index) not in copied:
-            if place.index is None:
-                out[place.field] = {**out[place.field], "points": list(out[place.field]["points"])}
-            else:
-                if (place.field, None) not in copied:
-                    out[place.field] = list(out[place.field])
-                    copied.add((place.field, None))
-                out[place.field][place.index] = {**out[place.field][place.index], "points": list(out[place.field][place.index]["points"])}
+            if (place.field, None) not in copied:
+                out[place.field] = list(out[place.field])
+                copied.add((place.field, None))
+            curve = curve_at(out, place)
+            out[place.field][place.index] = {**curve, "points": list(curve["points"])}
             copied.add((place.field, place.index))
         curve_at(out, place)["points"][place.point] = placed(stored, curve_at(clip, place))
     left_out = [place for places in lanes.values() for place in places]
@@ -1134,15 +1254,12 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
             continue
         source = curve_at(before, place)
         key = CURVES[place.field].key
-        if key is None:
-            target = out[place.field] = {**out[place.field]} if out.get(place.field) is not None else _empty_curve(source)
-        else:
-            curves = out[place.field] = [dict(curve) for curve in out.get(place.field, [])]
-            number = curve_number(place.field, source, where=place.path)
-            target = next((curve for curve in curves if curve_number(place.field, curve, where=place.path) == number), None)
-            if target is None:
-                target = {key: source[key], **_empty_curve(source)}
-                curves.append(target)
+        curves = out[place.field] = [dict(curve) for curve in out.get(place.field, [])]
+        identity = curve_identity(place.field, source, where=place.path)
+        target = next((curve for curve in curves if curve_identity(place.field, curve, where=place.path) == identity), None)
+        if target is None:
+            target = {**({key: source[key]} if key is not None else {}), **_empty_curve(source)}
+            curves.append(target)
         target["points"] = [*target["points"], placed(place, target)]
     return out
 

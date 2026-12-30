@@ -113,7 +113,7 @@ def test_key_pressure_follows_transposed_pitches_and_reports_out_of_range(empty)
 
 def test_a_key_bend_goes_beside_the_messages_and_changes_none_of_the_file(empty) -> None:
     build(empty)
-    clip = {"notes": [{**NOTE, "pitch": 60}, {**NOTE, "pitch": 64}], "bend": {"points": [["1:1:0", 0.5]]}}
+    clip = {"notes": [{**NOTE, "pitch": 60}, {**NOTE, "pitch": 64}], "bend": [{"points": [["1:1:0", 0.5]]}]}
     payload(write(empty, clip))
     plain = export_bytes(empty["store"].state)
     curves = [{"pitch": pitch, "shape": "step", "points": [["1:1:0", 1], ["1:2:0", -2]]} for pitch in ("E4", 127)]
@@ -160,8 +160,8 @@ def test_bend_and_pressure_and_release_velocity(empty) -> None:
     build(empty)
     payload(write(empty, {
         "notes": [{**NOTE, "release_velocity": 40}],
-        "bend": {"points": [["1:1:0", -1.0], ["1:1:120", 0]]},
-        "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]], "shape": "smooth"},
+        "bend": [{"points": [["1:1:0", -1.0], ["1:1:120", 0]]}],
+        "pressure": [{"points": [["1:3:0", 0], ["1:4:0", 90]], "shape": "smooth"}],
     }))  # fmt: skip
     events = track_events(empty)
     bends = [(t, m.pitch) for t, m in events if m.type == "pitchwheel" and t < 3840]
@@ -192,7 +192,11 @@ def test_the_pedal_is_the_written_one(empty) -> None:
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]]}, {"controller": "expression", "points": [["1:2:0", 9]]}]}, "Lead@A.controllers[1]"),
         ({"controllers": [{"controller": 11, "points": [["1:1:0", 9]], "shape": "wavy"}]}, "Lead@A.controllers[0].shape"),
         ({"parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64]], "fine": 1}]}, "Lead@A.parameters[0].fine"),
-        ({"pressure": {"points": []}}, "Lead@A.pressure.points"),
+        ({"pressure": [{"points": []}]}, "Lead@A.pressure[0].points"),
+        ({"bend": {"points": [["1:1:0", 1]]}}, "Lead@A.bend"),
+        ({"bend": [{"channel": 2, "points": [["1:1:0", 1]]}, {"channel": 2, "points": [["1:2:0", 0]]}]}, "Lead@A.bend[1]"),
+        ({"bend": [{"channel": 17, "points": [["1:1:0", 1]]}]}, "Lead@A.bend[0].channel"),
+        ({"notes": [{**NOTE, "port": 0}]}, "Lead@A.notes[0].port"),
         ({"notes": [{**NOTE, "release_velocity": 200}]}, "Lead@A.notes[0].release_velocity"),
         ({"notes": [{**NOTE, "release_velocity": -1}]}, "Lead@A.notes[0].release_velocity"),
     ],
@@ -209,7 +213,7 @@ def test_a_clip_reads_back_exactly_as_written(empty) -> None:
     build(empty)
     clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "release_velocity": 40, "lyric": "春\n"}],
             "controllers": [{"controller": "modulation", "points": [["1:2:240", 0], ["1:4:0", 50]], "shape": "smooth"}],
-            "bend": {"points": [["1:1:0", -0.5], ["1:1:60", 0]]}}  # fmt: skip
+            "bend": [{"points": [["1:1:0", -0.5], ["1:1:60", 0]]}]}  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
     back = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))
     assert back["clip"] == clip

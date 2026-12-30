@@ -529,7 +529,7 @@ def test_it_is_written_to_the_track_that_was_named_whatever_that_is_called_by_th
         if "old" not in store.state["tracks"]:
             store.append("human", "track_updated", {"track": "lead", "new_name": "old"})
             store.append("human", "track_updated", {"track": "other", "new_name": "lead"})
-        channel = sending(state).tracks["Vocal"].channel
+        channel = sending(state).tracks["Vocal"].to.channel
         part = {**PART, "receives": channel, "controllers": [40 if number == 11 else 0 for number in range(128)]}
         return Held(state["revision"], "", (), ({}, {0: part}), [], ())
 
@@ -546,7 +546,7 @@ def test_it_is_written_to_the_track_that_was_named_whatever_that_is_called_by_th
 ])  # fmt: skip
 def test_a_guides_value_is_read_when_what_receives_it_holds_one(store: EventStore, name: str, expression: list[int], elsewhere: bool, why: str | None) -> None:
     sung(store, HELD)
-    channel = sending(store.state).tracks["Vocal"].channel
+    channel = sending(store.state).tracks["Vocal"].to.channel
     parts = {n: {**PART, "receives": channel + elsewhere, "controllers": [value if number == 11 else 0 for number in range(128)]} for n, value in enumerate(expression)}
     run = Held(store.state["revision"], name, (), ({}, parts), [], ())
     asks = {"track": "lead", "melody": views.melody_view(store.state, "Vocal")["melody"], "notes": [{"notes": [1], "dyn": SWELL}]}

@@ -296,12 +296,14 @@
  },
  "tracks": {
   "Vocal": {
+   "channel": 1,
    "id": 5,
    "instrument": "gm.choir_aahs@1",
    "mix": {
     "volume": 59
    },
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   },
   "draft": {

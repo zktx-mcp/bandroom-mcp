@@ -1,6 +1,6 @@
 """The common audio output: what the tool ``listen`` gives in its answer only, with nothing of it kept, and the
 finished song's WAV file (the tool ``export_wav``, the studio's download), refused while the song is not ready. The
-engine's part is left out here (``silence``): the output the song processor makes, the same bytes on every path, and
+engine's part is left out here (``silence``, ``recorded``): the output the song processor makes, the same bytes on every path, and
 an engine failure, are checked where the engine runs (``tests/waiting/listening.py``, whose helpers these tests
 share)."""
 
@@ -15,12 +15,15 @@ import pytest
 
 from bandroom import listening
 from bandroom.core import exports
+from bandroom.core.held import Held
 from bandroom.engine import keep_mutes
 
 from .authority_support import request, start
 from .conftest import error, payload, person_answers, tool
 from .test_singing import write_lead
 from .waiting.listening import given, refused
+
+pytestmark = pytest.mark.usefixtures("engine_not_run")
 
 
 def _file(path) -> Path:
@@ -42,6 +45,19 @@ def silence(monkeypatch, frames, then=None):
 def not_made(monkeypatch, why):
     """The engine's part must not be asked for: a call fails the test."""
     monkeypatch.setattr(listening, "common_audio", lambda *args, **kwargs: pytest.fail(why))
+
+
+def recorded(monkeypatch, session):
+    """The engine's run of the song of ``write_lead``, as the output reads it (``Held.needs``): the notes that need the
+    sound that cannot be played are the Vocal track's own, as it alone plays on its channel. Without this the run is one
+    that failed (``conftest.engine_not_run``), which tells nobody's notes."""
+    vocal = session["store"].state["tracks"]["Vocal"]["id"]
+
+    async def held(ws, state, played, *, deadline=None):
+        assert [entry["track_id"] for entry in played.lacking] == [vocal]
+        return Held(played.revision, played.id, played.banks, lacking=played.lacking, needs=frozenset({(0, vocal)}))
+
+    monkeypatch.setattr(listening, "held", held)
 
 
 def switched_off(session, *rows):
@@ -108,12 +124,13 @@ def test_the_finished_song_waits_for_what_play_waits_for_and_is_one_file_on_ever
     (``tests/waiting/listening.py``)."""
     store, ws = empty["store"], empty["ws"]
     write_lead(store)
+    recorded(monkeypatch, empty)
     lead = store.state["tracks"]["lead"]["id"]
     switched_on = {"track": lead, "muted": False}  # a vocal track starts off: the person switches it on to hear it
     switched_off(empty, switched_on)
     not_made(monkeypatch, "made for a song not ready")
     instrument = error(tool(empty, "export_wav"))
-    assert (instrument["code"], [entry["track"] for entry in instrument["affected"]]) == ("NO_SOUNDFONT", ["Vocal"])
+    assert (instrument["code"], [(entry["track"], entry["needed_by"]) for entry in instrument["affected"]]) == ("NO_SOUNDFONT", [("Vocal", ["Vocal"])])
     switched_off(empty, {"track": store.state["tracks"]["Vocal"]["id"], "muted": True})
     part = error(tool(empty, "export_wav"))
     assert part["code"] == "VOCALS_NOT_RENDERED" and "lead: not rendered" in part["message"] and "Sing" in part["hint"]
@@ -139,7 +156,8 @@ def test_a_file_there_is_replaced_only_when_the_person_says_so_asked_once_the_so
     """As the MIDI file: the person is asked, and only Replace replaces it. Making the song takes none of their time to
     answer: here it takes a whole call's time, and they are still given all of theirs."""
     ready(empty)
-    common = _file(empty["ws"].common_wav)
+    recorded(monkeypatch, empty)
+    common =_file(empty["ws"].common_wav)
     common.write_bytes(b"theirs")
     real, later = monotonic, [0.0]
     for module in (listening, exports):

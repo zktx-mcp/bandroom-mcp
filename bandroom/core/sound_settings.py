@@ -36,7 +36,7 @@ from bandroom.export.exclusive_entries import (
     USER_DRUM_SETS,
 )
 from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, Setting
-from bandroom.export.system_exclusive import DRUM_PART_SETTINGS, GS, PART_SETTINGS, RESET_MESSAGES, TRACK_SETTING_OF, XG, XG_PART_SETTINGS, XG_TRACK_SETTING_OF
+from bandroom.export.system_exclusive import DRUM_PART_SETTINGS, GS, NORMAL_PART, PART_SETTINGS, RESET_MESSAGES, TRACK_SETTING_OF, XG, XG_PART_SETTINGS, XG_TRACK_SETTING_OF
 from bandroom.jsonutil import is_number, is_whole, whole_range
 from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MAX, DATA_BYTE_MIN, whole_cents
 
@@ -109,13 +109,15 @@ def _part(system: str, given: Any, *, drums: bool, entry: str | None = None) -> 
             code,
             f"Unknown {what} {name!r}",
             where=at,
-            hint=f"{what}s: {', '.join(n for n in table if '_to_' not in n)}, <source>_to_<destination>, and on a drum track {', '.join(drum_settings)} (see get_guide('channel')).",
+            hint=f"{what}s: {', '.join(n for n in table if '_to_' not in n)}, <source>_to_<destination>, and {', '.join(drum_settings)} (see get_guide('channel')).",
         )
         if value is None and entry is None:
             continue
-        require(name in table or drums, code, f"'{name}' chooses which drum part a drum track plays as, and this track is pitched", where=where,
-                hint="A drum track is one whose instrument is a drum kit.")
         _value(table.get(name) or drum_settings[name], value, where, code, _DEFAULTS if entry is None else None)
+        if name in drum_settings and not drums:
+            normal = NORMAL_PART[name]
+            require(value == normal, code, f"'{name}' {value!r} makes a drum part, and this track is pitched", where=where,
+                    hint=f"A pitched track takes {normal!r}, which asks for an instrument's part. A drum track is one whose instrument is a drum kit.")
     return dict(given)
 
 

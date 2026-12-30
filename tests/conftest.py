@@ -19,13 +19,13 @@ from typing import Any
 
 import pytest
 
-from bandroom import host
+from bandroom import engine, host, listening, soundfont
 from bandroom.core.held import Held
-from bandroom import soundfont
 from bandroom.core import exports
 from bandroom.core.events import EventStore
 from bandroom.core.project import InitResult, create_project
 from bandroom.core.tracks import set_track
+from bandroom.errors import BandroomError
 from bandroom.studio import DEFAULT_PORT
 from bandroom.studio import server as studio_server
 from bandroom.studio.server import Studio
@@ -161,13 +161,18 @@ def nothing_held(revision: int) -> Held:
 
 @pytest.fixture
 def engine_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    """What the synthesizer holds is the engine's run, a wait on the host: the studio makes none here (``nothing_held``),
-    for the tests of what it reads of what is written. What it holds is checked in ``tests/waiting``."""
+    """What the synthesizer holds is the engine's run, a wait on the host: the studio and the common audio output make none
+    here, for the tests of what they read of what is written. A performance is told as Bandroom tells it when its run is
+    not made (``engine._failed``): nothing held, and the sounds that cannot be played. What it holds is checked in
+    ``tests/waiting``."""
 
     async def not_run(ws: Any, state: dict[str, Any], decided: Any = None, *, deadline: float | None = None) -> Any:
+        if isinstance(decided, engine.Performance):
+            return engine._failed(decided, BandroomError("NOT_RUN", "The engine is not run in this test"))
         return nothing_held(state["revision"])
 
     monkeypatch.setattr(studio_server, "held", not_run)
+    monkeypatch.setattr(listening, "held", not_run)
 
 
 def request(server: Studio, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:

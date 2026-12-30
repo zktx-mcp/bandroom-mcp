@@ -191,6 +191,46 @@ def test_an_insertion_effect_stays_on_the_track_it_was_given(empty) -> None:
     assert sysex(empty)[-3:] == [part(1), part(0), part(127)]
 
 
+def test_a_write_that_moves_a_target_past_what_its_message_names_is_refused(empty) -> None:
+    """The number of an effect's track is one data byte, so a write that would need a larger one is refused as that, with
+    the conductor track's end written (whose check reads what the conductor sends) as without."""
+    with_tracks(empty)
+    for port in (1, 4, 5, 6, 7, 8, 9):
+        payload(tool(empty, "create_track", {"track": f"P{port}", "instrument": 0, "port": port, "channel": 1}))
+    part = lambda number: tuple(xg_data((0x03, 0x00, 0x0C), number))  # noqa: E731
+    on_ports = lambda *ports: tool(empty, "set_song_info", {"channel_prefixes": [{"section": "A", "bar": 1, "channel": 1, "port": port} for port in ports]})  # noqa: E731
+    payload(tool(empty, "set_effects", {"xg_insertion1": {"track": "P9"}}))
+    assert sysex(empty)[-1] == part(6 * 16)
+    refused = error(on_ports(2, 3))  # two more ports before port 9: its channel 1 would be part 128
+    assert (refused["code"], refused["where"]) == ("PART_OUT_OF_REACH", "xg_insertion1") and "part 128" in refused["message"]
+    payload(tool(empty, "set_song_info", {"track_end": {"section": "A", "bar": 3}}))
+    revision = empty["store"].latest_revision()
+    assert error(on_ports(2, 3)) == refused and empty["store"].latest_revision() == revision
+    # The same for a track an entry on its place names.
+    payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "effects": {"xg_insertion1": {"track": "P9"}}}]}))
+    payload(tool(empty, "set_effects", {"unset": ["xg_insertion1"]}))
+    assert error(on_ports(2, 3)) == refused
+    payload(on_ports(2))  # one more port is within reach
+    assert sysex(empty) == [part(7 * 16)]
+
+
+def test_parts_are_counted_over_the_file_s_ports_first(empty) -> None:
+    """A port that gets only what no file carries comes after every port of the file, whatever its number; a message in
+    the file puts it among them (guide ``effects``, Which part an XG effect plays on)."""
+    with_tracks(empty)
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": 0, "port": 5, "channel": 1}))
+    payload(tool(empty, "set_effects", {"xg_insertion1": {"track": "Lead"}}))
+    part = lambda number: tuple(xg_data((0x03, 0x00, 0x0C), number))  # noqa: E731
+    write = lambda notes: payload(tool(empty, "write_clips", {"track": "Lead", "clips": [  # noqa: E731
+        {"section": "A", "kind": "notes", "notes": notes, "key_bend": [{"pitch": 60, "port": 3, "points": [["1:1:0", 1]]}]}]}))
+    note = {"position": "1:1:0", "pitch": 60, "duration": "4n"}
+    bend_at = lambda: {(bend.port, bend.offset) for bend in export_bytes(empty["store"].state).beside}  # noqa: E731
+    write([note])
+    assert sysex(empty) == [part(16)] and bend_at() == {(3, 32)}
+    write([note, {**note, "position": "1:2:0", "port": 3}])
+    assert sysex(empty) == [part(32)] and bend_at() == {(3, 16)}
+
+
 def test_another_type_starts_from_its_own_parameters(empty) -> None:
     with_tracks(empty)
     payload(tool(empty, "set_effects", {"gs_insertion": {"type": "overdrive", "parameters": {"drive": 90, "amp_on": True}, "to_reverb": 20}}))

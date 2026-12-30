@@ -1,8 +1,8 @@
 """System exclusive messages: the reset messages a song may send by name, the Roland GS and Yamaha XG message frames,
 and a track's GS and XG part settings.
 
-A GS or XG message addresses a part of the synthesizer by the channel it plays on. Tracks get their channels when the
-song is exported (see ``smf.sending``), so a track's part settings are kept by name and addressed to its channel there.
+A GS or XG message addresses a part of the synthesizer by a channel of the port it goes to. A track's part settings are
+kept by name and addressed to each channel they are sent to when the song is exported (see ``automation.song_events``).
 What the entries of a ``system_exclusive`` list send is decided in ``exclusive_entries.py``; system exclusive given as
 bytes is sent exactly as given.
 """
@@ -201,7 +201,7 @@ def _control(destination: str) -> dict[str, Any]:
 # A track's GS part settings, in the order they are sent: what no channel message does the same. ``pan`` is the pan CC10
 # sets too, with the random placement CC10 has no value for; where a track gives it, it goes out after the pan of the
 # track's mix (``automation.MIX``). ``poly`` is the mode the mono and poly mode messages set, without their All Notes
-# Off. A drum track's ``drum_map`` is one more, sent before its instrument (``drum_part_messages``).
+# Off. ``drum_map`` is one more, sent before the instrument (``drum_part_messages``).
 PART_SETTINGS: dict[str, Parameter] = {
     "poly": _part(1, 0x13, "switch"),
     "assign_mode": _part(1, 0x14, "choice", choices=("single", "limited_multi", "full_multi")),
@@ -225,8 +225,8 @@ PART_SETTINGS: dict[str, Parameter] = {
 _XG_CONTROLS = {"modulation": 0x1D, "bend": 0x23, "channel_pressure": 0x4D, "key_pressure": 0x53, "cc1": 0x5A, "cc2": 0x61}
 _XG_DESTINATIONS = ("pitch", "filter_cutoff", "amplitude", "lfo1_pitch", "lfo1_filter", "lfo1_amplitude")
 
-# A track's XG part settings, in the order they are sent; named as the GS ones where they set the same thing. A drum
-# track's ``part_mode`` is one more, sent before its instrument (``drum_part_messages``).
+# A track's XG part settings, in the order they are sent; named as the GS ones where they set the same thing.
+# ``part_mode`` is one more, sent before the instrument (``drum_part_messages``).
 XG_PART_SETTINGS: dict[str, Parameter] = {
     "poly": _xg_part(0x05, "switch"),
     "assign_mode": _xg_part(0x06, "choice", choices=("single", "multi")),
@@ -264,30 +264,32 @@ RHYTHM_PART = _part(1, 0x15, high=2)
 XG_DRUM_SETUPS = 16
 XG_PART_MODES = ("drum", *(f"drum_setup{n}" for n in range(1, XG_DRUM_SETUPS + 1)))
 
-# The settings that make a drum track's part a drum part, by the setting they are in (``gs``, ``xg``).
+# The settings that make a part a drum part, or an instrument's again, by the setting they are in (``gs``, ``xg``), and
+# the value of each that makes it an instrument's: the one a pitched track may give.
 DRUM_PART_SETTINGS: dict[str, dict[str, Parameter]] = {
-    GS: {"drum_map": _part(1, 0x15, low=1, high=2)},
-    XG: {"part_mode": _xg_part(0x07, "choice", choices=XG_PART_MODES, offset=1)},
+    GS: {"drum_map": RHYTHM_PART},
+    XG: {"part_mode": _xg_part(0x07, "choice", choices=("normal", *XG_PART_MODES))},
 }
+NORMAL_PART: dict[str, int | str] = {"drum_map": 0, "part_mode": "normal"}
 
 
-def drum_part_data(channel: int) -> list[int]:
-    """Roland GS: play this channel as a drum part (drum map 1), for a drum track off channel 10 that chooses no part."""
-    return RHYTHM_PART.message(1, gs_part(channel))
+def drum_part_data(channel: int, drum_map: int = 1) -> list[int]:
+    """Roland GS: play this channel as a drum part, by drum map 1, or as an instrument's (0)."""
+    return RHYTHM_PART.message(drum_map, gs_part(channel))
 
 
 def chosen_drum_part(channel: int, settings: dict[str, Any]) -> list[list[int]]:
     """The messages of the GS drum map and the XG part mode that settings choose for a channel; none when they choose
-    neither. The receiver may select a kit of the part anew for one, by its numbers alone."""
+    neither. The receiver may select a kit or an instrument of the part anew for one, by its numbers alone."""
     return [message for system, part in ((GS, gs_part(channel)), (XG, channel))
             for message in table_messages(DRUM_PART_SETTINGS[system], settings.get(system), part)]
 
 
-def drum_part_messages(channel: int, track: dict[str, Any]) -> list[list[int]]:
-    """What makes a drum track's channel the drum part it plays as, before it selects an instrument: the drum part the
-    track chooses. Without one, channel 10 is a drum part already, and another channel becomes one
-    (``drum_part_data``)."""
-    return chosen_drum_part(channel, track) or ([] if channel == DRUM_CHANNEL else [drum_part_data(channel)])
+def drum_part_messages(channel: int, track: dict[str, Any], *, drums: bool) -> list[list[int]]:
+    """What makes a channel the kind of part a track's instrument needs, a drum kit's (``drums``) or not, before it is
+    selected there: what the track chooses itself; else, where the channel starts as the other kind, which only channel 10
+    does for a pitched instrument and every other for a drum kit, the GS message that turns it (``drum_part_data``)."""
+    return chosen_drum_part(channel, track) or ([] if drums == (channel == DRUM_CHANNEL) else [drum_part_data(channel, int(drums))])
 
 
 def drum_map_number(system: str, value: int | str) -> int:

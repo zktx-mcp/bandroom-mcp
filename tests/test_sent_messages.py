@@ -9,7 +9,7 @@ import pytest
 
 from bandroom.core import views
 from bandroom.export.smf import export_bytes
-from bandroom.midi.read import TEXT_FIELDS, text_of
+from bandroom.midi.read import TEXT_FIELDS, text_of, with_ports
 
 from .conftest import error, nothing_held, payload, tool
 from .midi_view import exported, named, track
@@ -51,11 +51,12 @@ def test_single_channel_messages_go_out_as_written_and_read_back(two) -> None:
     done = payload(tool(two, "set_track", {"track": "Lead", "channel_messages": written}))
     assert done["channel_messages"] == written
     read = sent(two, "3", track="Lead")
-    assert (read["track"], read["channel"], read["end"]) == ("Lead", 0, "5:1:0")
+    assert (read["track"], read["end"]) == ("Lead", "5:1:0")
+    there = {"port": 1, "channel": 1}  # counted from 1, as they are written
     assert read["messages"] == [
-        ["3:1:0", "program_name", {"name": "Pipes"}], ["3:1:0", "control_change", {"control": 0, "value": 1}], ["3:1:0", "program_change", {"program": 19}],
-        ["3:1:0", "control_change", {"control": 101, "value": 0}], ["3:1:0", "control_change", {"control": 100, "value": 0}], ["3:1:0", "control_change", {"control": 6, "value": 12}],
-        ["3:1:0", "note_on", {"note": 60, "velocity": 90}], ["3:2:0", "pitchwheel", {"pitch": -8192}], ["3:2:0", "note_off", {"note": 60, "velocity": 64}],
+        ["3:1:0", "program_name", {"name": "Pipes", "port": 1}], ["3:1:0", "control_change", {"control": 0, "value": 1, **there}], ["3:1:0", "program_change", {"program": 19, **there}],
+        ["3:1:0", "control_change", {"control": 101, "value": 0, **there}], ["3:1:0", "control_change", {"control": 100, "value": 0, **there}], ["3:1:0", "control_change", {"control": 6, "value": 12, **there}],
+        ["3:1:0", "note_on", {"note": 60, "velocity": 90, **there}], ["3:2:0", "pitchwheel", {"pitch": -8192, **there}], ["3:2:0", "note_off", {"note": 60, "velocity": 64, **there}],
     ]  # fmt: skip
     payload(tool(two, "set_track", {"track": "Lead", "unset": ["channel_messages"]}))
     assert [kind for _, kind, _ in sent(two, "3", track="Lead")["messages"]] == ["note_on", "note_off"]
@@ -80,7 +81,7 @@ def test_a_wrong_channel_message_is_refused_where_it_is(two, entry, where) -> No
 
 
 def test_a_bend_that_stands_is_sent_again_in_the_range_data_entry_sets(two) -> None:
-    payload(tool(two, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": {"points": [["1:1:0", 2]]}}]}))
+    payload(tool(two, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [], "bend": [{"points": [["1:1:0", 2]]}]}]}))
     messages = [{**B1, "controller": 101, "value": 0}, {**B1, "controller": 100, "value": 0}, {**B1, "controller": 6, "value": 12}, {**B1, "controller": 38, "value": 0}]
     payload(tool(two, "set_track", {"track": "Lead", "channel_messages": messages}))
     # two semitones: the whole of the first range, a sixth of the second, before the note that sounds in it
@@ -92,7 +93,7 @@ def test_data_increment_is_written_and_the_build_says_what_it_does_to_the_range(
     select = [{**B1, "controller": 101, "value": 0}, {**B1, "controller": 100, "value": 0}]
     payload(tool(two, "set_track", {"track": "Lead", "channel_messages": [*select, {**B1, "controller": 96, "value": 0}]}))
     # a bend after it is written as any other
-    payload(tool(two, "write_clips", {"track": "Lead", "clips": [{"section": "B", "kind": "notes", "notes": [], "bend": {"points": [["2:1:0", 1.5]]}}]}))
+    payload(tool(two, "write_clips", {"track": "Lead", "clips": [{"section": "B", "kind": "notes", "notes": [], "bend": [{"points": [["2:1:0", 1.5]]}]}]}))
     warnings = export_bytes(two["store"].state).warnings
     assert len(warnings) == 1 and "Lead" in warnings[0] and "CC96" in warnings[0] and "3:1:0" in warnings[0]
     assert (3 * BAR, round(1.5 / 2 * 8192)) in [(t, m.pitch) for t, m in named(exported(two), "Lead") if m.type == "pitchwheel"]
@@ -160,18 +161,51 @@ def test_local_control_says_whether_it_is_on(two) -> None:
 def test_the_conductor_track_reads_back_too(two) -> None:
     payload(tool(two, "set_song_info", {"markers": [{**B1, "text": "drop"}]}))
     read = sent(two, "3-4", conductor=True)
-    assert read["conductor"] is True and read["channel"] is None
+    assert read["conductor"] is True
     assert read["messages"] == [["3:1:0", "marker", {"text": "B"}], ["3:1:0", "marker", {"text": "drop"}], ["5:1:0", "end_of_track", {}]]
 
 
 def test_what_is_read_is_what_the_file_has(two) -> None:
     payload(tool(two, "set_track", {"track": "Lead", "texts": [{**B1, "text": "숨 "}], "system_exclusive": [{**B1, "data": [65, 16, 66, 18, 64, 0, 127, 0, 65]}],
                                     "sequencer_specific": [{**B1, "data": [0, 0, 65, 200]}], "channel_messages": [{**B1, "beat": 3, "pitch_bend": -300}]}))
+    payload(tool(two, "set_track", {"track": "Bass", "port": 2, "channel": 5, "mode_messages": [{**B1, "message": "all_notes_off", "port": 1}, {**B1, "beat": 2, "message": "all_notes_off"}]}))
     midi = exported(two)
+
+    def told(event, port: int) -> list[Any]:
+        """An event as the read tells it: its values, and where the file sends it."""
+        values = {name: text_of(event) if name in TEXT_FIELDS else list(value) if isinstance(value, tuple) else value for name, value in event.values if event.kind != "midi_port"}
+        return [event.kind, values, port if event.channel is not None or event.kind in ("sysex", "midi_port") else None, None if event.channel is None else event.channel + 1]
+
     for index, whose in enumerate(({"conductor": True}, {"track": "Lead"}, {"track": "Bass"})):
-        in_file = [[kind, {name: text_of(event) if name in TEXT_FIELDS else list(value) if isinstance(value, tuple) else value for name, value in event.values}]
-                   for event in midi.track(index) for kind in (event.kind,)]
-        assert [row[1:] for row in sent(two, "1-4", **whose)["messages"]] == in_file
+        in_file = [told(event, port) for event, port in with_ports(midi.track(index))]
+        read = []
+        for _, kind, values in sent(two, "1-4", **whose)["messages"]:
+            port, channel = values.pop("port", None), values.pop("channel", None)
+            read.append([kind, values, None if channel is None and kind not in ("sysex", "midi_port") else port, channel])  # a name may say the port it goes with
+        assert read == in_file
+
+
+def test_a_channel_prefix_is_of_the_port_it_names_or_of_its_own_tracks(two) -> None:
+    """A prefix gives a channel number alone (FF 20), so a port event stands before it wherever its port is another than
+    the one in force, on the song's track as on any; what follows on the track's own port has that said again."""
+    song = {"channel_prefixes": [{"section": "A", "bar": 2, "channel": 1}, {**B1, "channel": 3, "port": 2}], "texts": [{**B1, "text": "low strings"}]}
+    lead = {"channel_prefixes": [{"section": "A", "bar": 2, "channel": 1}, {**B1, "channel": 5, "port": 3}], "texts": [{**B1, "text": "pad"}]}
+    payload(tool(two, "set_song_info", song))
+    payload(tool(two, "set_track", {"track": "Lead", **lead}))
+    midi = exported(two)
+
+    def at(read, tick: int) -> list[tuple[Any, ...]]:
+        return [(m.type, *((m.port,) if m.type == "midi_port" else (m.channel,) if m.type == "channel_prefix" else ())) for t, m in read if t == tick]
+
+    assert at(track(midi, 0), BAR) == [("channel_prefix", 0)] == at(named(midi, "Lead"), BAR)  # each on the port it is on already
+    assert at(track(midi, 0), 2 * BAR) == [("midi_port", 1), ("channel_prefix", 2), ("marker",), ("text",)]
+    assert at(named(midi, "Lead"), 2 * BAR) == [("midi_port", 2), ("channel_prefix", 4), ("text",), ("midi_port", 0), ("note_on",)]
+    assert ["3:1:0", "channel_prefix", {"channel": 3, "port": 2}] in sent(two, "3", conductor=True)["messages"]
+    assert ["3:1:0", "channel_prefix", {"channel": 5, "port": 3}] in sent(two, "3", track="Lead")["messages"]
+    assert payload(tool(two, "get_state", {"detail": "song"}))["channel_prefixes"] == song["channel_prefixes"]
+    assert payload(tool(two, "get_state", {"detail": "track", "track": "Lead"}))["channel_prefixes"] == lead["channel_prefixes"]
+    refused = error(tool(two, "set_track", {"track": "Lead", "channel_prefixes": [{**B1, "channel": 5, "port": 0}]}))
+    assert (refused["code"], refused["where"]) == ("BAD_META", "channel_prefixes[0].port")
 
 
 # --- where each track ends ----------------------------------------------------------------------------------------------

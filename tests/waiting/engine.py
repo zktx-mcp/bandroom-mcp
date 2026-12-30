@@ -13,7 +13,7 @@ import bandroom.engine as engine
 from bandroom import host
 from bandroom.core import exports, views
 
-from ..authority_reads import bar, bar_rows, sound
+from ..authority_reads import bar, bar_rows, check_unavailable, sound
 from ..support import error
 from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, refusal, start, studio, tool, write
 
@@ -68,13 +68,13 @@ async def check_the_run_reads_what_an_independent_player_reads_at_each_dispatche
             # the selection is recorded at the message that made it: the program change of the track's own instrument use
             first = next(s for s in run.selections if s.part == 0 and s.index >= 0)
             lead = empty["store"].state["tracks"]["Lead"]
-            use = run.uses[first.index]
+            use = engine.performance(empty["ws"], empty["store"].state).schedule[first.index].use
             assert (first.tick, first.cause, use.track, use.change, use.instrument) == (0, "program", lead["id"], None, lead["instrument"])
             again = await engine.held(empty["ws"], empty["store"].state)
             assert len(runs) == 1 and again.performance == run.performance and again.groups == run.groups  # one run per performance
 
 
-async def check_a_song_without_notes_is_read_to_its_end_and_without_a_performance_the_run_says_why():
+async def check_a_song_without_notes_is_read_to_its_end():
     async with project() as empty:
         await install(empty)
         await start(empty)
@@ -84,11 +84,138 @@ async def check_a_song_without_notes_is_read_to_its_end_and_without_a_performanc
         assert quiet.performance is not None and quiet.unavailable is None
         end, _, parts = quiet.groups[-1]
         assert end == 2 * BAR and int(parts[0]["controllers"][7]) == 72
-        for i in range(16):
-            await ask(empty, "create_track", track=f"Part {i}", instrument=40)
-            await write(empty, f"Part {i}")
-        refused = await engine.held(empty["ws"], empty["store"].state)
-        assert refused.performance is None and refused.unavailable["code"] == "TOO_MANY_TRACKS" and not refused.groups
+
+
+async def check_notes_on_a_shared_channel_need_the_sound_the_other_track_selects_there():
+    # Echo sends no instrument of its own and plays on Grand's channel, so its notes need Grand's sound. With that
+    # soundfont gone the playback is withheld while either track is on, and a mute of the track that selects it alone
+    # frees nothing.
+    async with project() as empty:
+        with replaced(engine, "_RUNS", {}):
+            folder = await install(empty)
+            (folder / "Other.sf2").write_bytes(await bank())
+            await start(empty)
+            await ask(empty, "create_track", track="Lead", instrument=73)
+            await ask(empty, "create_track", track="Grand", instrument=0, soundfont="Other.sf2", port=2, channel=3)
+            await ask(empty, "create_track", track="Echo", instrument=0, port=2, channel=3, instrument_at_start=False)
+            for track in ("Lead", "Grand", "Echo"):
+                await write(empty, track)
+            (folder / "Other.sf2").unlink()
+            state = empty["store"].state
+            grand, echo = (state["tracks"][name]["id"] for name in ("Grand", "Echo"))
+            played = engine.performance(empty["ws"], state)
+            run = await engine.held(empty["ws"], state, played)
+            assert run.unavailable is None and run.needs == {(0, grand), (0, echo)}
+            refused = played.withheld([grand], run.needs)
+            assert (refused.code, refused.affected[0]["track"], refused.affected[0]["needed_by"]) == ("SOUNDFONT_MISSING", "Grand", ["Echo"])
+            assert played.withheld([grand, echo], run.needs) is None  # Lead plays alone
+            rows = {row["track"]: row for row in (await studio(empty))["tracks"]}
+            assert {name: [entry["needed"] for entry in row.get("lacking", [])] for name, row in rows.items()} == {"Lead": [], "Grand": [True], "Echo": [True]}
+
+
+async def check_a_read_that_fails_names_no_track_for_a_lost_sound_and_plays_nothing_in_part():
+    # Only the engine's run tells whose notes need Grand's lost sound: here Echo's alone, on Grand's channel. Without a
+    # run nothing says so, and a mute of the track that selects the sound is taken for nothing more than that: Play and
+    # listen are refused until the read succeeds or every instrument track is off. A song that lacks no sound plays
+    # whether or not the read succeeds.
+    async with project() as empty:
+        with replaced(engine, "_RUNS", {}):
+            folder = await install(empty)
+            (folder / "Other.sf2").write_bytes(await bank())
+            await start(empty)
+            await ask(empty, "create_track", track="Grand", instrument=0, soundfont="Other.sf2", port=2, channel=3)
+            await ask(empty, "create_track", track="Echo", instrument=0, port=2, channel=3, instrument_at_start=False)
+            await ask(empty, "create_track", track="Clean", instrument=73, port=1, channel=1)
+            await write(empty, "Echo", notes=[{"position": "1:1:0", "pitch": 60, "duration": "4n"}, {"position": "2:1:0", "pitch": 60, "duration": "4n", "port": 1, "channel": 1}])
+            made = host.run
+
+            async def held_fails(argv, **given):  # the reader's run alone, not the audio's
+                return await (made if "audio" in argv else out_of_time([]))(argv, **given)
+
+            with replaced(host, "run", held_fails):
+                assert (await studio(empty))["playback"]["schedule"]  # no sound is missing: only the read failed
+            (folder / "Other.sf2").unlink()
+            ids = {name: track["id"] for name, track in empty["store"].state["tracks"].items()}
+
+            async def mute(tracks: list[str], muted: bool) -> None:
+                await studio(empty, "mute", {"project": empty["store"].shown, "tracks": [ids[name] for name in tracks], "muted": muted})
+
+            await mute(["Grand"], True)
+            with replaced(host, "run", held_fails):
+                song = await studio(empty)
+                refused = song["playback"]["unavailable"]
+                assert (refused["code"], refused["affected"][0]["track"], refused["affected"][0]["needed_by"]) == ("SOUNDFONT_MISSING", "Grand", None)
+                assert "not known" in refused["message"] and [[entry["needed"] for entry in row.get("lacking", [])] for row in song["tracks"]] == [[None], [], []]
+                assert (await performed(empty, 1))["lacking"][0]["needed_by"] is None
+                assert error(await tool(empty, "listen", {"bars": "1-2"}))["code"] == "SOUNDFONT_MISSING"
+                await mute(["Echo", "Clean"], True)
+                assert (await studio(empty))["playback"]["schedule"]  # no instrument track is left that could need it
+                await mute(["Echo", "Clean"], False)
+            read = (await studio(empty))["playback"]["unavailable"]  # the read succeeds, and says whose notes they are
+            assert read["affected"][0]["needed_by"] == ["Echo"]
+            await mute(["Echo"], True)
+            assert (await studio(empty))["playback"]["schedule"]
+
+
+async def check_a_lost_sound_moved_to_another_place_is_another_performance():
+    # Setup sends the same numbers twice, once as raw messages and once as a change to a lost sound, and the two change
+    # places: the file's bytes stay, and which of them asks for the lost sound does not. Echo's note in bar 1 needs it
+    # only afterwards, so what was read of the first performance is not taken for the second.
+    async with project() as empty:
+        with replaced(engine, "_RUNS", {}):
+            folder = await install(empty)
+            (folder / "Other.sf2").write_bytes(await bank())
+            await start(empty)
+            await ask(empty, "create_track", track="Setup", instrument=40, port=2, channel=2)
+            await ask(empty, "create_track", track="Echo", instrument=0, port=2, channel=2, instrument_at_start=False)
+            await write(empty, "Echo")
+
+            def raw(number: int) -> list[dict[str, Any]]:
+                return [{"section": "A", "bar": number, **item} for item in ({"controller": 0, "value": 0}, {"controller": 32, "value": 0}, {"program": 0})]
+
+            change = {"section": "A", "bar": 2, "instrument": 0, "soundfont": "Other.sf2", "midi_instrument_name": ""}
+            kept, = (await ask(empty, "set_track", track="Setup", instrument_changes=[change], channel_messages=raw(1)))["instrument_changes"]
+            (folder / "Other.sf2").unlink()
+            first = engine.performance(empty["ws"], empty["store"].state)
+            assert (await engine.held(empty["ws"], empty["store"].state, first)).needs == frozenset()
+            await ask(empty, "set_track", track="Setup", instrument_changes=[{**kept, "bar": 1}], channel_messages=raw(2))
+            second = engine.performance(empty["ws"], empty["store"].state)
+            assert first.midi == second.midi and first.id != second.id
+            echo = empty["store"].state["tracks"]["Echo"]["id"]
+            assert (await engine.held(empty["ws"], empty["store"].state, second)).needs == {(0, echo)}
+            assert (await studio(empty))["playback"]["unavailable"]["affected"][0]["needed_by"] == ["Echo"]
+
+
+async def check_a_program_change_alone_stays_in_the_lost_bank_until_another_bank_is_selected():
+    # Grand's soundfont is gone and its one note is in bar 2, after a program change of its own there. The program change
+    # alone chooses in the bank selected last, which is the lost one, so the note still needs it. With a bank select of
+    # its own before it, the note plays from the default soundfont, no note needs the lost sound, and the song plays.
+    # Late changes to the lost soundfont after its last note, so it needs nothing of it either way.
+    async with project() as empty:
+        with replaced(engine, "_RUNS", {}):
+            folder = await install(empty)
+            (folder / "Other.sf2").write_bytes(await bank())
+            await start(empty)
+            await ask(empty, "create_track", track="Lead", instrument=73)
+            await ask(empty, "create_track", track="Grand", instrument=0, soundfont="Other.sf2")
+            await write(empty)
+            await write(empty, "Grand", notes=[{"position": "2:1:0", "pitch": 60, "duration": "4n"}])
+            await ask(empty, "create_track", track="Late", instrument=73)
+            await write(empty, "Late")
+            await ask(empty, "set_track", track="Late", instrument_changes=[{"section": "A", "bar": 2, "instrument": "House Piano", "soundfont": "Other.sf2"}])
+            (folder / "Other.sf2").unlink()
+            grand = empty["store"].state["tracks"]["Grand"]["id"]
+            program = {"section": "A", "bar": 2, "program": 40}
+            for messages, needs in (([program], {(0, grand)}), ([{"section": "A", "bar": 2, "controller": 32, "value": 0}, program], set())):
+                await ask(empty, "set_track", track="Grand", channel_messages=messages)
+                played = engine.performance(empty["ws"], empty["store"].state)
+                run = await engine.held(empty["ws"], empty["store"].state, played)
+                assert [entry["track"] for entry in played.lacking] == ["Grand", "Late"]
+                assert run.unavailable is None and run.needs == needs, messages
+                assert (played.withheld([], run.needs) is None) == (not needs)
+                made = [s for s in run.selections if s.part == 1][-1]
+                assert (made.tick, made.lacking) == (BAR, 0 if needs else None)
+            assert made.sound["name"] == "Solo Bow"
 
 
 async def check_a_kit_at_an_xg_drum_bank_is_a_drum_kit_to_the_reads_and_found_by_its_bank():
@@ -117,10 +244,10 @@ async def check_a_kit_at_an_xg_drum_bank_is_a_drum_kit_to_the_reads_and_found_by
 
 
 async def check_a_track_whose_soundfont_is_gone_is_told_on_its_row_whether_or_not_the_engine_runs():
-    # The track's row in the studio's song says why it cannot be played, with nothing held of its own; the track whose
-    # soundfont is there is held as ever, and the playback is refused while the first is switched on. An engine run that
-    # fails is another matter: it holds nothing of the rest, and the track that cannot be played is still told, on its
-    # row and in the performed read.
+    # The track's row in the studio's song says why it cannot be played: no sound of its own is held, and the rest of what
+    # it sends is. The track whose soundfont is there is held as ever, and the playback is refused while the first is on.
+    # An engine run that fails is another matter: it holds nothing of either, and the track that cannot be played is
+    # still told, on its row and in the performed read.
     async with project() as empty:
         with replaced(engine, "_RUNS", {}):
             folder = await install(empty)
@@ -135,7 +262,8 @@ async def check_a_track_whose_soundfont_is_gone_is_told_on_its_row_whether_or_no
             song = await studio(empty)
             rows = {row["track"]: row for row in song["tracks"]}
             assert [entry["code"] for entry in rows["Grand"]["lacking"]] == ["SOUNDFONT_MISSING"]
-            assert (rows["Grand"]["receivers"], rows["Grand"]["lanes"], rows["Grand"]["sounds"]) == ([], [], [])
+            assert rows["Grand"]["receivers"] == [[0, [1]]] and rows["Grand"]["lanes"]
+            assert [(tick, made["part"], made["sound"], made["sound_reason"]["code"]) for tick, (made,) in rows["Grand"]["sounds"]] == [(0, 1, None, "SOUNDFONT_MISSING")]
             assert "lacking" not in rows["Lead"] and rows["Lead"]["lanes"]
             assert song["held_unavailable"] is None and song["playback"]["unavailable"]["code"] == "SOUNDFONT_MISSING"
 
@@ -145,8 +273,10 @@ async def check_a_track_whose_soundfont_is_gone_is_told_on_its_row_whether_or_no
                 read = await performed(empty, 1)
             rows = {row["track"]: row for row in song["tracks"]}
             assert song["held_unavailable"]["code"] == read["held_unavailable"]["code"] == "ENGINE_FAILED"
+            check_unavailable(song)
+            check_unavailable(read)
             assert [entry["code"] for entry in rows["Grand"]["lacking"]] == ["SOUNDFONT_MISSING"] and not rows["Lead"]["lanes"]
-            assert [(entry["track"], entry["code"]) for entry in read["lacking"]] == [("Grand", "SOUNDFONT_MISSING")]
+            assert [(entry["track"], entry["code"], entry["needed_by"]) for entry in read["lacking"]] == [("Grand", "SOUNDFONT_MISSING", None)]
             assert song["playback"]["unavailable"]["code"] == "SOUNDFONT_MISSING"  # the performance is as it was
 
 
@@ -201,7 +331,7 @@ async def check_expression_is_written_from_what_the_engine_holds_for_the_guide_a
     # as steps, a key's own bend before the channel's, and each note's velocity. A later curve on the guide changes none
     # of it, and when the engine cannot be run, what would have been read is refused and nothing is written.
     notes = [{"position": "1:1:0", "pitch": 60, "duration": "2n", "velocity": 50}, {"position": "1:3:0", "pitch": 62, "duration": "2n", "velocity": 100}]
-    automation = {"bend": {"shape": "step", "points": [["1:1:0", 1], ["1:3:0", -1]]}, "key_bend": [{"pitch": 62, "shape": "step", "points": [["1:3:0", 0.5]]}]}
+    automation = {"bend": [{"shape": "step", "points": [["1:1:0", 1], ["1:3:0", -1]]}], "key_bend": [{"pitch": 62, "shape": "step", "points": [["1:3:0", 0.5]]}]}
     swell = {"from_guide": {"source": "expression", "map": [[0, -240], [100, 0], [127, 40]]}}
     async with project() as empty:
         await install(empty)

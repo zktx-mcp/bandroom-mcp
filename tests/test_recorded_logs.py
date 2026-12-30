@@ -13,8 +13,8 @@ beats, and a copy of one bar that cuts a curve; `track_changes` renames, locks, 
 renamed sections and a track renamed and named back; `sounds` chooses a variation by bank, drum kits, a second drum
 track and instruments that change mid-song; `channel` tunes tracks, sends mode messages and single channel messages, ends
 a track before the song does, gives an instrument by its numbers and by the names the file has for it, says who wrote the
-track and how a bar's signature is notated, and writes key pressure, NRPN values, fine ones too, a shape per point and the
-order of messages at one tick; `lyrics` makes a vocal track and writes its
+track and how a bar's signature is notated, writes key pressure, NRPN values, fine ones too, a shape per point and the
+order of messages at one tick, and plays one track on three channels of two ports; `lyrics` makes a vocal track and writes its
 words before any instrument track, makes two more vocal tracks (one with its own mix, its reverb, chorus and delay sends
 too) and fits them as two verses to a melody written in two sections (with a held syllable, a note not sung, and marks
 with a hint and with a language), makes them stale with a melody change, writes the melody back and clears the first
@@ -55,7 +55,7 @@ from bandroom.export.effect_types import TYPED_BLOCKS
 from bandroom.export.exclusive_entries import OCTAVE_TUNING, SONG_ENTRIES, TRACK_ENTRIES
 from bandroom.export.smf import export_bytes
 from bandroom.midi.compare import compare
-from bandroom.midi.read import read_midi
+from bandroom.midi.read import read_midi, with_ports
 
 from .conftest import GOLDEN, fresh_log, record
 
@@ -152,7 +152,7 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     assert keys("library_added") == {"item_id", "kind", "version", "body", "description"}
     assert {row["payload"]["kind"] for row in ROWS if row["type"] == "library_added"} >= {"agent", "instrument", "groove", "motif"}
     assert keys("structure_set") == {"sections", "order", "copy_of", "clips"}
-    assert keys("track_created") == {"track", "instrument", "library", "style", "owner", "mix", "bend_range"}
+    assert keys("track_created") == {"track", "instrument", "library", "port", "channel", "style", "owner", "mix", "bend_range"}
     assert keys("track_updated") == {"track", "instrument", "library", "style", "mix", "bend_range"}
     assert keys("clips_written") == {"track", "clips"}
     assert set().union(*tempo_marks(ROWS)) == {"bar", "beat", "bpm", "ramp"}
@@ -231,6 +231,12 @@ def test_the_channel_log_holds_the_names_and_numbers_a_file_carries() -> None:
     assert any("midi_instrument_name" in change for row in rows for change in row.get("instrument_changes", []))
     assert any("notated_32nds_per_quarter" in section.get("metronome", {}) for row in rows for section in row.get("sections", {}).values())
     assert any(curve.get("fine") for row in rows for entry in row.get("clips", []) for curve in entry["clip"].get("parameters", []))
+    # one track on three channels of two ports: each is set up, and each part of what it plays goes where the log says
+    assert any(row.get("setup_channels") == [{"channel": 3}, {"channel": 1, "port": 2}] and "channel_prefixes" in row for row in rows)
+    lead = with_ports(read_midi((GOLDEN / "channel.mid").read_bytes()).track(1))
+    played = [(event.kind, port, event.channel) for event, port in lead if event.kind in ("program_change", "note_on", "pitchwheel")]
+    assert {kind: {(port, channel) for one, port, channel in played if one == kind} for kind, *_ in played} == {
+        "program_change": {(1, 0), (1, 2), (2, 0)}, "note_on": {(1, 0), (1, 2), (2, 0)}, "pitchwheel": {(1, 0), (1, 2)}}
 
 
 def test_the_written_form_log_holds_what_it_is_for() -> None:

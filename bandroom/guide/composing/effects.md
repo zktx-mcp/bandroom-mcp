@@ -59,6 +59,18 @@ A track plays through it with `gs`:
 - Give only what should change. `null` returns a setting to the type's own value, and `unset` with an effect's name takes the whole effect away.
 - `drive`, `feedback` and `level` can raise the level a lot. `listen` to the bars where the effect enters.
 
+### Which part an XG effect plays on
+
+Three numbers are easily mixed up:
+
+- **The port and channel** are the track's, both counted from 1, and never change by themselves.
+- **The part** is where the studio's synthesizer receives that channel, counted from 0, 16 to a port. The ports the MIDI file sends to come first, the lowest first: port 1 always, each instrument track's own, and any other that a message in the file goes to. After all of those, again the lowest first, come the ports that get only what the file cannot carry, such as a `key_bend` or `synthesizer` settings. With ports 1 and 5 in the file, port 5 channel 1 is part 16. A `key_bend` alone on port 3 leaves it there, and port 3 channel 1 is part 32. A note on port 3 puts port 3 in the file: its channel 1 is then part 16, and that of port 5 is part 32. A note or entry kept but not played goes to no port and moves nothing. Do not work the number out: `channels` in `detail="performed"` gives the part of each channel a track sends to.
+- **The effect's part number** is one byte of its message. The studio's synthesizer takes it as the part counted over all ports, whichever port the message goes to. 0 to 126 name a part, and 127 stands for none. (The number in a part setting's message, such as `part_mode`, is instead counted within the port it goes to.)
+
+Bandroom writes the byte for the track you name, and writes it again when the parts move. A message you give as `data` keeps its bytes: take its number from `channels`, and check it again whenever a port is added or leaves, or gets its first message in the file.
+
+**Part 127 is an exception.** A song that sends to eight ports or more has a part 127: channel 16 of the eighth of them, in the order above. In XG the studio's synthesizer runs on it every `xg_insertion1` to `xg_insertion4` that plays on no track, and `xg_variation` too while it is connected as `insertion`, although 127 stands for none. That part then has the sound of those effects, and its sends work as those of a track an insertion effect names. Setting `track` to `null` does not change that. For a track without them in XG, use another channel. The `xg_insertion1 part` and the like in `detail="performed"` say 127 where this happens, and `off` or nothing where the effect plays on no part.
+
 ## Effects that change during the song
 
 `set_effects` holds from the start of the song. To change an effect from a bar on, place it in the song's `system_exclusive` list (a whole list; see `song_info`):

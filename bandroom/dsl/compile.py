@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from bandroom.dsl.automation import Curve, curve_number, parse_curves
+from bandroom.dsl.automation import Curve, curve_identity, parse_curves
 from bandroom.dsl.clip_fields import CURVES, clip_curves, point_at, point_position
 from bandroom.dsl.compile_notes import COMPILER as NOTES_COMPILER
 from bandroom.dsl.compile_notes import Note, Place, compile_notes
@@ -78,14 +78,12 @@ def rewrite_clip(clip: dict[str, Any], transform: Callable[[Place, str], str | N
         return {**source, "points": points} if points else None
 
     out = {**clip, "notes": list(notes())}
-    for field, form in CURVES.items():
+    for field in CURVES:
         if clip.get(field) is None:
             continue
         curves = [changed for i, source in clip_curves(clip, field) if (changed := curve(field, i, source))]
-        if form.key is not None and (curves or not clip[field]):
+        if curves or not clip[field]:
             out[field] = curves
-        elif form.key is None and curves:
-            out[field] = curves[0]
         else:
             out.pop(field)
     return out
@@ -107,13 +105,13 @@ def part_at(clip: dict[str, Any], place: Place) -> Any:
 
 def curve_at(clip: dict[str, Any], place: Place) -> dict[str, Any]:
     """The curve a point at ``place`` is on."""
-    return clip[place.field] if place.index is None else clip[place.field][place.index]
+    return clip[place.field][place.index]
 
 
 def part_of(clip: dict[str, Any], place: Place) -> tuple[Any, ...]:
-    """The note or point at ``place`` as itself, whatever its place: a note, or a point with what its curve moves. A
-    write takes back a kept part sent as read by it, and a part that plays again after a change is found by it."""
+    """The note or point at ``place`` as itself, whatever its place: a note, or a point with what its curve moves
+    (``curve_identity``). A write takes back a kept part sent as read by it, and a part that plays again after a change is
+    found by it."""
     if place.field == "notes":
         return ("notes", same_value(part_at(clip, place)))
-    curve = curve_at(clip, place)
-    return (place.field, curve_number(place.field, curve, where=place.path), same_value(part_at(clip, place)))
+    return (*curve_identity(place.field, curve_at(clip, place), where=place.path), same_value(part_at(clip, place)))

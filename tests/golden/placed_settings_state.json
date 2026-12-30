@@ -23,27 +23,29 @@
    "A": {
     "author": "ai.main",
     "clip": {
-     "bend": {
-      "points": [
-       [
-        "1:1:0",
-        0
+     "bend": [
+      {
+       "points": [
+        [
+         "1:1:0",
+         0
+        ],
+        [
+         "2:1:0",
+         2
+        ],
+        [
+         "3:1:0",
+         3
+        ],
+        [
+         "4:1:0",
+         0
+        ]
        ],
-       [
-        "2:1:0",
-        2
-       ],
-       [
-        "3:1:0",
-        3
-       ],
-       [
-        "4:1:0",
-        0
-       ]
-      ],
-      "shape": "step"
-     },
+       "shape": "step"
+      }
+     ],
      "kind": "notes",
      "notes": [
       {
@@ -195,9 +197,11 @@
  },
  "tracks": {
   "Kit": {
+   "channel": 10,
    "id": 5,
    "instrument": "gm.drum_kit@1",
    "owner": "ai.main",
+   "port": 1,
    "style": "",
    "system_exclusive": [
     {
@@ -225,6 +229,7 @@
    }
   },
   "Lead": {
+   "channel": 1,
    "gs": {
     "pan": "random"
    },
@@ -234,6 +239,7 @@
     "pan": 40
    },
    "owner": "ai.main",
+   "port": 1,
    "style": "",
    "synthesizer": {
     "gain": 0.8

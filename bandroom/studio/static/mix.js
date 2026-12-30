@@ -23,8 +23,8 @@
 // A gesture is of the project, the parts picked, the level and the control (pointer or keys) it starts on, whatever
 // song reads and redraws come while it lasts: no other starts until it ends, and it ends on the window, wherever the
 // control drawn for it is then (a press let go, or a key; the window losing focus, or a pointer moved with no button
-// down, lets go too). Letting go saves only the levels that differ from the song's (the song is the person's to mix,
-// whoever plays a part), then the preview ends: the song read after the save, or after a save refused or not confirmed,
+// down, lets go too). Letting go saves only the levels that differ from the song's, or that the song does not send (the
+// song is the person's to mix, whoever plays a part), then the preview ends: the song read after the save, or after a save refused or not confirmed,
 // is heard from then on. Escape ends a gesture with nothing saved. None starts while an instance is prepared to play
 // (playback.js ``studio.playState``), and one under way when that starts ends with nothing saved, before the
 // preparation is asked for.
@@ -56,10 +56,11 @@ const unmovable = () => studio.readiness() ?? (studio.playState?.() === "prepari
 const cells = new Map(); // each head's level cell, by key, as the heads were drawn last
 
 // Every track the song shown has, in head order (track order): its key, its id, whether it is a vocal track, its name
-// and effective mix.
+// and effective mix, with the levels among them the song does not send (`unsent`: of a track that leaves its instrument out
+// at its start, the instrument's levels it does not set itself; its channel keeps what it has until one is moved).
 function parts() {
   if (!studio.song) return [];
-  return studio.lanes().map(({ id, name, vocal, row }) => ({ key: `track:${id}`, track: id, vocal, name, mix: row.mix }));
+  return studio.lanes().map(({ id, name, vocal, row }) => ({ key: `track:${id}`, track: id, vocal, name, mix: row.mix, unsent: row.unsent_mix ?? [] }));
 }
 const partOf = (key) => parts().find((p) => p.key === key);
 const pickedKeys = () => (studio.isShown(picked.project) ? picked.keys : []);
@@ -187,7 +188,7 @@ function mixOf(g, values, { saved = false } = {}) {
   return saved ? { tracks } : { tracks, vocals };
 }
 
-// The gesture let go: the levels that differ from the song's saved, shown as they are saved until the song read after,
+// The gesture let go: the levels that differ from the song's, or that it does not send, saved, shown as they are saved until the song read after,
 // then the preview ends (``studio.endMix``). The volumes saved are what this page wrote of the group the gesture moved
 // once the save is answered, before the song is read after it (``change`` calls ``wrote`` then), while that group is
 // the one picked; another group taken meanwhile (other parts picked, another work, another change read) is not
@@ -197,7 +198,7 @@ async function end() {
   const g = gesture;
   if (!g || g.saving) return;
   g.stop?.();
-  const values = new Map([...g.values].filter(([key, value]) => partOf(key) && partOf(key).mix[g.level] !== value));
+  const values = new Map([...g.values].filter(([key, value]) => partOf(key) && (partOf(key).mix[g.level] !== value || partOf(key).unsent.includes(g.level))));
   if (!values.size || !studio.isShown(g.project)) {
     gesture = null;
     studio.endMix();
@@ -422,8 +423,12 @@ function drawPanel() {
     }
   }
   // why a move moved nothing; else, with an instrument track picked, when its level is heard only once let go
-  // (playback.js ``studio.mixesLive``)
-  const note = info || (keys.some((k) => partOf(k) && !partOf(k).vocal) && studio.mixesLive && !studio.mixesLive() ? HEARD_SAVED : "");
+  // (playback.js ``studio.mixesLive``), and which levels shown the song does not send
+  const unsent = keys.length === 1 ? (sends ? SENDS : ["volume", "pan"]).filter((level) => partOf(keys[0])?.unsent.includes(level)) : [];
+  const note = info || [
+    keys.some((k) => partOf(k) && !partOf(k).vocal) && studio.mixesLive && !studio.mixesLive() ? HEARD_SAVED : "",
+    unsent.length ? `${unsent.map((level) => LABELS[level]).join(" and ")} not sent: this track plays with what its channel has until you move it here.` : "",
+  ].filter(Boolean).join(" ");
   const told = document.createElement("div");
   told.className = "mix-info";
   told.hidden = !note;

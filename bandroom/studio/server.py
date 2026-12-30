@@ -469,7 +469,8 @@ class Handling:
     async def _song(self) -> dict[str, Any]:
         """The song from one read: the picture with what the synthesizer holds over it, and the performance the
         studio plays (``playback``), or why there is none. A soundfont the held read finds missing, unreadable or
-        changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it. The
+        changed refuses the playback of this same answer (``Held.refused``); a run that could not be made leaves it, but
+        where a sound cannot be played and only a run tells whose notes need it (``Performance.withheld``). The
         work is read first, and the song is the state of the revision it was read at, of that work
         (``EventStore.state_of``), so its lines and mutes are of that state; a work that cannot be read is said so
         (``work.unavailable``, mutes null), and the song is the latest."""
@@ -489,7 +490,7 @@ class Handling:
         # Play with the tracks switched off as the work keeps them; when they cannot be read, as if none were. A
         # playback refused names its performance still, as the status does, so the page reads it again only when that
         # or what is switched off changes
-        withheld = played.withheld(muted(state, work) if isinstance(work, Work) else ())
+        withheld = played.withheld(muted(state, work) if isinstance(work, Work) else (), read.needs)
         why = withheld.to_dict() if withheld is not None else read.refused
         return {"project": project, **timeline(state, read, work),
                 "playback": {"performance": played.id, "unavailable": why} if why else played.to_dict()}

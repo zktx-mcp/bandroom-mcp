@@ -14,7 +14,7 @@
 //   served them is not here.
 import { BasicSoundBank, InterpolationTypes, SPESSA_BUFSIZE, SoundBankLoader, SpessaLog, SpessaSynthCoreUtils, SpessaSynthProcessor, VoiceSendBuffer, mixCenteredSound } from "spessasynth_core";
 import { BasicSynthesizerCore } from "spessasynth_lib";
-import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine, setSynthesizer } from "./dispatcher.js";
+import { SONG_PROCESSOR_NAME, ScheduleCursor, managedEngine, setChannels, setSynthesizer } from "./dispatcher.js";
 
 // src/utils/other.ts
 const ConsoleColors = SpessaSynthCoreUtils.ConsoleColors;
@@ -99,10 +99,10 @@ SpessaLog.info("%cProcessor successfully registered!", ConsoleColors.recognized)
 // - mix {tracks: {origin: {controller: level}}, vocals: {track: {level's name: level}}}: the mix the person is moving, heard
 //   at once on the instance that plays or waits, until the next mix message; one with nothing in it ends it, and the
 //   page sends none but that while an instance is prepared (mix.js), so an instance takes its place with none. Each level
-//   replaces its track's mix level where the song holds it: on the part where the engine's last decision for that
-//   controller is the track's marked message for it, or, for a level the track sends none of (a send never set), where
-//   nothing has decided that controller since the engine's start or a reset of the system before the track's setup on
-//   its channel (``levelOf``); and in each marked message delivered while it lasts. A level the engine decided otherwise
+//   replaces its track's mix level where the song holds it: on the channels the track sets up, where the last thing that
+//   decided that controller is the track's marked message for it, or, for a level the track sends none of (a send never
+//   set), where nothing decided it after the place the track's setup would send it at (``levelOf``); and in each marked
+//   message delivered while it lasts. A level another track of the channel sets after it, or the engine decided otherwise
 //   (a curve, a reset of the system, a part's own setting, its random pan included) stays as decided. The page names a track's levels only for a
 //   song that sends no system exclusive given as bytes (playback.js ``mixesLive``), and a level is set as a
 //   controller change the engine receives and applies itself (``reconcile``).
@@ -155,35 +155,26 @@ function holdSamples(named, samples) {
 
 /**
  * Where a schedule holds its tracks' mix levels: the messages the build marks `mix`, by channel and controller
- * (channel × 128 + controller), in order, each with its index, origin and value and its place (`places`: how many
- * unmarked messages come before it); and each origin's setup on each channel (`setups`): its first message there,
- * marked or not, with its index and place (the build lays a track's mix at the song's start, before any message of the
- * track that decides a controller there, so its first message can be a mix level). Two schedules of one song that differ only in their marked messages (a mix change) give every unmarked
- * message the same place, so a place is one point of the song in both. A message never delivered (a track whose sound
- * cannot be played) holds nothing. A channel here is the part that receives it, and a controller of a part is decided
- * only by the channel messages and resets an instance follows (``hostOf``): the page previews and adopts a mix only
- * for a song that sends no system exclusive given as bytes, whose effect on the parts only the engine decides
- * (playback.js ``mixesLive``).
+ * (channel × 128 + controller, the channel counted over all of the engine's), in order, each with its index, origin and
+ * value and its place (`places`: how many unmarked messages come before it); and each track's setup (`setups`, by its
+ * origin): the channels it sets up at the song's start, with the index and place its levels go in there, whether it sends
+ * one or not. Two schedules of one song that differ only in their marked messages (a mix change) give every unmarked
+ * message and every setup the same place, so a place is one point of the song in both. A channel here is the part that
+ * receives it, and a controller of a part is decided only by the channel messages and resets an instance follows
+ * (``hostOf``): the page previews and adopts a mix only for a song that sends no system exclusive given as bytes, whose
+ * effect on the parts only the engine decides (playback.js ``mixesLive``).
  */
-function mixPlaces(messages) {
-    const places = new Int32Array(messages.length);
+function mixPlaces({ messages, setups = [] }) {
+    const places = new Int32Array(messages.length + 1); // the last one: after every message
     const marks = new Map();
-    const setups = new Map();
-    let count = 0;
     messages.forEach((m, index) => {
-        places[index] = count;
-        const place = count;
-        if (!m.mix) count++;
-        if (m.lacking || m.data[0] < 0x80 || m.data[0] >= 0xf0) return;
-        const channel = m.data[0] & 0x0f;
-        if (!setups.has(m.origin)) setups.set(m.origin, new Map());
-        if (!setups.get(m.origin).has(channel)) setups.get(m.origin).set(channel, { index, place });
+        places[index + 1] = places[index] + (m.mix ? 0 : 1);
         if (!m.mix) return;
-        const key = channel * 128 + m.data[1];
+        const key = ((m.offset ?? 0) + (m.data[0] & 0x0f)) * 128 + m.data[1];
         if (!marks.has(key)) marks.set(key, []);
-        marks.get(key).push({ index, origin: m.origin, value: m.data[2], place });
+        marks.get(key).push({ index, origin: m.origin, value: m.data[2], place: places[index] });
     });
-    return { places, marks, setups };
+    return { places, marks, setups: new Map(setups.map(({ origin, parts, before }) => [origin, { parts, index: before, place: places[before] }])) };
 }
 
 /**
@@ -246,11 +237,9 @@ class SungLines {
  * marks: by part × 128 + controller, the place (``mixPlaces``) of the message it was last decided at (`decidedAt`;
  * -1 before any message) and the value it left (`decidedLevel`: the engine's own starting value before any). Every
  * controller of every part is decided at once at `place`, at the values the engine holds now: its start, or a reset of
- * the system (`resetAt`, the place of the last of these), which a later message's own decision follows at a later place.
+ * the system, which a later message's own decision follows at a later place.
  */
-function decideAll(instance, place) {
-    const { synth, parts, decidedAt, decidedLevel } = instance;
-    instance.resetAt = place;
+function decideAll({ synth, parts, decidedAt, decidedLevel }, place) {
     for (let part = 0; part < parts; part++) {
         const controllers = synth.midiChannels[part].midiControllers;
         for (let controller = 0; controller < 128; controller++) {
@@ -261,13 +250,13 @@ function decideAll(instance, place) {
 }
 
 /**
- * The parts' controllers (part × 128 + controller) a mix previews on an instance, with their origin, added to `into`:
- * each previewed level of a track on every channel the track sends on (its setups, ``mixPlaces``).
+ * The parts' controllers (part × 128 + controller) a mix previews on an instance, added to `into`: each previewed level
+ * of a track on every channel the track sets up (``mixPlaces``).
  */
-function previewedOn(instance, mix, into = new Map()) {
+function previewedOn(instance, mix, into = new Set()) {
     for (const [origin, levels] of mix.tracks)
-        for (const part of instance.schedule.places.setups.get(origin)?.keys() ?? [])
-            for (const controller of levels.keys()) into.set(part * 128 + controller, origin);
+        for (const part of instance.schedule.places.setups.get(origin)?.parts ?? [])
+            for (const controller of levels.keys()) into.add(part * 128 + controller);
     return into;
 }
 
@@ -285,7 +274,7 @@ class SongProcessor extends AudioWorkletProcessor {
     // until a preparation parks it
     live = null;
     // { generation, performance, banks, vocals, sung, synth, engine, schedule, cursor, target, parts, decidedAt,
-    // decidedLevel, resetAt } (``decideAll``)
+    // decidedLevel (``decideAll``) }
     candidate = null;
     muted = [];
     mutedTracks = new Set(); // the same ids, as the sung lines are looked up in (``SungLines.mixInto``)
@@ -306,7 +295,7 @@ class SongProcessor extends AudioWorkletProcessor {
         if (m.type === "mute") {
             this.muted = m.origins;
             this.mutedTracks = new Set(m.origins);
-            for (const instance of [this.live, this.candidate]) instance?.synth.setMutedOrigins(m.origins);
+            for (const instance of [this.live, this.candidate]) instance?.synth.setMutedOrigins(this.muted);
             return;
         }
         if (m.type === "mix") {
@@ -371,7 +360,7 @@ class SongProcessor extends AudioWorkletProcessor {
             if (!named) throw new Error(`The preparation names no sung line ${id}`);
             holdSamples(named, samples);
         }
-        if (m.schedule) this.schedule = { performance: request.performance, ...m.schedule, places: mixPlaces(m.schedule.messages) };
+        if (m.schedule) this.schedule = { performance: request.performance, ...m.schedule, places: mixPlaces(m.schedule) };
         this.build(request);
     }
 
@@ -381,16 +370,17 @@ class SongProcessor extends AudioWorkletProcessor {
         const sung = new SungLines(sungLines(request.vocals));
         const synth = new SpessaSynthProcessor(sampleRate, { maxBufferSize: SPESSA_BUFSIZE });
         try {
+            setChannels(synth, this.schedule);
             for (const { id, role, sha256 } of request.banks) {
                 const bank = songBanks.get(sha256);
                 if (!bank) throw new Error(`The song processor holds no bank ${id}`);
                 synth.soundBankManager.addSoundBank(bank, id, 0, true, role);
             }
             setSynthesizer(synth, this.schedule.synthesizer, InterpolationTypes);
-            synth.setMutedOrigins(this.muted);
             const parts = synth.midiChannels.length;
             const candidate = { ...request, sung, synth, engine: managedEngine(synth, InterpolationTypes), schedule: this.schedule, parts,
                                 decidedAt: new Int32Array(parts * 128), decidedLevel: new Uint8Array(parts * 128) };
+            synth.setMutedOrigins(this.muted);
             decideAll(candidate, -1); // what the engine starts with, before any message
             candidate.cursor = new ScheduleCursor(this.schedule, sampleRate, this.hostOf(candidate));
             this.candidate = candidate;
@@ -441,46 +431,44 @@ class SongProcessor extends AudioWorkletProcessor {
     }
 
     /**
-     * The level an instance's engine holds for a part's controller (part × 128 + controller) where it is now, as the
-     * song holds it, and the level the mix previewed gives `origin`'s controller, if any, where that is `origin`'s mix
-     * level. Each from the controller's own evidence:
-     * - the last marked message delivered for it, when that came after the engine's own last decision of it, holds its
-     *   track's mix level; else that decision's value is held (a curve's, a part's own setting, a reset's);
-     * - with none delivered, the controller holds `origin`'s mix level only as a level the track sends none of (a send
-     *   never set): the engine holds it as it started or as a reset of the system left it (`resetAt`), with no message
-     *   deciding it since, and that start or reset came before the track's setup on the part (``mixPlaces``), which is
-     *   delivered: every level the track sends at the song's start is delivered with it, whichever of them a curve holds
-     *   instead. A value a message decided it at holds as decided.
+     * The level a part's controller (part × 128 + controller) holds where an instance is now, as the song holds it with
+     * the mix previewed in place: the last of these in the song's order, whichever track each is of, as tracks can set up
+     * one channel:
+     * - what the engine decided itself (`decidedAt`: its start, a curve's value, a part's own setting, a reset);
+     * - each marked message delivered: its track's mix level, or the one previewed in its place;
+     * - for a track that sends no such level (a send never set) and has one previewed, that level where the track's setup
+     *   would send it (``mixPlaces``). Every setup is in the song's first group.
      * While the part places its notes at random, the pan holds the song's level under that, and no preview of it.
      */
-    levelOf(instance, origin, key) {
+    levelOf(instance, key) {
         const { marks, setups } = instance.schedule.places;
         const delivered = instance.cursor.delivered;
-        const at = instance.decidedAt[key];
-        const previewed = atRandom(instance, key) ? undefined : this.mix.tracks.get(origin)?.get(key & 127);
+        const controller = key & 127;
+        const previewed = (origin) => (atRandom(instance, key) ? undefined : this.mix.tracks.get(origin)?.get(controller));
         const held = marks.get(key) ?? [];
-        let last = null;
-        for (let i = held.length - 1; i >= 0 && !last; i--) if (held[i].index < delivered) last = held[i];
-        if (last) {
-            if (last.place <= at) return instance.decidedLevel[key];
-            return previewed !== undefined && last.origin === origin ? previewed : last.value;
+        let last = null; // the last level of a track's mix there
+        for (let i = held.length - 1; i >= 0 && !last; i--)
+            if (held[i].index < delivered) last = { ...held[i], value: previewed(held[i].origin) ?? held[i].value };
+        for (const [origin, setup] of delivered ? setups : []) {
+            const value = previewed(origin);
+            if (value === undefined || !setup.parts.includes(key >> 7) || held.some((mark) => mark.origin === origin)) continue;
+            // it goes before the message of its setup's index; of two setups there the later track's, as they are in file order
+            if (!last || setup.index > last.index || (last.unsent && setup.index === last.index)) last = { ...setup, value, unsent: true };
         }
-        const setup = setups.get(origin)?.get(key >> 7);
-        const unset = at === instance.resetAt && setup !== undefined && setup.index < delivered && setup.place > at;
-        return previewed !== undefined && unset ? previewed : instance.decidedLevel[key];
+        return last && last.place > instance.decidedAt[key] ? last.value : instance.decidedLevel[key];
     }
 
     /**
-     * Sets each of `targets` (part × 128 + controller → origin) on an instance's engine to its level now (``levelOf``)
+     * Sets each of `targets` (part × 128 + controller) on an instance's engine to its level now (``levelOf``)
      * where the engine holds another, as a controller change on the part's channel, which the engine receives and
      * applies as it does a message of the song (its parts that receive the channel, and the effects a controller moves),
      * and each sung line's levels to its mix, as previewed or its own. A pan change ends a part's random pan in the
      * engine; the song did not end it, so it goes on.
      */
     reconcile(instance, targets) {
-        for (const [key, origin] of targets) {
+        for (const key of targets) {
             const part = instance.synth.midiChannels[key >> 7];
-            const level = this.levelOf(instance, origin, key);
+            const level = this.levelOf(instance, key);
             if (!part || part.midiControllers[key & 127] >> 7 === level) continue;
             const random = atRandom(instance, key);
             instance.synth.controllerChange(key >> 7, key & 127, level);
@@ -500,12 +488,12 @@ class SongProcessor extends AudioWorkletProcessor {
             throw new Error(`The song processor plays no ${m.from} to play ${m.performance} on`);
         for (const [sha256, samples] of Object.entries(m.add ?? {})) holdSamples(m.vocals.find((v) => v.sha256 === sha256), samples);
         const lines = sungLines(m.vocals);
-        const targets = new Map();
+        const targets = new Set();
         if (m.schedule) {
-            const schedule = { performance: m.performance, ...m.schedule, places: mixPlaces(m.schedule.messages) };
+            const schedule = { performance: m.performance, ...m.schedule, places: mixPlaces(m.schedule) };
             const cursor = new ScheduleCursor(schedule, sampleRate, live.cursor.host);
             cursor.continueFrom(live.cursor);
-            for (const { marks } of [live.schedule.places, schedule.places]) for (const [key, [mark]] of marks) targets.set(key, mark.origin);
+            for (const { marks } of [live.schedule.places, schedule.places]) for (const key of marks.keys()) targets.add(key);
             Object.assign(live, { schedule, cursor });
             this.schedule = schedule;
         }

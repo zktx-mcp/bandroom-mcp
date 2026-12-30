@@ -46,6 +46,7 @@ const bytes = encoded => Uint8Array.from(Buffer.from(encoded, "base64")).buffer;
 
 async function play({ schedule, banks, channel }) {
   const synth = new SpessaSynthProcessor(48000);
+  while (synth.midiChannels.length < (schedule.channels ?? 16)) synth.createMIDIChannel();
   const files = new Map();
   for (const { id, role, soundfont, data } of banks) {
     files.set(id, soundfont);
@@ -64,11 +65,10 @@ async function play({ schedule, banks, channel }) {
   ].sort((a, b) => a.at - b.at || a.after - b.after);
 
   const states = {};
-  for (const { tick, data, origin, binding, kit, lacking, key, bend, channel: bent } of steps) {
-    // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same. A
-    // channel message of a track whose sound cannot be played is never sent either.
+  for (const { tick, data, offset = 0, origin, binding, kit, key, bend, channel: bent } of steps) {
+    // A meta event is the file's own: the receiver is never sent one, and what it holds there is read all the same.
     if (!data) synth.pitchWheel(bent, 8192 + bend, key);
-    else if (data[0] !== 0xff && !lacking) synth.processMessage(data, 0, { time: synth.currentTime, origin, binding, kit });
+    else if (data[0] !== 0xff) synth.processMessage(data, offset, { time: synth.currentTime, origin, binding, kit });
     const c = synth.midiChannels[channel];
     const p = c.preset;
     // Overwrite within a tick, never across ticks.

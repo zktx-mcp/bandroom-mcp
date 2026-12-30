@@ -37,7 +37,7 @@ from bandroom.core.layout import bars_text
 from bandroom.core.state import track_names_by_id
 from bandroom.core.views import heard_bars
 from bandroom.core.vocals import muted, not_ready, placed, unready, vocals
-from bandroom.engine import RATE, TIMEOUT_S, common_audio, performance, render_samples, work_read
+from bandroom.engine import RATE, TIMEOUT_S, common_audio, held, performance, render_samples, work_read
 from bandroom.export.smf import sending
 from bandroom.workspace import Workspace
 
@@ -105,8 +105,9 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
     needs, and apart from those, the vocal tracks whose render itself played in these frames (``sung``, as the
     processor's own mix recorded it: not switched off, a gain above zero, samples there that are not silent; what the
     song's effects still sound of a line that ended before them names no track). That says what the output was given,
-    not what anyone hears of it. A track not switched off whose sound's soundfont cannot be
-    played refuses the output, naming it (``Performance.withheld``); switched off, it needs nothing. The whole song is
+    not what anyone hears of it. A track not switched off with notes that need a sound whose soundfont cannot be
+    played refuses the output, naming it (``Performance.withheld``); switched off, it needs nothing. So does such a
+    sound while the engine has not told whose notes need it, unless every instrument track is off. The whole song is
     also refused while a vocal track switched on has no render (``core.vocals.not_ready``), as Play waits for it; the
     bars an AI asks for leave such a track out, and say its line."""
     deadline = monotonic() + TIMEOUT_S  # for the work's reads, as the studio's
@@ -117,12 +118,14 @@ async def _made(ws: Workspace, store: EventStore, bars: str | None) -> tuple[dic
         played = performance(ws, state)
         parts = vocals(state, sending(state), work)
         off = muted(state, work)
-        if (why := played.withheld(off)) is not None:  # a track switched on whose soundfont cannot be played
-            raise why
-        if bars is None and (waiting := unready(parts, off)):
-            raise not_ready(waiting)
         rows = [(part, part.current) for part in parts if part.current is not None and part.id not in off]
         data = render_samples(ws, store, deadline, [row["id"] for _, row in rows])
+    if played.lacking:  # sounds whose soundfont cannot be played: whose notes need them is the synthesizer's to say
+        needs = (await held(ws, state, played, deadline=deadline)).needs
+        if (why := played.withheld(off, needs)) is not None:
+            raise why
+    if bars is None and (waiting := unready(parts, off)):
+        raise not_ready(waiting)
     sung = [({**{key: at[key] for key in ("id", "sha256", "seconds", "rate", "samples")}, "track": part.id, "mix": part.mix},
              data[row["id"]][1]) for part, row in rows for at in [placed(row)]]
     frames, samples, mixed = await common_audio(ws, played, heard["start"], heard["end"], sung=sung, mute={"origins": off})

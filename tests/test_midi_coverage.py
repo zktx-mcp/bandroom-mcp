@@ -20,7 +20,8 @@ OTHER_CONTROLLERS = (4, 84, 95)  # controllers without a name, given by number
 B_START = 3840  # section B starts at bar 3
 SONG_END = B_START + 1440  # after its one bar of 3/4
 SUPPORTED = (
-    "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track",
+    "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track", "channel.more_than_16",
+    "channel.of_a_note", "channel.of_a_curve", "channel.setup", "channel.melodic_on_10", "meta.port", "meta.channel_prefix",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
     "program.at_start", "program.mid_track", "bank.select", "bank.drum_kits", "channel.second_drum_part", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
     "rpn.bend_range", "gs.reverb", "gs.chorus",
@@ -107,8 +108,8 @@ def write_song(empty: Session) -> None:
         "notes": [{"position": "1:1:7", "pitch": "E5", "duration": 457, "velocity": 83, "release_velocity": 41, "lyric": "la "}, {"position": "2:1:0", "pitch": "G5", "duration": "2n", "velocity": 64},
                   {"position": "2:2:0", "pitch": "G5", "duration": 2400, "velocity": 70}],  # overlaps the G5 before it and runs on into B
         "controllers": automation,
-        "bend": {"points": [["1:1:0", 0], ["1:2:0", -7.5]]},
-        "pressure": {"points": [["1:1:0", 0], ["1:3:0", 90]]},
+        "bend": [{"points": [["1:1:0", 0], ["1:2:0", -7.5]]}],
+        "pressure": [{"points": [["1:1:0", 0], ["1:3:0", 90]]}],
         "key_pressure": [{"pitch": "E5", "points": [["1:1:0", 0], ["1:2:0", 80]]}, {"pitch": 79, "points": [["2:1:0", 30], ["2:2:0", 0]], "shape": "step"}],
         "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["1:2:0", 64, "step"], ["2:1:0", 90]]}, {"nrpn": [20, 5], "points": [["1:1:0", 10.5]]}],
     }  # fmt: skip
@@ -116,19 +117,57 @@ def write_song(empty: Session) -> None:
     payload(tool(empty, "write_clips", {"track": "Organ", "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "4n"}]}]}))
     for drums in ("Drums", "Perc"):
         payload(tool(empty, "write_clips", {"track": drums, "clips": [{"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 36, "duration": "8n", "velocity": 100}]}]}))
+    # two strings of one track on two channels of port 2, one of them channel 10, and one message to a channel of port 1
+    payload(tool(empty, "create_track", {"track": "Duo", "instrument": "Cello", "port": 2, "channel": 10, "setup_channels": [{"channel": 11}]}))
+    payload(tool(empty, "set_track", {
+        "track": "Duo", "mode_messages": [{"section": "B", "bar": 1, "message": "all_notes_off", "port": 1, "channel": 16}],
+        "channel_prefixes": [{"section": "A", "bar": 1, "channel": 11}], "texts": [{"section": "A", "bar": 1, "text": "upper string"}],
+    }))
+    payload(tool(empty, "write_clips", {"track": "Duo", "clips": [{
+        "section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": "C4", "duration": "2n"}, {"position": "1:1:0", "pitch": "E4", "duration": "2n", "channel": 11}],
+        "bend": [{"points": [["1:2:0", 1]]}, {"channel": 11, "points": [["1:2:0", -1]]}],
+    }]}))
 
 
 def check(feature: str, midi: MidiFile) -> None:
-    conductor, lead, drums, perc, organ = (track(midi, i) for i in range(midi.track_count))
+    conductor, lead, drums, perc, organ, duo = (track(midi, i) for i in range(midi.track_count))
     msgs = [m for _, m in lead]
     if feature == "smf.type1":
-        assert midi.format == 1 and midi.track_count == 5
+        assert midi.format == 1 and midi.track_count == 6
     elif feature == "smf.ppq480":
         assert midi.ticks_per_beat == 480
     elif feature == "channel.drums_on_10":
         assert {m.channel for _, m in drums if not m.is_meta} == {9}
     elif feature == "channel.one_per_track":
         assert {m.channel for m in msgs if not m.is_meta and m.type != "sysex"} == {0}
+    elif feature == "channel.of_a_note":
+        assert [(t, m.channel, m.note) for t, m in duo if m.type in ("note_on", "note_off")] == [(0, 9, 60), (0, 10, 64), (960, 9, 60), (960, 10, 64)]
+    elif feature == "channel.of_a_curve":  # two bends at one tick, each of its own string
+        assert [(t, m.channel, m.pitch) for t, m in duo if m.type == "pitchwheel"] == [(480, 9, 4096), (480, 10, -4096)]
+    elif feature == "channel.setup":  # both channels get the instrument and the mix
+        assert [(m.channel, m.program) for _, m in duo if m.type == "program_change"] == [(9, 42), (10, 42)]
+        assert [m.channel for _, m in duo if m.type == "control_change" and m.control == 7] == [9, 10]
+    elif feature == "channel.melodic_on_10":  # GS: its part 10 (block 0) plays no rhythm; channel 11 needs nothing
+        assert [m.data[4:8] for _, m in duo if m.type == "sysex"] == [(0x40, 0x10, 0x15, 0x00)]
+    elif feature == "channel.more_than_16":  # two tracks play on channel 10, each of its own port
+        played = set()
+        for name, read in (("Drums", drums), ("Duo", duo)):
+            port = None
+            for _, m in read:
+                port = m.port if m.type == "midi_port" else port
+                if m.type == "note_on" and m.channel == 9:
+                    played.add((name, port))
+        assert played == {("Drums", 0), ("Duo", 1)}
+    elif feature == "meta.port":  # every track says its port after its names, and again where it changes
+        ports = [[(t, m.port) for t, m in read if m.type == "midi_port"] for read in (conductor, lead, drums, perc, organ, duo)]
+        assert ports == [*[[(0, 0)]] * 5, [(0, 1), (B_START, 0)]]
+        opening = [m.type for _, m in duo][: [m.type for _, m in duo].index("midi_port")]
+        assert opening[0] == "track_name" and set(opening) == {"track_name", "text"}
+        assert [(t, m.channel, m.control) for t, m in duo if t == B_START and m.type == "control_change"] == [(B_START, 15, 123)]
+    elif feature == "meta.channel_prefix":
+        kinds = [(m.type, m.channel) for _, m in duo]
+        at = kinds.index(("channel_prefix", 10))
+        assert kinds[at + 1] == ("text", None) and duo[at + 1][1].text == "upper string"
     elif feature == "note.on_off":
         assert [(t, m.note) for t, m in lead if m.type == "note_on"] == [(7, 76), (1920, 79), (2400, 79)]
         assert [(t, m.note) for t, m in lead if m.type == "note_off"] == [(7 + 457, 76), (1920 + 960, 79), (2400 + 2400, 79)]
@@ -273,7 +312,7 @@ def check(feature: str, midi: MidiFile) -> None:
         assert [(t, m.key) for t, m in conductor if m.type == "key_signature"] == [(0, "Am"), (3840, "E")]  # the song's own key, then the change
     elif feature == "meta.end_of_track":
         ends = [track(midi, i)[-1] for i in range(midi.track_count)]
-        assert all(m.type == "end_of_track" for _, m in ends) and [t for t, _ in ends] == [SONG_END] * 4 + [B_START + 960]  # the organ's is its own, after its last note's end
+        assert all(m.type == "end_of_track" for _, m in ends) and [t for t, _ in ends] == [SONG_END] * 4 + [B_START + 960, SONG_END]  # the organ's is its own, after its last note's end
     elif feature == "meta.instrument_name":
         assert [(t, m.name) for t, m in lead if m.type == "instrument_name"] == [(0, "Violin"), (1920, "Piano, soft")]
     elif feature == "meta.text":

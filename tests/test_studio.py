@@ -126,9 +126,9 @@ def test_a_post_to_an_unknown_path_is_refused(studio: Studio) -> None:
 
 
 def test_song_tells_the_studio_each_tracks_midi_channel(studio: Studio) -> None:
-    # The parts that receive a track are read by its channel, so it must match the MIDI the studio plays.
+    # Each as it is written, counted from 1.
     song = json.loads(get(studio, "/api/song")[1])
-    assert {t["track"]: t["channel"] for t in song["tracks"]} == {"Piano": 0, "Drums": 9}
+    assert {t["track"]: (t["port"], t["channel"]) for t in song["tracks"]} == {"Piano": (1, 1), "Drums": (1, 10)}
 
 
 def test_the_studio_gets_every_bar(studio: Studio) -> None:
@@ -221,13 +221,23 @@ def test_each_track_plays_the_soundfont_its_sound_was_chosen_from(studio: Studio
     assert [(t["track"], t["soundfont"]) for t in refused["unavailable"]["affected"]] == [("Piano", "Default.sf3"), ("Drums", "Default.sf3")]
     assert refused["performance"] == json.loads(get(studio, "/api/status")[1])["performance"]
     # each such track's row says so with what the engine held (tests/waiting/engine.py): not run here
-    status, data = post(studio, "/api/mute", {"project": studio.store.shown, "tracks": [ids["Piano"], ids["Drums"]], "muted": True})
-    assert status == 200, data
-    played = studio_song(studio)["playback"]
-    # switched off, they send the synthesizer nothing: no default sound is chosen for them, muted or not
+
+    def mute(muted: bool, *tracks: str) -> dict[str, Any]:
+        status, data = post(studio, "/api/mute", {"project": studio.store.shown, "tracks": [ids[name] for name in tracks], "muted": muted})
+        assert status == 200, data
+        return studio_song(studio)["playback"]
+
+    # whose notes need their sounds only a run tells, and none is made here: a track still on may have some, on a channel
+    # they share, until every instrument track is off
+    unread = mute(True, "Piano", "Drums")["unavailable"]
+    assert unread["code"] == "SOUNDFONT_MISSING" and [(t["track"], t["needed_by"]) for t in unread["affected"]] == [("Piano", None), ("Drums", None)]
+    played = mute(True, "Keys", "Grand")
+    # switched off, they select no sound: no default one is chosen for them, muted or not. The rest they send stays, for
+    # a track that shares a channel with them.
     messages = played["schedule"]["messages"]
-    assert all(row.get("lacking") for row in messages if row["origin"] in (ids["Piano"], ids["Drums"]) and row["data"][0] < 0xF0)
-    assert not any(row.get("lacking") for row in messages if row["origin"] not in (ids["Piano"], ids["Drums"]))
+    selects = [row for row in messages if row["data"][0] & 0xF0 == 0xC0 or row["data"][0] & 0xF0 == 0xB0 and row["data"][1] in (0, 32)]
+    assert {row["origin"]: row["lacking"] for row in selects if row["origin"] in (ids["Piano"], ids["Drums"])} == {ids["Piano"]: 0, ids["Drums"]: 1}
+    assert [row for row in messages if "lacking" in row] == [row for row in selects if row["origin"] in (ids["Piano"], ids["Drums"])]
     # the banks it is played with: the default one, the one the tracks that named none play from, first
     assert [(b["soundfont"], b["role"], b["sha256"]) for b in played["banks"]] == [
         ("Default.sf2", "default", listed[0]["sha256"]), ("piano/Other.sf2", "alternate", listed[2]["sha256"])]
@@ -242,7 +252,7 @@ def test_each_track_plays_the_soundfont_its_sound_was_chosen_from(studio: Studio
 
     assert (bound(played, "Keys"), bound(played, "Grand")) == ({played["banks"][0]["id"]}, {played["banks"][1]["id"]})
     # Another file put at that path, even with its old times, is a change: the track keeps its sound as chosen and is
-    # not played in its place, while the rest is; switched off, the rest plays without it.
+    # not played in its place, while the rest is.
     replaced = resources(studio.ws) / "piano" / "Other.sf2"
     before = replaced.stat()
     replaced.write_bytes(soundfont_file(PRESETS))
@@ -250,11 +260,10 @@ def test_each_track_plays_the_soundfont_its_sound_was_chosen_from(studio: Studio
     again = json.loads(get(studio, "/api/soundfonts")[1])["soundfonts"]
     assert [f["sha256"] == g["sha256"] for f, g in zip(listed, again)] == [True, True, False]
     assert get(studio, "/api/soundfont?soundfont=piano/Other.sf2")[2]["X-Soundfont-Sha256"] == again[2]["sha256"]
-    unavailable = studio_song(studio)["playback"]["unavailable"]
-    assert unavailable["code"] == "SOUNDFONT_CHANGED" and [(t["track"], t["soundfont"]) for t in unavailable["affected"]] == [("Grand", "piano/Other.sf2")]
-    status, data = post(studio, "/api/mute", {"project": studio.store.shown, "tracks": [ids["Grand"]], "muted": True})
-    assert status == 200, data
-    without = studio_song(studio)["playback"]
+    unavailable = mute(False, "Grand")["unavailable"]
+    assert [(t["track"], t["soundfont"], t["code"]) for t in unavailable["affected"]] == [
+        ("Piano", "Default.sf3", "SOUNDFONT_MISSING"), ("Drums", "Default.sf3", "SOUNDFONT_MISSING"), ("Grand", "piano/Other.sf2", "SOUNDFONT_CHANGED")]
+    without = mute(True, "Grand")
     assert [(b["soundfont"], b["role"]) for b in without["banks"]] == [("Default.sf2", "default")]
     assert bound(without, "Grand") == set() and bound(without, "Keys") == {without["banks"][0]["id"]}
     # choosing Piano's sound again, from the file there now, is how it takes another file

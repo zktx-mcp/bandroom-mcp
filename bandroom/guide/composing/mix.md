@@ -32,10 +32,11 @@ Each track, instrument or vocal, has five mix settings: volume, pan, and the rev
 | `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a synth line. 0 unless you set it. |
 
 - A mix setting you do not set uses its default. An instrument track takes the instrument's (for example: bass centered with almost no reverb, guitar to the left, cello to the right, strings and choirs with more reverb). A vocal track has the defaults above, never its guide's levels. `get_state` with `detail="track"` shows a track's `mix` settings, each its own or the default, and lists as `own_mix` those the track sets itself. An omitted chorus or delay send reads as 0 in `mix`; one set to 0 is also in `own_mix`. For an instrument track, `detail="performed"` shows what the synthesizer holds, curves included, and a send set to 0 also writes its controller message. A vocal track's mix writes no MIDI message: it is heard in Play, `listen` and `export_wav`, and no MIDI or RMIDI file has it.
+- Each track keeps its own levels, and a channel has one of each: what the tracks that share it hear is the level sent last there, whichever track sent it. So changing one track's level can change them all, or nothing where a later track sends its own; no other track's written level moves. A track with `instrument_at_start: false` sends only the levels it sets itself, and `unsent_mix` lists the defaults in `mix` that it does not send: there its channel keeps what it has. A track's `setup_channels` get its mix too (see `channel`).
 - With `set_track`, give only the mix settings to change; `null` for a setting returns it to the default. A call that would change nothing is refused with `NO_CHANGE`.
 - These are the starting values for the whole song. For a mix setting that changes during a section, write a `volume`, `pan`, `reverb`, `chorus` or `delay` curve in the clip. Its last value goes on into the next sections, so end it with the value they should have. A vocal track has no clips, so its five levels hold for the whole song. The song's effects can still change during it (see `effects`), for every track that sends to them.
 - `pan` here is a number, the base of the whole song. On an instrument track, to place each note at random, from the first note or from a place on, set the part's `pan` to `random` (see Random pan in `channel`, which says what ends it).
-- An instrument track also takes `bend_range` beside `mix`; a vocal track has none. It (semitones, default 2, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track. A `settings` entry changes it during the song (see `channel`, with the track's tuning).
+- An instrument track also takes `bend_range` beside `mix`; a vocal track has none. It (semitones, from 0 to 127.99; a fraction is sent as cents, so at most two decimals) is how far the track's pitch bends reach. `detail="track"` shows it only where the track gives one. A track that gives none sends none and has 2, or what another track on its channel gives; giving 2 sends it, which counts on a shared channel. `unset: ["bend_range"]` takes it away. Widen it for slides and dives; it cannot be made narrower than a bend already written on the track, by a new number or by `unset`. A `settings` entry changes it during the song (see `channel`, with the track's tuning).
 
 ## The song's effects
 
@@ -113,7 +114,7 @@ Equalizer, one for all the instrument tracks:
 - **Depth comes from the sends.** More `reverb` puts an instrument further back: pads and strings far, the lead and piano nearer, bass and kick almost dry.
 - **Width comes from pan.** Spread instruments that share a register to opposite sides; keep the low end and the lead in the middle.
 - **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the volume.
-- Each drum track has its own channel and so its own mix (the first plays on channel 10).
+- A drum track given no channel takes a free one (channel 10 first), so its mix is heard as its own. One you put on a channel another track uses shares what is heard there (see Track settings above).
 
 ## What the export adds by itself
 

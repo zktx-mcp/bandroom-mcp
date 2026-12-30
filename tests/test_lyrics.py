@@ -473,17 +473,14 @@ def test_following_the_guide_keeps_the_voice_and_vocoder_it_chose(song: Session)
     assert (fitted["voice"], fitted["vocoder"], fitted["state"]) == (made["voice"], made["vocoder"], "current")
 
 
-def test_lyrics_are_fitted_and_read_while_the_song_cannot_be_sent(store: EventStore) -> None:
+def test_lyrics_stay_with_a_guide_that_moves_to_another_port(store: EventStore) -> None:
     with_melody(store)
-    for n in range(15):  # with the piano, 16 pitched tracks that play: one more than a MIDI file has channels for
-        with_melody(store, track=f"Extra{n}")
-    assert sending(store.state).refused is not None
     write(store, "verse1", VERSE_1)
-    assert state_of(store.state, "verse1") == "current"
+    store.append("ai.main", "track_updated", {"track": "Vocal", "port": 2, "channel": 7})
+    assert state_of(store.state, "verse1") == "current"  # where the melody goes is no part of it
     assert row(store.state, "Vocal")["lyrics"][0]["syllables"][0] == [0, 480, "one "]
-    with pytest.raises(BandroomError) as err:
-        export_bytes(store.state)
-    assert err.value.code == "TOO_MANY_TRACKS"
+    sung = [m for _, m in named(read_midi(export_bytes(store.state).data), "Vocal") if m.type in ("midi_port", "lyrics", "note_on")]
+    assert [m.type for m in sung[:3]] == ["midi_port", "lyrics", "note_on"] and (sung[0].port, sung[2].channel) == (1, 6)
 
 
 def test_a_vocal_tracks_owner_writes_its_words_and_its_guide_is_only_read(store: EventStore) -> None:

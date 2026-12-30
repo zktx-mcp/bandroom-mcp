@@ -52,6 +52,9 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | note lyric | A note's own `lyric`: text the MIDI file carries on that note. Not lyrics: no voice sings it. |
 | automation | Values that change over time while notes sound: controllers, pitch bend and pressure (each on the whole channel or on one key) and NRPN parameters. Each one is a curve: points joined in time. |
 | parameter | A synthesizer setting chosen by number rather than by a controller: an NRPN (non-registered parameter number) in a clip's `parameters`, or a registered one the export sends from a track setting (tuning, bend range). |
+| channel | One of the 16 numbered lines of a MIDI port that messages are sent on. A track has its own, and its notes, curves and entries can name another; tracks can share one. |
+| port | A group of 16 MIDI channels. A song uses port 1 and, for more channels, further ones. |
+| part | What a synthesizer plays a channel's messages with: a sound, its mix and settings. Usually the one of the channel's own number. |
 | mode message | A channel mode message (controllers 120–127): mono or poly, all notes off, reset all controllers, local control. An instrument track’s `mode_messages`. |
 | channel message | One bank select, program change, parameter message or wheel position a track sends exactly as written: its `channel_messages`. |
 | sound | What an instrument plays, from a soundfont in `Resources/` (taken from the default one unless the instrument names another): a General MIDI program, a variation of one (another sound at the same program number, chosen by its bank), or a drum kit. `get_sounds` lists them. The instrument keeps the soundfont it was taken from as its `resource` (path and content), and the studio asks for the sound from that file (see `instruments`). |

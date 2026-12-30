@@ -209,8 +209,8 @@ async def served(session: Session, playback: dict[str, Any]) -> list[tuple[dict[
 
 async def play(session: Session, *, channel: int = 0) -> dict[int, dict[str, Any]]:
     """The studio's actual inputs through the independent player: the performance the page is given, its banks as the
-    studio serves their files (``served``), and its schedule with each use's binding. What one part (``channel``) holds
-    at each tick."""
+    studio serves their files (``served``), and its schedule with each use's binding. What one part (``channel``, from 0
+    over all the song's ports, 16 each) holds at each tick."""
     played = (await studio(session))["playback"]
     banks = [{**row, "data": data} for row, data in await served(session, played)]
     result = await engine(schedule=played["schedule"], banks=banks, channel=channel)

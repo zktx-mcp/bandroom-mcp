@@ -12,7 +12,7 @@ from bandroom.errors import BandroomError
 from bandroom.export.effects import SETTINGS
 from bandroom.export.system_exclusive import PART_SETTINGS, RESET_MESSAGES, RHYTHM_PART, drum_part_data, gs_data, gs_part
 from bandroom.midi.compare import compare
-from bandroom.midi.read import read_midi, text_of
+from bandroom.midi.read import paired_notes, read_midi, text_of
 
 from .conftest import GOLDEN
 
@@ -119,6 +119,20 @@ def test_what_the_file_attaches_an_event_to_is_compared_with_it(fmt: int, left: 
 def test_an_attachment_kept_is_the_same() -> None:
     # The name stays channel 2's, and the end of the track no channel's; the two programs act apart.
     assert same(smf(f"{PREFIX_2}  {BASS}  00 C0 05  00 C1 06", fmt=0), smf(f"00 C1 06  {PREFIX_2}  {BASS}  00 C0 05", fmt=0))
+
+
+PORT_1, PORT_2 = "00 FF21 01 00", "00 FF21 01 01"  # the port event of the first port, and of the second
+
+
+def test_a_message_is_of_the_port_its_track_named_last() -> None:
+    moved = compare(read_midi(smf(f"{PORT_2}  00 C0 05")), read_midi(smf(f"00 C0 05  {PORT_2}")))
+    assert {(d.group, d.left, d.right) for d in moved} == {
+        ("port 2 channel 1", ("program_change(program=5) on port 2 channel 1",), ()), ("channel 1", (), ("program_change(program=5) on channel 1",))}
+    # A file that names no port leaves it to its reader: that is not the first port.
+    assert {d.group for d in compare(read_midi(smf(NOTE)), read_midi(smf(f"{PORT_1}  {NOTE}")))} == {"midi_port", "channel 1", "port 1 channel 1"}
+    # The same channel and key on two ports are two notes, each ended on its own.
+    notes, left = paired_notes(read_midi(smf(f"{PORT_1}  00 90 3C 64  {PORT_2}  00 90 3C 50  78 80 3C 40  {PORT_1}  78 80 3C 40")).events)
+    assert left == [] and [(n.port, n.velocity, n.duration) for n in notes] == [(1, 100, 240), (2, 80, 120)]
 
 
 def test_a_long_value_is_compared_whole() -> None:

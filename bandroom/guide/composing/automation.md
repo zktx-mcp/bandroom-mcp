@@ -10,20 +10,21 @@ A note's velocity is fixed when it starts. Give a curve a few points and the exp
  "controllers": [
    {"controller": "expression", "points": [["1:1:0", 50], ["1:4:0", 112], ["2:1:0", 90]], "shape": "smooth"},
    {"controller": "modulation", "points": [["1:1:0", 0], ["1:2:240", 0], ["1:4:0", 60]]}],
- "bend": {"points": [["1:1:0", -0.5], ["1:1:90", 0]]},
- "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]}}
+ "bend": [{"points": [["1:1:0", -0.5], ["1:1:90", 0]]}],
+ "pressure": [{"points": [["1:3:0", 0], ["1:4:0", 90]]}]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `controllers` | A list of curves, one per controller. `controller` is a name or a controller number 0–127. Values are whole numbers 0–127. |
-| `bend` | Pitch bend in semitones (decimals allowed), within the track's bend range: ±2 unless the track sets `bend_range` (see `mix`), or the one in force where the bend plays, which a `settings` entry or a reset message changes (see `channel`). |
-| `pressure` | Channel pressure (aftertouch), whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it. |
+| `bend` | Pitch bend: a list of curves, one for each channel it bends, in semitones (decimals allowed), within the bend range: ±2 unless the track sets `bend_range` (see `mix`), or the one in force where the bend plays, which a `settings` entry or a reset message changes (see `channel`). |
+| `pressure` | Channel pressure (aftertouch): a list of curves, one for each channel, whole numbers 0–127: pressing harder into every key at once. It changes the sound only where the sound uses it. |
 | `key_pressure` | Polyphonic key pressure, on one key: a list of curves, one per `pitch` (a note name or number, a drum number on a drum track), whole numbers 0–127. Like channel pressure, it changes the sound only where the sound uses it. |
 | `key_bend` | The bend of one key alone: a list of curves, one per `pitch`, in semitones within the track's bend range like `bend`. Only the studio's synthesizer plays it (see One key's bend below). |
 | `parameters` | NRPN values (non-registered parameters): a list of curves, one per `nrpn`, each with an optional `fine` (see below). |
 | `points` | `[position, value]` pairs in any input order, positions as for notes. Points play in time order. At a tied tick the first value defines the approach and the last defines the value and outgoing shape. A third item, `[position, value, shape]`, sets the shape of the move from that point to the next. A fourth, `[position, value, shape, tick_order]` (shape may be `null`), sets when the point is sent among everything the track sends at its tick (see Order at one tick in `channel`): with 1 it goes after the note starts there. |
 | `shape` | How values move between points: `linear` (default), `step` (hold until the next point), `smooth` (ease in and out). The curve's `shape` applies to every point that does not give its own. |
+| `channel`, `port` | Optional, on any curve: the channel it moves, 1–16, and its port, 1–256, when that is another. Left out, the curve moves the track's own channel (see Ports and channels in `channel`). |
 
 A curve that rises smoothly, holds, then drops at once: `{"controller": "expression", "points": [["1:1:0", 40, "smooth"], ["1:3:0", 100, "step"], ["2:1:0", 60]]}`: the `step` on the last high point holds 100 until the drop.
 
@@ -56,12 +57,12 @@ How curves behave:
 - A curve is drawn on the section's written bars, with every point it keeps. Points left past the end when a section plays fewer bars stay (listed in `not_played`) and still shape the curve: a move toward one goes on toward it up to where the playing stops, and a point exactly at the section's end is reached there when the curve moves to it from an earlier point. After a `step` it is not: the held value stays. To take such points away, `unset` the field (see below).
 - **Values move between every two neighbouring points.** To hold a value and change it later, repeat it just before the change. A scoop at bar 7 after two quiet bars is `[["5:4:80", 0], ["7:2:470", 0], ["7:3:0", -0.4], ["7:3:100", 0]]`; without the second point the pitch would drift flat across both bars. The same goes for vibrato that should stay at 0 between long notes.
 - Every point is sent where it plays, even one repeating the value before it (it restores a value a reset changed); values between points are sent only where they change.
-- Bend, pressure and controllers act on the whole track. If two notes sound together, both follow a pitch bend. Key pressure and key bend act on the notes of their pitch only.
+- Bend, pressure and controllers act on the whole channel they go to. If two notes sound together on it, both follow a pitch bend, and so do the notes of another track that shares the channel. Key pressure and key bend act on the notes of their pitch only. For notes of one chord that bend apart, give them a channel each and a `bend` curve for each (see Ports and channels in `channel`).
 - Bends are written in semitones. Where the bend range changes while a bend stands, the bend is sent again in the new range, so its pitch stays. No other value is ever sent again for you.
 - A point of a `pan` curve ends a part `pan` such as `random` given earlier (see Random pan in `channel`).
 - Read `detail="performed"` to check the values the synthesizer reports. A reset or an instrument change can affect them even if the written curve repeats the same value.
-- One curve per controller, per pitch and per NRPN in a clip. Points you write must be inside the bars the section plays, before its end.
-- The field names are exactly `controllers`, `key_pressure`, `key_bend` and `parameters` (lists), `bend` and `pressure` (one object each). A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists the clip's curves that send something where the section plays.
+- One curve per controller, per pitch and per NRPN for each channel in a clip, and one `bend` and one `pressure` for each. Points you write must be inside the bars the section plays, before its end.
+- The field names are exactly `controllers`, `bend`, `pressure`, `key_pressure`, `key_bend` and `parameters`, each a list of curves. A clip with any other field, such as `controller` or `expression` at the top level, is refused. After writing, the result's `automation` lists the clip's curves that send something where the section plays.
 - Controllers act as the sound, track settings and receiver allow: a kit may ignore some.
 
 ### Part of a move
@@ -82,9 +83,9 @@ A copy of a range of bars (`copy_bars`, see `structure`) that cuts a curve betwe
 [{"pitch": "E4", "points": [["1:1:0", 0], ["1:3:0", 1]], "shape": "smooth"}]
 ```
 
-- `pitch` is the pitch of the written note, not where the bend goes. The bend acts on every note of that key the track plays, and on nothing else.
-- It holds until the next value of its curve. **Any bend of the whole track ends every key's own**: each value of a `bend` curve, a `pitch_bend` of `channel_messages`, `reset_all_controllers`, and a system reset. It also holds past the section, so end it with a point of 0 when the key should be itself again. On one tick the track's bend comes first, then the keys'. In a clip that uses both, keep the points of `bend` out of the bars where a key bends.
-- No MIDI message carries it. The studio, `listen` and the WAV file play it; `common.mid` has the notes without it, and `export_midi` says so in `not_in_file`. For the file, the bent note can go to a track of its own with `bend`. That needs a free channel and is not always the same sound, because the two tracks no longer share one part's pedal, effects and controllers.
+- `pitch` is the pitch of the written note, not where the bend goes. The bend acts on every note of that key on its channel, and on nothing else.
+- It holds until the next value of its curve. **Any bend of the whole channel ends every key's own**, whichever track sends it: each value of a `bend` curve, a `pitch_bend` of `channel_messages`, `reset_all_controllers`, and a system reset. It also holds past the section, so end it with a point of 0 when the key should be itself again. On one tick the track's bend comes first, then the keys'. In a clip that uses both, keep the points of `bend` out of the bars where a key bends.
+- No MIDI message carries it. The studio, `listen` and the WAV file play it; `common.mid` has the notes without it, and `export_midi` says so in `not_in_file`. For the file, give the bent note and a `bend` curve another `channel`, one of the track's `setup_channels` (see Ports and channels in `channel`). It is not always the same sound: the two channels no longer share one part's pedal, effects and controllers, so write those curves for both.
 
 ## NRPN parameters
 

@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bandroom.core import tags
+from bandroom.core.destinations import users
 from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
@@ -177,7 +178,9 @@ def _expression(appended: Appended, layout: Layout) -> dict[str, Any]:
 def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
     """Each track the change set, instrument or vocal, with its mix as the song holds it now (``describe_track``)."""
     after = appended.after
-    return {"tracks": {name: {key: describe_track(after, name)[key] for key in ("mix", "own_mix")} for name in appended.payload.get("tracks", {})}}
+    named = users(after)
+    return {"tracks": {name: {key: held[key] for key in ("mix", "own_mix")}
+                       for name in appended.payload.get("tracks", {}) for held in [describe_track(after, name, named=named)]}}
 
 
 def _tag(appended: Appended, layout: Layout) -> dict[str, Any]:

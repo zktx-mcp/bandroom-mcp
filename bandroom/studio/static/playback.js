@@ -240,24 +240,26 @@ async function supply(generation, ids, schedule, vocalIds) {
 }
 
 // Whether a read of the song (its playback) changes only the mix of the performance an instance holds: the same banks,
-// the same synthesizer settings (given to an instance only as it is made), and the same messages but the ones the build
-// marks as mix levels (``mix``: their values, and a send set or no longer set), at the same groups, with the same items
-// beside them at the same places among the unmarked messages, and the same end, which can be past every message.
+// the same channels and synthesizer settings (given to an instance only as it is made), and the same messages but the
+// ones the build marks as mix levels (``mix``: their values, and a send set or no longer set), at the same groups, with
+// the same items beside them and the same setups of the tracks at the same places among the unmarked messages, and the
+// same end, which can be past every message.
 function mixOnly(held, playback) {
   if (!held?.schedule || !playback.schedule) return false;
   const banks = (p) => p.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
   const unmarked = ({ schedule: { messages } }) => messages.filter((m) => !m.mix);
   const groups = ({ schedule: { messages } }) => [...new Set(messages.map((m) => m.tick))];
-  const placed = ({ schedule: { messages, beside } }) => {
+  const placed = ({ schedule: { messages } }, items) => {
     let place = 0; // the unmarked messages before the message of index `at`
     let at = 0;
-    return beside.map(({ before, ...item }) => {
+    return items.map(({ before, ...item }) => {
       for (; at < before; at++) if (!messages[at].mix) place++;
       return { ...item, place };
     });
   };
-  return same(banks(held), banks(playback)) && same(held.schedule.synthesizer, playback.schedule.synthesizer)
-    && same(held.schedule.end, playback.schedule.end) && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback)) && same(placed(held), placed(playback));
+  return same(banks(held), banks(playback)) && ["channels", "synthesizer", "end"].every((name) => same(held.schedule[name], playback.schedule[name]))
+    && same(groups(held), groups(playback)) && same(unmarked(held), unmarked(playback))
+    && ["beside", "setups"].every((name) => same(placed(held, held.schedule[name]), placed(playback, playback.schedule[name])));
 }
 
 // Whether a track's mix can be set on the instance that plays or waits where it is, in the song shown: the song sends

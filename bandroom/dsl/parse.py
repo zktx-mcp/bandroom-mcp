@@ -20,9 +20,10 @@ from functools import cached_property
 from itertools import accumulate
 from fractions import Fraction
 
-from bandroom.errors import BandroomError, NotPlayedError
+from bandroom.dsl.clip_fields import ROUTE_FIELDS, Route, written_route
+from bandroom.errors import BandroomError, NotPlayedError, require_whole
 from bandroom.jsonutil import either, is_whole, whole_range, within
-from bandroom.midi.numbers import BYTE_MAX, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
+from bandroom.midi.numbers import BYTE_MAX, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, PORTS
 from bandroom.spans import last_at
 
 PPQ = 480
@@ -177,6 +178,20 @@ def parse_tick_order(value: Any, *, code: str, where: str) -> int:
         raise BandroomError(code, f"tick_order must be a whole number, got {value!r}", where=where,
                             hint="It orders what one track sends at the same tick: lower goes first, and what gives none has 0.")
     return value
+
+
+# The ports and channels something may name, each with its lowest and highest number.
+ROUTE_NUMBERS = dict(zip(ROUTE_FIELDS, ((1, PORTS), (1, CHANNELS)), strict=True))
+
+
+def parse_route(item: dict[str, Any], *, code: str, where: str) -> Route:
+    """The port and channel something names (``clip_fields.Route``), checked: each a whole number counted from 1, or left
+    out to follow its track's."""
+    for field, (low, high) in ROUTE_NUMBERS.items():
+        if field in item:
+            require_whole(item[field], low, high, code, field, where=f"{where}.{field}" if where else field,
+                          hint=f"Ports and channels are counted from 1. With no {field} it goes where its track goes (the song's own system exclusive to port 1).")
+    return written_route(item)
 
 
 def parse_duration(value: str | int, *, where: str | None = None) -> int:

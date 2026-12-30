@@ -21,12 +21,14 @@ one byte per character, because files do not say which encoding they use;
 
 ``paired_notes`` turns Note On and Note Off events into notes. Notes of one
 pitch on one channel may overlap; each Note Off ends the earliest note of that
-pitch still sounding (first in, first out).
+pitch still sounding (first in, first out). The 16 channels of each port
+(FF 21, ``with_ports``) are channels of their own.
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -196,6 +198,20 @@ def _event(kind: str, channel: int | None, fields: dict[str, Any], tick: int, tr
     return Event(tick, track, order, kind, channel, tuple(sorted(fields.items())))
 
 
+PORT = "midi_port"  # the meta event (FF 21) naming the port its track's events after it go to
+
+
+def with_ports(events: Iterable[Event]) -> Iterator[tuple[Event, int | None]]:
+    """Events in the order they stand in the file, each with the port its track named last before it, counted from 1
+    (the event's byte is one less); None where the track has named none, which a file may leave to its reader. A port
+    event has the port it names."""
+    ports: dict[int, int] = {}  # by track
+    for event in sorted(events, key=_file_order):
+        if event.kind == PORT:
+            ports[event.track] = event.get("port") + 1
+        yield event, ports.get(event.track)
+
+
 @dataclass(frozen=True)
 class PairedNote:
     start: int  # tick
@@ -205,30 +221,33 @@ class PairedNote:
     pitch: int
     velocity: int
     release: int  # Note Off velocity
+    port: int | None = None  # where the note starts (``with_ports``)
 
 
 def paired_notes(events: list[Event] | tuple[Event, ...]) -> tuple[list[PairedNote], list[Event]]:
-    """Notes from their starts and ends, in start order, and the events left without a partner.
+    """Notes from their starts and ends, in start order, and the events left without a partner. A note is of one channel
+    of one port (``with_ports``): ``events`` are whole tracks, their port events included.
 
     Events are taken in file order (tick, then position in the track). A Note
     Off with no note sounding, and a Note On never ended, are returned as left over.
     """
-    sounding: dict[tuple[int, int, int], list[Event]] = {}
+    sounding: dict[tuple[int, int | None, int, int], list[Event]] = {}
     notes: list[PairedNote] = []
     left: list[Event] = []
-    for event in sorted(events, key=_file_order):
+    for event, port in with_ports(events):
         if event.kind not in ("note_on", "note_off"):
             continue
-        key = (event.track, event.channel or 0, event.get("note"))
+        channel, pitch = event.channel or 0, event.get("note")
+        key = (event.track, port, channel, pitch)
         if event.kind == "note_on":
             sounding.setdefault(key, []).append(event)
         elif sounding.get(key):
             on = sounding[key].pop(0)
-            notes.append(PairedNote(on.tick, event.tick - on.tick, on.track, key[1], key[2], on.get("velocity"), event.get("velocity")))
+            notes.append(PairedNote(on.tick, event.tick - on.tick, on.track, channel, pitch, on.get("velocity"), event.get("velocity"), port))
         else:
             left.append(event)
     left += [event for waiting in sounding.values() for event in waiting]
-    notes.sort(key=lambda n: (n.track, n.start, n.channel, n.pitch, n.duration))
+    notes.sort(key=lambda n: (n.track, n.start, n.port or 0, n.channel, n.pitch, n.duration))
     left.sort(key=_file_order)
     return notes, left
 

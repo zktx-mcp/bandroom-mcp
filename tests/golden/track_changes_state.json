@@ -123,15 +123,19 @@
  },
  "tracks": {
   "Bass": {
+   "channel": 2,
    "id": 5,
    "instrument": "gm.acoustic_bass@1",
    "owner": "human",
+   "port": 1,
    "style": ""
   },
   "Piano": {
+   "channel": 1,
    "id": 4,
    "instrument": "gm.acoustic_grand_piano@1",
    "owner": "ai.main",
+   "port": 1,
    "style": ""
   }
  }

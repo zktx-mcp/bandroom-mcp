@@ -12,10 +12,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from bandroom.core import rmidi
-from bandroom.engine import performance
+from bandroom.engine import held as engine_held, performance
 from bandroom.export.system_exclusive import gs_data
 
-from ..authority_reads import at, bar, bar_rows, check_sound, check_unavailable, lane, sound
+from ..authority_reads import at, bar, bar_rows, check_sound, held, lane, sound
 from ..authority_support import chunks, events, lists_without_dmod, soundfont_of, track_row, unpack_rmidi
 from ..midi_view import song_bytes
 from ..support import chunk, finished, opened
@@ -79,8 +79,8 @@ async def check_pressure_bend_pedal_reset_and_system_reads_are_what_the_engine_h
         await ask(empty, "set_song_info", system_exclusive=[{"section": "A", "bar":2, "message": "gm_on"}])
         await ask(empty, "set_track", track="Lead", mode_messages=[{"section": "A", "bar":3, "message": "reset_all_controllers"}])
         await write(empty, notes=[{"position": f"{n}:1:0", "pitch": 60, "duration": "2n"} for n in (1, 2, 3)],
-                    pressure={"shape": "step", "points": [["1:1:0", 30], ["1:3:0", 90]]},
-                    bend={"shape": "step", "points": [["1:1:0", 0], ["2:1:0", 1.5]]},
+                    pressure=[{"shape": "step", "points": [["1:1:0", 30], ["1:3:0", 90]]}],
+                    bend=[{"shape": "step", "points": [["1:1:0", 0], ["2:1:0", 1.5]]}],
                     controllers=[{"controller": "sustain", "shape": "step", "points": [["1:1:0", 127], ["1:3:0", 0], ["2:1:0", 127]]}])
         states = await play(empty)
         ticks = sorted(states)
@@ -124,7 +124,7 @@ async def check_the_studio_shows_every_held_value_the_performed_read_gives():
 # --- the routes (tests/test_authority_routes.py) ---------------------------------------------------------------------
 
 
-async def check_a_track_giving_up_its_channel_only_shows_what_can_still_be_sent():
+async def check_a_track_whose_clip_no_longer_plays_keeps_its_channel_and_all_it_places_on_the_song():
     async with project() as empty:
         await install(empty)
         await start(empty)
@@ -137,12 +137,15 @@ async def check_a_track_giving_up_its_channel_only_shows_what_can_still_be_sent(
             name = f"Strings {i}"
             await ask(empty, "create_track", track=name, instrument=40)
             await write(empty, name)
-        messages = events(await studio_midi(empty), "Lead")
-        assert [(t, m.type) for t, m in messages if not m.is_meta] == [(0, "sysex")]
-        row = track_row(await studio(empty))
-        assert row["channel"] is None and not row["plays"]
-        assert row["exclusive_played"] == [[0, "system_exclusive"]]
-        assert not row["mode_messages_played"] and not row["lanes"]
+        messages = [(t, m) for t, m in events(await studio_midi(empty), "Lead") if not m.is_meta]
+        assert {(t, m.type) for t, m in messages} == {(0, "sysex"), (0, "control_change"), (0, "program_change")}
+        assert {m.channel for _, m in messages if m.type != "sysex"} == {0} and not [m for _, m in messages if m.type == "control_change" and m.control == 11]
+        view = await studio(empty)
+        row = track_row(view)
+        assert (row["port"], row["channel"], row["plays"]) == (1, 1, False)
+        assert (row["exclusive_played"], row["mode_messages_played"]) == ([[0, "system_exclusive"]], [[0, ["mono_on"]]])
+        # the last of the others is past the first port's channels: none of them took the track's
+        assert (track_row(view, "Strings 14")["port"], track_row(view, "Strings 14")["channel"]) == (2, 1)
 
 
 async def check_all_routes_share_the_file_for_a_single_bank_without_collisions():
@@ -475,33 +478,47 @@ async def check_the_download_bank_and_midi_belong_to_one_read():
         assert said["revision"] == original["revision"] < empty["store"].state["revision"]
 
 
-async def check_a_refused_build_leaves_writing_readable_without_reusing_the_old_performance():
+async def check_a_track_on_the_next_port_is_played_and_read_on_its_own_channel_there():
     async with project() as empty:
         await install(empty)
         await start(empty)
         for i in range(16):
-            name = f"Part {i}"
-            await ask(empty, "create_track", track=name, instrument=40)
-            if i == 0:  # what a track sends besides notes
-                await ask(empty, "set_track", track=name, mode_messages=[{"section": "A", "bar":1, "message": "mono_on"}], system_exclusive=[{"section": "A", "bar":1, "data": [125, 7]}])
-            if i == 15:
-                assert await play(empty)  # the preceding song really can be performed
-                sent = track_row(await studio(empty), "Part 0")
-                assert (sent["exclusive_played"], sent["mode_messages_played"]) == ([[0, "system_exclusive"]], [[0, ["mono_on"]]])
-            result = await write(empty, name)
-        assert "export_warning" not in result
-        assert (await refusal(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS" and not _file(empty["ws"].common_mid).exists()
-        assert (await ask(empty, "get_state", detail="clip", track="Part 15", section="A"))["clip"]["notes"]
-        view = await studio(empty)
-        assert view["revision"] == result["revision"] and len(view["tracks"]) == 16
-        assert view["sending_error"]["code"] == "TOO_MANY_TRACKS"
-        # a song that cannot be sent sends nothing: no track is shown sending its exclusive or mode messages
-        assert [(row["exclusive_played"], row["mode_messages_played"]) for row in view["tracks"]] == [([], [])] * 16
-        check_unavailable(view)
-        read = await performed(empty, 1)
-        check_unavailable(read)
-        # the bar asked for, and the refusal that stopped the build as the reason
-        assert list(bar_rows(read)) == [1] and read["held_unavailable"]["code"] == view["sending_error"]["code"] == "TOO_MANY_TRACKS"
+            await ask(empty, "create_track", track=f"Part {i}", instrument=73 if i == 15 else 40)
+            await write(empty, f"Part {i}", controllers=[{"controller": "expression", "points": [["1:1:0", 60 + i]]}])
+        for name, port, part, expression, chosen in (("Part 0", 1, 0, 60, "Solo Bow"), ("Part 15", 2, 16, 75, "Air Flute")):
+            alone = (await play(empty, channel=part))[0]  # the same channel of its port, on either port
+            assert (alone["cc"][11], alone["sound"]["name"]) == (expression, chosen), name
+            read = await performed(empty, 1)
+            assert read["channels"][name] == [{"port": port, "channel": 1, "part": part}]
+            check_sound(bar_rows(read)[1], alone["sound"], name)
+            assert at(lane(bar_rows(read)[1], "expression", name), 0) == expression
+            row = track_row(await studio(empty), name)
+            assert (row["port"], row["channel"], row["receivers"]) == (port, 1, [[0, [part]]])
+        # the common file and the RMIDI file say the port, before anything the track sends on it
+        common = _file((await ask(empty, "export_midi"))["path"]).read_bytes()
+        said, file = await rmidi_file(empty)
+        assert said["moves"] == [] and unpack_rmidi(file)[0] == common
+        sent = [m for _, m in events(common, "Part 15")]
+        place = next(n for n, m in enumerate(sent) if m.type == "midi_port")
+        assert sent[place].port == 1 and all(m.is_meta for m in sent[:place])
+        assert {m.channel for m in sent if m.type in ("note_on", "program_change", "control_change")} == {0}
+
+
+async def check_a_part_that_leaves_one_of_a_track_s_channels_for_another_is_told_by_channel():
+    # Duo sends to channels 1 and 2 of port 2, whose parts are 16 and 17. From bar 2 the part of channel 2 listens to
+    # channel 1: both parts still receive a channel of the track, and what it sends to channel 2 reaches none.
+    async with project() as empty:
+        await install(empty)
+        await start(empty)
+        await ask(empty, "create_track", track="Duo", instrument=73, port=2, channel=1, setup_channels=[{"channel": 2}])
+        await write(empty, "Duo", notes=[{"position": "1:1:0", "pitch": 60, "duration": "4n"}, {"position": "2:1:0", "pitch": 64, "duration": "4n", "channel": 2}])
+        await ask(empty, "set_track", track="Duo", system_exclusive=[{"section": "A", "bar": 2, "data": [65, 16, 66, 18, 64, 18, 2, 0, 44]}])
+        before, after = {"port 2 channel 1": [16], "port 2 channel 2": [17]}, {"port 2 channel 1": [16, 17], "port 2 channel 2": []}
+        row = track_row(await studio(empty), "Duo")
+        assert row["receivers"] == [[0, [16, 17]]] and row["receivers_by_channel"] == [[0, before], [BAR, after]]
+        read = bar_rows(await performed(empty, 1, 2))
+        assert (read[1]["tracks"]["Duo"]["receivers"], read[1]["tracks"]["Duo"]["receivers_by_channel"]) == ([16, 17], before)
+        assert read[2]["tracks"]["Duo"]["receivers_by_channel"] == after and "receivers" not in read[2]["tracks"]["Duo"]
 
 
 async def check_assigned_sound_and_source_bank_at_tick_zero_are_not_the_requested_numbers():
@@ -614,14 +631,16 @@ async def check_download_copies_the_preset_assigned_across_banks_and_refuses_aft
         assert (await ask(empty, "get_state"))["revision"] == made["revision"]
         played = performance(empty["ws"], empty["store"].state)
         assert _lacking(played) == [("Lead", "SOUNDFONT_CHANGED")] and played.banks == ()
-        assert played.withheld(()).code == played.withheld().code == "SOUNDFONT_CHANGED"
+        needs = (await engine_held(empty["ws"], empty["store"].state, played)).needs
+        assert played.withheld((), needs).code == played.withheld().code == "SOUNDFONT_CHANGED"
         status, data, _ = await request(empty, "rmidi")
         refused = json.loads(data)["error"]
         assert (status, refused["code"]) == (400, "SOUNDFONT_CHANGED"), data[:300]
         assert [entry["track"] for entry in refused["affected"]] == ["Lead"]
         read = await performed(empty, 1)
         assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")]
-        assert "Lead" not in bar_rows(read)[1].get("tracks", {})  # nothing held is the track's
+        unplayed = held(bar_rows(read)[1])  # the part holds what else the track sends it, and no sound
+        assert (unplayed["sound"], unplayed["sound_reason"]["code"], unplayed["volume"]) == (None, "SOUNDFONT_CHANGED", 96)
 
 
 async def check_adding_a_bank_before_the_kit_leaves_the_performance_as_it_was():
@@ -668,7 +687,7 @@ async def check_the_listing_the_offer_and_the_performance_name_one_bank_for_one_
         relisted = next(f for f in (await studio(empty, "soundfonts"))["soundfonts"] if f["soundfont"] == DEFAULT)
         assert relisted["bank_id"] != offered["bank_id"]
         read = await performed(empty, 1)
-        assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")] and "Lead" not in bar_rows(read)[1].get("tracks", {})
+        assert _lacking(read) == [("Lead", "SOUNDFONT_CHANGED")] and held(bar_rows(read)[1])["sound"] is None
 
 
 # --- time (tests/test_authority_time.py) -----------------------------------------------------------------------------

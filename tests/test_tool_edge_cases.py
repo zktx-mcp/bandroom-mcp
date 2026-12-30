@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import io
+
+import mido
 
 from bandroom.core.events import EventStore
 from bandroom.core.gm import close_programs
 from bandroom.core.views import timeline
-from bandroom.export.smf import export_bytes, sending
+from bandroom.export.smf import export_bytes
+from bandroom.midi.numbers import PORTS
 
 from .conftest import error, nothing_held, payload, tool
-from .midi_view import exported, named
+from .midi_view import exported, named, song_bytes
 
 
 NOTE = {"position": "1:1:0", "pitch": "E4", "duration": 960, "velocity": 70}
@@ -135,12 +138,12 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
     clip = {
         "section": "A", "kind": "notes",
         "notes": [NOTE, {**NOTE, "position": "2:1:0", "pitch": "G4"}],
-        "bend": {"points": [["1:1:0", 0], ["2:1:0", 1]]},
+        "bend": [{"points": [["1:1:0", 0], ["2:1:0", 1]]}],
         "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 100]]}],
     }  # fmt: skip
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
     shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
-    assert "Lead@A: notes[1], controllers[0].points[1], bend.points[1]" in shorter["not_played"]
+    assert "Lead@A: notes[1], controllers[0].points[1], bend[0].points[1]" in shorter["not_played"]
     read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
     # Sent back as read, with the first note changed and the expression curve now in steps: taken as it is sent.
     sent = {**read, "notes": [{**read["notes"][0], "velocity": 40}, read["notes"][1]], "controllers": [{**read["controllers"][0], "shape": "step"}]}
@@ -149,10 +152,10 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "velocity": 50}]}]}))
     now = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))
     assert now["clip"]["notes"] == [{**NOTE, "velocity": 50}, {**NOTE, "position": "2:1:0", "pitch": "G4"}]
-    assert now["clip"]["bend"] == {"points": [["2:1:0", 1]]}
+    assert now["clip"]["bend"] == [{"points": [["2:1:0", 1]]}]
     # the kept point stays in the curve it was sent back in, moving on as it did before the curve was put in steps
     assert now["clip"]["controllers"] == [{"controller": "expression", "shape": "step", "points": [["2:1:0", 100, "linear"]]}]
-    assert now["not_played"] == "notes[1], controllers[0].points[0], bend.points[0]"
+    assert now["not_played"] == "notes[1], controllers[0].points[0], bend[0].points[0]"
     # A new note where the section has no place is still refused.
     assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:2:0"}]}]}))["code"] == "COMPILE_ERROR"
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
@@ -161,7 +164,7 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
 
 def test_a_clip_with_kept_parts_is_checked_as_any_other(empty) -> None:
     build(empty)
-    clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}, NOTE], "parameters": [{"nrpn": [1, 32], "points": [["2:1:0", 64]]}], "pressure": {"points": [["2:1:0", 9]]}}
+    clip = {"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:1:0"}, NOTE], "parameters": [{"nrpn": [1, 32], "points": [["2:1:0", 64]]}], "pressure": [{"points": [["2:1:0", 9]]}]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
     # Sent back exactly as read, a kept note first, it is no change.
@@ -171,7 +174,7 @@ def test_a_clip_with_kept_parts_is_checked_as_any_other(empty) -> None:
         assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], **bad}]}))["code"] == "COMPILE_ERROR"
     # No pressure curve written: the kept point stays in one of its own.
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "pressure": None}]}))
-    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == {"points": [["2:1:0", 9]]}
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == [{"points": [["2:1:0", 9]]}]
 
 
 def test_chords_read_with_a_section_out_of_the_song_can_be_sent_back(empty) -> None:
@@ -270,27 +273,27 @@ def test_a_kept_point_keeps_the_shape_it_moves_on_with(empty) -> None:
 
 def test_a_kept_part_sent_back_is_known_by_its_value_however_its_numbers_are_written(empty) -> None:
     build(empty)  # A and B, 2 bars each
-    clip = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": {"points": [["1:1:0", 0], ["2:1:0", 1.0]]}}
+    clip = {"section": "A", "kind": "notes", "notes": [NOTE], "bend": [{"points": [["1:1:0", 0], ["2:1:0", 1.0]]}]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "B", "tempo_map": [{"bar": 2, "bpm": 90.0}]}]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}]}))  # bar 2 of each is gone
     # A client may send 1.0 back as 1, and 90.0 as 90: the same numbers.
     read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
-    sent = {**read, "notes": [{**NOTE, "velocity": 40}], "bend": {"points": [["1:1:0", 0], ["2:1:0", 1]]}}
+    sent = {**read, "notes": [{**NOTE, "velocity": 40}], "bend": [{"points": [["1:1:0", 0], ["2:1:0", 1]]}]}
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [sent]}))
     done = payload(tool(empty, "set_structure", {"sections": [{"name": "B", "tempo_map": [{"bar": 1, "bpm": 72}, {"bar": 2, "bpm": 90}]}]}))
-    assert done["not_played"] == ["chords.A: bar 2", "B: tempo_map[1]", "chords.B: bar 2", "Lead@A: bend.points[1]"]
+    assert done["not_played"] == ["chords.A: bar 2", "B: tempo_map[1]", "chords.B: bar 2", "Lead@A: bend[0].points[1]"]
 
 
 def test_kept_points_go_back_in_time_order_however_their_positions_are_written(empty) -> None:
     build(empty)
     points = [["1:1:0", 30], ["2:2:-120", 60], ["2:1:420", 90]]  # 2:2:-120 is 60 ticks before 2:1:420
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "pressure": {"points": points}}]}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE], "pressure": [{"points": points}]}]}))
     payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "velocity": 40}]}]}))
     back = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
-    assert back["returned"] == ["chords.A: bar 2", "Lead@A: pressure.points[0-1]"] and "not_played" not in back
-    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == {"points": points[1:]}
+    assert back["returned"] == ["chords.A: bar 2", "Lead@A: pressure[0].points[0-1]"] and "not_played" not in back
+    assert payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]["pressure"] == [{"points": points[1:]}]
 
 
 def test_a_note_written_before_a_beat_keeps_its_position_when_a_section_moves(empty) -> None:
@@ -396,31 +399,82 @@ def test_a_track_whose_clips_are_all_out_of_the_song_plays_nothing(empty) -> Non
 # --- tracks and export ------------------------------------------------------
 
 
-def test_empty_tracks_give_way_when_channels_run_out(empty) -> None:
+def destinations(session) -> dict[str, tuple[int, int]]:
+    """Each track's own port and channel, both counted from 1, as the studio is told them."""
+    state = session["store"].state
+    return {row["track"]: (row["port"], row["channel"]) for row in timeline(state, nothing_held(state["revision"]))["tracks"]}
+
+
+def test_tracks_go_on_to_the_next_port_and_the_file_says_which(empty) -> None:
     build(empty)
-    for i in range(15):  # 16 pitched tracks with Lead; only Lead plays
+    for i in range(33):  # 34 pitched tracks with Lead: more than the 30 two ports hold beside channel 10
         payload(tool(empty, "create_track", {"track": f"T{i}", "instrument": i}))
-    state = empty["store"].state
-    assert [name for name, sent in sending(state).tracks.items() if sent.channel is None] == [f"T{i}" for i in range(15)]
-    assert export_bytes(state).tracks == 2  # the conductor and Lead
-    # One that plays nothing but carries what needs no channel is still in the file, with just that.
-    payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [{"section": "A", "bar": 1, "data": [125, 1]}], "texts": [{"section": "A", "bar": 1, "text": "x"}]}))
-    row = next(t for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T0")
-    assert (row["channel"], row["plays"]) == (None, False)
-    t0 = named(exported(empty), "T0")
-    assert [m.type for _, m in t0 if m.type not in ("track_name", "end_of_track")] == ["text", "sysex"]
-    payload(tool(empty, "set_track", {"track": "T0", "system_exclusive": [], "texts": []}))
-    for i in range(15):
-        written = payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
-    common = Path(str(empty["ws"].common_mid))
-    assert "export_warning" not in written and not common.exists()  # writing writes no file
-    # The studio is told why a track has no channel: here it plays and none is left.
-    assert {(t["channel"], t["plays"]) for t in timeline(empty["store"].state, nothing_held(empty["store"].state["revision"]))["tracks"] if t["track"] == "T14"} == {(None, True)}
-    refused = error(tool(empty, "export_midi"))
-    assert refused["code"] == "TOO_MANY_TRACKS" and "automation" in refused["hint"] and not common.exists()
-    # Emptying one track is the way out the guide gives.
-    payload(tool(empty, "write_clips", {"track": "T3", "clips": [{"section": "A", "kind": "notes", "notes": []}]}))
-    assert export_bytes(empty["store"].state).tracks == 16
+        payload(tool(empty, "write_clips", {"track": f"T{i}", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
+    payload(tool(empty, "create_track", {"track": "Kit", "instrument": "drums", "port": 3}))
+    pitched = [(port, channel) for port in (1, 2, 3) for channel in range(1, 17) if channel != 10]
+    names = ["Lead", *(f"T{i}" for i in range(33))]
+    went = destinations(empty)
+    assert went == {**dict(zip(names, pitched)), "Kit": (3, 10)}
+    # Another reader finds each track's port event before anything goes to a channel, and its notes on its channel.
+    read = mido.MidiFile(file=io.BytesIO(song_bytes(empty))).tracks[1:]
+    assert len(read) == len(went)
+    for heard in read:
+        name = next(m.name for m in heard if m.type == "track_name")
+        port = next(n for n, m in enumerate(heard) if m.type == "midi_port")
+        assert heard[port].port == went[name][0] - 1 and not any(hasattr(m, "channel") and not m.is_meta for m in heard[:port])
+        assert {m.channel for m in heard if m.type == "program_change"} == {went[name][1] - 1}
+    # A track that goes away leaves its channel to the next new one, and moves no other.
+    payload(tool(empty, "delete_track", {"track": "T3"}))
+    payload(tool(empty, "create_track", {"track": "New", "instrument": 40}))
+    after = destinations(empty)
+    assert after.pop("New") == went.pop("T3") and after == went
+    # A channel given is taken as given, shared or not; no channel left on a port is told, and nothing is made.
+    assert payload(tool(empty, "create_track", {"track": "Double", "instrument": 41, "port": 1, "channel": 1}))["channel"] == 1
+    revision = empty["store"].latest_revision()
+    full = error(tool(empty, "create_track", {"track": "More", "instrument": 42, "port": 1}))
+    assert (full["code"], full["where"]) == ("NO_FREE_CHANNEL", "channel") and empty["store"].latest_revision() == revision
+    assert payload(tool(empty, "set_track", {"track": "Kit", "port": PORTS, "channel": 16}))["port"] == PORTS  # the last one a port event can say
+
+
+def test_a_port_named_by_what_does_not_play_keeps_its_channel_and_moves_no_other(empty) -> None:
+    """A note kept past the end of its section sends nothing, so the port it names has no place among the ports the file
+    says, which are the synthesizer's in the same order; its channel stays named all the same."""
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}], "order": ["A"]}))
+    for name, port in (("Lead", 1), ("Pad", 3)):
+        payload(tool(empty, "create_track", {"track": name, "instrument": 73, "port": port, "channel": 1}))
+        payload(tool(empty, "write_clips", {"track": name, "clips": [{"section": "A", "kind": "notes", "notes": [NOTE]}]}))
+    made = []
+    for port in (1, 2):
+        kept = {**NOTE, "position": "2:1:0", "port": port, "channel": 1}
+        payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [NOTE, kept]}]}))
+        if port == 2:  # while it plays, its port is one of the song's
+            assert export_bytes(empty["store"].state).channels == 48
+        payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+        built = export_bytes(empty["store"].state)
+        made.append((built.data, built.channels, [(row.tick, row.data, row.port, row.offset) for row in built.schedule]))
+        payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert made[0] == made[1] and built.channels == 32
+    said = sorted({m.port + 1 for read in mido.MidiFile(file=io.BytesIO(built.data)).tracks for m in read if m.type == "midi_port"})
+    assert said == [1, 3] and {(row.port, row.offset) for row in built.schedule if row.port is not None} == {(1, 0), (3, 16)}
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}]}))
+    assert payload(tool(empty, "create_track", {"track": "New", "instrument": 40, "port": 2}))["channel"] == 2  # the kept note has channel 1
+
+
+def test_the_channels_a_track_sets_up_are_read_as_written_and_follow_it_or_stay(empty) -> None:
+    build(empty)
+    written = [{"channel": 2}, {"channel": 3, "port": 3}]
+    payload(tool(empty, "create_track", {"track": "Strings", "instrument": 48, "port": 2, "channel": 1, "setup_channels": written}))
+
+    def read() -> list[dict]:
+        return payload(tool(empty, "get_state", {"detail": "track", "track": "Strings"}))["setup_channels"]
+
+    def selected() -> list[tuple[int, int]]:
+        return [(row.port, (row.data[0] & 0x0F) + 1) for row in export_bytes(empty["store"].state).schedule if row.data[0] & 0xF0 == 0xC0 and row.data[1] == 48]
+
+    assert read() == written and selected() == [(2, 1), (2, 2), (3, 3)]
+    assert error(tool(empty, "set_track", {"track": "Strings", "setup_channels": read()}))["code"] == "NO_CHANGE"
+    payload(tool(empty, "set_track", {"track": "Strings", "port": 4}))  # the channel that names no port goes along
+    assert read() == written and selected() == [(4, 1), (4, 2), (3, 3)]
 
 
 def test_instrument_suggestions() -> None:

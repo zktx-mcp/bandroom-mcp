@@ -69,7 +69,7 @@ from bandroom.export.system_exclusive import RESET_MESSAGES
 from bandroom.jsonutil import base64_text, either, json_number
 from bandroom import listening
 from bandroom.listening import GIVEN, Output, common_output
-from bandroom.midi.numbers import BYTE_MAX, CENTER_14_BIT, CENTER_7_BIT, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES
+from bandroom.midi.numbers import BYTE_MAX, CENTER_14_BIT, CENTER_7_BIT, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTE_VALUES, PORTS
 from bandroom.workspace import (
     COMMAND, MAIN_AGENT_ID, Workspace, keep_seen, last_seen, project_made_in, seen_revisions, seen_work,
 )
@@ -290,7 +290,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "another work in place, only this and join read the song anew; every other detail is of the work there now but leaves changes refused (WORK_REPLACED). "
         "detail='song': song info including starting_values, section names, chords, effects and the library, every vocal track's lyrics with how its fit stands, "
         "and what the song keeps but does not play (not_played). "
-        "detail='track': one track whole, with its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
+        "detail='track': one track whole, with where its MIDI goes (port, channel) and which tracks share it (shares_channel), its style, mix, settings, the sections it plays and what it keeps but does not play; a vocal track's "
         "owner, mix and what sings it (needs track). "
         "detail='section': one section as written: its id (its own through any new name), bars, time signatures, tempo, key, transpose, marker, chords and clips (needs section). "
         "detail='notes': the notes of the clip of one track in one section that start on its bars and beats, as written (needs section and track). "
@@ -298,8 +298,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "edit it and send it back with write_clips (the kept part stays as it is). A section left out of the song keeps its clips, and they can be read here. "
         "detail='performed': what plays over song bars (needs bars, '9' or '9-12'): each bar's written address, transition, time signature, seconds, "
         "tempo and key, and what the synthesizer holds: the system, which effects it runs and how they are set, and each track's sound and values. The first bar gives every value, "
-        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start. Beside the bars: synthesizer_settings (the ones that hold over the whole song; one an entry changes is among the bars) and "
-        "user_drum_keys (where each struck key of a GS user drum set came from, by track). With track, or conductor=true for the song's own MIDI track: sent, every MIDI and meta event "
+        "a later bar what changed; a value that moves inside a bar is [position, value] from the bar's start. Beside the bars: channels (every port and channel each track sends to, with the synthesizer's part it is), "
+        "synthesizer_settings (the ones that hold over the whole song; one an entry changes is among the bars), "
+        "user_drum_keys (where each struck key of a GS user drum set came from, by track) and lacking (sounds whose soundfont cannot be played, and whose notes need them: needed_by, null when the engine could not tell). With track, or conductor=true for the song's own MIDI track: sent, every MIDI and meta event "
         "that track of the exported file has in those bars, in the file's order, and where it ends (get_guide('performed')). "
         "detail='lyrics': a vocal track whole (needs track): text, language, marks, what sings it as set_track takes it, owner, how its fit stands (state: current, stale or none) "
         "and its guide (the instrument track the fit follows), and, when current, each syllable with its notes and where it is sung; with a voice or "
@@ -385,8 +386,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         f"{{'section': 'A', 'bar': 1, 'message': 'gs_reset'}} (a reset message, {either(tuple(RESET_MESSAGES))}: it chooses the system the synthesizer plays in and undoes what was sent before it, so put it first at the song's start); "
         "{'section': 'B', 'bar': 1, 'effects': {...}} (effects from there on, as set_effects takes them); 'synthesizer': {...} (Bandroom's own settings, as synthesizer below, from there on); 'master' (volume, balance and tuning of everything), "
         "'key_tuning' (the pitch of single keys of a program) or 'user_drum_set' (a drum kit put together key by key), each described by get_guide(block=its name); or "
-        "'data': [65, 16, 66, ...] (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "). An empty list removes them. "
+        "'data': [65, 16, 66, ...] (the bytes between F0 and F7, the manufacturer ID first, each " f"{DATA_BYTE_MIN}-{DATA_BYTE_MAX}" "). An entry goes to MIDI port 1, or to the port it gives ('port': 2). An empty list removes them. "
         "sequencer_specific: the whole list of sequencer-specific meta events, [{'section': 'A', 'bar': 1, 'data': [0, 0, 65, ...]}] (a manufacturer ID first, each byte 0-" f"{BYTE_MAX}" "). "
+        f"channel_prefixes: the whole list of MIDI channel prefixes (FF 20), [{{'section': 'A', 'bar': 1, 'channel': 3}}] (1-{CHANNELS}, of port 1 unless 'port' names another): the texts and other events with no channel after one in the same MIDI track are about that channel, until a channel message or another prefix. "
         "track_end: where the file's first track, the song's own, ends, {'section': 'B', 'bar': 9}: any place, or a section's end (the bar after its last); left out, where the song ends. It is not how long the song plays. "
         "synthesizer: settings of Bandroom's own synthesizer that no MIDI message carries, for the whole song, such as {'gain': 0.8} (get_guide(block='synthesizer')); "
         "null for one returns it to the synthesizer's own. "
@@ -408,6 +410,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         texts: list[dict[str, Any]] | None = None,
         system_exclusive: list[dict[str, Any]] | None = None,
         sequencer_specific: list[dict[str, Any]] | None = None,
+        channel_prefixes: list[dict[str, Any]] | None = None,
         synthesizer: dict[str, Any] | None = None,
         unset: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -415,7 +418,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
             "title": title, "key": key, "time_sig": time_sig, "bpm": bpm,
             "copyright": copyright, "sequence_number": sequence_number, "smpte_offset": smpte_offset,
             "metronome": metronome, "track_end": track_end, "markers": markers, "cue_points": cue_points, "texts": texts, "system_exclusive": system_exclusive,
-            "sequencer_specific": sequencer_specific, "synthesizer": synthesizer, "unset": unset,
+            "sequencer_specific": sequencer_specific, "channel_prefixes": channel_prefixes, "synthesizer": synthesizer, "unset": unset,
         }
         return write_answer(store.append(caller(), SONG_INFO_SET, supplied(given)))
 
@@ -475,6 +478,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "get_guide('instruments') lists them), 'drums' for the drum kit, a sound's name from get_sounds, or the numbers to send: "
         "{'program': 0, 'bank': 121, 'bank_lsb': 1} (bank select MSB and LSB), {'program': 25, 'drums': true} for a drum kit (an XG device wants "
         "a drum bank too, such as 127, which can change the kit heard here: get_guide('instruments')). "
+        f"port (1-{PORTS}) and channel (1-{CHANNELS} of that port): where the track's MIDI goes, kept until set_track changes it. Give them to choose, also a channel another track uses: the two then share its sound and settings. "
+        "Left out, it takes a free channel, port by port, a drum kit channel 10 first and other instruments never by themselves (with only channel given, port 1). "
+        "setup_channels: further channels that get the track's instrument, mix and settings at the start too, [{'channel': 2}, {'channel': 3, 'port': 2}]; its notes, curves and entries go there by naming them (write_clips, set_track). "
+        "instrument_at_start: false for a track that sends no instrument and no default mix at its start and plays what its channel has there (default true). get_guide('channel') has them all. "
         "style: free text on how the track should be played, kept with the track (it does not change the sound). "
         f"mix: the track's own mix settings, any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right; "
         "reverb, chorus and delay are how much it sends into the song's effects); "
@@ -493,6 +500,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         track: str,
         kind: Literal[INSTRUMENT, VOCAL] = INSTRUMENT,  # type: ignore[valid-type]
         instrument: int | str | dict[str, Any] | None = None,
+        port: int | None = None,
+        channel: int | None = None,
+        setup_channels: list[dict[str, Any]] | None = None,
+        instrument_at_start: bool | None = None,
         style: str = "",
         mix: dict[str, Any] | None = None,
         bend_range: int | float | None = None,
@@ -515,7 +526,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         lexicons: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         made = add_track(
-            store, caller(), track, instrument, style, kind=kind, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
+            store, caller(), track, instrument, style, kind=kind, port=port, channel=channel, setup_channels=setup_channels, instrument_at_start=instrument_at_start,
+            mix=mix, bend_range=bend_range, fine_tuning=fine_tuning, coarse_tuning=coarse_tuning,
             modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, program_name=program_name, device_name=device_name,
             midi_instrument_name=midi_instrument_name, file_author=file_author, track_end=track_end, soundfont=soundfont, voice=voice, voice_color=voice_color,
             vocoder=vocoder, pronunciation=pronunciation, lexicons=lexicons, sounds=request_sounds(ws),
@@ -528,9 +540,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "keeps on bars or beats the section does not have now (not_played), which stay. "
         "clips: [{'section': 'A', 'kind': 'notes', 'notes': [{'position': '1:1:0', 'pitch': 'C4', 'duration': '4n', 'velocity': 90}]}]. "
         f"position is bar:beat:tick from the section start ({PPQ} ticks per quarter note); duration is 4n/8n/16n, dotted 4n., triplet 8t, or ticks; "
-        f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (a note lyric: text the MIDI file carries on that note; words a voice sings are write_lyrics'). A clip may also hold automation: controllers, bend, pressure, "
+        f"velocity {MIN_VELOCITY}-{DATA_BYTE_MAX}; optional release_velocity and lyric (a note lyric: text the MIDI file carries on that note; words a voice sings are write_lyrics'). A clip may also hold automation, each a list of curves: controllers, bend, pressure, "
         "key_pressure (per pitch), key_bend (per pitch: one key's own pitch curve, within the bend_range in force there, as bend; only Bandroom's synthesizer plays it, no MIDI file carries it) "
         "and parameters (NRPN values; 'fine': true on a curve sends the LSB with every value) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
+        "A note and a curve go to the track's channel, or to the one they name: 'channel': 2, with 'port' when it is another (a guitar's strings bent apart: a channel each, and a bend curve for each). "
         "Nothing is written if any clip is wrong; the error says where. "
         "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
     )
@@ -611,9 +624,11 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     @tool(
         "Edit track settings",
         "Change a track: give only what should change. instrument: as in create_track (a General MIDI program number or name, a sound's name, "
-        "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). style: free text on how the track should be played. "
+        "or numbers such as {'program': 0, 'bank_lsb': 1}; drum tracks stay drum kits). "
+        f"port (1-{PORTS}), channel (1-{CHANNELS}), setup_channels (the whole list, empty for none) and instrument_at_start: where the track's MIDI goes and what it sets up at its start, as in create_track; "
+        "what names no port or channel of its own follows the track's. style: free text on how the track should be played. "
         f"mix: any of {_mix_names()}, each {DATA_BYTE_MIN}-{DATA_BYTE_MAX} (pan 0 left, {CENTER_7_BIT} center, {DATA_BYTE_MAX} right); null for a setting returns it to the instrument's default. "
-        f"bend_range: how far pitch bends reach, in semitones (0 to {MAX_BEND_RANGE}). fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
+        f"bend_range: how far pitch bends reach, in semitones (0 to {MAX_BEND_RANGE}); unset it and the track sends none. fine_tuning (cents), coarse_tuning (semitones) and modulation_depth_range (semitones): "
         "the channel's tuning. gs, xg, synthesizer: as in create_track; null for a setting returns it to the synthesizer's own. new_name: a new name for the track (any text but empty). "
         "instrument_changes: the whole list of positions where the track switches instrument during the song, "
         "e.g. [{'section': 'B', 'bar': 1, 'instrument': 'String Ensemble 1'}, {'section': 'B', 'bar': 5, 'beat': 3, 'instrument': 'Mellow Grand Piano'}] (each placed as in set_song_info's lists: section, bar counted in it, optional beat, tick and tick_order); "
@@ -634,7 +649,9 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "{'section': 'B', 'bar': 1, 'settings': {...}} (from there on, what it gives and no other of bend_range, fine_tuning, coarse_tuning, modulation_depth_range, gs, xg, "
         "octave_tuning (12 values in cents, C first) and synthesizer; gs or xg 'pan': 'random' gives each note its own place; {} sends the track's own "
         "again: get_guide('channel')) and, on a drum track, 'drum_keys' (settings of single keys of the drum map or drum setup it plays as: "
-        "get_guide(block='drum_keys')). "
+        "get_guide(block='drum_keys')). channel_prefixes: as in set_song_info, on the track's own MIDI track, of the track's port unless 'port' names another. "
+        "An entry of instrument_changes, mode_messages, channel_messages or system_exclusive 'settings' goes to the track's channel, or to the one it names with 'channel' and 'port'; "
+        "any other system_exclusive entry goes to the track's port or the 'port' it names. "
         "A whole list replaces its playing entries; entries listed in not_played stay. "
         f"unset: names of {either(TRACK_UNSETTABLE)} to take away, or of a list to take away whole, what is kept included. "
         "The notes stay as they are. "
@@ -654,6 +671,10 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
     def set_track(
         track: str,
         instrument: int | str | dict[str, Any] | None = None,
+        port: int | None = None,
+        channel: int | None = None,
+        setup_channels: list[dict[str, Any]] | None = None,
+        instrument_at_start: bool | None = None,
         style: str | None = None,
         mix: dict[str, Any] | None = None,
         bend_range: int | float | None = None,
@@ -676,6 +697,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         texts: list[dict[str, Any]] | None = None,
         system_exclusive: list[dict[str, Any]] | None = None,
         sequencer_specific: list[dict[str, Any]] | None = None,
+        channel_prefixes: list[dict[str, Any]] | None = None,
         unset: list[str] | None = None,
         voice: str | None = None,
         voice_color: str | None = None,
@@ -684,7 +706,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         lexicons: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         return change_track(
-            store, caller(), track, instrument=instrument, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
+            store, caller(), track, instrument=instrument, port=port, channel=channel, setup_channels=setup_channels, instrument_at_start=instrument_at_start,
+            channel_prefixes=channel_prefixes, style=style, mix=mix, bend_range=bend_range, fine_tuning=fine_tuning,
             coarse_tuning=coarse_tuning, modulation_depth_range=modulation_depth_range, gs=gs, xg=xg, synthesizer=synthesizer, new_name=new_name,
             instrument_changes=instrument_changes, mode_messages=mode_messages, channel_messages=channel_messages, soundfont=soundfont, program_name=program_name,
             device_name=device_name, midi_instrument_name=midi_instrument_name, file_author=file_author, track_end=track_end, texts=texts, system_exclusive=system_exclusive, sequencer_specific=sequencer_specific, unset=unset,

@@ -3,11 +3,14 @@
 A clip gives a few points; the export fills in between them::
 
     "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 110, "smooth"], ["3:1:0", 90]], "shape": "linear"}],
-    "bend": {"points": [["1:1:0", -1.0], ["1:1:120", 0]]},
+    "bend": [{"points": [["1:1:0", -1.0], ["1:1:120", 0]]}],
     "key_bend": [{"pitch": "E4", "points": [["1:1:0", 0], ["1:2:0", 2]]}],
-    "pressure": {"points": [["1:3:0", 0], ["1:4:0", 90]]},
+    "pressure": [{"points": [["1:3:0", 0], ["1:4:0", 90]]}],
     "key_pressure": [{"pitch": "C4", "points": [["1:1:0", 0], ["1:2:0", 70]]}],
     "parameters": [{"nrpn": [1, 32], "points": [["1:1:0", 64], ["2:1:0", 90]]}]
+
+A curve goes to its track's channel, or to the ``port`` and ``channel`` it names. A clip has one curve of one thing for
+each port and channel it writes.
 
 Positions are ``bar:beat:tick`` from the start of the section, like notes.
 Controller and pressure values are 0-127; bend values are semitones, of the
@@ -30,8 +33,10 @@ from math import copysign
 from typing import Any, NamedTuple
 
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.clip_fields import BEND, BENDS, CONTROLLER, CURVES, CUT_FIELDS, FINE, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE, clip_curves, point_position
-from bandroom.dsl.parse import TICK_ORDER, Grid, parse_pitch, parse_tick_order, pitch_name, section_tick
+from bandroom.dsl.clip_fields import (
+    BEND, BENDS, CONTROLLER, CURVES, CUT_FIELDS, FINE, FOLLOWS, KEY_BEND, KEY_PRESSURE, KEYED, PARAMETER, PRESSURE, ROUTE_FIELDS, Route, clip_curves, point_position, written_route,
+)
+from bandroom.dsl.parse import TICK_ORDER, Grid, parse_pitch, parse_route, parse_tick_order, pitch_name, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError
 from bandroom.jsonutil import is_number, is_whole, whole_range
@@ -83,6 +88,7 @@ DEFAULT_BEND_RANGE = 2
 def bend_range_of(track: dict[str, Any]) -> int | float:
     """How far a track's full bend reaches, in semitones: its own bend range, else the default."""
     return track.get("bend_range", DEFAULT_BEND_RANGE)
+
 
 def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
     """The one name of a curve, the same in tool results and in the studio: "expression", "cc 3", "bend", "pressure",
@@ -136,8 +142,9 @@ class Curve:
     kind: str  # one of ``CURVE_KINDS``
     number: int | None  # the controller number, the pitch for key pressure and key bend, the NRPN number (MSB * 128 + LSB) for a parameter
     points: tuple[Point, ...]  # in the order they take effect: by tick, then ``tick_order``, then as written
-    place: Place | None = None
+    place: Place | None = None  # its place in the clip it was compiled from
     fine: bool = False  # a parameter curve that says it is (``clip_fields.FINE``) or has a fraction somewhere: it sends the data entry LSB as well
+    route: Route = FOLLOWS  # the port and channel it names
 
     @property
     def step(self) -> int:
@@ -175,39 +182,47 @@ def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where:
     kept: list[tuple[Place, NotPlayedError]] = []
     for field, form in CURVES.items():
         low, high, values = _VALUES[field]
-        if form.key is None and clip.get(field) is not None and not isinstance(clip[field], dict):
-            raise BandroomError("COMPILE_ERROR", f"'{field}' must be an object with 'points'", where=f"{where}.{field}")
-        if form.key is not None and not isinstance(clip.get(field, []), list):
+        if not isinstance(clip.get(field, []), list):
             raise BandroomError("COMPILE_ERROR", f"'{field}' must be a list of curves", where=f"{where}.{field}", hint=f"For example [{form.example}].")
-        seen: set[int] = set()
+        seen: set[tuple[Any, ...]] = set()
         for i, item in clip_curves(clip, field):
             place = Place(field, i)
             at = f"{where}.{place.path}"
-            if not isinstance(item, dict):  # a curve in a list (a field of one curve is checked above)
+            if not isinstance(item, dict):
                 raise BandroomError("COMPILE_ERROR", "Each curve must be an object", where=at, hint=f"For example {form.example}.")
-            _no_unknown(item, {"points", "shape", *([form.key] if form.key is not None else []), *([FINE] if form.kind == PARAMETER else [])}, where=at)
+            _no_unknown(item, {"points", "shape", *ROUTE_FIELDS, *([form.key] if form.key is not None else []), *([FINE] if form.kind == PARAMETER else [])}, where=at)
             if not isinstance(item.get(FINE, False), bool):
                 raise BandroomError("COMPILE_ERROR", f"'{FINE}' must be true or false, got {item[FINE]!r}", where=f"{at}.{FINE}",
                                     hint="true sends the data entry LSB (CC38) with every value of the curve; a fraction in any of its values does too.")
-            number = curve_number(field, item, where=f"{at}.{form.key}")
-            if number is not None:
-                if number in seen:
-                    raise BandroomError("COMPILE_ERROR", f"{form.key} {item.get(form.key)!r} has two curves in this clip", where=at, hint="Put all its points in one curve.")
-                seen.add(number)
+            route = parse_route(item, code="COMPILE_ERROR", where=at)
+            identity = curve_identity(field, item, where=f"{at}.{form.key}")
+            if identity in seen:
+                what = field if form.key is None else f"{form.key} {item.get(form.key)!r}"
+                raise BandroomError("COMPILE_ERROR", f"{what} has two curves for one channel in this clip", where=at,
+                                    hint="Put all its points in one curve, or name the other channel each goes to (port, channel).")
+            seen.add(identity)
+            number = identity[1]
             step = BEND_STEP if form.kind in BENDS else CONTROLLER_STEP
             points = _points(item, grid, section_ticks, low, high, values, step, where=at, kept=kept, place=place)
             if points:
                 fine = form.kind == PARAMETER and (item.get(FINE, False) or any(
                     value != int(value) for point in points for value in ((point.value,) if point.cut is None else (point.cut.start_value, point.cut.target_value))))
-                out.append(Curve(form.kind, number, points, place if i is not None else None, fine))
+                out.append(Curve(form.kind, number, points, place, fine, route))
     return sorted(out, key=lambda curve: CURVE_KINDS.index(curve.kind)), kept
 
 
 def curve_number(field: str, curve: dict[str, Any], *, where: str) -> int | None:
     """What a curve of a clip's ``field`` moves, as a number: the controller, the pitch, the NRPN (MSB * 128 + LSB); None
-    for ``bend`` and ``pressure``, of which a clip has one curve each."""
+    for ``bend`` and ``pressure``, which move their whole channel."""
     key = CURVES[field].key
     return None if key is None else _NUMBER_OF[key](curve.get(key), where=where)
+
+
+def curve_identity(field: str, curve: dict[str, Any], *, where: str) -> tuple[str, int | None, Route]:
+    """Which curve of a clip a written one is, whatever its place in its list: its field, what it moves (``curve_number``)
+    and the port and channel it names. One that names none is the track's own wherever the track goes, so it is told from
+    one that names the track's channel itself."""
+    return field, curve_number(field, curve, where=where), written_route(curve)
 
 
 def _nrpn_number(value: Any, *, where: str) -> int:

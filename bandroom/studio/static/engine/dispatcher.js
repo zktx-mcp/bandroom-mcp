@@ -8,11 +8,16 @@
 // It parses no file, computes no tempo and keeps no clock: the frames it has serviced are its position.
 // The cursor names no engine; `managedEngine` below is the only translation to one.
 //
-// Schedule: { messages: [{ tick, seconds, data, origin, binding }], beside?: [{ tick, seconds, before, origin, and
-// channel, key, bend, or data, or channel, settings }], synthesizer?: { song, parts }, end?: { tick, seconds } }
+// Schedule: { channels?, messages: [{ tick, seconds, data, origin, offset?, binding }], beside?: [{ tick, seconds,
+// before, origin, and channel, key, bend, or data, or channel, settings }], setups?: [{ origin, parts, before }],
+// synthesizer?: { song, parts }, end?: { tick, seconds } }
+// - channels: how many channels the engine has for it, 16 for each MIDI port the song sends to (16 when left out). Whoever
+//   makes the instance gives it them (`setChannels` below). The cursor reads none.
 // - messages: in the total order (tick; at one tick the conductor, then the file's track order; within a track the
-//   order it sends them in, export/automation.py `track_events`). Ticks never decrease. The messages of one tick and what goes beside them are one group; groups are
-//   numbered 0, 1, 2… in order.
+//   order it sends them in, export/automation.py `song_events`). Ticks never decrease. The messages of one tick and what
+//   goes beside them are one group; groups are numbered 0, 1, 2… in order.
+// - offset: where the channels of the message's port start among the engine's (0 when left out): its channel, and the
+//   parts its System Exclusive addresses, are counted from there. A `channel` of `beside` is counted over all of them.
 // - beside: what the song asks of the engine at a place in the song and the file does not have, so the messages keep
 //   the places they have in the file: each at its own tick and seconds, `before` the message of that index in the
 //   total order (the messages' count: after the last), in the order they are given. With `bend`, the bend of a single
@@ -29,14 +34,16 @@
 // - origin: who sent it, as the schedule names it. binding: the bank of its use, on that use's CC0/CC32 and program
 //   change. kit: on the program change of a use that plays a drum kit by its program alone, which no bank number of
 //   GM2 or XG asks for (engine/__init__.py ``Performance.kit``).
-// - lacking: a channel message of a track whose sound cannot be played (its soundfont is missing, unreadable, another
-//   file now, or none was kept): it stays in the schedule and is never delivered, so nothing is synthesized in its place.
+// - lacking: on the bank select and program change of a use whose sound cannot be played (its soundfont is missing,
+//   unreadable, another file now, or none was kept), the number of that use. The engine selects something else for them,
+//   which no note of the song is to sound: `Lacking` below finds the notes that would.
+// - setups: where each track's mix is held at the song's start: the track by its id, the engine's channels it sets up,
+//   and `before` as above. The cursor reads none; the song processor does (worklet.js).
 // - mix: a controller message whose value is its track's mix level there (engine/__init__.py ``holds_mix``); the
 //   dispatcher delivers it as any other, and the song processor reads where the mix is held from it (worklet.js).
 //
 // Host (given to the cursor):
-// - deliver(message, group, index): one message (never a meta event, never a lacking one) with its group number and
-//   schedule index.
+// - deliver(message, group, index): one message (never a meta event) with its group number and schedule index.
 // - bendKey(bend), own(message, group) and set(change): one item of `beside`, at its place among the messages: a key
 //   bend, a message only this engine takes, which has no schedule index, or a change of the engine's own settings.
 //   Needed only for a schedule that has such items.
@@ -245,7 +252,7 @@ export class ScheduleCursor {
             }
             if (i === end) break;
             const m = this.messages[i];
-            if (m.data[0] !== META && !m.lacking) this.host.deliver(m, group, i);
+            if (m.data[0] !== META) this.host.deliver(m, group, i);
         }
         this.onset = group;
         this.host.delivered?.(
@@ -268,7 +275,7 @@ export class ScheduleCursor {
 /**
  * The managed engine (the vendored spessasynth_core as Bandroom changed it, see ../vendor/README.md) as a cursor host,
  * with its two ways to move.
- * Messages go to the first 16 parts at once, stamped with their group, origin and binding.
+ * Messages go to the engine at once, at their port's channels, stamped with their group, origin and binding.
  * - render(left, right, offset, frames): renders one span, of at most the engine's block
  *   (synth.maxBufferSize; the engine refuses more), into the buffers. The engine adds to the buffers. Live play and the
  *   worklet's preparation move this way: actual elapsed samples.
@@ -284,10 +291,10 @@ export class ScheduleCursor {
  */
 export function managedEngine(synth, interpolations) {
     const deliver = (message, group) =>
-        synth.processMessage(message.data, 0, {
+        synth.processMessage(message.data, message.offset ?? 0, {
             time: synth.currentTime,
             origin: message.origin,
-            binding: message.binding,
+            binding: message.lacking === undefined ? message.binding : `${NO_BANK}${message.lacking}`,
             kit: message.kit,
             group
         });
@@ -311,6 +318,58 @@ export function managedEngine(synth, interpolations) {
             synth.currentTime += frames * synth.sampleTime;
         }
     };
+}
+
+/** Gives a new instance the channels a schedule needs, before it is given a bank or a message. */
+export function setChannels(synth, { channels = 0 }) {
+    while (synth.midiChannels.length < channels) synth.createMIDIChannel();
+}
+
+// How the binding of a use whose sound cannot be played starts, before the use's number. It names no bank, so the engine
+// selects as it does without one, and keeps it with the part's bank number: each selection the part makes by that number,
+// for a program change the song gives itself too, records it, until another bank select or a reset takes its place.
+const NO_BANK = "no bank for use ";
+
+/**
+ * Finds the notes that would sound what the engine selected in place of a use whose sound cannot be played (a schedule's
+ * `lacking`), from its own record of what it decides (its `onNoteTransition`): which parts hold such a selection, and each
+ * note accepted there, whichever track it is of, one that takes over the sound of another or that a mono part sounds again
+ * included. Whoever delivers the messages says which one is being delivered (`delivering`; undefined between deliveries)
+ * and hands every record to `take`: a selection is of such a use when its own program change makes it, or when the bank
+ * number it is made by is still that use's (`NO_BANK`). The server's run of the song reads `needs` when it is done, and
+ * what is played is decided from that alone (engine/__init__.py ``Performance.withheld``).
+ */
+export class Lacking {
+    delivering = undefined;
+    parts = new Map(); // the use a part's selection is of, while that is a lacking one
+    notes = new Map(); // of a note that has to do with one: the use it was accepted with and the one it sounds
+    needs = new Map(); // "use/origin" -> [use, origin], each once
+
+    /** Takes one record. */
+    take(t) {
+        if (t.kind === "select") {
+            const { binding } = t.selection;
+            const use = this.delivering?.lacking ?? (binding?.startsWith(NO_BANK) ? Number(binding.slice(NO_BANK.length)) : undefined);
+            if (use === undefined) this.parts.delete(t.part);
+            else this.parts.set(t.part, use);
+        } else if (t.kind === "accept") {
+            const use = this.parts.get(t.part);
+            if (use !== undefined) this.notes.set(t.note, { accepted: use, sounding: use });
+        } else if (t.kind === "transfer") {
+            const sounding = this.notes.get(t.source)?.sounding;
+            const accepted = this.notes.get(t.note)?.accepted;
+            if (sounding !== undefined || accepted !== undefined) this.notes.set(t.note, { accepted, sounding });
+        } else if (t.kind === "recover") {
+            const note = this.notes.get(t.note);
+            if (note) note.sounding = note.accepted;
+        } else if (t.kind === "realize") this.needed(this.notes.get(t.note)?.sounding, t.origin);
+        else if (t.kind === "ignore" && t.reason === "noPreset") this.needed(this.parts.get(t.part), t.origin);
+    }
+
+    /** @private */
+    needed(use, origin) {
+        if (use !== undefined && origin != null) this.needs.set(`${use}/${origin}`, [use, origin]);
+    }
 }
 
 // The engine's own settings a song and its tracks may give (bandroom/export/synthesizer.py), by Bandroom's name for

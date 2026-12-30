@@ -18,9 +18,10 @@
 // Held input on stdin: one line of JSON {"rate", "schedule": the schedule as the dispatcher takes it (its messages, what
 // goes beside them and the synthesizer settings: dispatcher.js), "banks": [{"id", "role", "size"}]}, then each bank's
 // bytes, in that order. Output on stdout: JSON {"synthesizer", "start": held, "groups": [[tick, changed], ...],
-// "selections": [selection, ...], "key_sources": [key source, ...]}: "synthesizer" is the engine's own settings as it
-// holds them before the first message (dispatcher.js heldSynthesizer); "groups" has one row per delivered group in time
-// order, each with only what changed since the row before it.
+// "selections": [selection, ...], "key_sources": [key source, ...], "needs": [[use, origin], ...]}: "synthesizer" is the
+// engine's own settings as it holds them before the first message (dispatcher.js heldSynthesizer); "groups" has one row
+// per delivered group in time order, each with only what changed since the row before it; "needs" says whose notes need
+// which use whose sound cannot be played, by its number in the schedule (dispatcher.js Lacking).
 // - held: {"song": song, "parts": [part, ...]}; changed: {"song"?: song, "parts"?: {index: part}}. The song and each part
 //   also have "synthesizer": {name: value}, the engine's own settings of it then, which the song's entries may change.
 // - song: {"system", "master": {name: value}, "effects_run": "gs", "xg" or "off", "effects": {block: {name: value} or
@@ -29,7 +30,7 @@
 //   there ("off": none, its own effects setting is off), its blocks (gsReverb, gsChorus, gsDelay, gsEq, gsInsertion,
 //   xgReverb, xgChorus, xgVariation, xgInsertion), each field by the engine's name for it (the last five also as
 //   ``typedHeld`` says), the key tunings set (``tuningsHeld``) and the two user drum sets (``userKits``).
-// - part: {"receives": the channel it receives (-1 for none), "rhythmic": whether it is a drum part, "controllers": the
+// - part: {"receives": the channel it receives, counted over all of the engine's (-1 for none), "rhythmic": whether it is a drum part, "controllers": the
 //   128 controllers' values on 0-127 with the low byte as a fraction, "bend": the pitch wheel's bend in semitones,
 //   "key_bends": each key's own, 128 of them, only while the part bends its keys one by one, "bend_range" in semitones,
 //   "pressure", "key_pressures": 128 values, "parameters": {name: value}, its other parameters by the engine's names,
@@ -47,13 +48,14 @@
 //   "bank_lsb", "drums"}: the numbers it was asked for, "system" it selected in, "binding": the bank id the request's
 //   source names (null for none), "test", "term" and "ground": the first test of the search that selected the preset,
 //   its comparison and what admitted it (each null when none did), "sound": {"name", "program", "bank", "bank_lsb",
-//   "drums", "drum_kit", "bank_id"}, or null when it selected none}. Two facts of a preset are kept apart: "drums",
+//   "drums", "drum_kit", "bank_id"}, or null when it selected none, "lacking": the number of the use it was asked for
+//   whose sound cannot be played, so the preset is the engine's own choice in its place, or null}. Two facts of a preset are kept apart: "drums",
 //   where its soundfont files it (the GM/GS drum bank, 128 in an SF2: how it is found in the file), and "drum_kit",
 //   whether the engine takes it as a drum kit (also a kit at an XG drum bank of a soundfont the engine reads as XG).
 
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
-import { ScheduleCursor, heldSynthesizer, managedEngine, setSynthesizer } from "../studio/static/engine/dispatcher.js";
+import { Lacking, ScheduleCursor, heldSynthesizer, managedEngine, setChannels, setSynthesizer } from "../studio/static/engine/dispatcher.js";
 
 const studio = new URL("../studio/", import.meta.url);
 const imports = JSON.parse(readFileSync(new URL("static/vendor/imports.json", studio), "utf8"));
@@ -144,13 +146,14 @@ function sound(p) {
     drums: p.isGMGSDrum, drum_kit: p.isDrum, bank_id: p.soundBank ?? null } : null;
 }
 
-function selection(t, delivering, job) {
-  const { request, system, binding, preset: p, test, term, ground } = t.selection;
+function selection(t, delivering, job, lacking) {
+  const { request, system, preset: p, test, term, ground } = t.selection;
+  const binding = lacking === undefined ? t.selection.binding : undefined; // a use whose sound cannot be played names no bank
   return {
     index: delivering, tick: delivering < 0 ? -1 : job.schedule.messages[delivering].tick, part: t.part, cause: t.cause,
     request: { program: request.program, bank: request.bankMSB, bank_lsb: request.bankLSB, drums: request.isGMGSDrum },
     system, binding: binding ?? null, test: test ?? null, term: term ?? null, ground: ground ?? null,
-    sound: sound(p),
+    sound: sound(p), lacking: lacking ?? null,
   };
 }
 
@@ -158,9 +161,12 @@ function selection(t, delivering, job) {
 // Only held reads project observations onto the last message of a group.
 async function run(job, banks, observer) {
   const synth = new SpessaSynthProcessor(job.rate);
+  setChannels(synth, job.schedule);
   let delivering = -1;
+  const lacking = new Lacking();
   synth.onNoteTransition = (t) => {
-    if (t.kind === "select") observer.selected(selection(t, delivering, job), synth, t.selection.preset);
+    lacking.take(t);
+    if (t.kind === "select") observer.selected(selection(t, delivering, job, lacking.parts.get(t.part)), synth, t.selection.preset);
     observer.transition?.(t, delivering, synth);
   };
   for (const bank of banks) synth.soundBankManager.addSoundBank(bank.source, bank.id, 0, true, bank.role);
@@ -172,11 +178,13 @@ async function run(job, banks, observer) {
     ...engine,
     deliver(message, group, index) {
       delivering = index;
+      lacking.delivering = message;
       try {
         engine.deliver(message, group);
         observer.after?.(synth, message, index);
       } finally {
         delivering = -1;
+        lacking.delivering = undefined;
       }
     },
     delivered: (_, tick) => observer.group?.(synth, tick),
@@ -184,6 +192,7 @@ async function run(job, banks, observer) {
   const cursor = new ScheduleCursor(job.schedule, job.rate, host);
   cursor.service(Infinity, (_, frames) => engine.clock(frames));
   if (!cursor.finished) throw new Error("The dispatcher did not reach the song's last group");
+  return [...lacking.needs.values()];
 }
 
 function held(synth, initialKits) {
@@ -222,7 +231,7 @@ async function readHeld(job, banks) {
     last = now;
   }
 
-  await run(job, banks, {
+  const needs = await run(job, banks, {
     selected: (row) => selections.push(row),
     start: (synth) => {
       initialKits = synth.soundBankManager.userDrumSets.map(({ keyParams }) => keyParams.map((p) => json(p)));
@@ -238,6 +247,7 @@ async function readHeld(job, banks) {
     groups: rows,
     selections,
     key_sources: keySources,
+    needs,
   }));
 }
 

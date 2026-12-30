@@ -15,7 +15,7 @@
 
 Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
 
-You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track. If a selected file is missing, unreadable or replaced, restore it, choose a sound again or mute that track to hear the rest. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
+You can supply your own soundfonts in `Resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track. If a selected file is missing, unreadable or replaced, restore it or choose a sound again. To hear the rest without it, mute the tracks marked **cannot be played**: tracks that share a channel can need the same sound. See [Soundfonts and instruments](../bandroom/guide/composing/instruments.md).
 
 ## Balance the mix
 
@@ -70,6 +70,7 @@ Both MIDI formats carry lyric events, without the recorded vocals. Neither has a
 Keep your original soundfonts. Other players may interpret pan and effects differently. Check the exported file in the player you intend to use, especially in these cases.
 
 - With custom GS messages that send the same instrument choice to both rhythm and melody parts, Bandroom refuses RMIDI when only a new program number for that choice would resolve a conflict.
+- A song that needs more than 16 MIDI channels uses several MIDI ports. Studio and Bandroom's WAV play all of them. A player that doesn't read ports plays them on the same 16 channels, so parts take over each other's sounds. Ask the assistant which ports a song uses, or to keep it on port 1.
 - Studio's synthesizer ignores linked modulators when loading SF2 files. Their effect can be missing from playback and RMIDI alike.
 
 Ordinary MIDI keeps your instrument numbers. Load the original sounds separately in a player that supports their features. Choose WAV to keep the Studio mix, including any limitations you heard there.

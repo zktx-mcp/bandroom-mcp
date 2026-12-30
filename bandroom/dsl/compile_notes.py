@@ -11,6 +11,7 @@ with a space when a word ends there, and with a newline when a line ends there.
 ``release_velocity`` is optional: the note-off (release) velocity, 0-127, 64 when left out.
 ``tick_order`` and ``end_tick_order`` are optional: the order of the note's start and of its end among what the track
 sends at their ticks, 0 when left out. A note of duration 0 ends at the tick it starts at, after its own start.
+``port`` and ``channel`` are optional: the MIDI port and the channel the note goes to, each the track's own when left out.
 
 A notes clip may also carry automation (``controllers``, ``bend``, ``key_bend``,
 ``pressure``, ``key_pressure``, ``parameters``); see ``automation.py``.
@@ -26,8 +27,8 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from bandroom.dsl.clip_fields import CLIP_FIELDS, CURVE_KEYS, SINGLE_CURVES
-from bandroom.dsl.parse import TICK_ORDER, Grid, parse_duration, parse_pitch, parse_tick_order, section_tick
+from bandroom.dsl.clip_fields import CLIP_FIELDS, CURVE_FIELDS, FOLLOWS, ROUTE_FIELDS, Route
+from bandroom.dsl.parse import TICK_ORDER, Grid, parse_duration, parse_pitch, parse_route, parse_tick_order, section_tick
 from bandroom.core.tool_input import refuse_unknown
 from bandroom.errors import BandroomError, NotPlayedError, require_whole
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, NEUTRAL_RELEASE_VELOCITY
@@ -35,21 +36,21 @@ from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, NEUTRAL_RELEASE_
 COMPILER = "notes/1"
 DEFAULT_VELOCITY = 90
 MIN_VELOCITY = 1  # the softest note: a note-on of velocity 0 is read as a note-off
-NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric", "tick_order", "end_tick_order")
+NOTE_FIELDS = ("position", "pitch", "duration", "velocity", "release_velocity", "lyric", "tick_order", "end_tick_order", *ROUTE_FIELDS)
 
 
 class Place(NamedTuple):
     """Where something is in a clip: a note (``field`` "notes", its index), or a point of a curve (the curve's field,
-    its index in that list, or None for ``bend`` and ``pressure``, and the point's index)."""
+    its index in that list, and the point's index)."""
 
     field: str
-    index: int | None
+    index: int
     point: int | None = None
 
     @property
     def path(self) -> str:
-        """As the clip's JSON reads it: "notes[3]", "controllers[0].points[2]", "bend.points[1]"."""
-        at = self.field if self.index is None else f"{self.field}[{self.index}]"
+        """As the clip's JSON reads it: "notes[3]", "controllers[0].points[2]", "bend[0].points[1]"."""
+        at = f"{self.field}[{self.index}]"
         return at if self.point is None else f"{at}.points[{self.point}]"
 
 
@@ -65,6 +66,7 @@ class Note(NamedTuple):
     index: int = 0  # index of the authored note
     tick_order: int = TICK_ORDER  # the order of its start, and of its end, among what the track sends at their ticks
     end_tick_order: int = TICK_ORDER
+    route: Route = FOLLOWS  # the port and channel it names
 
 
 def _quoted(names: tuple[str, ...]) -> str:
@@ -74,7 +76,7 @@ def _quoted(names: tuple[str, ...]) -> str:
 
 
 # Where a clip's automation goes, as the hint for an unknown clip field says it.
-_AUTOMATION_FIELDS = f"{_quoted(tuple(CURVE_KEYS))} (lists of curves), {_quoted(SINGLE_CURVES)}"
+_AUTOMATION_FIELDS = f"{_quoted(CURVE_FIELDS)}, each a list of curves"
 
 
 def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Note], list[tuple[Place, NotPlayedError]]]:
@@ -113,6 +115,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         pitch = parse_pitch(note["pitch"], where=f"{at}.pitch")
         velocity = note.get("velocity", DEFAULT_VELOCITY)
         require_whole(velocity, MIN_VELOCITY, DATA_BYTE_MAX,"COMPILE_ERROR", "velocity", where=f"{at}.velocity")
+        route = parse_route(note, code="COMPILE_ERROR", where=at)
         order = parse_tick_order(note.get("tick_order"), code="COMPILE_ERROR", where=f"{at}.tick_order")
         # a note that lasts no time ends right after its own start, wherever that goes
         end_order = order if duration == 0 and note.get("end_tick_order") is None else parse_tick_order(note.get("end_tick_order"), code="COMPILE_ERROR", where=f"{at}.end_tick_order")
@@ -131,7 +134,7 @@ def compile_notes(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where
         except NotPlayedError as exc:
             kept.append((Place("notes", i), exc))
             continue
-        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", NEUTRAL_RELEASE_VELOCITY), note.get("lyric"), i, order, end_order))
+        out.append(Note(start, duration, pitch, velocity, note.get("release_velocity", NEUTRAL_RELEASE_VELOCITY), note.get("lyric"), i, order, end_order, route))
     return sorted(out, key=lambda n: n[:3]), kept  # notes of one start, length and pitch keep their clip order
 
 

@@ -9,9 +9,10 @@ the message that made it; and what the engine holds before the song's first mess
 it was sent, the song's last group (its End of Track, at the song's end) included. This module names the values and
 lists the ticks where each one changes. A value is there from the group after which the engine holds it: None before
 that (from tick 0 when the engine does not start with it) and None again from the group after which it no longer holds
-it. The engine's parts are its receivers: which parts receive a track's channel is the engine's too (each part's
-receive channel, ``receivers``), and can change over the song or be none. A part's controllers are named as clips name
-them (``curve_name``) and given on the 0-127 scale with the low byte as a fraction; its pitch wheel is given as a bend
+it. The engine's parts are its receivers: which parts receive a channel is the engine's too (each part's
+receive channel, ``receivers``), and can change over the song or be none. Its channels are counted over all of its
+parts, port by port as the song's messages go to them (``smf.Sending.offsets``). A part's controllers are named as clips
+name them (``curve_name``) and given on the 0-127 scale with the low byte as a fraction; its pitch wheel is given as a bend
 in semitones; both are rounded to three decimal places before the changes are found, so two values that round alike
 are one value here and a change between them is not listed (a wheel step is under 0.001 semitone at a bend range under
 8.192 semitones). A key's own bend is given while it is not the channel's. How far controllers move the sound, the
@@ -31,10 +32,10 @@ sound, which voices play, which preset a sounding voice uses or whether anything
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache, partial
+from typing import Any
 
 from bandroom.dsl.automation import RESERVED, curve_name
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, KEY_BEND, KEY_PRESSURE, PRESSURE
@@ -43,11 +44,8 @@ from bandroom.export.effects import ENGINE_FIELDS, FIELDS, PART_NUMBER, TARGETS
 from bandroom.export.mix import MIX_LEVELS
 from bandroom.export.system_exclusive import CONTROL_DESTINATIONS, CONTROL_SOURCES, PART_SETTINGS
 from bandroom.jsonutil import canonical_json
-from bandroom.midi.numbers import CHANNELS, EXPRESSION
+from bandroom.midi.numbers import EXPRESSION
 from bandroom.spans import value_at
-
-if TYPE_CHECKING:
-    from bandroom.export.smf import InstrumentUse
 
 Point = tuple[int, Any]  # (tick, value): the value held after the messages of that tick, a span of ``bandroom.spans``
 
@@ -78,6 +76,10 @@ NOTHING = "nothing"
 # What the reads always show of the song, by the start of each name: the system, which effects run in it, what each send
 # reaches, the GS reverb, chorus, delay and equalizer settings, and the type of each effect that has types.
 SONG_ALWAYS = ("system", EFFECTS_RUN, *SEND_REACHES.values(), "gsReverb ", "gsChorus ", "gsDelay ", "gsEq ", *(f"{block} type" for block in TYPED_BLOCKS))
+# Which part each XG effect that plays on one plays on: shown wherever it does, though no message put it there. The engine
+# starts them on the part number XG means none by, and runs them on the part of that index when it has one.
+PLAYS_ON = {f"{block} part" for block in TARGETS}
+NO_TARGET = "off"  # its value while it plays on none
 # The name a part's bend range is shown by.
 BEND_RANGE = "bend range"
 # How the name of each of the synthesizer's own settings starts, the song's and a part's, before the song's name for it.
@@ -131,7 +133,9 @@ class Selection:
     copy or the sound picker looks it up by); ``drum_kit`` is whether the engine takes it as a drum kit, which the
     reads give as its drum status. Its grounds, as recorded: the numbers it was asked for (``request``: program, bank,
     bank_lsb, drums), the ``system`` it selected in, the bank id its source names (``binding``, None for none), and
-    the first ``test`` of the search that selected the preset, its ``term`` and ``ground`` (each None when none did)."""
+    the first ``test`` of the search that selected the preset, its ``term`` and ``ground`` (each None when none did).
+    ``lacking``: the sound it was asked for that cannot be played, by its number in ``Held.lacking`` (None for none): the
+    preset is then the synthesizer's own choice in its place."""
 
     index: int
     tick: int
@@ -144,6 +148,7 @@ class Selection:
     test: str | None
     term: str | None
     ground: str | None
+    lacking: int | None = None
 
 
 @dataclass(frozen=True)
@@ -181,18 +186,20 @@ class Held:
     # the engine run's terms
     groups: list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]] = field(default_factory=list)
     selections: tuple[Selection, ...] = ()  # every selection a part made, in the order made
-    # the instrument use each schedule message makes, by its place in the schedule (None for one that makes none), as
-    # the performance this was read for names it
-    uses: tuple[InstrumentUse | None, ...] = ()
     unavailable: dict[str, Any] | None = None  # why there is no held state: code, message, hint
     # why the performance itself cannot be played, found while this read loaded its soundfonts (one is missing, cannot
     # be read or changed): the same reason as ``unavailable``, which refuses the playback of the answer it is read
     # for. None when the soundfonts were as the performance names them, and when only the run could not be made or
     # finish (no Node, the engine failed or ran out of time): that leaves the performance playable.
     refused: dict[str, Any] | None = None
-    # the tracks whose sound cannot be played, as the performance tells them (``Performance.lacking``: track, track_id,
-    # soundfont, code, message): they send the synthesizer nothing, so nothing held is theirs
+    # the sounds that cannot be played, each with the track that selects it, as the performance tells them
+    # (``Performance.lacking``: track, track_id, soundfont, code, message): what the synthesizer selects in their place is
+    # no sound of the song's (``HeldSeries.sound``)
     lacking: tuple[dict[str, Any], ...] = ()
+    # whose notes need which of them, as (its number in ``lacking``, the track's id): as the synthesizer decided each note.
+    # None without a run, which alone tells it: a track that selects a sound may have no note that needs it, and
+    # another's may
+    needs: frozenset[tuple[int, int]] | None = None
     # the synthesizer's own settings as the engine holds them before the first message: {song, parts by index} by the
     # song's names for them (``export/synthesizer.py``); a part's None follows the song's. One the song changes on its
     # bars is a series besides (``SYNTHESIZER``). None when there is no held state.
@@ -200,8 +207,12 @@ class Held:
     key_sources: tuple[KeySource, ...] = ()  # in the order struck
 
     def lacking_of(self, track_id: int) -> list[dict[str, Any]]:
-        """Why the track ``track_id`` cannot be played (one entry per sound of it that cannot be); empty when it can."""
-        return [entry for entry in self.lacking if entry["track_id"] == track_id]
+        """The sounds that cannot be played which the track ``track_id`` selects or its notes need, each with whether its
+        notes do (``needed``): with any that is, the track cannot be played. Without a run ``needed`` is None, not known,
+        and only what the track selects is told. Empty when there is none."""
+        needs = self.needs or ()
+        return [{**entry, "needed": None if self.needs is None else (n, track_id) in needs} for n, entry in enumerate(self.lacking)
+                if entry["track_id"] == track_id or (n, track_id) in needs]
 
 
 @dataclass(frozen=True)
@@ -225,10 +236,14 @@ class HeldSeries:
 
     def sound(self, selection: Selection | None, *, marked: bool = False) -> dict[str, Any]:
         """Both reads give the selected preset or a null sound with its reason. Only a recorded miss can
-        identify the unsuccessful request. Only a preset of a listed bank can carry the picker's mark.
+        identify the unsuccessful request. A sound whose soundfont cannot be played is null too, with why, whatever the
+        synthesizer selected in its place. Only a preset of a listed bank can carry the picker's mark.
         The kit role and the file's drum bank are independent. Neither identifies a sounding voice."""
         if selection is None:
             return {"sound": None, "sound_reason": {"code": "not_recorded"}}
+        if selection.lacking is not None:
+            lacked = self.held.lacking[selection.lacking]
+            return {"sound": None, "sound_reason": {key: lacked[key] for key in ("code", "message", "soundfont")}}
         chosen = selection.sound
         if chosen is None:
             asked = selection.request
@@ -269,24 +284,26 @@ class HeldSeries:
         """The same results as individual fields for the performed read. A new preset ends a prior reason."""
         return {name: owned(points, within) for name, points in _over_time({}, self.sounds(part)).items()}
 
-    def receivers(self, channel: int) -> list[Point]:
-        """The parts that receive ``channel``, from tick 0 and at every tick they change, as a tuple of part indexes
-        (empty: no part receives it there)."""
+    def receivers(self, channels: Collection[int]) -> list[Point]:
+        """The parts that receive any of ``channels`` (each counted over all of the synthesizer's), from tick 0 and at
+        every tick they change, as a tuple of part indexes (empty: no part receives one there)."""
         changes = sorted({tick for points in self.reception.values() for tick, _ in points})
         out: list[Point] = []
         for tick in changes:
-            parts = tuple(part for part, points in sorted(self.reception.items()) if value_at(points, tick) == channel)
+            parts = tuple(part for part, points in sorted(self.reception.items()) if value_at(points, tick) in channels)
             if not out or out[-1][1] != parts:
                 out.append((tick, parts))
         return out or [(0, ())]
 
     def shown(self, part: int | None = None, *, within: list[Stretch] | None = None) -> dict[str, list[Point]]:
         """The values that the reads show, the AI's and the studio's alike, of a part or of the whole song (``part``
-        None): those always shown (a part's ``TRACK_ALWAYS``, the song's ``SONG_ALWAYS``), and every other value the
-        song moves from where the engine starts, set once or changing. ``within``: a part's values as a track's, only
-        in the stretches it receives the track's channel (``owned``), and a value is shown when it moves there."""
+        None): those always shown (a part's ``TRACK_ALWAYS``, the song's ``SONG_ALWAYS``), the part an effect plays on
+        (``PLAYS_ON``), and every other value the song moves from where the engine starts, set once or changing.
+        ``within``: a part's values as a track's, only in the stretches it receives the track's channel (``owned``), and
+        a value is shown when it moves there."""
         always = (lambda name: name.startswith(SONG_ALWAYS)) if part is None else (lambda name: name in TRACK_ALWAYS)
-        return self._selected(part, lambda name, points, first: always(name) or _moves(points, first), within)
+        # an effect's part is told from "off", not from where the engine starts it
+        return self._selected(part, lambda name, points, first: always(name) or _moves(points, NO_TARGET if name in PLAYS_ON else first), within)
 
     def moved(self, part: int | None = None) -> list[str]:
         """The values the song moves from where the engine starts, at any point: a part's, or the song-wide ones."""
@@ -332,11 +349,12 @@ def series(held: Held) -> HeldSeries:
     """The held values of a performance as series."""
     key = str(held.performance)
     kept = _SERIES.get(key)
-    if kept is not None and kept.held.groups is held.groups and kept.held.uses == held.uses:
+    if kept is not None and kept.held.groups is held.groups:
         return kept
     first_song, first_parts = held.start or ({}, {})
-    song_start = _song_values(first_song) if first_song else {}
-    song = _over_time(song_start, _rows([(tick, song) for tick, song, _ in held.groups], _song_values))
+    song_values = partial(_song_values, parts=len(first_parts))
+    song_start = song_values(first_song) if first_song else {}
+    song = _over_time(song_start, _rows([(tick, song) for tick, song, _ in held.groups], song_values))
     parts: dict[int, dict[str, list[Point]]] = {}
     selections: dict[int, list[Point]] = {}
     reception: dict[int, list[Point]] = {}
@@ -469,15 +487,16 @@ def _sends_reach(song: dict[str, Any]) -> dict[str, str]:
     return {name: reached[send][0] if send in reached and song["synthesizer"][reached[send][1]] != 0 else NOTHING for send, name in SEND_REACHES.items()}
 
 
-def _song_values(song: dict[str, Any]) -> dict[str, Any]:
+def _song_values(song: dict[str, Any], parts: int) -> dict[str, Any]:
+    """The song-wide values held, on an engine of so many ``parts``."""
     out: dict[str, Any] = {"system": song["system"], EFFECTS_RUN: song["effects_run"], **_sends_reach(song)}
     out.update({f"master {name}": _number(value) for name, value in song["master"].items()})
     for block, fields in song["effects"].items():
         if block in _TYPED:
-            out.update(_typed_values(_TYPED[block], fields))
+            out.update(_typed_values(_TYPED[block], fields, parts))
         elif isinstance(fields, list):
             for name, insertion in zip(XG_INSERTIONS, fields, strict=True):
-                out.update(_typed_values(name, insertion))
+                out.update(_typed_values(name, insertion, parts))
         else:
             out.update({f"{block} {name}": tuple(value) if isinstance(value, list) else _number(value) for name, value in fields.items()})
     for program, keys in song["tunings"].items():
@@ -489,13 +508,13 @@ def _song_values(song: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _typed_values(block: str, held: dict[str, Any]) -> dict[str, Any]:
+def _typed_values(block: str, held: dict[str, Any], parts: int) -> dict[str, Any]:
     """What an effect with types holds, by the names and values the song sets it with: its type, the type that runs in
     its place where the engine has none for it ("type run"), the running type's parameters as its processor plays
-    them, what it has whatever its type, and the channel it plays on (1-16; "off" for none). A type Bandroom has no
-    name for is its number. Kept apart from these, what the GS insertion effect was only sent: a parameter's byte its
-    processor did not take ("<name> received"; by its number, from 1, where the running type has no such setting), and
-    the value each of its control sources last had."""
+    them, what it has whatever its type, and which of the engine's ``parts`` it plays on, by its index as the reads give
+    the parts (``NO_TARGET`` for none). A type Bandroom has no name for is its number. Kept apart from these, what the
+    GS insertion effect was only sent: a parameter's byte its processor did not take ("<name> received"; by its number,
+    from 1, where the running type has no such setting), and the value each of its control sources last had."""
     kind, running = type_numbered(block, held["type"]), type_numbered(block, held["runs"])
     out: dict[str, Any] = {"type": kind.name if kind else held["type"]}
     if held["runs"] != held["type"]:
@@ -512,8 +531,8 @@ def _typed_values(block: str, held: dict[str, Any]) -> dict[str, Any]:
         else:
             out[name] = FIELDS[block][name].value_of([int(held[known])])
     if block in TARGETS:
-        part = held[PART_NUMBER]
-        out["channel"] = part + 1 if part < CHANNELS else "off"
+        # the variation effect connected as a system one plays on no part, whatever number it holds
+        out["part"] = held[PART_NUMBER] if held.get("insertionMode", True) and held[PART_NUMBER] < parts else NO_TARGET
     return {f"{block} {name}": value for name, value in out.items()}
 
 

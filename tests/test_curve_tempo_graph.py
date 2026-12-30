@@ -155,7 +155,7 @@ def test_a_stored_meter_change_dates_both_targets_past_the_end(empty):
     lead(empty)
     points = [["4:1:0", 106], ["1:1:0", 40]]
     write(empty, [{**NOTE, "duration": 12 * Q}], controllers=expression(*points),
-          pressure={"shape": "smooth", "points": [["1:1:0", 40], ["4:1:0", 106]]})
+          pressure=[{"shape": "smooth", "points": [["1:1:0", 40], ["4:1:0", 106]]}])
     target = (4 + 4 + 3) * Q
     full = midi(empty)
     assert at(tempos(full), 2 * Q) == us(108) and at(cc(full, 11), 2 * Q) == 52
@@ -329,8 +329,8 @@ def test_unset_clears_whole_clip_fields_including_every_kept_point(empty):
     lead(empty)
     points = [["1:1:0", 30], ["3:1:0", 90]]
     write(empty, [NOTE], controllers=[*expression(*points), {"controller": "modulation", "points": points}],
-          key_pressure=[{"pitch": 60, "points": points}], pressure={"points": points},
-          parameters=[{"nrpn": [1, 32], "points": points}], bend={"points": [["1:1:0", 0], ["3:1:0", 1]]})
+          key_pressure=[{"pitch": 60, "points": points}], pressure=[{"points": points}],
+          parameters=[{"nrpn": [1, 32], "points": points}], bend=[{"points": [["1:1:0", 0], ["3:1:0", 1]]}])
     edit(empty, bars=1)
     # Omitting the fields leaves a controller, bend, pressure, key pressure and parameter in storage.
     write(empty, [NOTE])
@@ -375,7 +375,7 @@ def test_curves_of_a_transposed_copy_start_again_and_hold_where_each_section_end
     lead(empty)
     points = [["1:1:0", 12], ["3:1:0", 108]]
     write(empty, [NOTE], key_pressure=[{"pitch": 60, "points": points}],
-          controllers=expression(*points), pressure={"points": points}, bend={"points": [["1:1:0", 0], ["3:1:0", 1]]})
+          controllers=expression(*points), pressure=[{"points": points}], bend=[{"points": [["1:1:0", 0], ["3:1:0", 1]]}])
     call(empty, "set_structure", sections=[{"name": "A2", "copy_of": "A", "transpose": 2}], order=["A", "A2", "B"])
     call(empty, "set_structure", sections=[{"name": "A", "bars": 1}, {"name": "A2", "bars": 1}])
     file = midi(empty)
@@ -396,20 +396,16 @@ def test_curves_of_a_transposed_copy_start_again_and_hold_where_each_section_end
     assert max(cc(file, 11)[-1][0], pressure[-1][0], bend[-1][0]) == 2 * BAR  # B sends nothing of its own
 
 
-def test_a_future_only_curve_takes_no_channel_until_its_bars_play(empty):
+def test_a_future_only_curve_keeps_its_tracks_channel_until_its_bars_play(empty):
     start(empty, 4)
     lead(empty)
     write(empty, controllers=expression(["3:2:0", 52]))
     edit(empty, bars=2)
-    for i in range(15):
-        name = f"Strings {i + 1}"
-        call(empty, "create_track", track=name, instrument="Violin")
-        write(empty, [NOTE], track=name)
-    assert "Lead" not in midi(empty)  # its only point is past what plays, so the sixteen tracks fit
-    edit(empty, bars=3)  # recorded, though the song no longer fits
-    assert error(tool(empty, "export_midi"))["code"] == "TOO_MANY_TRACKS"
-    assert not Path(str(empty["ws"].common_mid)).exists()
-    call(empty, "delete_track", track="Strings 15")
+    assert cc(midi(empty), 11) == []  # its only point is past what plays
+    made = call(empty, "create_track", track="Strings", instrument="Violin")
+    own = call(empty, "get_state", detail="track", track="Lead")
+    assert (own["port"], own["channel"], made["port"], made["channel"]) == (1, 1, 1, 2)
+    edit(empty, bars=3)
     assert cc(midi(empty), 11) == [(2 * BAR + Q, 52)]
 
 

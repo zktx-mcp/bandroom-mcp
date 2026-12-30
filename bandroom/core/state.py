@@ -26,7 +26,7 @@ SONG_ALWAYS_SET = ("title", "key", "bpm", "time_sig")
 # Lists of things placed at an address in a section, by the section's id. An entry with KEPT_SILENT is one a rebar found
 # out of play: it keeps the address it was written at and stays silent even where the new bars have such a place, until
 # another edit opens that place again (``core.signature``). Reads show it, so it is told from one written to play.
-SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific")
+SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes")
 KEPT_SILENT = "kept_silent"
 # Where a MIDI track of the file ends (its End of Track), an address held only when written: of the song for the
 # conductor track, and of each instrument track.
@@ -38,10 +38,20 @@ SONG_GROUPS = ("synthesizer",)
 # Song info with no value of its own until written: `unset` takes it away. ``metronome``: what the file's time signature
 # events say of the metronome click where a section says nothing else.
 SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset", "metronome", TRACK_END, *SONG_GROUPS)
-TRACK_PLACED = ("instrument_changes", "mode_messages", "channel_messages", "texts", "system_exclusive", "sequencer_specific")
-# Track fields held only when the track has them, shown only then, and taken away by `unset` (they have no default
-# value): its tunings and groups of settings (``TRACK_GROUPS``: its GS and XG part settings and the synthesizer's), and
-# the names it sends. One membership; a track shows the settings first, and `unset` lists the names first.
+TRACK_PLACED = ("instrument_changes", "mode_messages", "channel_messages", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes")
+# Where an instrument track's messages go (``core.destinations``), from its creation on and never taken away: its MIDI port
+# and its channel of that port, both counted from 1.
+TRACK_DESTINATION = ("port", "channel")
+# The further channels an instrument track sets up at its start, each ``{"channel"}`` with the ``port`` it names; held only
+# while there are some.
+SETUP_CHANNELS = "setup_channels"
+# Whether an instrument track sends its instrument at its start: its program and banks, what makes its channel a drum part
+# or a normal one for it, and the levels an instrument has by default. Held only as False: the track then plays whatever
+# its channel has, and sends at its start what was written for it alone.
+INSTRUMENT_AT_START = "instrument_at_start"
+# Track fields held only when the track has them, shown only then, and taken away by `unset`: its bend range, tunings and
+# groups of settings (``TRACK_GROUPS``: its GS and XG part settings and the synthesizer's), and the names it sends.
+# One membership; a track shows the settings first, and `unset` lists the names first.
 # A track's tuning and modulation depth range, sent as registered parameters (RPN 1, 2 and 5): each by its name, with
 # (lowest, highest, whole numbers only). Their order is the order a track holds and shows them (``TRACK_TUNINGS``).
 TUNING_SETTINGS = {
@@ -51,7 +61,9 @@ TUNING_SETTINGS = {
 }
 TRACK_TUNINGS = tuple(TUNING_SETTINGS)
 TRACK_GROUPS = ("gs", "xg", "synthesizer")
-_TRACK_SETTINGS_HELD = (*TRACK_TUNINGS, *TRACK_GROUPS)
+# A track's bend range is one of them: one that gives none sends none, and its channel keeps the range it has there, the
+# synthesizer's own 2 semitones or another track's.
+_TRACK_SETTINGS_HELD = ("bend_range", *TRACK_TUNINGS, *TRACK_GROUPS)
 # The names a track sends at its start. ``midi_instrument_name`` stands in place of the instrument's own name in the file's
 # instrument name event, and ``file_author`` in place of the author text; an empty one sends none.
 TRACK_NAMES_HELD = ("program_name", "device_name", "midi_instrument_name", "file_author")
@@ -230,8 +242,9 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "style": p["style"],
         "owner": p["owner"],
         "id": revision,
+        **{key: p[key] for key in TRACK_DESTINATION},
     }
-    for key in ("mix", "bend_range", *TRACK_UNSETTABLE):  # held only when given
+    for key in ("mix", SETUP_CHANNELS, INSTRUMENT_AT_START, *TRACK_UNSETTABLE):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
@@ -239,12 +252,17 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
 def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     _library_entries(state, revision, author, p)
     track = state["tracks"][p["track"]]
-    for key in ("instrument", "style", "bend_range", "owner", *TRACK_NAMES_HELD, TRACK_END, *TRACK_TUNINGS, *VOCAL_SETTINGS):
+    for key in ("instrument", "style", "bend_range", "owner", *TRACK_DESTINATION, *TRACK_NAMES_HELD, TRACK_END, *TRACK_TUNINGS, *VOCAL_SETTINGS):
         if key in p:
             track[key] = p[key]
-    for key in TRACK_PLACED:  # held only while there are some
+    for key in (SETUP_CHANNELS, *TRACK_PLACED):  # held only while there are some
         if key in p:
             hold(track, key, p[key])
+    if INSTRUMENT_AT_START in p:  # held only while the track leaves its instrument out
+        if p[INSTRUMENT_AT_START]:
+            track.pop(INSTRUMENT_AT_START, None)
+        else:
+            track[INSTRUMENT_AT_START] = False
     for key in p.get("unset", []):
         track.pop(key, None)
     for key in ("mix", *TRACK_GROUPS):  # null takes a mix level back to the instrument's default, a setting of a group to the synthesizer's

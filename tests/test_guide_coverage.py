@@ -111,7 +111,7 @@ def test_every_tool_parameter_is_explained(song) -> None:
         # An effect whose settings depend on its type: get_guide(block, type) lists the types and their own settings.
         *((f"{effect} settings", [effect, *block_fields(effect)]) for effect in EFFECTS if effect not in SETTINGS),
         ("track settings", [*MIX_KEYS, "bend_range", "own_mix", *TUNING_SETTINGS, "gs", "xg", "synthesizer", "mode_messages", "channel_messages",
-                             "track_end", "channels", "bank_lsb"]),
+                             "track_end", "channels", "bank_lsb", "port", "channel", "setup_channels", "instrument_at_start", "channel_prefixes"]),
         # The controller settings are named by the rule <source>_to_<destination>, from its sources and destinations.
         ("GS and XG part settings", [*(name for name in (*PART_SETTINGS, *XG_PART_SETTINGS) if "_to_" not in name), *CONTROL_SOURCES, *CONTROL_DESTINATIONS,
                                      *(name for settings in DRUM_PART_SETTINGS.values() for name in settings)]),

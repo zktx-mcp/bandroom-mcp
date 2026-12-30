@@ -258,6 +258,10 @@ def create_track(
     style: str = "",
     *,
     kind: str | None = None,
+    port: int | None = None,
+    channel: int | None = None,
+    setup_channels: list[dict[str, Any]] | None = None,
+    instrument_at_start: bool | None = None,
     mix: dict[str, Any] | None = None,
     bend_range: int | float | None = None,
     fine_tuning: int | float | None = None,
@@ -280,11 +284,12 @@ def create_track(
     sounds: Soundfonts | None = None,
 ) -> dict[str, Any]:
     """Add a track: an instrument track playing a General MIDI instrument (number or name), the drum kit ("drums"), a
-    soundfont's sound, or an instrument given by its numbers; or (``kind`` VOCAL) a vocal track, empty or with what
-    sings it and its mix. What only the other kind has is the rules' to refuse, as given, as on a change (``set_track``)."""
+    soundfont's sound, or an instrument given by its numbers, on the port and channel given or the first free one
+    (``core.destinations``); or (``kind`` VOCAL) a vocal track, empty or with what sings it and its mix. What only the
+    other kind has is the rules' to refuse, as given, as on a change (``set_track``)."""
     _require_instrument_of(soundfont, instrument)
     given = supplied({
-        "kind": kind, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
+        "kind": kind, "port": port, "channel": channel, "setup_channels": setup_channels, "instrument_at_start": instrument_at_start, "style": style or None, "mix": mix, "bend_range": bend_range, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
         "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer,
         "program_name": program_name, "device_name": device_name, "midi_instrument_name": midi_instrument_name, "file_author": file_author, "track_end": track_end,
         "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
@@ -309,6 +314,10 @@ def set_track(
     *,
     track_id: int | None = None,
     instrument: Instrument | None = None,
+    port: int | None = None,
+    channel: int | None = None,
+    setup_channels: list[dict[str, Any]] | None = None,
+    instrument_at_start: bool | None = None,
     style: str | None = None,
     mix: dict[str, Any] | None = None,
     bend_range: int | float | None = None,
@@ -331,6 +340,7 @@ def set_track(
     texts: list[dict[str, Any]] | None = None,
     system_exclusive: list[dict[str, Any]] | None = None,
     sequencer_specific: list[dict[str, Any]] | None = None,
+    channel_prefixes: list[dict[str, Any]] | None = None,
     unset: list[str] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
@@ -342,7 +352,8 @@ def set_track(
     offered: str | None = None,
 ) -> dict[str, Any]:
     """Change an instrument track's instrument (a General MIDI program, a soundfont sound or numbers), where it changes
-    instrument during the song, its style, mix settings, bend range, tuning, GS and XG part settings, settings of the
+    instrument during the song, the port and channel it goes to, the further channels it sets up, whether it sends its
+    instrument at its start, its style, mix settings, bend range, tuning, GS and XG part settings, settings of the
     synthesizer itself, mode messages, single channel messages, system exclusive and meta events, and where its MIDI
     track ends; what sings a vocal track (``VOCAL_SETTINGS``); either one's name, or its owner
     (the person only). ``offered``: the content (SHA-256) of the soundfont the instrument was offered from, when the
@@ -381,7 +392,8 @@ def set_track(
             "file_author": file_author, "track_end": track_end, "texts": texts, "unset": unset,
             "mode_messages": mode_messages, "channel_messages": channel_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "system_exclusive": system_exclusive,
-            "sequencer_specific": sequencer_specific, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
+            "sequencer_specific": sequencer_specific, "channel_prefixes": channel_prefixes,
+            "port": port, "channel": channel, "setup_channels": setup_channels, "instrument_at_start": instrument_at_start, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
             "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
         }))
         return payload

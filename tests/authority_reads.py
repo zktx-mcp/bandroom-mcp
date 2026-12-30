@@ -96,12 +96,11 @@ def check_sound(view, expected, name="Lead"):
 
 def check_unavailable(view):
     """Require the explicit answer that nothing is held, with its reason, and no held value anywhere in the read: the
-    studio's performance, systems and each track's lanes and sounds, or a performed bar's synthesizer and track
-    values."""
+    studio's systems and each track's lanes and sounds, or a performed bar's synthesizer and track values."""
     why = view.get("held_unavailable")
     assert isinstance(why, dict) and why.get("code") and why.get("message"), ("No answer that nothing is held", view.keys())
     if "tracks" in view:  # the studio timeline
-        assert view["performance"] is None and view["systems"] == []
+        assert view["systems"] == []
         assert view["synthesizer"] == {"lanes": []}
         for row in view["tracks"]:
             assert row["lanes"] == [] and row["sounds"] == [], row

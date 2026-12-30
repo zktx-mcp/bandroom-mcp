@@ -55,6 +55,7 @@ SELECTING = frozenset({BANK_SELECT, BANK_SELECT_LSB, DATA_ENTRY, DATA_ENTRY_LSB,
 
 CHANNELS = 16
 DRUM_CHANNEL = 9  # General MIDI's percussion channel, channel 10
+PORTS = BYTE_MAX + 1  # how many ports a file's port event (FF 21) can name in its one byte; Bandroom counts them from 1
 
 # The meta events that carry text, by their type byte (SMF 1.0 and RP-019's Program Name and Device Name). Bandroom
 # writes their text as UTF-8 bytes once, where the event is made (``smf.text_meta``).

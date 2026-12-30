@@ -4,7 +4,7 @@ its delay send, from the tool to the bytes in the file."""
 from __future__ import annotations
 
 from bandroom.core.state import state_hash
-from bandroom.core.views import timeline
+from bandroom.core.views import performed_view, timeline
 from bandroom.midi.numbers import DELAY, PAN
 from bandroom.export.exclusive_entries import octave_tuning_message
 from bandroom.export.smf import KeyBend, SynthesizerChange, export_bytes
@@ -359,7 +359,7 @@ def test_a_pan_given_to_the_part_goes_after_the_mix_s_there_and_holds_until_the_
 
 
 def bend_clip(points, **more) -> dict[str, object]:
-    return {"section": "A", "kind": "notes", "notes": [], "bend": {"points": points, "shape": "step"}, **more}
+    return {"section": "A", "kind": "notes", "notes": [], "bend": [{"points": points, "shape": "step"}], **more}
 
 
 def test_an_entry_changes_the_bend_range_and_bends_stay_the_semitones_written(empty) -> None:
@@ -442,23 +442,57 @@ def test_a_bend_is_held_to_the_range_where_it_plays_whatever_the_track_gives_els
     payload(tool(empty, "set_track", {"track": "Keys", "system_exclusive": [{"section": "A", "bar": 1, "settings": {"fine_tuning": 5}}]}))
 
 
-def test_bends_beyond_their_range_are_told_of_the_tracks_that_have_a_channel(empty) -> None:
-    build(empty, *((f"P{n}", 73) for n in range(16)))  # one more than the channels there are for them
-    payload(tool(empty, "set_track", {"track": "P15", "bend_range": 7}))
-    note = {"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 60, "duration": "4n"}]}
-    for n in range(15):
-        payload(tool(empty, "write_clips", {"track": f"P{n}", "clips": [note]}))
-    payload(tool(empty, "write_clips", {"track": "P15", "clips": [bend_clip([["2:1:0", 6]])]}))
+def test_a_bend_ordered_before_the_track_s_range_is_held_to_the_range_before_it(empty) -> None:
+    # At the song's start the range goes out at order 0: a bend put before it plays in the synthesizer's own 2 semitones.
+    build(empty, ("Keys", 0))
+    payload(tool(empty, "set_track", {"track": "Keys", "bend_range": 12}))
+    err = error(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 7, "step", -1]])]}))
+    assert err["code"] == "BEND_TOO_WIDE" and err["message"].endswith("is 2") and "1:1:0" in err["message"]
+    payload(tool(empty, "write_clips", {"track": "Keys", "clips": [bend_clip([["1:1:0", 7]])]}))
+    made = export_bytes(empty["store"].state)
+    assert made.warnings == [] and [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"] == [(0, round(7 / 12 * 8192))]
 
-    def read():
-        return payload(tool(empty, "get_state", {"detail": "track", "track": "P15"})).get("bends_beyond_range")
 
-    assert "tracks_beyond_bend_range" not in payload(tool(empty, "set_song_info", {"system_exclusive": [{"section": "A", "bar": 2, "message": "gs_reset"}]}))
-    assert read() is None
-    # The write that gives the track a channel makes the loss heard, and tells it as the reads do.
-    told = {"from": "2:1:0", "to": "2:1:0", "widest": 6, "bend_range": 2}
-    assert payload(tool(empty, "delete_track", {"track": "P0"}))["tracks_beyond_bend_range"] == {"P15": told}
-    assert read() == told
+def test_tracks_that_share_a_channel_share_its_bend_range(empty) -> None:
+    build(empty, ("Lead", 73))
+    payload(tool(empty, "set_track", {"track": "Lead", "bend_range": 12}))
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [bend_clip([["1:1:0", 0], ["2:1:0", 7]])]}))
+    # A later track sets the channel up after it: a narrower range would cut the bend of the first, and one that gives
+    # none leaves the first's.
+    narrow = error(tool(empty, "create_track", {"track": "Arm", "instrument": 73, "channel": 1, "bend_range": 2}))
+    assert (narrow["code"], narrow["where"]) == ("BEND_TOO_WIDE", "bend_range") and "Lead@A" in narrow["message"]
+    payload(tool(empty, "create_track", {"track": "Arm", "instrument": 73, "channel": 1}))
+    payload(tool(empty, "set_track", {"track": "Arm", "system_exclusive": [{"section": "A", "bar": 3, "settings": {"bend_range": 24}}]}))
+    # The range it changes there is the channel's, so it sends the first track's bend again in it, told as that track's.
+    midi = exported(empty)
+    assert [(t, m.pitch) for t, m in named(midi, "Lead") if m.type == "pitchwheel"] == [(0, 0), (1920, round(7 / 12 * 8192))]
+    assert [(t, m.pitch) for t, m in named(midi, "Arm") if m.type == "pitchwheel"] == [(2 * 1920, round(7 / 24 * 8192))]
+    state = empty["store"].state
+    again, = [values for _, kind, values in performed_view(state, nothing_held(state["revision"]), "3", track="Arm")["sent"]["messages"] if kind == "pitchwheel"]
+    assert again["bend_of"] == "Lead"
+    # A track that leaves the channel changes no other's bend, and one moved off it takes its own range along.
+    payload(tool(empty, "set_track", {"track": "Arm", "port": 2}))
+    assert [(t, m.pitch) for t, m in named(exported(empty), "Lead") if m.type == "pitchwheel"] == [(0, 0), (1920, round(7 / 12 * 8192))]
+    assert not [m for _, m in named(exported(empty), "Arm") if m.type == "pitchwheel"]
+
+
+def test_another_port_s_settings_and_kits_are_addressed_there(empty) -> None:
+    """The bytes are the channel's of its port, whichever port it is: a part's address has no port in it."""
+    build(empty, ("Keys", 0))
+    for name, instrument, port, channel in (("Pad", 88, 2, 1), ("Kit", "drums", 2, 3), ("Bells", 14, 2, 10)):
+        payload(tool(empty, "create_track", {"track": name, "instrument": instrument, "port": port, "channel": channel}))
+    tuned = {"section": "A", "bar": 1, "settings": {"octave_tuning": [10] * 12}}
+    payload(tool(empty, "set_track", {"track": "Pad", "gs": {"velocity_sense_depth": 90}, "xg": {"dry_level": 100}, "synthesizer": {"gain": 0.5}, "system_exclusive": [tuned]}))
+    midi = exported(empty)
+    assert after_the_program(named(midi, "Pad")) == [
+        tuple(gs_data((0x40, 0x11, 0x1A), 90)), tuple(xg_data((0x08, 0, 0x11), 100)), tuple(octave_tuning_message(0, [10] * 12))]
+    # A kit off channel 10 is made a drum part there, and an instrument on channel 10 one that plays an instrument.
+    assert before_the_program(named(midi, "Kit")) == [tuple(gs_data((0x40, 0x13, 0x15), 1))]
+    assert before_the_program(named(midi, "Bells")) == [tuple(gs_data((0x40, 0x10, 0x15), 0))]
+    # In Bandroom's synthesizer each goes to the second 16 channels, and its settings with it.
+    made = export_bytes(empty["store"].state)
+    assert made.channels == 32 and {(row.port, row.offset) for row in made.schedule if row.port is not None} == {(1, 0), (2, 16)}
+    assert made.synthesizer["parts"] == {"16": {"gain": 0.5}}
 
 
 def test_a_reset_ends_the_bends_and_their_range_whether_named_or_given_as_bytes(empty) -> None:
@@ -499,7 +533,7 @@ def test_a_change_of_the_bend_range_sends_a_key_s_bend_again_only_while_it_holds
 
     assert key_bends() == [(0, 0), (1920, 4096), (2 * 1920, 2048)]
     # The channel's bend at bar 2, beat 3 ends the key's own, and the new range does not bring it back.
-    assert key_bends(bend={"points": [["1:1:0", 0], ["2:3:0", 0.5]], "shape": "step"}) == [(0, 0), (1920, 4096)]
+    assert key_bends(bend=[{"points": [["1:1:0", 0], ["2:3:0", 0.5]], "shape": "step"}]) == [(0, 0), (1920, 4096)]
     assert [(t, m.pitch) for t, m in named(exported(empty), "Keys") if m.type == "pitchwheel"] == [(0, 0), (1920 + 960, 2048), (2 * 1920, 1024)]
 
 

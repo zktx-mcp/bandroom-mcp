@@ -364,7 +364,12 @@ def test_a_soundfont_bandroom_may_not_read_stops_only_what_needs_it(fonts) -> No
             lacking, = played.lacking
             assert (lacking["track"], lacking["code"]) == ("Keys", "BAD_SOUNDFONT") and "piano/Concert.sf2" in lacking["message"]
             assert [bank.soundfont for bank in played.banks] == ["Test.sf2"]
-            assert played.withheld(()).code == "BAD_SOUNDFONT" and played.withheld({lacking["track_id"]}) is None
+            # refused while a track with notes that need the sound is on; which notes do is the engine's to tell
+            # (tests/waiting/engine.py), and until it has, any track that is on may have some
+            keys_id = lacking["track_id"]
+            needs = {(0, keys_id)}
+            assert played.withheld((), frozenset()) is None and played.withheld((), needs).code == "BAD_SOUNDFONT" and played.withheld({keys_id}, needs) is None
+            assert played.withheld(()).affected == [{**lacking, "needed_by": None}] and played.withheld({keys_id}) is None
             keys = payload(tool(fonts, "get_state", {"detail": "track", "track": "Keys"}))
             assert {i["soundfont"] for i in keys["instruments"].values()} == {None, "piano/Concert.sf2"}
             assert payload(tool(fonts, "export_midi"))["revision"] == store.latest_revision()
