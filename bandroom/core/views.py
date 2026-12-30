@@ -121,13 +121,18 @@ class _Entry:
         return self.plays if self.placed is None else self.placed
 
 
-def classified(state: dict[str, Any], layout: Layout) -> Classified:
+def _clip_holder(track: dict[str, Any], section_id: str | None) -> tuple[Any, ...]:
+    return ("clip", track["id"], section_id)
+
+
+def classified(state: dict[str, Any], layout: Layout, *, clip_reached: Callable[[tuple[Any, ...]], bool] | None = None) -> Classified:
     """Whether each thing of the song plays, decided once for both reads of it (``Classified``): what the song and its
     tracks place in the sections, a section's marks, chords, and clip notes and points play on bars and beats their
     section plays, a note or a key's curve while the section's transposition keeps it in MIDI, and a tag while its music is
     in the song. What does not is kept: also everything written in the sections out of the song, and the tags on music out
     of it ("tag bridge"; not those of a deleted track, which does not come back). Without bars a song plays its lists and
-    keeps nothing."""
+    keeps nothing. With ``clip_reached``, classify only the named clips and their transpositions. Lists, charts
+    and tags are independent of this choice."""
     out: list[_Entry] = []
     song = state["song"] or {}
     sections = (state.get("structure") or {}).get("sections", {})
@@ -166,11 +171,15 @@ def classified(state: dict[str, Any], layout: Layout) -> Classified:
     for track_name, track in instrument_tracks(state):  # a vocal track places nothing in the sections
         listed(track_name, ("track", track["id"]), track, TRACK_PLACED)
         clips = state["clips"].get(track_name, {}) if layout.bars else {}
+        if clip_reached is not None:
+            clips = {name: entry for name, entry in clips.items() if clip_reached(_clip_holder(track, ids.get(name)))}
+            if not clips:
+                continue
         compiled = layout.compile_track(track_name, clips)
         drums = is_drums(state, track["instrument"])
         for section, entry in sorted(clips.items()):
             where, clip = clip_label(track_name, section), entry["clip"]
-            holder = ("clip", track["id"], ids.get(section))
+            holder = _clip_holder(track, ids.get(section))
             if section not in layout.by_name:
                 out_of_song = f"all (section {section} is out of the song)"
                 out += [_Entry(NotPlayed(track_name, where, out_of_song, (*holder, part_of(clip, place)), holder), False) for place, _ in clip_positions(clip)]
@@ -1412,7 +1421,7 @@ def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]
     entry = state["clips"].get(track, {}).get(section)
     if entry is None:
         return {"track": track, "section": section, "clip": None, "hint": f"{track} has no clip in {section} yet."}
-    clip_key = ("clip", state["tracks"][track]["id"], state["structure"]["sections"][section]["id"])
+    clip_key = _clip_holder(held, state["structure"]["sections"][section]["id"])
     off = [item.what for item in not_played_items(state, layout) if item.key[:3] == clip_key]
     return {"track": track, "section": section, "clip": entry["clip"], "author": entry["author"], "revision": entry["revision"], **({"not_played": _joined(off)} if off else {})}
 

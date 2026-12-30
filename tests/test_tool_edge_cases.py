@@ -141,13 +141,19 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
         "bend": [{"points": [["1:1:0", 0], ["2:1:0", 1]]}],
         "controllers": [{"controller": "expression", "points": [["1:1:0", 60], ["2:1:0", 100]]}],
     }  # fmt: skip
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip]}))
-    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
-    assert "Lead@A: notes[1], controllers[0].points[1], bend[0].points[1]" in shorter["not_played"]
+    # The same note will also be kept in another section and on another track.
+    other = {"section": "A", "kind": "notes", "notes": clip["notes"][1:]}
+    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [clip, {**other, "section": "B"}]}))
+    payload(tool(empty, "create_track", {"track": "Bass", "instrument": 33}))
+    payload(tool(empty, "write_clips", {"track": "Bass", "clips": [other]}))
+    shorter = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}, {"name": "B", "bars": 1}], "order": ["A", "B"]}))
+    kept = "Lead@A: notes[1], controllers[0].points[1], bend[0].points[1]"
+    assert {kept, "Lead@B: notes[0]", "Bass@A: notes[0]"}.issubset(shorter["not_played"])
     read = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))["clip"]
     # Sent back as read, with the first note changed and the expression curve now in steps: taken as it is sent.
     sent = {**read, "notes": [{**read["notes"][0], "velocity": 40}, read["notes"][1]], "controllers": [{**read["controllers"][0], "shape": "step"}]}
-    payload(tool(empty, "write_clips", {"track": "Lead", "clips": [sent]}))
+    rewritten = payload(tool(empty, "write_clips", {"track": "Lead", "clips": [sent]}))
+    assert rewritten["not_played"] == [kept]
     # Left out, they stay too.
     payload(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "velocity": 50}]}]}))
     now = payload(tool(empty, "get_state", {"detail": "clip", "section": "A", "track": "Lead"}))
@@ -158,7 +164,8 @@ def test_a_clip_read_whole_and_sent_back_keeps_its_kept_notes_and_points(empty) 
     assert now["not_played"] == "notes[1], controllers[0].points[0], bend[0].points[0]"
     # A new note where the section has no place is still refused.
     assert error(tool(empty, "write_clips", {"track": "Lead", "clips": [{"section": "A", "kind": "notes", "notes": [{**NOTE, "position": "2:2:0"}]}]}))["code"] == "COMPILE_ERROR"
-    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
+    longer = payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}, {"name": "B", "bars": 2}], "order": ["A", "B"]}))
+    assert {"Lead@B: notes[0]", "Bass@A: notes[0]"}.issubset(longer["returned"])
     assert [n[0] for n in payload(tool(empty, "get_state", {"detail": "notes", "section": "A", "track": "Lead"}))["notes"]] == ["1:1:0", "2:1:0"]
 
 

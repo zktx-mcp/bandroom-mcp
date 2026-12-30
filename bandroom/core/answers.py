@@ -65,7 +65,11 @@ def write_answer(appended: Appended) -> dict[str, Any]:
         unmet = {name: found for name, found in unmet.items() if unmet_before.get(name) != found}
     if unmet:
         out["track_ends_unmet"] = [{**({"conductor": True} if name is None else {"track": name}), **found} for name, found in unmet.items()]
-    now, then = classified(after, layout), classified(before, earlier)
+    # A whole-clip write changes neither the layout nor the tracks. Only the clips it reached can
+    # change what plays in their sections, including what transposition puts out of range.
+    clip_reached = appended.reached if appended.type == CLIPS_WRITTEN else None
+    now = classified(after, layout, clip_reached=clip_reached)
+    then = classified(before, earlier, clip_reached=clip_reached)
     kept = now.kept
     if appended.type != STRUCTURE_SET:  # the structure decides where everything plays, so all that is kept is its answer
         kept_before = {item.key for item in then.kept}
