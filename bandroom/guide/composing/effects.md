@@ -1,6 +1,6 @@
 # Effects by system, insertion effects and changes during the song
 
-`mix` covers the reverb, chorus, delay and equalizer most songs need. This page covers the rest: the effect a track plays through, Yamaha XG's effects, and effects that change at a place in the song.
+`mix` covers the GS reverb, chorus, delay and equalizer. This page covers the rest: the effect a track plays through, Yamaha XG's effects, and effects that change at a place in the song.
 
 ## Which effects play
 
@@ -54,7 +54,7 @@ A track plays through it with `gs`:
 
 - There is one GS insertion effect: every track with `gs.efx` on is mixed into it together. Two guitars through one overdrive distort each other. XG's insertion effects take one track each.
 - An XG effect keeps its track when the track is renamed. When that track is deleted, the effect plays on none and reads as `{"gone_track": id}`; it never moves to another track that takes the name. Name a track to use it again.
-- Naming a track here changes nothing on the track, so its owner and lock do not matter. Several effects may name one track: it then goes through `xg_insertion1` to `xg_insertion4` in that order, and `xg_variation` last. The track's own `reverb` and `chorus` sends take the sound after them; its `delay` send reaches nothing.
+- Naming a track here changes the song's effect routing without editing the track itself. The tool does not require ownership of that track. Check that the creator intended this effect on the track, especially if it is locked. Several effects may name one track: it then goes through `xg_insertion1` to `xg_insertion4` in that order, and `xg_variation` last. The track's own `reverb` and `chorus` sends take the sound after them; its `delay` send reaches nothing.
 - Another `type` drops the `parameters` of the type before it, because they are that type's; the answer lists them as `parameters_gone`. The other settings stay.
 - Give only what should change. `null` returns a setting to the type's own value, and `unset` with an effect's name takes the whole effect away.
 - `drive`, `feedback` and `level` can raise the level a lot. `listen` to the bars where the effect enters.

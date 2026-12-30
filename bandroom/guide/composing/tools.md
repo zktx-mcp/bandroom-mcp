@@ -1,6 +1,6 @@
 # Using the Bandroom tools
 
-Read `words` first if a term here is new to you.
+Read `words` for unfamiliar terms. The same tools cover controls with and without a Studio editor. Read the current work and intended target before acting.
 
 ## The tools
 
@@ -17,7 +17,7 @@ Read `words` first if a term here is new to you.
 | `get_sounds`, `get_voices` | The soundfonts and one's sounds, with `keys` the keys each has a zone for (see `instruments`); the voicebanks and vocoders in `resources/` (see `lyrics`). |
 | `set_soundfont` | Write down the person's answer whether a soundfont follows General MIDI (`general_midi`). See `instruments`. |
 | `create_track` | Give an `instrument`, with a `port` and `channel` to choose its MIDI channel (see `channel`), or set `kind` to `"vocal"` with optional `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Both take `mix` (see `lyrics`). |
-| `set_track` | Change a track's `new_name` and mix; an instrument track's instrument, `port`, `channel`, `setup_channels` and `instrument_at_start` (`channel`), style, bend range, tuning, `gs`, `xg`, `synthesizer`, `mode_messages`, `channel_messages` and `track_end` (`channel`), its names and texts (below), `system_exclusive`, `sequencer_specific`; a vocal track's `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
+| `set_track` | Rename a track with `new_name` or adjust its mix. For instruments set the sound, style, names, texts, `port`, `channel`, `setup_channels`, `instrument_at_start`, bend range, tuning, `gs`, `xg`, `synthesizer`, `mode_messages`, `channel_messages`, `track_end`, `system_exclusive` and `sequencer_specific` (see `channel`). For vocals set `voice`, `voice_color`, `vocoder`, `pronunciation` and `lexicons`. Notes and kept audio stay. |
 | `delete_track` | Delete a track: an instrument track and its clips, a vocal track and its words, expression and audio. |
 | `write_clips` | Write notes and automation: one clip per section on one instrument track. |
 | `patch_midi` | Change, delete or copy single written notes, points, messages and marks, or a range of them, with `edits`. The rest stays. See `editing`. |
@@ -35,7 +35,7 @@ Read `words` first if a term here is new to you.
 
 A recorded edit returns its `revision`. An answer to a call that identified you, an error too, may also carry `changes_by_others`; a call refused with `TOO_MANY_CALLS` or not identified carries none and uses none up (see `history`). Keep song changes inside the tools. Never edit `.bandroom/` or `work/`.
 
-**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own the track for `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` and `delete_track`. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
+**Your role.** `join` returns `role`: every call through these tools is the main agent's (`ai.main`, role `main`), which makes structure, song info, effects and track changes. You must own each track you write with `write_clips`, `patch_midi`, `write_lyrics`, `write_expression`, `set_track` or `delete_track`. A track you only read or copy from can be locked. A new track is the main agent's; the person can lock it in the studio (owner `human`) and unlock it again, and a locked track refuses your content edits with `NOT_OWNER`. The person can change any track. `sing` needs the vocal track's ownership; the instrument track it follows is only read. Rebar is a structure edit and can preserve performance ticks on any track, a locked one too.
 
 See `errors` for refusals and next steps.
 
@@ -43,7 +43,7 @@ See `errors` for refusals and next steps.
 
 | `get_state` with | Returns |
 |---|---|
-| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `sections` in playing order (`section`, its `id`, the song's `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `work` (the active work's ID). Names are never shortened; `read_more` says where the rest is. |
+| `detail="summary"` (default) | The song at a glance: `title`, `key`, opening `bpm` and `time_sig`, `bar_count`, `revision`, `sections` in playing order (`section`, its `id`, the song's `start_bar`, `bars`), `seconds`; each track's `instrument` (a vocal track's `kind` instead) and its `owner` if not the main agent; `agents`, `tag_count`, `file` and `work` (the active filename and opening ID). Names are never shortened; `read_more` says where the rest is. |
 | `detail="song"` | All song info (see `song_info`), `chords`, `effects`, the `library`, `lyrics` summaries (`track`, fit `state`, optional `guide`, `voice` and `vocoder`), `shared_addresses` (the tracks that can play from what the song's entries set, as written and with no reset followed, see `song_info`; a track's detail has its own entries') and any `not_played`. |
 | `detail="track"`, `track` | An instrument track: all that `set_track` sets (`style`, `mix` its mix settings with the instrument's defaults, `own_mix` its own keys, `unsent_mix` the defaults it does not send), where its MIDI goes (`port`, `channel`, and `other_channels` and `shares_channel` when it has any; see `channel`), `owner`, its sections, and `instruments`: each instrument reference it names, its own and its `instrument_changes` (kept ones too), with what is written for it (see `instruments`). A vocal track: `kind`, `owner`, `mix`, `own_mix`, what sings it. |
 | `detail="section"`, `section` | That section as written: bars, time signatures, tempo, key, transposition, marker and chords, and each instrument clip as `write_clips` reports it: notes, `range`, `note_lyrics`, `automation`. Clips are summarized only while the section is in the order: for a section set aside, `clips` is empty and `detail="clip"` still reads what is kept, but `write_clips` takes it only once the section is back in the order. |
@@ -54,8 +54,8 @@ See `errors` for refusals and next steps.
 | `detail="melody"`, `track` | The notes an instrument track plays, numbered, with their velocities, and the `melody` a fit and an expression are written with. See `lyrics`. |
 
 - **To correct a few notes, points or messages, use `patch_midi`** (see `editing`): it leaves the rest of the clip or list alone.
-- **Before rewriting a clip, read it with `detail="clip"`.** Change that and send all of it back. A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
-- Lists, clips and section fields can be sent back as read. An entry names its place by `section` and the `bar` in it; song bars (`bars`, `start_bar`) are for reading and listening.
+- **Before rewriting a clip, read it with `detail="clip"`.** A clip rebuilt from `detail="notes"` loses its automation, note lyrics and release velocities.
+- Use the editable data from a read, never the entire reply. For `write_clips` send the edited `clip` inside `clips`. A null clip means there is none yet. For `set_structure` identify the row by `name` and give the fields to change. For a whole list, retain unrelated entries. An address names the `section` and the `bar` within it. Song bars count over the work for selections, listening, reads and range edits. See `structure` and `editing`.
 - Each `detail` takes only the arguments in its row; others are refused (`BAD_ARGUMENT`). `get_state` shows the song as it is now; an earlier state cannot be read (see `history`).
 - Read little: one track and one section at a time.
 
@@ -69,11 +69,11 @@ See `errors` for refusals and next steps.
 
 ## MIDI files
 
-Edits change the song, not a file: no MIDI file is written until someone asks for one. `export_midi` writes MIDI named for the active work in `exports/`, or with `at_revision` that revision in `exports/at-NNNNNN/`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
+Edits stay in the work file. Export a separate MIDI file only on request. `export_midi` writes MIDI named for the active work in `exports/`, or with `at_revision` that revision in `exports/at-NNNNNN/`. Its `revision` is the one the file holds, even when the song changes while it is written. If a file is already there, only the person's Replace in a dialog on their computer replaces it; otherwise the answer is `EXPORT_FAILED`, saying why (see `errors`).
 
 A MIDI file has no place for `key_bend` curves, `synthesizer` settings and the reverb type `spessa1`. The answer's `not_in_file` names each one the song has, such as `synthesizer.gain`, `Lead.system_exclusive.synthesizer.gain` (one an entry places) or `Lead.key_bend`: tell the person that the file plays without them.
 
-What else the file says of an instrument track is yours to write with `set_track` (and `create_track`, but `texts`): `program_name`, `device_name` and `midi_instrument_name` (its instrument's name when left out), `file_author` (the text naming who wrote it, the agents of its clips when left out; `""` sends none), and `texts` placed on it, each a `text`, or a `lyric`, `marker` or `cue` by its `kind`. An `instrument_changes` entry can give its own `program_name` and `midi_instrument_name`.
+For instrument track metadata use `create_track` or `set_track` with `program_name`, `device_name`, `midi_instrument_name` (the instrument's name when omitted) and `file_author` (the agents who wrote its clips when omitted, `""` to send none). Use `set_track` to place `texts` on an instrument track. Each entry has a `text` and its `kind` can also indicate a `lyric`, `marker` or `cue`. An `instrument_changes` entry can give its own `program_name` and `midi_instrument_name`.
 
 ## Writing notes
 
@@ -96,7 +96,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 | `channel`, `port` | Optional: the MIDI channel the note goes to, 1–16, and its port when that is another, for a note that is to sound apart from the rest of the track (see Ports and channels in `channel`). Left out, the track's own. |
 | `tick_order`, `end_tick_order` | Optional whole numbers, 0 when left out: when the note's start and its end go out among what the track sends at their ticks (see Order at one tick in `channel`). |
 
-**Use ticks for a played feel.** Note names like `4n` and tick 0 put every note on the grid. Give `position` with a tick offset (`1:1:7`) and `duration` in ticks (`444`). A negative tick can move the start back by up to one tick less than a beat (−479 in 4/4 or −239 in 6/8). For example, `2:1:-6` is six ticks before bar 2. See `performance`.
+**Timing.** A duration such as `4n` sets length independently of the start. To offset an attack, give `position` a tick offset such as `1:1:7`. For finer control over length use ticks such as `444`. A negative tick can move the start back by up to one tick less than a beat (−479 in 4/4 or −239 in 6/8). For example, `2:1:-6` is six ticks before bar 2. See `performance`.
 
 **Whole numbers.** Use integers for ticks, velocities, controller values and mix settings. For fractional values check the field rules in `automation`, `channel`, `tempo` and `mix`. Milliseconds to ticks: see `performance`.
 
@@ -108,7 +108,7 @@ A clip takes exactly `section`, `kind` (always `"notes"`), `notes`, the automati
 - **A section plays once.** Music that comes again is another section, made with `copy_of`, which you then edit by itself. See `structure`, and `directions` for the vocals to check first.
 - **Values last.** A pedal, bend, controller, tempo or key goes on until something else is written, across sections too. See `automation` and `tempo`.
 - **Bends stay within the bend range**: ±2 semitones unless the track sets `bend_range` (see `mix`) or an entry gives another where the bend plays (see `channel`).
-- **Drum tracks.** The first takes MIDI channel 10; on another channel a kit is made a drum part (a Roland GS message; see Ports and channels in `channel`). A track cannot change between drums and a pitched instrument.
+- **Drum tracks.** Automatic assignment tries channel 10 first. For setup on another channel see Ports and channels in `channel`. A track cannot change between drums and a pitched instrument.
 - **Channels.** A new track takes a free MIDI channel, on a further port when port 1 is full, or the `port` and `channel` you give. Vocals use none. The studio plays every port. Some other players play port 1 alone, or all ports on the same 16 channels: tell the person when `detail="track"` shows a `port` above 1 (see `channel`).
 
 ## What the export adds by itself
@@ -117,10 +117,6 @@ A starting instrument and mix, channels and names. With `instrument_at_start: fa
 
 ## Checking your work
 
-After writing, run `check_midi` over the bars (see `editing`). It finds same-pitch notes that overlap, notes that start no voice and values that change under a held note, among others. Change what is not meant. Then read back with `get_state` and check:
+Read back the affected settings, notes and automation. Use `check_midi` on the relevant bars to locate overlaps, silent attacks or changes under held notes. Check `not_checked` for missing evidence. These findings can describe intentional music. Even spacing and equal velocities are valid choices.
 
-- notes are not all on tick 0 and not all the same velocity;
-- nothing is outside the instrument's sensible range (`get_sounds` with `keys=true` gives the keys the sound has a zone for, see `instruments`);
-- the clip's `automation` lists the curves you meant.
-
-Then ask the person to listen in the studio.
+For a sound's key and velocity zones, give `get_sounds` a `program` or `search` together with `keys=true`. A zone alone cannot tell you whether the note sounded. Use the performed read to check message order, routing and receiver values, then listen when possible. Report the change and any limits.

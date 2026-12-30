@@ -552,7 +552,7 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
         "and parameters (NRPN values; 'fine': true on a curve sends the LSB with every value) (get_guide('automation')); unset: names of those fields to take away whole, kept points included. "
         "A note and a curve go to the track's channel, or to the one they name: 'channel': 2, with 'port' when it is another (a guitar's strings bent apart: a channel each, and a bend curve for each). "
         "Nothing is written if any clip is wrong; the error says where. "
-        "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') to make it sound played."
+        "Only the track's owner may write: a new track is the main agent's, and the person can lock it in the studio (owner human) and unlock it again. Read get_guide('tools') for the full format and get_guide('performance') for optional timing and dynamics techniques."
     )
     def write_clips(track: str, clips: list[dict[str, Any]]) -> dict[str, Any]:
         return write_answer(store.append(caller(), CLIPS_WRITTEN, {"track": track, "clips": clips}))
@@ -945,8 +945,8 @@ def register_tools(mcp: BandroomServer, store: EventStore, ws: Workspace) -> Non
 
     @tool(
         "Read the composing guide",
-        "Read the composing guide: how to use the Bandroom tools, what a song can express, and how to make "
-        "notes sound played rather than mechanical. Without topic: the overview and the list of topics. "
+        "Read the composing guide for tool instructions, musical controls and optional performance techniques. "
+        "Omit topic for the overview and the list of topics. "
         "Read it at startup for project manuals and before writing music. With manual alone, preview the installed proposal and get its offer ID "
         "for update_manual. Read the active manual at its project path through the host. "
         "block, in place of topic: every setting of one block of the synthesizer, with the values it takes and the systems it runs in: "

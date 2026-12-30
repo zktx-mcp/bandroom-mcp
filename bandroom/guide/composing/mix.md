@@ -26,8 +26,8 @@ Each track, instrument or vocal, has five mix settings: volume, pan, and the rev
 | Setting | Values | Meaning |
 |---|---|---|
 | `volume` | 0–127 | The track's volume in the song. Balance the tracks with this; shape phrases with velocity and expression. |
-| `pan` | 0–127 | 0 far left, 64 center, 127 far right. A vocal track is fully left from 32 down and fully right from 96 up, as an instrument is unless its soundfont or its own settings also place it; levels between are the places on the way. Keep bass, kick and the lead near the center; spread the rest so instruments in the same register do not sit on top of each other. |
-| `reverb` | 0–127 | How much of the track goes to the reverb: more for strings, pads and choirs, little for bass and kick. A drier track sounds closer. |
+| `pan` | 0–127 | 0 far left, 64 center, 127 far right. A vocal track is fully left from 32 down and fully right from 96 up, as an instrument is unless its soundfont or its own settings also place it; levels between are the places on the way. Panning can separate instruments in the same register. |
+| `reverb` | 0–127 | How much of the track goes to the reverb. A drier track can sound closer. |
 | `chorus` | 0–127 | Chorus send: widens guitars, electric pianos and pads. 0 unless you set it. |
 | `delay` | 0–127 | Delay send: echoes for a lead, a guitar or a synth line. 0 unless you set it. |
 
@@ -108,12 +108,12 @@ Equalizer, one for all the instrument tracks:
 - An instrument track's pan and sends are in a MIDI or RMIDI file as the same numbers, but another player may answer them differently, even with the same soundfont: it may need a pan further from 64 to reach the side, or send more or less to its reverb and chorus at the same number. Listen to the file in the player it is meant for and adjust it there if needed. The WAV file holds the studio's own sound.
 - GS has no message for `spessa1`. The studio, `listen` and the WAV file play it; a MIDI or RMIDI file has the reverb's other settings without that type, so it plays them on the reverb it had before (`hall2` at the start), and `export_midi` lists `reverb.type` in `not_in_file`. Where the file must sound alike, choose one of the eight.
 
-## How to use it
+## Ways to compare a mix
 
-- **One room for the song.** Pick the reverb for the style: a small room or plate for an intimate or dry sound, a hall with a longer `time` for ballads and orchestral pieces.
-- **Depth comes from the sends.** More `reverb` puts an instrument further back: pads and strings far, the lead and piano nearer, bass and kick almost dry.
-- **Width comes from pan.** Spread instruments that share a register to opposite sides; keep the low end and the lead in the middle.
-- **Balance with `volume`, not with velocity.** Velocity also changes the tone; `volume` only the volume.
+- **Space.** Compare a small room or plate with a hall using a longer `time`. A shared change affects every track that sends to that effect.
+- **Depth.** To move just one part farther back, try increasing its `reverb` send if it reaches the effect. For example, you could keep a lead dry and give the strings a longer sense of space.
+- **Width.** One option is to keep bass and lead near the center and spread other parts left and right.
+- **Level.** Use `volume` for a base level change. Velocity can also change a note's tone and attack.
 - A drum track given no channel takes a free one (channel 10 first), so its mix is heard as its own. One you put on a channel another track uses shares what is heard there (see Track settings above).
 
 ## What the export adds by itself

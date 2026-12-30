@@ -37,7 +37,7 @@ Make a section of its own for each time a passage plays. `copy_of` starts one fr
 
 A copy that takes in a vocal track adds the words it sings in those bars to its text, on the copied notes, with their marks and expression, and fits the whole text to the new melody. Name its guide in `copy_tracks` too when you use it. Adding a guide's notes without its vocal changes the melody and leaves the fit stale (`lyrics_stale`).
 
-The copy is refused (`BAD_LYRICS`), and nothing is written, when what the vocal sings there cannot go with it. Leave the vocal out with `copy_tracks`, or do this first:
+The copy is refused (`BAD_LYRICS`) when the sung words cannot go with it. Nothing is written. Resolve this within the creator's instructions. Only exclude the vocal with `copy_tracks` or refit the words if authorized. Check the reason first.
 
 - Its guide is left out: name the guide too.
 - Its fit is stale, and its guide has notes written in those bars: which words belong to them is not known. Fit the words again. If it is stale because a section was set aside, put that section back in the order in one call and copy it in the next. Setting it aside again leaves the fit stale again.
@@ -78,6 +78,8 @@ Read a section with `get_state`, `detail="section"`: its fields come as written 
 Separate bars with `|`. An opening or closing barline is optional. An empty bar is chordless. A single chord fills its bar. Several untimed chords share it equally. To give beats, write them for every chord in the bar, for example `Dm7:3 G7:1` in 4/4. Durations must be positive and fill the bar. Only a terminal number after a colon gives timing, so C:(3,5,b7) is a chord name. Chords follow the section grid. They are a chart to read: no note, pedal or other message comes from them. Read charts in song or section detail.
 
 ## Editing signatures
+
+A tool choice describes what Bandroom permits. Explain any loss or change of timing and ask if the creator has not delegated that choice.
 
 Ordinary edits and `delete` keep surviving items at their written bar, beat and tick. Changing the beat unit or the lengths of earlier bars can shift when they sound. Untimed chords share the changed bar, and surviving timed starts keep their written beats. A change of a section's signature that would lose something gives `TIME_SIG_RESOLUTION_REQUIRED`. Changing the order or the number of bars never asks. Read the error's `affected` sections, their `items` and the `choices` each section takes. If you don't resend, the song stays as it is.
 

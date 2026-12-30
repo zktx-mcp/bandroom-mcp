@@ -3,7 +3,7 @@
 With nothing written, the engine sings a vocal track its own way: a DiffSinger voicebank's models shape the pitch and tone, a Classic one sings the notes as they are. `write_expression` adds what the person asks for on top: louder toward the end of a phrase, a scoop into a note, a slow vibrato, a breathier verse. It is kept on the vocal track, apart from its words, its voice, its `mix` and its guide, and is heard once the track is rendered again (`sing`).
 
 - Write what was asked for, and only there. When the person points at one place afterwards, change those notes and leave the rest as it is.
-- What the guide plays is a good first take of how the melody goes: read it and write it onto the vocal (below). It is yours to write: a guide's playing never reaches the voice by itself, and a later change to the guide changes nothing written.
+- When asked to follow the guide, read its playing and write the requested gestures on the vocal. Respect any exceptions. Later guide edits never rewrite vocal expression.
 - "Start over from the guide" is one call with `replace` true and the new `notes`: the whole expression of that track is written anew. Its words, voice, vocoder and mix, the memos and the other tracks stay.
 
 ## Naming the notes
@@ -87,10 +87,10 @@ What is written for a single sound reaches the sound of its number. A color or `
 - `map` says what the values held mean for the control: `[value held, value written]` pairs, straight between them. It is yours to choose by the guide's sound and the voice; there is no one right table. `"bend": {"from_guide": "bend"}` needs none: a bend of the channel or of the key is the same pitch on the voice.
 - Two sources can be added into one line: `{"from_guide": [{...}, {...}]}`.
 
-Which goes where:
+Possible interpretations depend on what the creator wants and how the selected sound responds.
 
 - A phrase's swell in `expression` (CC 11) is `dyn`. A note struck harder is `accent`: velocity is one value for the note. On most instruments it is heard in the attack, while `accent` holds the whole note louder: for a stress on its start alone, write `dyn` points that come back down.
-- **Write one gesture once.** When the same crescendo is in the velocities and in CC 11, or in `breath` and `expression`, take the one that carries it. Adding both makes it twice as large.
+- **Write one gesture once.** When the same crescendo is in the velocities and in CC 11, or in `breath` and `expression`, take the one that carries it. Adding both can exaggerate the change.
 - Bends go to `bend`; a scoop or slide between two notes may sit better as `glide`. Vibrato played with `modulation` is written as `vibrato`, with the length, speed and depth the person wants.
 - Velocity is not `vel` (how fast a consonant is sung), loudness is not `tenc` (how pressed the voice is), and `breath` (CC 2) is not `brec` (how much breath is heard). Write those from what the person says of the voice.
 - The guide's volume, pan, effects and mute are its place in the mix and are never read: the vocal track has its own `mix`.
@@ -99,9 +99,11 @@ A DiffSinger voicebank with a pitch model already sings its own bends and vibrat
 
 ## A guide that plays like a voice
 
-A guide is easier to shape, and tells more, when its sound answers to playing as a voice does. When no sound is chosen yet, look at what the soundfont offers: `get_sounds(search="voice")`, `get_sounds(search="expr")`. MuseScore_General, for one, has vocal sounds that swell while a note is held, in bank 17: Voice Oohs Expr. (program 53, counted from 0), Solo Vox Expr. (85), Choir Aahs Expr. (52) and Synth Voice Expr. (54). Offer one; keep the sound the person chose, and an existing guide as it is. A guide needs no track of its own, and any instrument can be one.
+For a new guide, a vocal sound can help preview a line before the singer is chosen. Check the soundfont with `get_sounds(search="voice")`, `get_sounds(search="expr")`. MuseScore_General, for one, has vocal sounds that swell while a note is held, in bank 17: Voice Oohs Expr. (program 53, counted from 0), Solo Vox Expr. (85), Choir Aahs Expr. (52) and Synth Voice Expr. (54). Offer one; keep the sound the person chose, and an existing guide as it is. A guide needs no track of its own, and any instrument can be one.
 
-The sounds of that bank follow CC 2 (`breath`), and may be nearly silent while none is sent. Give the guide's clip in each section a `breath` curve from the section's first note on (see `automation`), then check with `get_state(detail="performed")` and `listen`. How far velocity, `breath` and `expression` move a sound differs from sound to sound: try it, and do not carry numbers over from another one.
+Those expressive sounds can be nearly silent without CC2 (`breath`). Where the guide is yours to write, provide the intended value by the first note and check it at section changes. See `automation`. A preset listing gives no evidence of controller response.
+
+Use `get_state` with `detail="performed"`, the guide `track` and song `bars`. In `sent.messages` check that controller 2 reaches the intended port and channel before the attack, including the order at a shared tick. Receiver values can tell you what was held. Use `listen` or ask the person to check the sound in Studio. The audible effect of velocity, breath and expression varies with the sound.
 
 ## What was sung
 

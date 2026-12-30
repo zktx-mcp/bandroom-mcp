@@ -33,8 +33,8 @@ Controller names:
 | Name | What it does |
 |---|---|
 | `expression` (11) | Loudness inside a phrase: crescendo and decrescendo on held notes, swells. Use this for dynamics over time and leave `volume` for the track's level. |
-| `modulation` (1) | Vibrato depth. Keep it at 0 as a long note starts and raise it later for a natural, delayed vibrato. |
-| `sustain` (64) | Sustain pedal: 127 down, 0 up. Use `step`. No pedal is added for you: a piano part that should ring needs this curve, lifted and pressed again as the harmony changes, and lifted where the part ends. |
+| `modulation` (1) | For delayed vibrato on a sound that responds to modulation, you can start at 0 and raise it during a held note. |
+| `sustain` (64) | Sustain pedal, 127 down and 0 up. Use `step` for distinct changes. Pedalling is optional. A chord or sound choice adds none. |
 | `soft` (67), `sostenuto` (66) | The other piano pedals. |
 | `brightness` (74), `resonance` (71) | Filter cutoff (darker below 64, brighter above) and resonance. |
 | `attack` (73), `release` (72), `decay` (75) | Envelope: below 64 faster, above 64 slower. A slower attack softens entries. |
@@ -42,7 +42,7 @@ Controller names:
 | `portamento` (65), `portamento_time` (5) | Glide between notes: switch on (127) and set the time. |
 | `legato` (68) | With the legato footswitch on (127), a melodic part continues a sounding note without a new attack if the next key arrives before you release the first. Off (0) restores the previous mode. The switch alone cannot choose among several sounding keys held down together. |
 | `volume` (7), `pan` (10), `reverb` (91), `chorus` (93), `delay` (94) | Volume, pan and effect sends, when they must change during a section. |
-| `breath` (2) | Breath controller, for instruments that respond to it. |
+| `breath` (2) | Breath controller. Some expressive sounds need CC2 by the first attack. See the guide instrument example in `expression`. |
 
 Any other controller number may be used, except the reserved ones, which the export writes from proper settings: bank select (0, 32) comes with the instrument (see `instruments`); data entry and parameter numbers (6, 38, 96–101) carry the track's tuning and bend range (see `channel`) and the clip's `parameters`; channel mode messages (120–127) are the track's `mode_messages` (see `channel`). To send one of the first two kinds by itself, exactly where you want it, use the track's `channel_messages` (see `channel`).
 

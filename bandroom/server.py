@@ -25,7 +25,7 @@ from bandroom.workspace import Workspace, command, project_in, project_made_in, 
 INSTRUCTIONS = (
     "Bandroom lets you write music as MIDI with the person. Call `join` first to learn your agent id and role, "
     "then `get_state` to read the song. Before writing or changing music, read `get_guide`: it explains the tools, "
-    "what a song can express, and how to make notes sound played rather than mechanical. "
+    "what a song can express, and optional ways to shape a performance. "
     "When the person talks about 'this part' or 'here', call `get_selection` to see what they selected in the studio. "
     "`listen` gives the audio of song bars; say you heard it only if you actually did. "
     "Every song edit is recorded and listed by `get_history`; the song is changed only by new writes. Errors say where the problem is and, when there is a next step, give it as a `hint`."

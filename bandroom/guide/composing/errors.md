@@ -1,8 +1,10 @@
 # Errors
 
-A refused call answers with what was wrong, where, and what to do. For example, `set_track` with a mode message in bar 12 of an 8-bar section gives `code` `BAD_MODE_MESSAGE`, `where` `mode_messages[0].bar` and a `hint` saying how many bars the section plays. Fix the part `where` names and send the whole call again.
+A refused call answers with what was wrong, where, and what to do. For example, `set_track` with a mode message in bar 12 of an 8-bar section gives `code` `BAD_MODE_MESSAGE`, `where` `mode_messages[0].bar` and a `hint` saying how many bars the section plays. Check the intended location before correcting the input.
 
-Errors include `code`, `message`, `where` and `hint`; `affected` can name sections or tracks. A validation refusal records nothing. After an unexpected failure, `get_history` shows whether an edit was recorded. A hint grants no permission: choices not left to you are the person's.
+Read `code`, `message`, `where` and `hint` first. Some replies name `affected` sections or tracks. A validation refusal records no edit. Correct an input and resend the call within the creator's instructions. A hint grants no permission. If a choice would change the intended result or needs the person, explain its effect and ask.
+
+If an outcome is uncertain, check the active work and the relevant state before retrying. Use `get_history` for recorded edits, not for exports, manual choices or render results. Use `bandroom-mcp doctor` for missing tools or unresolved environment problems, following the server's command line for this installation. If the problem persists, stop the affected task and tell the person what is needed. Never bypass the tools by reading or editing the song files.
 
 | Code | Means | Do |
 |---|---|---|
@@ -62,7 +64,7 @@ Errors include `code`, `message`, `where` and `hint`; `affected` can name sectio
 | `OUTSIDE_PROJECT` | The export destination leads outside the project. No file was written. | Ask the person to make `exports/` a folder inside the project. |
 | `PROJECT_REPLACED` | The folder no longer holds the project opened there (moved or swapped). Nothing in it was read or changed; a waiting export wrote no file, and `listen` gave no audio. | Tell the person; restarting Bandroom in that folder opens it. |
 | `WORK_REPLACED` | The active work changed. A pending export wrote no file. | Wait for `join` or the default `get_state` summary and decide again from that song. |
-| `NO_WORK`, `WORK_AMBIGUOUS` | The target is missing, the choice cannot be read or several works have no active choice. | Check `get_works`. On request open the intended file or create a new song. |
+| `NO_WORK`, `WORK_AMBIGUOUS` | There is no work, the target is missing, the choice cannot be read or several works have no active choice. | Check `get_works`. On request open the intended file or create a new song. |
 | `WORK_MISNAMED`, `BAD_EVENT_LOG` | An entry is a link, has the wrong kind or cannot be read as a song. A work with several hard links cannot be edited independently. | Leave the files untouched. For hard links ask the person to check for another name, possibly a hidden temporary file in `work/`. |
 | `WORK_EXISTS` | The destination filename is taken. | Choose a new name. |
 | `NO_SUCH_SAVE_POINT` | The point ID is absent from this work. | Check the active file and `get_save_points` for the intended song. |

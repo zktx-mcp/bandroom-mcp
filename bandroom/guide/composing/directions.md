@@ -1,96 +1,67 @@
-# Directions: carrying out "make this part …"
+# Directions for a passage
 
-The person makes a selection (see `get_selection`) and gives a direction, often in musical terms or in plain words. This topic says how to carry each one out. A song holds notes (start, length, pitch, velocity) and automation (controllers such as expression, pitch bend, pressure; see `automation`). A note's velocity is fixed when it starts, so loudness that changes while notes are held is written as an `expression` curve.
-
-The tables are for instrument tracks. When the selection is a vocal track, the same direction is written for the notes it sings with `write_expression` (see `expression`): a crescendo as a `dyn` line, an accent as `accent`, a scoop as `glide` or `bend`, vibrato as `vibrato`. Its guide stays as it is, and the change is heard once the track is rendered again.
+Start with what the creator wants to hear and where. A description like "the piano covers the voice" can be a request for an assessment, a mix change or a different part. Follow the conversation. Ask only when the distinction still matters. A request for advice alone authorizes no edit.
 
 ## What they selected
 
-Shift+drag on the studio’s track lanes marks tracks and whole bars. Shift+click there marks one bar. `get_selection` reads those marks. It cannot read Track focus or Mix picks (a Shift range of names too): if the person means those, check which names they mean before acting (see `mix`).
+Use `get_selection` for "here" or "this part". Shift+drag on Studio lanes marks tracks and whole bars. Shift+click marks one bar. Track focus and Mix picks are separate and are not reported. The person can also name a passage directly, such as `Piano@9-16` for song bars or `Drums@A` for section A.
 
-`get_selection` returns
+Read `selection` in the reply. It is null when nothing is marked. Read these fields when present.
 
-- `tracks`, `bars` (a range counted over the whole song, from 1; also as the numbers `from_bar` and `to_bar`) and `labels` such as `Piano@9-16`;
-- `sections`: each section the bars cross, with `bars_in_section` (its own bars, as clips and addresses count them) and `whole_section`, true when all of what it plays is selected;
-- `written_into` when notes written to start before the selection last into it: per track, the `section` whose clip holds them and how many. It says where they are written, not whether they still sound there (a mode message may cut them, a pedal hold them). To change them, change that section's clip;
-- `song_changed_since` compares the current revision with `selected_at_revision`. Even a tag or memo can advance the revision. Check that the selection still points at what the person means.
-
-A vocal track has no clip and is its own target; never change its guide for it.
-
-`selection` is null when nothing is selected. The person may also name a selection directly: `Piano@9-16` (bars 9–16 of the whole song) or `Drums@A` (section A). Several are separated by commas, as the studio's Copy gives them: `Grand Piano@9-16, Lead Vox@9-16`.
+- `tracks`, `bars`, `from_bar`, `to_bar` and `labels` such as `Grand Piano@9-16, Lead Vox@9-16`. These bars count over the song from 1.
+- `sections`, with `bars_in_section` for positions in a clip or list, and `whole_section` when all the section's playing bars are selected.
+- `written_into` when notes started earlier and extend into the selection. It gives their source section and count per track. Check the earlier clip before touching those notes. Pedals and mode messages can change how long a sound lasts.
+- `song_changed_since`, comparing the current revision with `selected_at_revision`. Even a memo can advance the revision. Verify that the marked bars still contain the intended music.
 
 ## The person's own words
 
-The tables below give the usual musical terms and a few plain ways of saying them. The person may say it their own way, in any language. When what they mean by an expression is settled (they explain it, or you ask and they answer), write it as a tag (see `tags`) on the tracks and bars it is meant for, or on the whole song, for example "'lift it' means a crescendo with a fuller texture". From then on, in this conversation and in later ones, read that expression by the memos of the tags on the part you are changing and on the whole song: `get_tags` with no arguments lists them all with their memos. A memo counts by where its tag is, not by when it was written. When the person changes what it means, change that memo (`write_memo` with `memo`); if it is not yours, ask them to change it in the studio. If memos that apply to the part you are changing (on it, or on the whole song) give the expression different meanings, do not choose by their order: ask the person.
+Read `get_tags()` for passage and whole-song memos. A track filter omits whole-song tags. Interpret memos in context, giving priority to the creator's current request. If "lift it" means stronger attacks here, that need not set a rule for the whole song.
 
-## Before changing notes or automation
+Keep a lasting direction for this song on the intended bars or the whole song with a tag. To revise your own memo use `write_memo` with its number. If the person wrote or rewrote it, reply separately or ask them to edit it. See `tags`. A reusable method belongs in a user skill when requested. Never turn a one-time clarification into an automatic edit or standing instruction.
 
-1. Read the selection. For individual notes, points or a range, read `get_state` with `detail="performed"`, `track` and `bars`, then use the targets in `written` with `patch_midi` (see `editing`). Before rewriting a clip with `write_clips`, read `detail="clip"` to keep the rest intact. For vocals read `detail="lyrics"`.
-2. A section plays once, so a change to its clips changes only that passage. When the same music comes again in other sections (often copies, named alike), and the person may mean it everywhere, ask which sections to edit.
-3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
+## Choose the scope of the change
+
+- **Instrument notes or curves.** Use `get_state` with `detail="performed"`, `track` and song `bars`. Take individual targets from `written.items` for `patch_midi` (see `editing`). For new material edit the complete `clip` from `detail="clip"` and send it with `write_clips`. Preserve unrelated entries. Check shared channels and whether a curve will affect the next passage.
+- **How a vocal phrase is sung.** Read `detail="lyrics"` and its guide's `detail="melody"`. With a current fit use `write_expression` on the vocal you own. Options include `dyn` for a swell, `accent` for stress, `glide` or `bend` for a scoop and `vibrato` for a held note. This leaves the guide and recording unchanged. A new render is needed to hear new expression. See `expression` and `singing`.
+- **A whole track.** Use `set_track` for base levels, pan or sends on either kind of track. Studio's linked volume belongs to the person. `set_effects` changes effects shared across the song. See `mix`.
+- **Repeated music.** Each section plays once. Its copies can be edited independently. Establish which appearances the person means. A note can extend beyond a section, and values can carry into later sections.
 
 ## Changing the arrangement
 
-Repeating, inserting, cutting or moving a passage is one `set_structure` call: a copy for each time the music comes again (`copy_of`, `copy_bars`), and the new `order` (see `structure`).
+For a change of playing order use `set_structure` with `order` and, for each repeat, a new section using `copy_of` and optionally `copy_bars`. See `structure`. Read song detail first for affected vocals and guides, including muted and locked tracks. A copy can carry sung words and expression along with the guide. Check `copy_tracks` and ownership. Changing a guide's melody can leave a fit stale. Explain consequences outside the request before proceeding. Only the person can unlock a track.
 
-**Check vocals first.** Even a change for the drums can affect a vocal on another track, because a vocal is fitted to its guide's whole melody. Use `get_state` with `detail="song"` to find the vocals and guides, including unselected, muted or locked tracks. A copy that takes in the guide takes in the vocal's words and expression too, unless `copy_tracks` leaves it out. Moving or cutting a section with guide notes can leave the fit stale. Explain what would stop applying. If that effect is unclear or outside the person's instructions, ask before changing anything. A lock still prevents you from writing that vocal or asking it to sing. Only the person can unlock it.
+Compare the performed bars before and after each new join. Tempo, key, controllers, bends and sounds can continue across it. Recheck the selection, each affected fit and `expression.not_sung`. A saved vocal keeps its original timing. Listening to it cannot verify a future render.
 
-Values last until something changes them (tempo, key, controllers, bends, sounds), so what comes after a passage that was moved, inserted or cut can start from other values than before. Compare `detail="performed"` for the bars after each new join with what you read before, and write the values that passage needs at its start.
+## Ways to interpret a direction
 
-After the change, read `get_selection` again. The selected bars may hold other music now. Recheck each affected vocal's fit, sung notes and `expression.not_sung` in lyrics detail. A saved recording still plays as before, so listening alone cannot check the next render. Tell the person what changed and ask them to listen.
+These are options for instrument tracks. Use the creator's phrasing and the selected sound's response. The example values are starting points. Keep velocity within 1–127 and controller levels within 0–127. Change notes, timing or arrangement only where delegated.
 
-## Loudness
+### Loudness
 
-| Direction | Also said as | How |
-|---|---|---|
-| Crescendo (cresc., <) | Getting louder, build up | Raise velocities gradually across the selection, from the current level to about 25–40 higher (cap at 120). Follow a curve that rises slowly at first and faster near the end; a straight ramp sounds mechanical. |
-| Decrescendo, diminuendo (dim., >) | Getting softer, fade | The reverse: fall by about 25–40, faster at the start, gentler at the end. A long fade can also drop instruments one by one (lowest velocities first). |
-| Swell (< >) | Rise and fall | Crescendo to the middle (or the highest note), decrescendo after. |
-| Subito piano / forte | Suddenly soft / loud | Change the level at the first note of the selection, with no ramp. |
-| Piano, pianissimo, forte, … | Softer, louder | Scale the whole selection: p ≈ 50–65, pp ≈ 35–50, mf ≈ 75–85, f ≈ 90–105, ff ≈ 105–120. Keep the accents relative to each other. On a sustained part that has an `expression` curve, scale the curve's values by the same proportion (softer: about 0.7–0.8) and the velocities a little less; if it has no curve, add one at a lower level. |
-| Balance | "The piano is too loud" | Scale that track only, by about 10–20%, and keep its shape. |
-
-Tips:
-
-- Change velocities relative to what is there: multiply and add, do not overwrite with one value, or the phrasing and accents disappear.
-- On sustained instruments (strings, winds, pads, voice-like leads) write the crescendo as an `expression` curve across the selection, with `shape: "smooth"`, and keep the note velocities as they are. On struck or plucked instruments (piano, guitar, drums) a note cannot grow after it starts: raise the velocities note by note.
-- For both together (a string section that also plays new notes), raise velocities a little and let the expression curve do most of the work.
-- A crescendo is more convincing when the texture grows too: more notes per beat, a wider voicing, an instrument joining near the end.
-
-## Length and attack
-
-| Direction | Also said as | How |
-|---|---|---|
-| Staccato | Short, detached | Lengths to 40–60% of the time until the next note; vary a little. |
-| Legato | Smooth, connected | Each note reaches the next note's start, or overlaps it by a few milliseconds. A note a vocal sings ends at or before the next one it sings starts (see `singing`). |
-| Tenuto | Held, full value | Lengths to about 95–100% of the gap to the next note. |
-| Vibrato | More / less vibrato, wobble | A `modulation` curve: 0 at the start of a long note, rising to 30–70 in its second half. No vibrato on short notes. |
-| Scoop, fall, slide | Bend into / out of the note | A `bend` curve: start 0.3–1 semitone below and reach 0 within 60–120 ticks (scoop), or drop at the very end (fall). Within the track's bend range (±2 unless `bend_range` is set; see `mix`). |
-| Pedal | More pedal, less pedal, dry | A `sustain` curve with `step`: 127 down, 0 up, usually lifted and pressed again at each chord change. A piano has no pedal but the one you write, and it stays down until a 0 (see `automation`). |
-| Accent (>) | Stress this note | +15–25 velocity on that note; slightly shorter than its neighbours so it stands out. |
-| Marcato, sforzando | Strong accent | +25–35 velocity, short, and the next notes a little softer. |
-| Fermata | Hold, pause | Dip the tempo around the note with the section's `tempo_map` (ramp down into it, back to tempo after it), so the instruments wait together. A saved vocal keeps its original timing. Lengthening one instrument’s note alone leaves the others running on. |
-
-## Feel and time
-
-| Direction | Also said as | How |
-|---|---|---|
-| Looser, more human | Less stiff | Apply the performance pass from `performance` to the selection. |
-| Tighter | Cleaner, more together | Move the notes back towards the grid by half to two thirds of their offset; narrow the velocity spread. |
-| Laid back / ahead | Behind the beat, ahead of the beat | Move the whole selection later / earlier by 5–15 ms (more on the backbeat). |
-| Ritardando, accelerando | Slow down, speed up | Tempo marks with `ramp` in the section (`set_structure`, see `tempo`): a plain mark where it begins, a ramped one where it arrives. Typical ritardando at an ending: down to 70–80% of the tempo over 2–4 bars. The new tempo goes on into the next section, so give that its `bpm` to go back. Read the current `tempo_map` first and send the whole list back. |
-
-## Texture
-
-| Direction | How |
+| Direction | Possible approach |
 |---|---|
-| Thinner, emptier | Remove the inner notes of chords, or the doubling octave; or drop a track from the selection. |
-| Fuller, bigger | Add an octave doubling, widen the voicing, or add notes on the off-beats. |
-| Simpler | Fewer notes per beat: keep the strong-beat notes, drop the passing ones. |
-| Busier | Fill rests with passing notes or a repeated figure. |
+| Crescendo or decrescendo | For successive attacks, raise or lower velocities across the passage, for example by 25–40 overall. For a held note, use an `expression` curve if the sound responds. A straight ramp and a smooth curve give different shapes. |
+| Swell | Rise toward a chosen note, then fall. Preserve existing accents when scaling a phrase. |
+| Subito piano or forte | Change level at the intended attack without a preceding ramp. |
+| Softer or louder | For example, scale existing velocities to 70–80% for softer attacks. This can change the tone. For a balance change across the song, adjust the track's base volume instead. |
+| Fade | Shape a volume or expression curve. Let it hold or write the next passage's starting level as intended. Removing voices changes the arrangement. |
 
-## Whole-track changes, and what to report
+### Length and attack
 
-Use `set_track` to change a track’s volume, pan or effect sends, instrument or vocal, or an instrument track’s sound (see `mix`). `set_effects` changes the effects all those sends share. For tempo changes use `set_structure` (see `tempo`).
+| Direction | Possible approach |
+|---|---|
+| Staccato or tenuto | Try 40–60% of the interval to the next note for detached playing, or 95–100% for a held note. |
+| Legato | Let notes meet or slightly overlap. Notes sung by one vocal must not overlap in time. |
+| Vibrato | Try a `modulation` curve from 0 to 30–70 during a held note. Check whether the sound responds. |
+| Scoop or fall | Use a `bend` curve within the active range. For example, rise from 0.3–1 semitone below the note to zero in 60–120 ticks. See `channel`. |
+| Pedal | Use `sustain` with `step` for down (127) and up (0). Check where it should lift, including across section boundaries. See `automation`. |
+| Accent, marcato or sforzando | Try adding 15–25 velocity to the attack or shortening it relative to its neighbours. |
+| Fermata | To hold one note, change its duration. To slow the instruments together, shape the section's `tempo_map`. The stored vocal recording keeps its timing. |
 
-After the change, say what changed in numbers (selection, tracks, velocity from → to, lengths). Say that you have not heard it, unless you listened to it with `listen` and actually heard the audio; then name the bars and the `revision` you heard (see `listening`). Ask the person to listen to that part.
+### Feel, time and texture
+
+- **Looser or tighter.** Vary the intended attacks or bring them closer to the grid. For a laid-back or ahead-of-beat feel, try moving a group 5–15 ms later or earlier. See `performance` for conversion to ticks.
+- **Ritardando or accelerando.** Place a tempo mark at the start and one with `ramp` at the destination. An ending might slow to 70–80% over 2–4 bars. A tempo persists until changed. Read the current `tempo_map` before replacing it with `set_structure`. See `tempo`.
+- **Thinner or fuller.** Change inner voices, octave doublings or chord spacing. For a simpler or busier rhythm, change passing notes, rests or off-beat figures. Never remove a whole track to thin one passage.
+
+Read the changed material back. Report the tracks, bars and audible intent in the creator's terms, with values when helpful. Say which work, bars and revision you actually heard or what the person can check in Studio (see `listening`).

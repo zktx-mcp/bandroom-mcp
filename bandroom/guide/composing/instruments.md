@@ -33,7 +33,7 @@ A soundfont does not say whether its programs 0–127 are the General MIDI instr
 - `get_sounds` always gives a soundfont's own names. Without `program` or `search` it lists the `sounds` at its program numbers, one each, with `programs_with_variations` and `drum_kits` for the rest.
 - In a General MIDI soundfont the names and families above choose sounds too, and a track starts with the mix of its family. `general_midi` beside a sound is the General MIDI name of its program. A track whose sound goes by that name, in `instrument_name`, gives the file's own name for it as `preset`: the two can differ.
 - In any other, `null` included, a sound is chosen by its own name or its numbers, and is shown by its own name. The tables above do not describe it, and its tracks start with one neutral mix (see `mix`). Its drum kits are still chosen with `"drums"` or by name; the drum numbers above may not fit them.
-- `set_soundfont(general_midi=true, soundfont="piano/Grand.sf2")` writes down what the person says. Look at its sounds with `get_sounds` first, tell the person what the names suggest, and ask. The names alone do not prove it.
+- `set_soundfont(general_midi=true, soundfont="piano/Grand.sf2")` writes down what the person says. If the person has not decided, show what `get_sounds` suggests and ask before marking the file. Names alone cannot establish this.
 - The answer counts for sounds chosen from then on. What tracks already play stays as it is, name and mix too; choose the sound again to take the answer up.
 
 ## Which keys a sound has
@@ -41,7 +41,7 @@ A soundfont does not say whether its programs 0–127 are the General MIDI instr
 `get_sounds(search="cello", keys=true)` gives each sound found its `keys`: the ranges of keys at which the sound has a zone, the entry that names the sample to play, with `velocities` where only some velocities have one. That a key has a zone does not prove that its sample plays. `null` means the synthesizer does not have the sound. The ranges come from the soundfont as the studio's synthesizer reads it.
 
 - They are the keys the synthesizer looks up, not the ones you write. A section's `transpose`, a track's `coarse_tuning` or `key_shift` and other tunings move a note to another key first, and velocity sense moves its velocity. So a written note outside a range can still sound, and one inside it can be silent. `check_midi` tells which of the song's notes start no voice, and the key each was looked up with (see `editing`).
-- They do not say how a key sounds: the top and bottom are often stretched far from the recorded notes, and a real instrument's range is narrower. Check with `listen`.
+- A listed zone cannot tell you how a key sounds or whether a controller shapes it. Check emitted controls with a performed read for the track. Use `listen` for the sound, or ask the person to check those bars. See `expression` for guide sounds that depend on CC2.
 - Give `program` or `search` with `keys`.
 
 ## More sounds in the soundfont

@@ -48,6 +48,6 @@ A successful tag or memo write returns its `revision` and the tag, with `created
 
 ## Using them while composing
 
-- Before changing a part, look for tags on it and on the whole song (`get_tags`) and do what their memos ask, or answer them.
-- A memo the person marked as something to avoid is a warning, not a rule against ever doing it; ask when unsure.
+- Before changing a part, read `get_tags()` for passage and whole-song memos. Use them to interpret the current request. A memo is context for the conversation. It never triggers an edit or a render. Reply when the assignment calls for it. Follow the person's current directions. Ask when conflicting meanings still leave a choice outside your assignment.
+- Respect the scope of a direction to avoid something. A direction about one passage need not apply to other passages.
 - Keep memos short to read: the first line says what it is about; details below it.
