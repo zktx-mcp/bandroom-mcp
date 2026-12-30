@@ -103,6 +103,11 @@ def curve_name(kind: str, number: int | None, *, drums: bool) -> str:
     return kind
 
 
+def named_route(route: Route) -> str:
+    named = " ".join(f"{field} {value}" for field, value in zip(ROUTE_FIELDS, route, strict=True) if value is not None)
+    return f" ({named})" if named else ""
+
+
 # How far apart the filled-in values are, in ticks (480 per quarter note).
 CONTROLLER_STEP = 20
 BEND_STEP = 10
@@ -156,14 +161,6 @@ def controller_number(value: Any, *, where: str) -> int:
     if isinstance(value, str) and value in CONTROLLER_NAMES:
         return CONTROLLER_NAMES[value]
     if is_whole(value, DATA_BYTE_MIN, DATA_BYTE_MAX):
-        if value in RESERVED:
-            raise BandroomError(
-                "COMPILE_ERROR",
-                f"Controller {value} cannot be written in a clip (bank select, data entry, parameter numbers and channel mode messages are reserved)",
-                where=where,
-                hint="Bank select comes with the instrument; tuning and bend range are track settings; NRPN values go in the clip's "
-                "'parameters'; channel mode messages are the track's 'mode_messages' (get_guide('automation')).",
-            )
         return value
     raise BandroomError(
         "COMPILE_ERROR",
@@ -171,6 +168,20 @@ def controller_number(value: Any, *, where: str) -> int:
         where=where,
         hint=f"Use a controller number, {whole_range(DATA_BYTE_MIN, DATA_BYTE_MAX)}, or one of: {', '.join(CONTROLLER_NAMES)}.",
     )
+
+
+def _curve_controller(value: Any, *, where: str) -> int:
+    """A controller a clip may write. A target can also name one reserved for a track's messages."""
+    number = controller_number(value, where=where)
+    if number in RESERVED:
+        raise BandroomError(
+            "COMPILE_ERROR",
+            f"Controller {number} cannot be written in a clip (bank select, data entry, parameter numbers and channel mode messages are reserved)",
+            where=where,
+            hint="Bank select comes with the instrument; tuning and bend range are track settings; NRPN values go in the clip's "
+            "'parameters'; channel mode messages are the track's 'mode_messages' (get_guide('automation')).",
+        )
+    return number
 
 
 def parse_curves(clip: dict[str, Any], grid: Grid, section_ticks: int, *, where: str) -> tuple[list[Curve], list[tuple[Place, NotPlayedError]]]:
@@ -273,7 +284,7 @@ _VALUES: dict[str, tuple[float, float, tuple[bool, str]]] = {
     "pressure": (DATA_BYTE_MIN, DATA_BYTE_MAX, WHOLE),
 }
 # What turns a curve's key (``CurveField.key``) into the number the curve moves.
-_NUMBER_OF: dict[str, Callable[..., int]] = {"controller": controller_number, "pitch": parse_pitch, "nrpn": _nrpn_number}
+_NUMBER_OF: dict[str, Callable[..., int]] = {"controller": _curve_controller, "pitch": parse_pitch, "nrpn": _nrpn_number}
 
 
 def _points(

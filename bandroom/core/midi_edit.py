@@ -9,7 +9,7 @@ changes the moves beside it, and a parameter's curve sends the data entry LSB wi
 fraction (``dsl.automation``), and goes on doing so when that one is changed or deleted (``FINE``).
 
 A deletion takes written items only. A move between points outside a range runs through it before and after, and the answer
-names it (``_passing``). A copy of a range takes what is written from a place in it. A note keeps its whole length. A curve's
+names it (``passing``). A copy of a range takes what is written from a place in it. A note keeps its whole length. A curve's
 or a tempo's move that an edge of the range or of a section cuts keeps its own shape inside, as in a copied section
 (``core.copies``), and a tempo's never reaches back before the copy (``_opened``); a value set before the range is no part of
 it. Every tempo mark of the range is a mark of the copy once, wherever the sections it lands in meet
@@ -20,7 +20,7 @@ a copied point joins the curve there of the same thing on the same port and chan
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, TypeVar
 
@@ -28,18 +28,18 @@ from bandroom.core.copies import points_between
 from bandroom.core.fields import require_role
 from bandroom.core.inputs import require_kind, require_owner, track_of
 from bandroom.core.layout import ADDRESS_FIELDS, SECTION_MARKS, Layout, Section, Standing, clip_label, mark_key, mark_tick, packed_address, section_grid, song_layout
-from bandroom.core.midi_items import CLIP_ITEMS, NOTES, Item, Named, curve_names, is_curve, named, says, silent_parts, written_items
+from bandroom.core.midi_items import CLIP_ITEMS, NOTES, Item, Named, curve_names, is_curve, named, says, silent_parts, written_items, written_marks
 from bandroom.core.sound_settings import laid_over, shown_entry
 from bandroom.core.state import KEPT_SILENT, hold, is_drums, track_names_by_id
 from bandroom.core.structure import MARK_CODES, ONE_MARK_HINT, compiled_clip, mark_says, marks_written
 from bandroom.core.tool_input import refuse_unknown
-from bandroom.dsl.automation import Curve, curve_identity, curve_name, curve_number, cut_moves
-from bandroom.dsl.clip_fields import CURVES, CUT_FIELDS, FINE, clip_curves, point_at, point_values
+from bandroom.dsl.automation import Curve, curve_identity, curve_name, cut_moves, named_route
+from bandroom.dsl.clip_fields import CURVES, CUT_FIELDS, FINE, Route, clip_curves, point_at, point_values
 from bandroom.dsl.compile import curve_at, join_points, part_at
 from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import format_position, parse_position, position_numbers
 from bandroom.errors import BandroomError, NotPlayedError, require
-from bandroom.export.tempo import arrival_alone, ramps, section_marks, tempo_before, tempo_between, tempo_points
+from bandroom.export.tempo import arrival_alone, ramps, section_marks, tempo_before, tempo_between, tempo_moves, tempo_points
 
 T = TypeVar("T")
 
@@ -65,17 +65,26 @@ class _Edit:
     entries: list[tuple[dict[str, Any], str]] = field(default_factory=list)
 
 
+_CurveKey = tuple[str, str, str, int | None, Route]  # track, section and curve_identity
+
+
+def _label(state: dict[str, Any], key: _CurveKey) -> str:
+    track, section, field, number, route = key
+    drums = is_drums(state, state["tracks"][track]["instrument"])
+    return f"{clip_label(track, section)} {curve_name(CURVES[field].kind, number, drums=drums)}{named_route(route)}"
+
+
 class _Call:
     """What a call does, clip by clip (a track and a section), list by list (whose, and the list) and mark list by mark
     list (a section and the list); how many items it changes (one that comes out other than it was), deletes and copies; and
-    the curves its copies join, by name, each with whether all its points send more from then on (``FINE``)."""
+    the curves its copies join, by identity, each with whether all its points send more from then on (``FINE``)."""
 
     def __init__(self) -> None:
         self.clips: dict[tuple[str, str], _Edit] = {}
         self.lists: dict[tuple[str | None, str], _Edit] = {}
         self.marks: dict[tuple[str, str], _Edit] = {}
         self.changed = self.deleted = self.copied = 0
-        self.joined: dict[str, bool] = {}
+        self.joined: dict[_CurveKey, bool] = {}
 
     def of(self, holder: str | None, section: str, field_name: str) -> _Edit:
         if field_name in CLIP_ITEMS:
@@ -85,16 +94,16 @@ class _Call:
         return self.lists.setdefault((holder, field_name), _Edit())
 
 
-def midi_patched(state: dict[str, Any], author: str, edits: Any, checked: CheckEntry) -> tuple[str, dict[str, Any]]:
+def midi_patched(state: dict[str, Any], author: str, edits: Any, checked: CheckEntry) -> tuple[str, dict[str, Any], list[Named]]:
     """What a partial edit changed, and what is recorded of it: every clip, list and mark list that is another from then
-    on, whole, how many items it changed, deleted and copied, the curves its copies joined and the moves that run on
-    through the ranges it deleted."""
+    on, whole, how many items it changed, deleted and copied, the curves its copies joined, and the ranges to check
+    for moves that run through them after the call."""
     require(isinstance(edits, list) and bool(edits), "BAD_PAYLOAD", "'edits' must be a non-empty list", where="edits", hint=f"Each edit is one of: {_EXAMPLE}.")
     layout = song_layout(state)
     require(layout.total_bars > 0, "NO_STRUCTURE", "The song has no sections yet, so nothing is written in it", hint="Nothing was written. set_structure writes the song's sections.")
     items_of = cache(lambda holder: written_items(state, layout, holder))
     call = _Call()
-    passing: list[str] = []
+    deleted: list[Named] = []
     asked = False  # whether an edit asks for a change
     for i, edit in enumerate(edits):
         where = f"edits[{i}]"
@@ -106,8 +115,8 @@ def midi_patched(state: dict[str, Any], author: str, edits: Any, checked: CheckE
         if kind == "copy":
             _copy(state, layout, call, found, edit.get("to"), where=where)
             continue
-        through = _passing(state, layout, found) if found.ranged else []
         if not found.items:
+            through = passing(state, [found])
             raise BandroomError("ITEM_MISSING", "Nothing plays from a place in that range by this target", where=f"{where}.{kind}",
                                 hint="Nothing was written. A range reaches only written items that play; an item kept but not played is named by its position." + (
                                     f" Moves between points outside the range run through it ({'; '.join(through)}): change those points, or write one here (write_clips; tempo_map in set_structure)." if through else ""))
@@ -122,7 +131,8 @@ def midi_patched(state: dict[str, Any], author: str, edits: Any, checked: CheckE
             asked = True
         else:
             call.deleted += sum(not (found.ranged and item.kept) for item in found.items)
-            passing += through
+            if found.ranged:
+                deleted.append(found)
     _permitted(state, author, call)
 
     clips: dict[str, dict[str, Any]] = {}
@@ -147,9 +157,8 @@ def midi_patched(state: dict[str, Any], author: str, edits: Any, checked: CheckE
     hold(out, "song_positions", positions.pop(None, None))
     hold(out, "track_positions", positions)
     hold(out, "marks", marks)
-    hold(out, "joined", [name + (": every point of it sends its LSB now" if more else "") for name, more in call.joined.items()])
-    hold(out, "passing", list(dict.fromkeys(passing)))
-    return ", ".join([*song, *sorted(tracks)]), out
+    hold(out, "joined", [_label(state, key) + (": every point of it sends its LSB now" if more else "") for key, more in call.joined.items()])
+    return ", ".join([*song, *sorted(tracks)]), out, deleted
 
 
 def _given(state: dict[str, Any], given: Any, found: Named, *, where: str) -> dict[str, Any]:
@@ -268,7 +277,7 @@ def _clip(state: dict[str, Any], layout: Layout, track: str, section: str, edit:
         at = join_points(out, name, source, points, where=by)
         curve = out[name][at] = _fine_kept(out[name][at], bool(source.get(FINE)))
         if at < there[name]:
-            joined = f"{where} {curve_name(CURVES[name].kind, curve_number(name, curve, where=by), drums=is_drums(state, state['tracks'][track]['instrument']))}"
+            joined = (track, section, *curve_identity(name, curve, where=by))
             call.joined[joined] = call.joined.get(joined, False) or bool(source.get(FINE)) and Place(name, at) not in stood
         if moved:
             placed.update({Place(name, at, n): by for n in range(len(curve["points"]) - len(points), len(curve["points"]))})
@@ -550,8 +559,11 @@ def _opened(marks: list[tuple[int, dict[str, Any]]], bpm: float | None, *, withi
     return [*((0, mark) for mark in here), *later]
 
 
-def _curves(state: dict[str, Any], layout: Layout, found: Named, whole: set[str], section: Section) -> Iterator[tuple[str, int, dict[str, Any], Curve]]:
-    """The curves of a range's lists that play in a section, each with its field and index, as written and as compiled."""
+def _curves(state: dict[str, Any], layout: Layout, found: Named, fields: set[str], section: Section) -> Iterator[tuple[str, int, dict[str, Any], Curve]]:
+    """The curves of a range's lists that play in a section, each with its field and index, as written and as compiled.
+    Only the curve's own fields identify it. The caller decides whether a filter on points reaches the whole curve."""
+    if fields.isdisjoint(CURVES):
+        return
     entry = state["clips"].get(found.holder, {}).get(section.name) if found.holder is not None else None
     if entry is None:
         return
@@ -560,26 +572,36 @@ def _curves(state: dict[str, Any], layout: Layout, found: Named, whole: set[str]
     silent = silent_parts(Standing(section, compiled, is_drums(state, state["tracks"][found.holder]["instrument"])))
     made = {curve.place: curve for curve in compiled.curves if curve.place not in silent}
     for name in CURVES:
-        for i, curve in clip_curves(clip, name) if name in whole else []:
-            if Place(name, i) in made and is_curve(name, curve, found.told_by or {}):
+        if name not in fields:
+            continue
+        names = {key: value for key, value in (found.told_by or {}).items() if key in curve_names(name)}
+        for i, curve in clip_curves(clip, name):
+            if Place(name, i) in made and is_curve(name, curve, names):
                 yield name, i, curve, made[Place(name, i)]
 
 
-def _passing(state: dict[str, Any], layout: Layout, found: Named) -> list[str]:
-    """The moves of a range's lists that run through where it starts with no written item of it: what is left there once
-    every item in it is deleted, by the curve or tempo they are of."""
-    whole, out = _whole(found), []
-    for section, first, last in _crossed(layout, found) if whole else ():
-        start, end = first - section.start_tick, last - section.start_tick
-        for name, _, _, made in _curves(state, layout, found, whole, section):
-            left = replace(made, points=tuple(point for point in made.points if not start <= point.tick < end))
-            if cut_moves(left, start, end)[0] is not None:
-                drums = is_drums(state, state["tracks"][found.holder]["instrument"])
-                out.append(f"{clip_label(found.holder, section.name)} {curve_name(made.kind, made.number, drums=drums)}")  # type: ignore[arg-type]
-        if "tempo_map" in whole and not found.told_by:  # one that picks marks leaves the others with their ramps
-            gone = {item.place for item in found.items if item.section == section.name}
-            marks = [mark for n, mark in enumerate(section.data.get("tempo_map", [])) if Place("tempo_map", n) not in gone]
-            _, tempo = tempo_between(replace(section, data={**section.data, "tempo_map": marks}), tempo_before(state, layout, section.name), start, end)
-            if any(tick == 0 and "from" in mark for tick, mark in tempo):
-                out.append(f"{section.name} tempo")
-    return out
+def passing(state: dict[str, Any], ranges: list[Named]) -> list[str]:
+    """The moves between outside points running through deleted ranges in the finished song. A filter on individual
+    items reaches only curves and tempos that lost an item. On refusal an empty range gets the same hint on the song
+    as it stands, for whole curves and tempo only."""
+    layout = song_layout(state)
+    out: dict[_CurveKey | str, None] = {}
+    marks = []
+    if any("tempo_map" in found.fields for found in ranges):
+        marks = [item for item in written_marks(state, layout) if item.field == "tempo_map"]
+    for found in ranges:
+        whole = _whole(found)
+        lost = {(item.section, *curve_identity(item.field, item.holds, where=item.at)) for item in found.items if item.field in CURVES and item.field not in whole}
+        fields = whole | {key[1] for key in lost}
+        for section, first, last in _crossed(layout, found):
+            start, end = first - section.start_tick, last - section.start_tick
+            for name, _, curve, made in _curves(state, layout, found, fields, section):
+                key = (section.name, *curve_identity(name, curve, where=section.name))
+                if name not in whole and key not in lost:
+                    continue
+                if not any(start <= point.tick < end for point in made.points) and cut_moves(made, start, end)[0] is not None:
+                    out[(found.holder, *key)] = None  # type: ignore[index]
+            if "tempo_map" in whole and (not found.told_by or any(item.section == section.name and item.field == "tempo_map" for item in found.items)):
+                if not any(item.in_range(first, last) for item in marks) and tempo_moves(section, tempo_before(state, layout, section.name), start, end):
+                    out[section.name] = None
+    return [f"{key} tempo" if isinstance(key, str) else _label(state, key) for key in out]

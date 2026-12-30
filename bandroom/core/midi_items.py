@@ -66,6 +66,9 @@ class Item:
         """The song tick a range has it by."""
         return self.tick - 1 if self.arrives and self.tick is not None else self.tick
 
+    def in_range(self, start: int, end: int) -> bool:
+        return self.reach is not None and start <= self.reach < end
+
     @property
     def order(self) -> tuple[int, int, bool]:
         """Where it comes among the items of its list that play: by tick, then by its order there, a ramp's arrival before a
@@ -82,7 +85,7 @@ def written_items(state: dict[str, Any], layout: Layout, holder: str | None) -> 
         for n, entry in enumerate(held.get(field, [])):
             shown = shown_entry(entry, names, layout.names)
             out.append(Item(holder, shown["section"], field, Place(field, n), _address(entry), layout.played_tick(entry), _beside(shown)))
-    return out if holder is not None else [*out, *_marks(state, layout)]
+    return out if holder is not None else [*out, *written_marks(state, layout)]
 
 
 def _address(entry: dict[str, Any]) -> tuple[int, int, int]:
@@ -123,7 +126,7 @@ def _part(clip: dict[str, Any], place: Place) -> dict[str, Any]:
     return {name: value for holds in (curve_at(clip, place), own) for name, value in holds.items() if name not in ("points", "position") and value is not None}
 
 
-def _marks(state: dict[str, Any], layout: Layout) -> list[Item]:
+def written_marks(state: dict[str, Any], layout: Layout) -> list[Item]:
     out = []
     for section, data in sorted((state.get("structure") or {}).get("sections", {}).items()):
         here = layout.by_name.get(section)
@@ -273,7 +276,7 @@ def named(state: dict[str, Any], layout: Layout, items_of: ItemsOf, given: Any, 
         return _one(layout, items_of, given, holder, fields, told_by, where=where)
     require(given.get("nth") is None, "BAD_TARGET", "nth picks among the items at one position", where=f"{where}.nth", hint="Give the position with it.")
     start, end = _range(layout, given, where=where)
-    items = [item for item in items_of(holder) if item.field in fields and item.reach is not None and start <= item.reach < end and _as(item, told_by)]
+    items = [item for item in items_of(holder) if item.field in fields and item.in_range(start, end) and _as(item, told_by)]
     return Named(holder, items, start, end, fields, told_by)
 
 

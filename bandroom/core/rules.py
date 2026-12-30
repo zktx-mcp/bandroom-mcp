@@ -20,7 +20,8 @@ from bandroom.core.fields import UNSET_LISTS, bpm_value, given_name, key_value, 
 from bandroom.core.inputs import find_name, require_kind, require_new_track_name, require_owner, track_of
 from bandroom.core.layout import ADDRESS_FIELDS, Layout, beat_and_tick, clip_label, curve_events, entry_identity, is_closing, song_layout, stored_address
 from bandroom.core.lyrics import LYRICS_FIELDS, vocal_named, vocal_setting, written as lyrics_written
-from bandroom.core.midi_edit import midi_patched
+from bandroom.core.midi_edit import midi_patched, passing
+from bandroom.core.midi_items import Named
 from bandroom.core.sound_settings import bend_range, changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.core.state import (
@@ -60,7 +61,7 @@ _ITEM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
 class Prepared:
     target: str | None
     payload: dict[str, Any]  # as recorded
-    recorded: str  # the payload as the log holds it: the text the state was built from
+    recorded: str  # the payload as the log holds it: including any names reported from the resulting state
     after: dict[str, Any]  # the state once the event is applied, as the next revision
     reached: Callable[[tuple[Any, ...]], bool] | None  # which kept things the call reached (``Reach``), from what it gave
 
@@ -84,6 +85,7 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
     # applied as the log holds it, and read once more for the caller: the state shares no object with anyone
     recorded = canonical_json(normalized)
     normalized = json.loads(recorded)
+    deleted = handed.pop() if type_ == MIDI_PATCHED else []
     within: Reach | None = handed[0] if handed else None  # what the call reached (``Reach``)
     after = clone(state)
     apply_event(after, revision, author, type_, json.loads(recorded))
@@ -100,6 +102,10 @@ def prepare(state: dict[str, Any], author: str, type_: str, payload: dict[str, A
         for part in _patched_parts(normalized):
             _check_bends(state, after, part)
             _check_end(state, after, part)
+        # Like the counts, the names are for the reply only. They depend on the state after every edit.
+        if deleted and (moves := passing(after, deleted)):
+            normalized["passing"] = moves
+            recorded = canonical_json(normalized)
     return Prepared(target, normalized, recorded, after, within)
 
 
@@ -1262,7 +1268,7 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
 # --- midi_patched ----------------------------------------------------------
 
 
-def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any], list[Named]]:
     """Change, delete and copy written MIDI items (``core.midi_edit``), each checked as the write that gives its clip or
     list whole checks it. A sound a change of ``instrument_changes`` gives is pinned as set_track pins it."""
     check_argument_names("A MIDI edit", p, ("edits",))
@@ -1278,8 +1284,8 @@ def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str
         made = _song_lists(state, layout, given) if holder is None else _track_lists(state, layout, state["tracks"][holder], given)
         return made[field][0]
 
-    target, out = midi_patched(state, author, edits, checked)
-    return target, {**out, **({"library": library} if library else {})}
+    target, out, deleted = midi_patched(state, author, edits, checked)
+    return target, {**out, **({"library": library} if library else {})}, deleted
 
 
 def _patched_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1292,7 +1298,7 @@ def _patched_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 # What checks each event and gives it as recorded: called as an event's handler is (``apply_event``), with the state,
 # the revision the event gets, its author and its payload. It gives the event's target, the payload as recorded and,
-# for a write that gives whole lists or clips, what it reached (``Reach``).
+# for a write that gives whole lists or clips, what it reached (``Reach``). A partial edit gives its deleted ranges.
 _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     PROJECT_CREATED: _project_created,
     SONG_INFO_SET: _song_info_set,

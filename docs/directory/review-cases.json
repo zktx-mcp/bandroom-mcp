@@ -15,7 +15,7 @@
     {
       "description": "Edit a selected passage. In Studio, Shift-click bar 4 on the Piano lane before asking.",
       "prompt": "Make the selected bar softer. Keep all pitches and the other bars unchanged.",
-      "tools_triggered": "get_selection, get_tags, get_state, write_clips",
+      "tools_triggered": "get_selection, get_tags, get_state, patch_midi",
       "expected_behavior": "The assistant identifies bar 4 and reduces its note velocities. The pitches and the first three bars stay the same. Studio shows the new revision."
     },
     {

@@ -25,8 +25,8 @@ The tables below give the usual musical terms and a few plain ways of saying the
 
 ## Before changing notes or automation
 
-1. Read the selection, then the clip of each selected instrument track and section (`get_state`, `detail="clip"`), so nothing in it is lost when you write it back. A vocal track's words and expression: `detail="lyrics"`.
-2. A section plays once, so a change to its clips changes only that passage. When the same music comes again in other sections (often copies, named alike), and the person may mean it everywhere, ask, and write each section's clip.
+1. Read the selection. For individual notes, points or a range, read `get_state` with `detail="performed"`, `track` and `bars`, then use the targets in `written` with `patch_midi` (see `editing`). Before rewriting a clip with `write_clips`, read `detail="clip"` to keep the rest intact. For vocals read `detail="lyrics"`.
+2. A section plays once, so a change to its clips changes only that passage. When the same music comes again in other sections (often copies, named alike), and the person may mean it everywhere, ask which sections to edit.
 3. Say what you will change in one sentence ("velocities in Strings bars 9–16 rise from about 50 to 95"), make the change, and let the person listen.
 
 ## Changing the arrangement

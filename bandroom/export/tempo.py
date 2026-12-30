@@ -15,6 +15,7 @@ jump, reached from nothing before it (``ramps``).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -93,26 +94,43 @@ def _written(section: Section, field: str, list_field: str, mark: dict[str, Any]
     return (list_field, section.id, section.data[list_field].index(mark)) if "bar" in mark else ("section", section.id, field)
 
 
+def _tempo_path(marks: list[tuple[int, dict[str, Any]]], incoming: float) -> Iterator[tuple[int, float, int, dict[str, Any], float, int, list[tuple[int, float]]]]:
+    """For each mark, the tick and tempo it comes from, its tick, the mark and its value, then the end and steps
+    of any cut ramp it holds. The next mark starts from where that ramp leaves off."""
+    at, bpm = 0, incoming
+    for n, (tick, mark) in enumerate(marks):
+        value, onward = _mark_tempos(mark)
+        until, steps = tick, []
+        if "from" in mark:
+            after = marks[n + 1] if n + 1 < len(marks) else None
+            until = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after[0])
+            steps = _goes_through(tick, mark, onward, after)
+        yield at, bpm, tick, mark, value, until, steps
+        at, bpm = until, steps[-1][1] if steps else value
+
+
+def tempo_moves(section: Section, incoming: float, start: int, end: int) -> bool:
+    """Whether a nonconstant ramp runs in this stretch, regardless of where a copy would cut it."""
+    for at, bpm, tick, mark, value, until, _ in _tempo_path(section_marks(section, "bpm", "tempo_map"), incoming):
+        if ramps(mark) and bpm != value and max(start, at) < min(end, tick):
+            return True
+        if "from" in mark and mark["from"][1] != mark["to"][1] and max(start, tick) < min(end, until):
+            return True
+    return False
+
+
 def section_tempo(section: Section, incoming: float) -> list[tuple[int, tuple[float, Written], bool]]:
     """The tempos a section sets, as (tick from its start, (bpm, where it is written), arrives), in order: its marks, and
     the steps of its ramps, counted from each ramp's start, each written by the mark its ramp arrives at, or by the cut
     ramp it is of. ``incoming``: the tempo it is reached with."""
     events: list[tuple[int, tuple[float, Written], bool]] = []
-    at, bpm = 0, incoming
-    marks = section_marks(section, "bpm", "tempo_map")
-    for n, (tick, mark) in enumerate(marks):
-        ramp, (value, onward) = ramps(mark), _mark_tempos(mark)
+    for at, bpm, tick, mark, value, _, steps in _tempo_path(section_marks(section, "bpm", "tempo_map"), incoming):
+        ramp = ramps(mark)
         written = _written(section, "bpm", "tempo_map", mark)
         if ramp:
             events.extend((step, (stepped, written), True) for step, stepped in steps_between(at, bpm, tick, value, RAMP_STEP))
         events.append((tick, (value, written), ramp))
-        at, bpm = tick, value
-        if "from" in mark:
-            after = marks[n + 1] if n + 1 < len(marks) else None
-            for step, stepped in _goes_through(tick, mark, onward, after):
-                events.append((step, (stepped, written), True))
-                bpm = stepped
-            at = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after[0])
+        events.extend((step, (stepped, written), True) for step, stepped in steps)
     return events
 
 
@@ -180,10 +198,9 @@ def tempo_between(section: Section, incoming: float, start: int, end: int, *, am
         (t0, v0), (t1, v1) = mark["from"], mark["to"]
         return tick + t0, v0, tick + t1, v1
 
-    # where the next ramp starts, its tempo there, and whether the copy has the mark it starts from
-    at, bpm, has = 0, incoming, True
-    for n, (tick, mark) in enumerate(marks):
-        ramp, (value, onward) = ramps(mark), _mark_tempos(mark)
+    has = True  # whether the copy has the mark the next ramp starts from
+    for n, (at, bpm, tick, mark, value, until, _) in enumerate(_tempo_path(marks, incoming)):
+        ramp = ramps(mark)
         taken = among is None or "bar" not in mark or mark in among
         given = ramp and tick == start and not opens  # whether the stretch before gave it
         if taken and ramp:
@@ -199,13 +216,9 @@ def tempo_between(section: Section, incoming: float, start: int, end: int, *, am
             out.append((tick - start, {**written, "ticks": min(mark["ticks"], end - tick)} if "from" in mark else written))
         elif taken and tick == end and ramp and (ends or at >= start):
             out.append((tick - start, arrival(mark)))
-        at, bpm, has = tick, value, taken
-        if "from" in mark:
-            after = marks[n + 1] if n + 1 < len(marks) else None
-            at = tick + mark["ticks"] if after is None else min(tick + mark["ticks"], after[0])
-            if taken and (tick < start or given) and start < at:
-                cut(cut_line(tick, mark), start, min(at, end), under_way=not opens)
-            bpm = next((stepped for _, stepped in reversed(_goes_through(tick, mark, onward, after))), bpm)
+        has = taken
+        if "from" in mark and taken and (tick < start or given) and start < until:
+            cut(cut_line(tick, mark), start, min(until, end), under_way=not opens)
     if opened and start == 0 and out and out[0] == (0, {"bpm": section.data["bpm"]}):
         return out.pop(0)[1]["bpm"], out
     return None, out

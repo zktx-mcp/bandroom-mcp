@@ -290,6 +290,95 @@ def test_a_range_with_no_marks_of_its_own_copies_none(two) -> None:
     assert (told["code"], told["where"]) == ("ITEM_MISSING", "edits[0].copy")
 
 
+@pytest.mark.parametrize("track_name", ["Lead", "Bass"])
+def test_a_reserved_controller_filter_finds_the_channel_message_with_or_without_curves(two, track_name) -> None:
+    entry = {"section": "A", "bar": 1, "controller": 6, "value": 3}
+    payload(tool(two, "set_track", {"track": track_name, "channel_messages": [entry]}))
+    before = clip(two)
+    target = {"track": track_name, "bars": "1", "controller": 6}
+    assert patch(two, {"change": target, "set": {"value": 2}})["changed"] == 1
+    made = patch(two, {"copy": target, "to": {"section": "B", "position": "1:1:0"}}, {"delete": target})
+    assert made["copied"] == made["deleted"] == 1 and clip(two) == before
+    assert payload(tool(two, "get_state", {"detail": "track", "track": track_name}))["channel_messages"] == [{**entry, "section": "B", "value": 2}]
+    assert [(tick, m.value) for tick, m in named(exported(two), track_name) if m.type == "control_change" and m.control == 6] == [(4 * BAR, 2)]
+
+
+def test_controller_filters_still_need_a_controller_and_reserved_numbers_stay_out_of_curves(two) -> None:
+    for value in ("missing", 128):
+        assert refused(two, {"delete": {"track": "Lead", "bars": "1", "controller": value}})["code"] == "COMPILE_ERROR"
+    assert refused(two, {"change": lead("controllers", "1:1:0"), "set": {"controller": 6}})["code"] == "COMPILE_ERROR"
+
+
+@pytest.mark.parametrize("edit", [
+    {"copy": lead("controllers", "3:1:0"), "to": {"section": "A", "position": "2:2:0"}},
+    {"change": lead("controllers", "3:1:0"), "set": {"position": "2:2:0"}},
+    {"delete": {"track": "Lead", "bars": "3"}},
+])
+def test_passing_uses_the_points_left_by_every_edit(two, edit) -> None:
+    write(two, "Lead", "A", [], controllers=[{"controller": 11, "points": [["1:1:0", 20], ["2:1:0", 50], ["3:1:0", 100]]}])
+    assert "passing" not in patch(two, {"delete": {"track": "Lead", "bars": "2", "in": "controllers"}}, edit)
+    if "delete" in edit:
+        assert expression(two) == [(0, 20)]
+
+
+@pytest.mark.parametrize("target", [{"controller": 11}, {"controller": 11, "channel": None}, {"controller": 11, "value": 90}])
+def test_passing_distinguishes_naming_curves_from_selecting_individual_points(two, target) -> None:
+    write(two, "Lead", "A", [], controllers=[{"controller": 11, "points": [["1:1:0", 20], ["2:1:0", 90], ["3:1:0", 100]]},
+                                            {"controller": 11, "channel": 2, "points": [["1:1:0", 10], ["3:1:0", 70]]}])
+    passed = patch(two, {"delete": {"track": "Lead", "bars": "2", **target}})["passing"]
+    channels = ["Lead@A expression", "Lead@A expression (channel 2)"] if target == {"controller": 11} else ["Lead@A expression"]
+    assert passed == {"count": len(channels), "curves": channels}
+    if target == {"controller": 11}:
+        hint = refused(two, {"delete": {"track": "Lead", "bars": "2", **target}})["hint"]
+        assert hint.count("Lead@A expression") == 2 and "channel 2" in hint
+    assert clip(two)["controllers"][0]["points"] == [["1:1:0", 20], ["3:1:0", 100]]
+    sent = named(exported(two), "Lead")
+    for channel, low, high in ((0, 20, 100), (1, 10, 70)):
+        moving = [m.value for tick, m in sent if BAR <= tick < 2 * BAR and m.type == "control_change" and m.channel == channel and m.control == 11]
+        assert low < moving[0] < moving[-1] <= high
+
+
+def test_passing_counts_the_final_ramp_from_the_previous_sections_tempo(two) -> None:
+    for bpm in (100, 60):
+        set_marks(two, A={"tempo_map": [{"bar": 4, "bpm": 90}]}, B={"tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 3, "bpm": 60, "ramp": True}]})
+        made = patch(two, {"delete": {"bars": "6", "in": "tempo_map", "bpm": 80}},
+                     {"change": {"section": "A", "in": "tempo_map", "position": "4:1:0"}, "set": {"bpm": bpm}})
+        if bpm == 100:
+            assert made["passing"] == {"count": 1, "curves": ["B tempo"]}
+        else:
+            assert "passing" not in made
+
+
+@pytest.mark.parametrize(("bars", "own"), [("5-6", {}), ("4-6", {"bpm": 120})])
+def test_passing_and_the_empty_range_hint_include_a_whole_ramp_to_the_next_bar(two, bars, own) -> None:
+    set_marks(two, A={"bpm": 100}, B={**own, "tempo_map": [{"bar": 2, "bpm": 80}, {"bar": 3, "bpm": 60, "ramp": True}]})
+    edit = {"delete": {"bars": bars, "in": "tempo_map"}}
+    made = patch(two, edit)
+    sent = dict(tempos(exported(two)))
+    assert (sent[5 * BAR], sent[6 * BAR]) == (90.0 if own else 80.0, 60.0)
+    assert made["passing"] == {"count": 1, "curves": ["B tempo"]}
+    empty = refused(two, edit)
+    assert empty["code"] == "ITEM_MISSING" and "B tempo" in empty["hint"]
+
+
+def test_a_tempo_arrival_at_the_section_end_is_inside_the_last_bar(two) -> None:
+    set_marks(two, A={"tempo_map": [{"bar": 4, "bpm": 80}, {"bar": 5, "bpm": 60, "ramp": True}]})
+    made = patch(two, {"delete": {"bars": "4", "in": "tempo_map", "bpm": 80}})
+    assert made["deleted"] == 1 and "passing" not in made
+    assert patch(two, {"delete": {"bars": "4", "in": "tempo_map"}})["deleted"] == 1
+
+
+def test_joined_and_passing_tell_curves_by_the_routes_they_name(two) -> None:
+    routes = [{}, {"channel": 1}, {"channel": 2}, {"port": 2, "channel": 1}]
+    write(two, "Lead", "A", [], controllers=[{**route, "controller": 11, "points": [["1:1:0", 25], ["3:1:0", 95]]} for route in routes])
+    before = expression(two)
+    joined = patch(two, {"copy": {"track": "Lead", "bars": "1", "in": "controllers"}, "to": {"section": "A", "position": "2:1:0"}})["joined"]
+    passing = patch(two, {"delete": {"track": "Lead", "bars": "2", "in": "controllers"}})["passing"]
+    assert joined == passing == {"count": 4, "curves": ["Lead@A expression" + suffix for suffix in ("", " (channel 1)", " (channel 2)", " (port 2 channel 1)")]}
+    with opened(two["ws"]) as again:
+        assert state_hash(again["store"].state) == state_hash(two["store"].state) and expression(again) == before
+
+
 def test_a_deleted_range_leaves_the_move_through_it_and_says_so(two) -> None:
     before = expression(two)
     told = refused(two, {"delete": {"track": "Lead", "bars": "2", "in": "controllers"}})

@@ -17,7 +17,7 @@ An item is one note, one point of a curve, one entry of a list placed in the sec
 | What it holds | Any field that tells it from others there: a note's `pitch`, a curve's `controller`, `pitch` or `nrpn`, a `port` or `channel`, a `velocity`. `null` fits an item that does not give the field. A field no item of the list has is refused. |
 | `nth` | Which one it is, from 1, when several are still alike. They count in the order they are stored. |
 
-The targets in `written` can be sent back as read. A target that fits several items gives `AMBIGUOUS_TARGET` and lists them; one that fits none gives `ITEM_MISSING`.
+The targets in `written` can be sent back as read. A target with a `position` must fit one item. Several matches give `AMBIGUOUS_TARGET` with a list of them. No match gives `ITEM_MISSING`.
 
 Without a `position` a target is a range: every item that plays from a place in it.
 
@@ -52,7 +52,7 @@ Without a `position` a target is a range: every item that plays from a place in 
 
 Deleting a point changes the move between its neighbours. The value before it goes on, so a deleted pedal release leaves the pedal down.
 
-Only written items are deleted. A move between points outside the range still runs through it: the answer's `passing` names those curves. A range that holds nothing but such a move gives `ITEM_MISSING`. Change the points it runs between, or write one in the range.
+Only written items are deleted. The answer's `passing` counts curves and tempos that still move between points outside the deleted range after all edits. Naming a controller includes all matching curves, even one without a point there. A filter on individual points or marks, such as `value` or `bpm`, counts only curves or tempos that lost a matching item there. A range with movement but no matching written item gives `ITEM_MISSING`. Change the points it runs between, or write one in the range. A tempo ramp can start from the section's opening tempo. Its arrival at the section's end belongs to the last bar.
 
 A range deletes what plays. Of a cut ramp whose arrival alone plays, at its section's end (see `tempo`), it takes the arrival and leaves the rest kept, and the answer counts it in `changed`. Name the mark by its position to delete all of it.
 
@@ -73,7 +73,7 @@ To move a passage, copy it and delete it in one call. Every target is found on t
 
 - What is at the destination stays. To replace it, delete it in the same call.
 - A note keeps its whole length, also past the end of the range.
-- A copied curve point joins the curve that already moves the same thing on the same channel there. That curve then runs through the copied points, so the values between its own points can change. The answer's `joined` names those curves: read the bars around them.
+- A copied point joins a curve that moves the same thing and names the same port and channel. A curve that follows its track stays separate from one that names the track's current channel. That curve then runs through the copied points, so the values between its own points can change. The answer's `joined` counts those curves. Both `joined` and `passing` name the first few, including any port or channel the curve names explicitly. Read the bars around them.
 - A `parameters` point sends what it sent before, the data entry LSB included, also when it is copied alone. A curve it joins sends the LSB at every point from then on; `joined` says so where that is new.
 - A move that an edge of the range cuts keeps its slope inside, as a cut move or cut ramp. A value set before the range is not copied: write it at the destination when the copy needs it.
 - A copied tempo ramp starts in the copy, never before it. One that starts with its section, from the tempo that section is reached with or its own `bpm`, starts from a mark with that tempo, written where the copy starts. Of a ramp that arrives where the range starts, only the arrival is copied, and a jump at the same place after it (see `tempo`).
@@ -104,7 +104,7 @@ Some things are not items here. Time signatures, chords and section fields are c
 | `drum_channel` | In General MIDI, a drum track plays off channel 10 or another track plays on it. |
 | `silent` | A note starts no voice of its own sound on a `part` (`why`). `looked_up` gives the key and velocity the sound was looked up with, after the part's transposition, tuning and velocity sense, and the preset. For a drum key taken from another kit, `source_key` is its key there. `received_by` lists every part that got the note, when several did. |
 | `ended_early` | The synthesizer ends or cuts a note before the note is written to end (`why`, and `by` the message at which it does). `layers` says whether an exclusive class took `some` or `all` of its layers. A note that a pedal holds up to its written end or past it is none. It is found in the bar the note starts in and in the one it ends in. |
-| `reaches_held_note` | A value written elsewhere changes while a note from an earlier section is held (`held`). It is the value that is told, not whether the sound changes. |
+| `reaches_held_note` | A value written elsewhere changes while a note from an earlier section is held (`held`). A drum NRPN counts for a rhythm note on the affected key. A change in value need not change the sound of a note already playing. |
 | `no_key_held` | Key pressure that no note takes: none of its key is held, and none starts before another value. |
 | `data_entry` | A data entry comes with no parameter selected (`parameter` is null), or for one that messages at another place selected (`selected_by`). Every data increment or decrement is told too (`step`). `changed` says whether any value of the part was different afterwards: false can also mean that it already had that value. |
 

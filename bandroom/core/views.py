@@ -27,8 +27,8 @@ from bandroom.core.sound_settings import shown_effects, shown_entry
 from bandroom.dsl.compile import Compiled, clip_positions, curve_at, part_of
 from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pitch_name, shifted
-from bandroom.dsl.automation import curve_name
-from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVE_FIELDS, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE, ROUTE_FIELDS, Route
+from bandroom.dsl.automation import curve_name, named_route
+from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVE_FIELDS, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE
 from bandroom.export.automation import CARRIED, SETTING, Sent
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_SETS, drum_maps, shared_address, written_drum_map
@@ -1159,7 +1159,7 @@ def _written_view(state: dict[str, Any], layout: Layout, decided: Sending, holde
         return [None if item.tick is None else format_position(item.tick, grid), target, {name: value for name, value in item.holds.items() if name not in target},
                 *(["only its arrival plays: the ramp that goes on from there is kept, not played"] if item.kept else [])]
 
-    listed = [*sorted((item for item in items if item.reach is not None and start <= item.reach < end), key=lambda item: item.order),
+    listed = [*sorted((item for item in items if item.in_range(start, end)), key=lambda item: item.order),
               *(item for item in items if item.tick is None and item.section in here)]
     sounding = {(one.section.name, Place(NOTES, one.note.index)) for one in (decided.tracks[holder].placed if holder is not None else []) if one.start < start < one.end}
     around = [item for item in items if (item.section, item.place) in sounding]
@@ -1398,13 +1398,8 @@ def curve_names(layout: Layout, section: str, compiled: Compiled, *, drums: bool
     """Which automation a compiled clip plays, by the names the studio shows, in the order the clip lists its curves:
     those that send something where the section plays (``Standing.plays``). One that names a port or a channel says it:
     "bend (channel 2)"."""
-    return [curve_name(curve.kind, curve.number, drums=drums) + _named_route(curve.route)
+    return [curve_name(curve.kind, curve.number, drums=drums) + named_route(curve.route)
             for here in layout.standing({section: compiled}, drums=drums) for curve in compiled.curves if here.plays(curve)]
-
-
-def _named_route(route: Route) -> str:
-    named = " ".join(f"{field} {value}" for field, value in zip(ROUTE_FIELDS, route, strict=True) if value is not None)
-    return f" ({named})" if named else ""
 
 
 def clip_view(state: dict[str, Any], section: str, track: str) -> dict[str, Any]:
