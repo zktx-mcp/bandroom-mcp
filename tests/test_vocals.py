@@ -29,7 +29,7 @@ def input_now(store: EventStore, name: str = "lead") -> str:
     decided = sending(state)
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
     times = time_map(state, decided.layout)
-    return line_input(lyrics.record, phrases(lyrics, times), times)
+    return line_input(lyrics.record, phrases(lyrics, times), times)[0]
 
 
 def times_of(changes: list[tuple[int, int]]) -> TimeMap:
@@ -52,10 +52,10 @@ def test_what_is_sung_is_told_apart_by_the_time_inside_its_notes(store: EventSto
     bent = times_of(sorted({0: 500_000, start: 600_000, (start + end) // 2: 400_000, end: 500_000}.items()))
     placed = [round(second, 9) for phrase in phrases(lyrics, bent) for segment in phrase.segments for note in segment.notes for second in note[3:]]
     assert placed == [round(second, 9) for phrase in sung for segment in phrase.segments for note in segment.notes for second in note[3:]]
-    assert line_input(lyrics.record, phrases(lyrics, bent), bent) != line_input(lyrics.record, sung, even)
+    assert line_input(lyrics.record, phrases(lyrics, bent), bent)[0] != line_input(lyrics.record, sung, even)[0]
     last = sung[-1].segments[-1].notes[-1][1]
     after = times_of([(0, 500_000), (last, 400_000)])
-    assert line_input(lyrics.record, phrases(lyrics, after), after) == line_input(lyrics.record, sung, even)
+    assert line_input(lyrics.record, phrases(lyrics, after), after)[0] == line_input(lyrics.record, sung, even)[0]
 
 
 def row(id_: int, track: int, made_from: str) -> dict[str, Any]:

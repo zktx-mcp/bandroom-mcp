@@ -197,7 +197,7 @@ def vocals(state: dict[str, Any], decided: Sending, work: Work | None) -> list[V
         needs = (() if found else ("fit",)) + (() if "voice" in record else ("voice",))
         if work is not None and "voice" in record and "vocoder" not in record and work.voice_type(record["voice"]) == DIFFSINGER:
             needs += ("vocoder",)
-        made_from = line_input(record, found, times) if lyrics.state == CURRENT else None
+        made_from = line_input(record, found, times)[0] if lyrics.state == CURRENT else None
         line, request, current = UNREADABLE, None, None
         known: dict[str, str] = {}
         if work is not None:

@@ -126,28 +126,33 @@ def _split(state, revision, author, change, source):
     return result
 
 
-def _maps(state, layout, end, key_start):
+def _maps(state, layout, end, key_start, written_keys):
     """Compare effective changes, without discarding the individual file marks that produced them."""
     points = {
         "tempo": [(tick, micros) for tick, _, micros, _ in time_map(state, layout).changes],
-        "meter": [(tick, str(sig), click) for tick, sig, click, _, _ in signature_events(state, layout)],
+        "meter": [(tick, str(sig), click) for tick, sig, click, _, _ in effective_marks(signature_events(state, layout))],
     }
     if key_start is not None:
-        keys = [(tick, key) for tick, key, _ in key_events(state, layout, as_written=True)]
+        keys = [(tick, key) for tick, key, _ in effective_marks(written_keys)]
         points["key"] = [(key_start, value_at(keys, key_start)), *((t, k) for t, k in keys if t > key_start)]
     return {key: [point for i, point in enumerate(rows) if point[0] < end and (not i or point[1:] != rows[i - 1][1:])]
             for key, rows in points.items()}
 
 
-def _overlay(state, revision, change, source, key_start):
+def _overlay(state, revision, change, source):
+    """The resulting structure and the tick from which to adopt file keys, or None to keep the song's."""
     current = song_layout(state)
     if source.end > current.end:
         bars = current.song_grid.bars_in(source.end)
         needed = bars + (current.song_grid.bar_start(bars + 1) < source.end)
         require(False, "IMPORT_LENGTH", f"The file needs {needed} bars on this grid. The song plays {current.total_bars}.",
                 where="path", hint="Extend the structure first.")
-    existing = _maps(state, current, source.end, key_start)
-    incoming = _maps(change, source, source.end, key_start)
+    file_keys = key_events(change, source, as_written=True)
+    key_start = next((at for at, _, origin in file_keys
+                      if origin and origin[0] in ("key_changes", "file_events") and at < source.end), None)
+    song_keys = key_events(state, current, as_written=True) if key_start is not None else []
+    existing = _maps(state, current, source.end, key_start, song_keys)
+    incoming = _maps(change, source, source.end, key_start, file_keys)
     units = {"tempo": "microseconds per quarter", "meter": "signature and click", "key": "written key"}
     differences = []
     for key in incoming:
@@ -157,8 +162,14 @@ def _overlay(state, revision, change, source, key_start):
             differences.append(f"{key} (tick, {units[key]}): song {left[i:i+1]}, file {right[i:i+1]}")
     require(not differences, "IMPORT_CONFLICT", "Maps differ. " + ". ".join(differences), where="path",
             hint='Give "song" or "file" for each differing map. File replaces changes before the end of the imported passage only.')
+    # Matching keys let the file supply its declarations where the song has none.
+    # Only an explicit file choice may replace the song's own marks, including raw ones.
+    if change["key"] == "song" or change["key"] is None and any(
+        origin and origin[0] != "implicit" and key_start <= at < source.end for at, _, origin in song_keys
+    ):
+        key_start = None
     if change["meter"] != "file" or not incoming["meter"]:
-        return clone(state["structure"])
+        return clone(state["structure"]), key_start
     meters = {}
     signatures = signature_events(change, source)
     for section in current.sections:
@@ -177,7 +188,7 @@ def _overlay(state, revision, change, source, key_start):
                 click = signature_click(state, section, mark)
                 events[local] = parse_time_sig(mark["time_sig"]), click, mark.get("meter_event")
         meters[section.name] = events
-    return rebar_import(state, revision, meters)
+    return rebar_import(state, revision, meters), key_start
 
 
 def _replace_span(state, section, field, start, end):
@@ -217,7 +228,7 @@ def _overlay_file_marks(state, change, structure, source, target, key_start, aut
             return incoming
         if kind == TEMPO_META:
             return (change["tempo"] == "file") != incoming
-        return key_start is not None and at >= key_start and (change["key"] != "song") != incoming
+        return (key_start is not None and at >= key_start) != incoming
 
     for part in change["tracks"]:
         if "file_events" in part:
@@ -241,8 +252,7 @@ def _marks(state, change, source, structure, target, overlay, key_start, locate)
     for field in SECTION_MARKS:
         is_tempo = field == "tempo_map"
         start = 0 if is_tempo else key_start
-        use_file = change.get("tempo") == "file" if is_tempo else change.get("key") != "song"
-        if overlay and (start is None or not use_file):
+        if overlay and (start is None or is_tempo and change["tempo"] != "file"):
             continue
         rows = {}
         for section in source.sections:
@@ -317,10 +327,9 @@ def arrange(state, revision, author, change):
     overlay = bool(state["structure"])
     require(not overlay or change["sections"] is None, "IMPORT_CONFLICT", "The current song already has sections.", where="sections")
     source = source_layout(change)
-    key_start = next((at for at, _, origin in key_events(change, source, as_written=True)
-                      if origin and origin[0] in ("key_changes", "file_events") and at < source.end), None)
+    key_start = None
     if overlay:
-        structure = _overlay(state, revision, change, source, key_start)
+        structure, key_start = _overlay(state, revision, change, source)
         incoming = change.pop("midi_file")
         header = state["song"].get("midi_file", {})
         if "chunks" in incoming and "chunks" not in header:

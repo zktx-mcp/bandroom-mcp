@@ -21,7 +21,7 @@ the onset again. The engine is given the words so (``engine/vocal/Singing.cs``),
 models over them. Notes that overlap are no gap; they stay in one phrase (and the engine refuses them). A phrase's
 number is where it is in the part, to name it, and nothing it is made from.
 
-What a part is rendered from (``line_content``, its identity ``line_input``), as the engine is given it: each phrase's
+What a part is rendered from (``line_input``), as the engine is given it: each phrase's
 notes (each one's start and end tick and pitch) and the song's tempo up to the last of them, each part of a syllable in it with its role, each span said there
 with its language and hint (and whether the hint says it: the span is its whole word) and how it is shared out among the
 sung syllables (its pieces, and which is this one), the
@@ -123,7 +123,7 @@ class Said:
         return (self.span.start, self.span.end) == (self.word.start, self.word.end)
 
     def content(self) -> dict[str, Any]:
-        """What the span says as a part is rendered from it (``line_content``): with a hint, also whether the hint says
+        """What the span says as a part is rendered from it (``line_input``): with a hint, also whether the hint says
         it (``whole``: a hint says its whole word only), so a mark moved over unsung letters is another input."""
         out: dict[str, Any] = {"text": self.span.text, "language": self.span.language, "pieces": list(self.pieces), "at": self.at}
         if self.span.hint is not None:
@@ -234,8 +234,7 @@ def sung_tempos(times: TimeMap, end: int) -> list[list[int]]:
 
 
 def line_content(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> dict[str, Any]:
-    """What a vocal track (``record``, with its phrases ``found`` on the song's time ``times``) is rendered from (the
-    module's rules)."""
+    """The voice, language resources and tempo used by the phrases of this vocal track."""
     lexicons, pronunciation = record.get("lexicons", {}), record.get("pronunciation", {})
     spans = [said.span for phrase in found for segment in phrase.segments for said in segment.said]
     looked = dict.fromkeys(span.language for span in spans if span.hint is None)
@@ -245,8 +244,6 @@ def line_content(record: dict[str, Any], found: list[Phrase], times: TimeMap) ->
         "pronunciation": {language: pronunciation[language] for language in spoken if language in pronunciation},
         "lexicons": {language: lexicons[language] for language in looked if language in lexicons},
         "tempos": sung_tempos(times, found[-1].segments[-1].notes[-1][1]) if found else [],
-        "phrases": [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said], **written_for(s)}
-                     for s in phrase.segments] for phrase in found],
     }
 
 
@@ -256,7 +253,9 @@ def written_for(segment: Segment) -> dict[str, Any]:
     return {"expression": list(segment.expression)} if any(one is not None for one in segment.expression) else {}
 
 
-def line_input(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> str:
-    """The identity of what a vocal track is rendered from (``line_content``): what its render and a render request are
-    made for."""
-    return sha256_hex(line_content(record, found, times))
+def line_input(record: dict[str, Any], found: list[Phrase], times: TimeMap) -> tuple[str, dict[str, Any]]:
+    """The render input's identity and the settings shared by the timing check, engine job and render evidence."""
+    content = line_content(record, found, times)
+    notes = [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said], **written_for(s)}
+              for s in phrase.segments] for phrase in found]
+    return sha256_hex({**content, "phrases": notes}), content

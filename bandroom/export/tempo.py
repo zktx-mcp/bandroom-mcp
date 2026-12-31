@@ -22,7 +22,7 @@ from typing import Any
 
 from bandroom.core.keys import transpose_key
 from bandroom.core.layout import POSITION_FIELDS, Layout, Section, address_tick, closing_meter, played_events
-from bandroom.dsl.parse import PPQ, TimeSig, parse_time_sig, tick_number
+from bandroom.dsl.parse import PPQ, parse_time_sig, tick_number
 from bandroom.export.automation import META, file_key, file_number, order_key, played_entries
 from bandroom.jsonutil import is_number
 from bandroom.midi.numbers import KEY_SIGNATURE_META, TEMPO_META
@@ -416,7 +416,3 @@ def signature_events(state: dict[str, Any], layout: Layout):
         if closing and closing_meter(section.data, closing):
             out.append((section.end_tick, parse_time_sig(closing["time_sig"]), signature_click(state, section, closing), closing["meter_event"], section.id))
     return out or [(0, parse_time_sig(state["song"]["time_sig"]), song, None, None)]
-
-
-def signature_points(state: dict[str, Any], layout: Layout):
-    return [(tick, meter, click) for tick, meter, click, _, _ in signature_events(state, layout)]

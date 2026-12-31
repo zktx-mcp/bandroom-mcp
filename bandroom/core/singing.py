@@ -44,11 +44,11 @@ from typing import Any
 
 from bandroom.core.expression import COLORS, CURVES, FIXED
 from bandroom.core.lyrics import CURRENT, fitted, vocal_named
-from bandroom.core.phrases import Phrase, Said, line_content, line_input, phrases, spoken_language, sung_tempos, written_for
+from bandroom.core.phrases import Phrase, Said, line_input, phrases, spoken_language, written_for
 from bandroom.dsl.parse import Grid, format_position, tick_number
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
-from bandroom.export.tempo import TimeMap, time_map
+from bandroom.export.tempo import time_map
 from bandroom.jsonutil import canonical_json, sha256_hex
 
 SAMPLE_BYTES = 4  # a sample as the engine writes it and the work keeps it: float32, little-endian
@@ -57,14 +57,14 @@ SAMPLE_BYTES = 4  # a sample as the engine writes it and the work keeps it: floa
 @dataclass(frozen=True)
 class Line:
     """A vocal track to render: its name as the song keeps it, what it holds, its id (what the render is kept by), its
-    phrases, the identity of what they are rendered from (``core.phrases.line_input``), and the song's time and bars."""
+    phrases, input identity and settings (``core.phrases.line_input``), and the song's bars."""
 
     name: str
     record: dict[str, Any]
     track: int
     phrases: tuple[Phrase, ...]
     input: str
-    times: TimeMap
+    content: dict[str, Any]
     bars: Grid
 
 
@@ -92,11 +92,12 @@ def line(state: dict[str, Any], given: Any) -> Line:
     if not found:
         raise cannot("No syllable of these lyrics is sung: none has notes", where="fit.syllables")
     _sayable(name, found)
-    _render_timing(name, found, times)
-    return Line(name, record, record["id"], tuple(found), line_input(record, found, times), times, decided.layout.song_grid)
+    identity, content = line_input(record, found, times)
+    _render_timing(name, found, content["tempos"])
+    return Line(name, record, record["id"], tuple(found), identity, content, decided.layout.song_grid)
 
 
-def _render_timing(name: str, found: list[Phrase], times: TimeMap) -> None:
+def _render_timing(name: str, found: list[Phrase], tempos: list[list[int]]) -> None:
     """The installed vocal bridge takes integral note and curve ticks and casts tempo ticks to integers.
     Check just the requested sung input before starting or queuing either Studio or MCP synthesis."""
     def check(tick, what, where):
@@ -117,7 +118,7 @@ def _render_timing(name: str, found: list[Phrase], times: TimeMap) -> None:
                         if isinstance(points, list):
                             for offset, _ in points:
                                 check(offset, f"note {number} has an expression point", "expression")
-    for tick, _ in sung_tempos(times, found[-1].segments[-1].notes[-1][1]):
+    for tick, _ in tempos:
         check(tick, "the tempo changes", "tempo")
 
 
@@ -148,7 +149,7 @@ def _unsayable(said: Said) -> str | None:
 def job(line: Line) -> dict[str, Any]:
     """What the engine is given of ``line`` (``engine/vocal/Program.cs`` Job): all but the folders of this computer."""
     spans: dict[int, int] = {}  # a span's number, by its place
-    content = line_content(line.record, list(line.phrases), line.times)
+    content = line.content
     return {
         "voice": content["voice"], "vocoder": content["vocoder"], "color": content["voice_color"],
         "pronunciation": content["pronunciation"], "lexicons": content["lexicons"],
@@ -242,7 +243,7 @@ def kept(line: Line, build: str, files: list[dict[str, str]], result: dict[str, 
     if len(waveform) != result["samples"] * SAMPLE_BYTES or not waveform:
         raise BandroomError("ENGINE_FAILED", f"The singing engine told of {result['samples']} samples and wrote {len(waveform)} bytes",
                             hint="Nothing was kept. Sing again.")
-    content, record = line_content(line.record, list(line.phrases), line.times), line.record
+    content, record = line.content, line.record
     provenance = {
         "engine": build, "renderer": result["renderer"], "voice": record["voice"], "vocoder": result["vocoder"],  # null: sung without one
         "pronunciation": content["pronunciation"], "lexicons": content["lexicons"], "files": files,

@@ -207,6 +207,29 @@ def test_drop_frame_wrap_and_real_fractional_note_edits(empty):
     assert exported_bytes(empty) == source.replace(bytes.fromhex("8170 80 34 40 00"), bytes.fromhex("01 80 34 40 816f"))
 
 
+def test_preview_counts_the_next_page_number_only_when_needed(empty):
+    from .test_midi_read import vlq
+
+    path = Path(empty["ws"].references_dir) / "preview.mid"
+
+    def preview(name, *extra, first=1):
+        title = name.encode()
+        path.write_bytes(smf("", f"00 FF03 {vlq(len(title))} {title.hex()} 00 90 3c 50 60 80 3c 40", "00 91 3d 50 60 81 3d 40", *extra))
+        reply = tool(empty, "import_midi", {"path": str(path), "preview": True, "first": first})
+        return payload(reply), len(reply["content"][0]["text"].encode())
+
+    # Fill the two-part reply exactly with a multibyte track name.
+    _, size = preview("é")
+    title = "é" + "A" * (2048 - size)
+    full, size = preview(title)
+    assert size == 2048 and "next" not in full and full["tracks"][0]["track"] == title
+    third = "00 92 3e 50 60 82 3e 40"
+    page, size = preview(title, third)
+    assert size <= 2048 and page["next"] == 2 and page["tracks"] == full["tracks"][:1]
+    rest, size = preview(title, third, first=page["next"])
+    assert size <= 2048 and "next" not in rest and [p["number"] for p in rest["tracks"]] == [2, 3]
+
+
 def test_preview_select_split_and_quantize_are_explicit(empty):
     path = Path(empty["ws"].references_dir) / "grid.mid"
     path.write_bytes(smf("00 FF51 03 0f4240 8f00 FF58 04 03021808", "00 FF03 01 41 01 90 3c 60 8f01 80 3c 40 01 90 3e 5a 38 80 3e 40",
@@ -224,6 +247,49 @@ def test_preview_select_split_and_quantize_are_explicit(empty):
     assert [(name, row["clip"]["notes"][0]["position"]) for name, row in sorted(state["clips"]["A"].items())] == [("End", "1:1:0"), ("Start", "1:1:0")]
     assert state["clips"]["A"]["Start"]["clip"]["notes"][0]["duration"] == 1921
     assert [m.tick for m in last_build(state).schedule if m.data[0] == 0x90] == [0, 1920]
+
+
+def test_overlay_compares_the_effective_meter_and_written_key_at_each_tick(empty, engine_not_run):
+    from .authority_support import events
+
+    # G before the file's first written key is outside the comparison. At bar 2 the opening supersedes both closing marks.
+    source = smf("00 FF58 04 04021808 00 FF59 02 0100 8360 FF59 02 0000 8b20 FF58 04 03021808 00 FF59 02 0100",
+                 "00 90 3c 50 8f00 80 3c 40")
+    bring(empty, source)
+    made = payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 1, "time_sig": "4/4", "key": "C"}], "order": ["A", "B"]}))
+    path = Path(empty["ws"].references_dir) / "overlay.mid"
+
+    def overlay(meter, key):
+        path.write_bytes(smf(f"00 FF58 04 {meter} 8360 FF59 02 {key}", "00 91 3d 50 9e00 81 3d 40"))
+        return tool(empty, "import_midi", {"path": str(path)})
+
+    click = error(overlay("04021c08", "0000"))
+    assert click["code"] == "IMPORT_CONFLICT" and "meter" in click["message"] and "key" not in click["message"]
+    key = error(overlay("04021808", "0100"))
+    assert key["code"] == "IMPORT_CONFLICT" and "key" in key["message"] and "meter" not in key["message"]
+    assert empty["store"].latest_revision() == made["revision"]
+    added = payload(overlay("04021808", "0000"))
+    assert added["revision"] == made["revision"] + 1
+    assert (Path(empty["ws"].imports_dir) / added["file"]).read_bytes() == path.read_bytes()
+    assert EventStore.open(empty["ws"]).state == empty["store"].state
+    before = events(exported_bytes(empty, at_revision=made["revision"]))
+    saved = events(exported_bytes(empty))
+    assert [(m.note, m.velocity) for _, m in saved if m.type == "note_on"] == [(60, 80), (61, 80)]
+    for rows in (before, saved):
+        assert [(tick, m.key) for tick, m in rows if m.type == "key_signature"] == [(0, "G"), (480, "C"), (1920, "G"), (1920, "C")]
+    assert payload(tool(empty, "get_state", {"detail": "section", "section": "B"}))["key"] == "C"
+    assert payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]["key"] == "C"
+
+
+def test_matching_keys_do_not_replace_a_locked_raw_key_without_a_file_choice(empty):
+    # The extended signature is on a locked track. Both the track and the file say C.
+    bring(empty, smf("", "00 FF59 03 0000ee 00 90 3c 50 8f00 80 3c 40"))
+    path = Path(empty["ws"].references_dir) / "overlay.mid"
+    path.write_bytes(smf("00 FF59 02 0000", "00 91 3d 50 8f00 81 3d 40"))
+    args = {"path": str(path)}
+    assert error(tool(empty, "import_midi", {**args, "key": "file"}))["code"] == "NOT_OWNER"
+    payload(tool(empty, "import_midi", args))
+    assert bytes.fromhex("ff59 03 0000ee") in exported_bytes(empty)
 
 
 def test_overlay_chooses_the_map_and_preserves_existing_ticks(empty):

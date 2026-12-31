@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from bandroom import host
-from bandroom.core.answers import ANSWER_BYTES, answer_text, write_answer
+from bandroom.core.answers import ANSWER_BYTES, answer_size, write_answer
 from bandroom.core.events import EventStore
 from bandroom.core.state import MIDI_IMPORTED
 from bandroom.core.tracks import instrument_item
@@ -72,7 +72,8 @@ def _summary(change, first, step):
                "off_grid": off / len(notes) if notes else 0,
                "instrument": first_program(track)}
         result["tracks"].append(row)
-        if len(answer_text(result).encode()) > ANSWER_BYTES - 32:
+        page = {**result, "next": number + 1} if number < len(tracks) else result
+        if answer_size(page) > ANSWER_BYTES:
             if len(result["tracks"]) == 1:
                 del row["track"]  # the part number still selects this row without shortening its name
             else:

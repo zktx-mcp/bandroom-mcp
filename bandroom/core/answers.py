@@ -78,7 +78,7 @@ def write_answer(appended: Appended) -> dict[str, Any]:
     back = returned_items(then, now)
     listed = {name: items for name, items in (("not_played", kept), ("returned", back)) if items}
     out.update({name: lines(items) for name, items in listed.items()})
-    if _size(out) > ANSWER_BYTES:
+    if answer_size(out) > ANSWER_BYTES:
         out.update({name: _by_owner(items, _READ[name]) for name, items in listed.items()})
         if stale:
             out["lyrics_stale"] = {"count": len(stale), "read_more": _READ["lyrics_stale"]}
@@ -98,7 +98,7 @@ def answer_text(answer: dict[str, Any]) -> str:
     return json_text(answer, compact=True, ensure_ascii=False, exact=True)
 
 
-def _size(answer: dict[str, Any]) -> int:
+def answer_size(answer: dict[str, Any]) -> int:
     return len(answer_text(answer).encode("utf-8"))
 
 
