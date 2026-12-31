@@ -28,7 +28,7 @@ from bandroom.core.rules import prepare
 from bandroom.core.state import TRACK_DELETED, clone, main_agent, state_hash
 from bandroom.errors import BandroomError
 from bandroom.host import Db, DbError
-from bandroom.workspace import Workspace, project_here
+from bandroom.workspace import WORKS_DIR, Workspace, project_here
 
 
 @dataclass(frozen=True)
@@ -175,7 +175,7 @@ class EventStore:
         pinned = self._reads[0].id if self._reads else None  # the work this call's reads are of (``reads``)
         with works.opened(self.ws, expect=self._expect if self._expect is not None else pinned) as (conn, work):
             if self._work is None or self._work.id != work.id:
-                self._load(conn, f"work/{work.file}")
+                self._load(conn, f"{WORKS_DIR}/{work.file}")
                 self._work = work
             if self._reads is not None and not self._reads:
                 self._reads.append(work)
@@ -262,7 +262,8 @@ class EventStore:
 
     # --- writing ---
 
-    def append(self, author: str, type_: str, payload: dict[str, Any] | Decide, *, ts: str | None = None) -> Appended:
+    def append(self, author: str, type_: str, payload: dict[str, Any] | Decide, *, ts: str | None = None,
+               publish: Callable[[], None] | None = None) -> Appended:
         """Record an event. ``payload`` may be a function that decides it from the state as it is inside the
         transaction, for an event whose content depends on what is there (a track or tag named by its id): nothing
         recorded meanwhile by another process can make it stale. What is handed back (``Appended``) is of that one read:
@@ -284,6 +285,9 @@ class EventStore:
                     gone = current["tracks"][prepared.payload["track"]]["id"]
                     for statement in _TRACK_ROWS:
                         conn.run(statement, (gone,))
+                # A file import installs its new, non-replacing files only after the entire change validated.
+                if publish is not None:
+                    publish()
                 conn.script("COMMIT")
             except BaseException:
                 try:

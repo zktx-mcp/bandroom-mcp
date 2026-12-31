@@ -36,10 +36,10 @@ from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import TICK_ORDER
 from bandroom.export.exclusive_entries import OCTAVE_TUNING, entry_messages, octave_tuning_message
 from bandroom.export.messages import (
-    KeyBendCall, Patch, SettingsCall, channel_message, controller_message, midi_instrument_name, mode_message, nrpn_messages,
+    KeyBendCall, Patch, SettingsCall, channel_message, controller_message, file_message, midi_instrument_name, mode_message, nrpn_messages,
     program_messages, settings_messages, text_meta,
 )
-from bandroom.export.mix import start_levels
+from bandroom.export.mix import sends_default_mix, start_levels
 from bandroom.export.synthesizer import PART_SYNTHESIZER
 from bandroom.export.system_exclusive import GM, GS, XG, chosen_drum_part, drum_part_messages, reset_system
 from bandroom.midi.numbers import (
@@ -103,6 +103,7 @@ class Sent(NamedTuple):
     use: InstrumentUse | None = None
     source: tuple[Any, ...] | None = None
     port: int | None = None
+    file_track: int | None = None  # placement of a song mark originating outside the first track
 
     @property
     def tick(self) -> int:
@@ -133,11 +134,11 @@ class Walked:
     stepped: list[int] = field(default_factory=list)
 
 
-def played_entries(layout: Layout, entries: list[dict[str, Any]] | None) -> Iterator[tuple[int, int, dict[str, Any]]]:
+def played_entries(layout: Layout, entries: list[dict[str, Any]] | None, *, closing: bool = False) -> Iterator[tuple[int, int, dict[str, Any]]]:
     """The entries of a placed list that the song plays, as (index in the list, song tick, entry), in list order; one
     whose place is not in the song now is kept but not sent."""
     for n, entry in enumerate(entries or []):
-        if (at := layout.played_tick(entry)) is not None:
+        if (at := layout.played_tick(entry, closing=closing)) is not None:
             yield n, at, entry
 
 
@@ -153,6 +154,15 @@ def prefix_rows(layout: Layout, owner: dict[str, Any], own: int) -> list[Sent]:
     ``own``, the owner's."""
     return [Sent(order_key(at, META, (-1, n), order=entry.get("tick_order", TICK_ORDER)), mido.MetaMessage("channel_prefix", channel=entry["channel"] - 1),
                  None, ("channel_prefixes", n), entry.get("port", own)) for n, at, entry in played_entries(layout, owner.get("channel_prefixes"))]
+
+
+def file_number(track: dict[str, Any]) -> int:
+    """Tracks sharing an imported MTrk stay together. New tracks follow in creation order."""
+    return track.get("file_track", track["id"] if track else 0)
+
+
+def file_key(number: int, key: Key):
+    return key[0], number, *key[1:4]
 
 
 def file_order(senders: Iterable[tuple[Any, Iterable[Any]]], tick: Callable[[Any], int]) -> list[tuple[Any, Any]]:
@@ -250,7 +260,7 @@ class _Walk:
             self.channels[to] = _Channel(to, self.system)
         return self.channels[to]
 
-    def send(self, message: Any, source: tuple[Any, ...] | None = None, use: InstrumentUse | None = None, *, port: int | None = None) -> None:
+    def send(self, message: Any, source: tuple[Any, ...] | None = None, use: InstrumentUse | None = None, port: int | None = None) -> None:
         """Something that goes to no one channel: a text, or system exclusive to a port."""
         self.sender.walked.rows.append(Sent(self.key, message, use, source, port))
         if getattr(message, "type", None) == "sysex" and (system := reset_system(message.data)) is not None:
@@ -483,14 +493,15 @@ def song_events(layout: Layout, song: dict[str, Any], players: Sequence[Player],
     conductor = _Sender({}, False, {})
     order: list[tuple[_Sender, list[_Item]]] = [(conductor, [(key, walk.reset, (system,)) for key, system in _song_resets(layout, song)])]
     for player in players:
-        sender = _Sender(player.track, body_drums(player.body), start_levels(player.body, player.track.get("mix"), selected=player.track.get(INSTRUMENT_AT_START, True)))
+        sender = _Sender(player.track, body_drums(player.body), start_levels(player.body, player.track.get("mix"), selected=sends_default_mix(player.track)))
         order.append((sender, sorted(_track_items(walk, layout, player, sender, patches, patch_of), key=lambda item: item[0])))
     now = None
-    for sender, (key, does, given) in file_order(order, lambda item: item[0][0]):
-        if now != (group := (key[0], id(sender))):  # another track's, or another tick
+    actions = ((sender, action) for sender, actions in order for action in actions)
+    for sender, (key, does, given) in sorted(actions, key=lambda row: file_key(file_number(row[0].track), row[1][0])):
+        if now != (group := (key[0], file_number(sender.track))):
             walk.close()
-            now, walk.sender = group, sender
-        walk.key = key
+            now = group
+        walk.sender, walk.key = sender, key
         does(*given)
     walk.close()
     return {sender.track["id"]: sender.walked for sender, _ in order[1:]}
@@ -506,10 +517,10 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
         items.append((key, does, given))
 
     def placed_in(field_name: str) -> Iterator[tuple[int, int, dict[str, Any], int]]:
-        for n, at, entry in played_entries(layout, track.get(field_name)):
+        for n, at, entry in played_entries(layout, track.get(field_name), closing=field_name == "file_events"):
             yield n, at, entry, entry.get("tick_order", TICK_ORDER)
 
-    names = [text_meta("track_name", player.name)]
+    names = [] if "file_track" in track else [text_meta("track_name", player.name)]
     if "device_name" in track:
         names.append(text_meta("device_name", track["device_name"]))
     author = track.get("file_author", f"bandroom:author={','.join(player.authors)}" if player.authors else "")
@@ -522,6 +533,11 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
 
     for row in prefix_rows(layout, track, track["port"]):
         put(row.key, lambda row=row: walk.send(row.message, row.source, port=row.port))
+    for n, at, entry, order in placed_in("file_events"):
+        to = routed(track, entry)
+        message = file_message(entry, to.channel)
+        port = message.port + 1 if message.type == "midi_port" else None if "meta" in entry else to.port
+        put(order_key(at, META, (n,), order=order), walk.send, message, ("file_events", n), None, port)
     for n, at, entry, order in placed_in("texts"):
         put(order_key(at, META, (n,), order=order), walk.send, text_meta(TEXT_KINDS[entry.get("kind", "text")], entry["text"]), ("texts", n))
     for n, at, entry, order in placed_in("sequencer_specific"):
@@ -543,7 +559,7 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
     setup = setup_destinations(track)
     for i, to in enumerate(setup):
         # without its instrument, only what the track says itself of the kind of part it plays
-        if messages := drum_part_messages(to.channel, track, drums=drums) if selected else chosen_drum_part(to.channel, track):
+        if messages := drum_part_messages(to.channel, track, drums=drums) if selected and "file_track" not in track else chosen_drum_part(to.channel, track):
             put(order_key(0, DRUM_PART, (-1, i)), walk.drum_part, to, messages)
         put(order_key(0, SETTINGS, (-1, i)), walk.open_settings, to)
     for n, at, entry, order in placed_in("mode_messages"):
@@ -579,4 +595,5 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
 
 
 # The meta event each kind of a track's texts goes out as.
-TEXT_KINDS = {"text": "text", "lyric": "lyrics", "marker": "marker", "cue": "cue_marker"}
+TEXT_KINDS = {"text": "text", "lyric": "lyrics", "marker": "marker", "cue": "cue_marker",
+              **{name: name for name in ("track_name", "instrument_name", "program_name", "device_name")}}

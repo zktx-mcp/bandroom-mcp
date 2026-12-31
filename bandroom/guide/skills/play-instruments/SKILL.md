@@ -10,8 +10,8 @@ Check the active file and opening ID with `join` or the default `get_state` summ
 ## Choose or change a sound
 
 - Use `get_sounds` to check the file, names and variants. With `keys=true` give a program or search term. The zones describe possible matches. They cannot confirm a sound was audible. For a specific bank, verify the program and bank numbers. Only use General MIDI names where the soundfont is marked accordingly. See `get_guide("instruments")`. For a named project preset, read `skills/system/manage-presets/SKILL.md`.
-- For an audition, the person can preview sounds in Studio's **Track** view before choosing. To make a requested change yourself, use `set_track` on a track you own. This retains notes and later instrument changes. For a new part use `create_track`. A pitched track cannot become a drum kit or vice versa.
-- Check `get_state(detail="track", track=...)` for the starting choice, shared channels and mix. With `instrument_at_start: false` the channel can play another track's sound. Look at `detail="performed"` over the intended bars for what the synthesizer selected.
+- The person can preview sounds in Studio's **Track** view. Check `get_state(detail="track", track=...)` for the starting choice, shared channels and mix. Use `set_track` for a requested starting instrument on a track you own. This retains notes and later instrument changes. For a new part use `create_track`. A pitched track cannot become a drum kit or vice versa.
+- With `instrument_at_start: false`, Studio offers preview only. The channel can follow an explicit program change or another track. Read `detail="performed"` over the intended bars for the MIDI messages and the sound the synthesizer selected. For a requested program change, edit the relevant message on a track you own as described below.
 
 ## Write and verify the performance
 

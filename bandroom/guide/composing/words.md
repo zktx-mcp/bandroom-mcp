@@ -12,7 +12,7 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | work | One independent song and everything saved with it. |
 | active work | The work Studio and MCP have open together. |
 | save point | A named revision with the mutes and resource comparison facts saved at that moment. It keeps no vocal recordings. |
-| work file | A `.bandroom` file in `work/` containing one work, its history, points, mutes and recordings. |
+| work file | A `.bandroom` file in `works/` containing one work, its history, points, mutes and recordings. |
 | song | The instrument and vocal tracks in a work. |
 | the person | The human you work with. They listen and select in the studio. |
 | song info | Song-wide metadata and starting values. |
@@ -41,7 +41,8 @@ Use these definitions to match the terms in tool inputs, results and error messa
 | kept silent | An entry a rebar left without a place, marked `kept_silent`. It stays silent at the address it was written at until a later edit opens that address. |
 | track | A named part such as `Piano` or `Lead vocal`, named in tools as `track`; names are unique across kinds. Its `kind`, fixed when made, is `instrument` (the default) or `vocal`. |
 | conductor track | The MIDI file's first track, with what is the song's own: title, tempo, signatures, keys, markers, texts, system exclusive and effects. |
-| track end | Where a track of the MIDI file ends (its End of Track): `track_end`, or the song's end when it has none. It is not where its notes end and not how long the song plays. |
+| file stop | A short last bar caused by the end of a file or pattern. In section detail, `file_stop` gives the bar and its length in ticks. Extending the sequence fills it out. Meter changes can leave other short bars in `partial_bars`. |
+| track end | Where a track of the MIDI file ends (its End of Track). An explicit `track_end` can differ from the end of the song or independent pattern. |
 | clip | One instrument track’s notes and automation in one section. |
 | lyrics | A vocal track's words to sing, kept apart from the notes: `text`, `language`, `marks` and `fit`. `write_lyrics` writes them; a melody edit never changes them. |
 | vocal track | A track of kind `vocal`: its owner, `mix` (volume, pan and effect sends), what sings it (`voice`, `voice_color`, `vocoder`, `pronunciation`, `lexicons`), its lyrics, its expression and the render it keeps. No channel, instrument or clips; its guide supplies the melody. |

@@ -3,7 +3,7 @@
 Each `golden/<name>_input.json` holds the changes sent to be recorded, with their authors and times; together the
 logs use every event type. Recording a log gives `<name>_events.json` (the rows as a work file stores
 them), `<name>_state.json` (the song after the last row), `<name>_steps.json` (a hash of the song after each row)
-and `<name>.mid`. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo and
+and `<name>.mid`. `import` records a track with an opaque event and a short bar. `basic` is a short song; `full_song` builds one with structure, tracks, clips, tempo and
 effects; `time_sig_key` changes the title, key, time signature and their changes mid-song, with a new time
 signature and a section put between two that change written notes; `song_meta` sets the song's other information,
 then plays fewer bars of a section and sets another aside, rebars the first, brings both back and deletes what a shorter
@@ -39,6 +39,7 @@ and inspect the diff.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -172,6 +173,15 @@ def test_the_logs_cover_every_event_type_and_the_full_song_log_its_fields() -> N
     # Clips compiled again on new bars record what they compile to now, after a section signature changes.
     assert any("clips" in row["payload"] for row in expected_rows("time_sig_key") if row["type"] == "structure_set")
     assert any("location" in row["payload"] for row in expected_rows("tags") if row["type"] == "tag_updated")  # a tag moved
+
+
+def test_import_log_replays_the_original_file_with_its_short_bar():
+    change = expected_rows("import")[-1]["payload"]
+    assert change["sha256"] == hashlib.sha256((GOLDEN / "import.mid").read_bytes()).hexdigest()
+    song = expected_state("import")
+    assert song["structure"]["sections"]["A"]["file_stop"] == [1, 120]
+    assert song["tracks"]["A"]["owner"] == "human"
+    assert song["tracks"]["A"]["file_events"][0]["meta"] == 96
 
 
 def test_the_full_song_history_reads_back(tmp_path: Path) -> None:

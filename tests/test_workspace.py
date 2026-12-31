@@ -27,7 +27,7 @@ def _file(path) -> Path:
 
 def test_init_creates_the_project_folder(project):
     ws = project.workspace
-    for path in (ws.work_dir / works.FIRST_FILE, ws.agent_guide):
+    for path in (ws.works_dir / works.FIRST_FILE, ws.agent_guide):
         assert _file(path).is_file(), path
     assert _file(ws.exports_dir).is_dir() and _file(ws.cache_dir).is_dir() and _file(ws.references_dir).is_dir()
     assert not _file(ws.exports_dir / "song.mid").exists()  # written only when an export is asked for
@@ -49,7 +49,7 @@ def test_a_project_and_the_folders_that_hold_it_may_be_named_in_any_script(tmp_p
     assert project_in(tmp_path / "きょく" / "うた") == ws
     assert EventStore.open(ws).state["song"]["title"] == "うた"  # the folder's name, as for any folder
     # the project's own names are the same in every project, and it still ends at its folder
-    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "exports", "references", "resources", "skills", "work"]
+    assert sorted(p.name for p in _file(ws.root).iterdir()) == [".bandroom", "AGENTS.md", "exports", "references", "resources", "skills", "works"]
     assert ws.contains(ws.exports_dir / "ピアノ.mid") and not ws.contains(tmp_path / "きょく" / "ピアノ.mid")
 
 
@@ -147,7 +147,7 @@ def test_the_project_is_the_folder_itself_never_one_above_it(project, tmp_path):
         assert exc.value.code == "NOT_A_PROJECT" and exc.value.where == str(folder.resolve()) and "init" in exc.value.hint
     # Nor is a folder whose .bandroom is a link to another project's: that project is not opened through it.
     linked = tmp_path / "linked"
-    (linked / "work").mkdir(parents=True)
+    (linked / "works").mkdir(parents=True)
     (linked / ".bandroom").symlink_to(_file(project.workspace.dot), target_is_directory=True)
     with pytest.raises(BandroomError) as exc:
         project_in(linked)
@@ -166,6 +166,7 @@ def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as
     with pytest.raises(BandroomError) as exc:
         made(home)
     assert exc.value.code == "PROJECT_EXISTS" and "no Bandroom project" in exc.value.message
+    assert "works/" in exc.value.hint
     assert sorted(p.name for p in home.iterdir()) == [".bandroom", "Documents"]
     assert [p.name for p in (home / ".bandroom").iterdir()] == ["cache"] and list((home / ".bandroom" / "cache").iterdir()) == []
 
@@ -174,7 +175,7 @@ def test_a_bandroom_folder_without_a_work_folder_is_not_a_project_and_is_left_as
     assert str(made(song).workspace.root) == str(song.resolve())
 
     # A project without a work file is still found and never initialized again.
-    (song / "work" / "song.bandroom").unlink()
+    (song / "works" / "song.bandroom").unlink()
     assert str(project_in(song).root) == str(song.resolve())
     with pytest.raises(BandroomError) as exc:
         made(song)

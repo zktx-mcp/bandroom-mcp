@@ -18,7 +18,7 @@ const { BasicPreset, BasicSoundBank, SoundBankLoader, SpessaSynthProcessor } =
 // The engine's own sample bank, its presets named and numbered as `sounds` give them, all on its one instrument, with
 // `generators` sets global values, arrays set local values in zone order. Null removes global generators. The key range
 // (generator 43: the highest key in the high byte, the lowest in the low one) is a global range.
-function bankFile(sounds, generators = {}) {
+function bankFile(sounds, generators = {}, dls = false) {
   const bank = SoundBankLoader.fromArrayBuffer(BasicSoundBank.getSampleSoundBankFile());
   const global = bank.instruments[0].globalZone;
   if (generators === null) global.generators.length = 0;
@@ -28,20 +28,20 @@ function bankFile(sounds, generators = {}) {
     else if (Number(type) === 43) global.keyRange = { min: value & 127, max: value >> 8 };
     else global.setGenerator(Number(type), value);
   }
-  for (const [index, [name, program, bankNumber]] of sounds.entries()) {
+  for (const [index, [name, program, bankNumber, lsb = 0]] of sounds.entries()) {
     const preset = index ? new BasicPreset(bank) : bank.presets[0];
     preset.name = name;
     preset.program = program;
     preset.isGMGSDrum = bankNumber === 128;
     preset.bankMSB = preset.isGMGSDrum ? 0 : bankNumber;
-    preset.bankLSB = 0;
+    preset.bankLSB = lsb;
     if (index) {
       preset.createZone(bank.instruments[0]);
       bank.addPresets(preset);
     }
   }
   bank.flush();
-  return Buffer.from(bank.writeSF2()).toString("base64");
+  return Buffer.from(dls ? bank.writeDLS() : bank.writeSF2()).toString("base64");
 }
 
 const bytes = encoded => Uint8Array.from(Buffer.from(encoded, "base64")).buffer;
@@ -50,9 +50,9 @@ async function play({ schedule, banks, channel }) {
   const synth = new SpessaSynthProcessor(48000);
   while (synth.midiChannels.length < (schedule.channels ?? 16)) synth.createMIDIChannel();
   const files = new Map();
-  for (const { id, role, soundfont, data } of banks) {
+  for (const { id, role, soundfont, data, bank_offset = 0 } of banks) {
     files.set(id, soundfont);
-    synth.soundBankManager.addSoundBank(SoundBankLoader.fromArrayBuffer(bytes(data)), id, 0, true, role);
+    synth.soundBankManager.addSoundBank(SoundBankLoader.fromArrayBuffer(bytes(data)), id, bank_offset, true, role);
   }
   await synth.ready;
 
@@ -99,4 +99,4 @@ async function play({ schedule, banks, channel }) {
 }
 
 const job = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(job.make ? bankFile(job.make, job.generators) : await play(job)));
+process.stdout.write(JSON.stringify(job.make ? bankFile(job.make, job.generators, job.dls) : await play(job)));

@@ -122,6 +122,10 @@ let gate: { file: string; db: DatabaseSync; depth: number } | null = null;
  * (engine/vocal/system.mjs). */
 interface Engine {
   vocal: System;
+  core: {
+    unpack(bytes: Uint8Array): { size: number; offset: number; bytes: Uint8Array };
+    presets(bytes: Uint8Array, offset?: number): unknown;
+  };
   work: { act(db: DatabaseSync, job: unknown, input: Uint8Array | undefined): { json: unknown; bytes?: Uint8Array } };
   resources: { observe(job: unknown): unknown; soundfonts(job: unknown): unknown; voice(job: unknown): unknown };
 }
@@ -402,6 +406,11 @@ const OPS: Record<string, Op> = {
     const out = loaded().work.act(database(handle), job, data);
     return out.bytes === undefined ? out.json : new Both(out.json, out.bytes);
   },
+  rmidi: (_, data) => {
+    const { size, offset, bytes } = loaded().core.unpack(data!);
+    return new Both({ size, offset }, bytes);
+  },
+  presets: ({ job }, data) => loaded().core.presets(data!, (job as { offset?: number }).offset),
   resources: ({ job }) => loaded().resources.observe(job),
   soundfonts: ({ job }) => loaded().resources.soundfonts(job),
   voice: ({ job }) => loaded().resources.voice(job),
@@ -574,6 +583,7 @@ export function served(): Serving | null {
 export async function initHost(): Promise<void> {
   const file = (name: string) => pathToFileURL(path.join(ROOT, "bandroom", "engine", name)).href;
   engine = {
+    core: (await import(file("core.mjs"))) as Engine["core"],
     work: (await import(file("work.mjs"))) as Engine["work"],
     resources: (await import(file("resources.mjs"))) as Engine["resources"],
     vocal: (await import(pathToFileURL(path.join(ROOT, "engine", "vocal", "system.mjs")).href)) as Engine["vocal"],

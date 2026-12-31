@@ -2,7 +2,7 @@
 
 State is a plain JSON-compatible dict so it can be hashed and compared. Nothing
 may depend on dict ordering: anything that needs an order carries it explicitly
-(tracks have an ``id``, the revision that created them) or is sorted when read.
+(tracks have an ``id``, allocated in creation order) or is sorted when read.
 
 ``apply_event`` trusts its input. Events are validated and normalized once,
 before they are recorded (see ``rules.py``); replay only re-applies them.
@@ -26,7 +26,7 @@ SONG_ALWAYS_SET = ("title", "key", "bpm", "time_sig")
 # Lists of things placed at an address in a section, by the section's id. An entry with KEPT_SILENT is one a rebar found
 # out of play: it keeps the address it was written at and stays silent even where the new bars have such a place, until
 # another edit opens that place again (``core.signature``). Reads show it, so it is told from one written to play.
-SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes")
+SONG_PLACED = ("markers", "cue_points", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes", "file_events")
 KEPT_SILENT = "kept_silent"
 # Where a MIDI track of the file ends (its End of Track), an address held only when written: of the song for the
 # conductor track, and of each instrument track.
@@ -38,7 +38,7 @@ SONG_GROUPS = ("synthesizer",)
 # Song info with no value of its own until written: `unset` takes it away. ``metronome``: what the file's time signature
 # events say of the metronome click where a section says nothing else.
 SONG_UNSETTABLE = ("copyright", "sequence_number", "smpte_offset", "metronome", TRACK_END, *SONG_GROUPS)
-TRACK_PLACED = ("instrument_changes", "mode_messages", "channel_messages", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes")
+TRACK_PLACED = ("instrument_changes", "mode_messages", "channel_messages", "texts", "system_exclusive", "sequencer_specific", "channel_prefixes", "file_events")
 # Where an instrument track's messages go (``core.destinations``), from its creation on and never taken away: its MIDI port
 # and its channel of that port, both counted from 1.
 TRACK_DESTINATION = ("port", "channel")
@@ -64,7 +64,7 @@ TRACK_GROUPS = ("gs", "xg", "synthesizer")
 # What an entry of each of these lists says beside its address and ``tick_order``, but ``system_exclusive``'s
 # (``export.exclusive_entries``): those the song and a track have alike, the song's and a track's. And which of a port and a
 # channel an entry may name.
-PLACED_TAKES = {"sequencer_specific": ("data",), "channel_prefixes": ("channel",)}
+PLACED_TAKES = {"file_events": ("meta", "packet", "note_on", "note_off", "velocity", "data", "controller", "value", "channel_message"), "sequencer_specific": ("data",), "channel_prefixes": ("channel",)}
 SONG_TAKES = {"markers": ("text",), "cue_points": ("text",), "texts": ("text",), **PLACED_TAKES}
 TRACK_TAKES = {
     "texts": ("text", "kind"),
@@ -73,7 +73,7 @@ TRACK_TAKES = {
     "channel_messages": ("controller", "program", "pitch_bend", "value", "program_name"),
     **PLACED_TAKES,
 }
-PLACED_ROUTES = {**dict.fromkeys(("instrument_changes", "mode_messages", "channel_messages", "system_exclusive"), TRACK_DESTINATION), "channel_prefixes": ("port",)}
+PLACED_ROUTES = {"file_events": TRACK_DESTINATION, **dict.fromkeys(("instrument_changes", "mode_messages", "channel_messages", "system_exclusive"), TRACK_DESTINATION), "channel_prefixes": ("port",)}
 # A track's bend range is one of them: one that gives none sends none, and its channel keeps the range it has there, the
 # synthesizer's own 2 semitones or another track's.
 _TRACK_SETTINGS_HELD = ("bend_range", *TRACK_TUNINGS, *TRACK_GROUPS)
@@ -157,6 +157,7 @@ TRACK_CREATED, TRACK_UPDATED, TRACK_DELETED, CLIPS_WRITTEN = "track_created", "t
 LYRICS_WRITTEN, EXPRESSION_WRITTEN = "lyrics_written", "expression_written"
 MIX_SET = "mix_set"
 MIDI_PATCHED = "midi_patched"
+MIDI_IMPORTED = "midi_imported"
 # Annotations: parts of the state about the song rather than the song itself (tags and their memos).
 ANNOTATION_KEYS = ("tags",)
 # The events that write that part: each tag and memo is deleted and restored by its own event.
@@ -181,6 +182,12 @@ def _project_created(state: dict[str, Any], revision: int, author: str, p: dict[
 
 def _song_info_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     song = state["song"]
+    if (header := song.get("midi_file")) and "opening" in header:
+        if "metronome" in p:
+            header["opening"].setdefault("time_sig", 0)
+        for field in (*SONG_ALWAYS_SET, "copyright", "sequence_number", "smpte_offset"):
+            if field in p:
+                header["opening"].setdefault(field, 0)
     for key in (*SONG_ALWAYS_SET, *SONG_UNSETTABLE):
         if key in p and key not in SONG_GROUPS:
             song[key] = p[key]
@@ -243,10 +250,16 @@ def _library_entries(state: dict[str, Any], revision: int, author: str, p: dict[
         add_to_library(state, revision, author, entry)
 
 
+def next_track_id(state: dict[str, Any]) -> int:
+    """One change can create several tracks. Their IDs survive renames and are never reused on deletion."""
+    return state.get("last_track_id", 0) + 1
+
+
 def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     _library_entries(state, revision, author, p)
+    state["last_track_id"] = track_id = next_track_id(state)
     if p.get("kind") == VOCAL:
-        state["tracks"][p["track"]] = {"kind": VOCAL, "owner": p["owner"], "id": revision}
+        state["tracks"][p["track"]] = {"kind": VOCAL, "owner": p["owner"], "id": track_id}
         for key in ("mix", *VOCAL_SETTINGS):  # held only when given
             if key in p:
                 state["tracks"][p["track"]][key] = p[key]
@@ -255,10 +268,10 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
         "instrument": p["instrument"],
         "style": p["style"],
         "owner": p["owner"],
-        "id": revision,
+        "id": track_id,
         **{key: p[key] for key in TRACK_DESTINATION},
     }
-    for key in ("mix", SETUP_CHANNELS, INSTRUMENT_AT_START, *TRACK_UNSETTABLE):  # held only when given
+    for key in ("mix", SETUP_CHANNELS, INSTRUMENT_AT_START, "file_track", "file_metadata", *TRACK_PLACED, *TRACK_UNSETTABLE):  # held only when given
         if key in p:
             state["tracks"][p["track"]][key] = p[key]
 
@@ -289,7 +302,11 @@ def _track_updated(state: dict[str, Any], revision: int, author: str, p: dict[st
 
 
 def _track_deleted(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
-    del state["tracks"][p["track"]]
+    removed = state["tracks"].pop(p["track"])
+    if "file_track" in removed and TRACK_END in removed:
+        sibling = next((track for _, track in instrument_tracks(state) if track.get("file_track") == removed["file_track"]), None)
+        if sibling:
+            sibling.setdefault(TRACK_END, removed[TRACK_END])
     state["clips"].pop(p["track"], None)
 
 
@@ -331,6 +348,17 @@ def _mix_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any
     for name, levels in p.get("tracks", {}).items():
         track = state["tracks"][name]
         hold(track, "mix", merged_settings(track.get("mix", {}), levels))
+
+
+def _midi_imported(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
+    """Replay the normalized score from the log alone, including the resource choices made on import."""
+    _structure_set(state, revision, author, p["structure"])
+    _song_info_set(state, revision, author, p["song"])
+    if "midi_file" in p:
+        state["song"]["midi_file"] = p["midi_file"]
+    for part in p["tracks"]:
+        _track_created(state, revision, author, part)
+        _clips_written(state, revision, author, part)
 
 
 def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
@@ -430,6 +458,7 @@ _HANDLERS = {
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
     MIDI_PATCHED: _midi_patched,
+    MIDI_IMPORTED: _midi_imported,
 }
 
 EVENT_TYPES = tuple(_HANDLERS)

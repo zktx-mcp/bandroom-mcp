@@ -114,7 +114,7 @@ def _group(event: Event, port: int | None) -> str:
     channel = _channel(event)
     if channel is not None:
         return str(Line(port, channel))
-    if event.kind == "sysex":
+    if event.kind in ("sysex", "packet"):
         return SYSTEM_EXCLUSIVE
     return event.kind
 
@@ -136,6 +136,10 @@ def compare(left: MidiFile, right: MidiFile) -> list[Difference]:
     if left.format != right.format or left.ticks_per_beat != right.ticks_per_beat or left.track_count != right.track_count:
         head = lambda f: (f"format {f.format}", f"ticks_per_beat {f.ticks_per_beat}", f"tracks {f.track_count}")  # noqa: E731
         out.append(Difference(-1, 0, "header", head(left), head(right)))
+    if left.extensions != right.extensions:
+        def contents(file):
+            return tuple(f"{place}: {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}" for place, data in file.extensions)
+        out.append(Difference(-1, 0, "extensions", contents(left), contents(right)))
     a, b = _placed(left), _placed(right)
     for place in sorted(set(a) | set(b)):
         here, there = a.get(place, {}), b.get(place, {})
@@ -220,7 +224,7 @@ def _attached(midi: MidiFile) -> dict[Where, _Told]:
                 prefix = None
             elif prefix is not None:
                 attached = _Attachment(("prefix", prefix), f"under prefix {prefix}")
-            told[index, event.order] = _Told(attached, before, port if event.channel is not None or event.kind == "sysex" else None)
+            told[index, event.order] = _Told(attached, before, port if event.channel is not None or event.kind in ("sysex", "packet") else None)
             if channel is None:
                 continue
             line = Line(port, channel)
@@ -391,7 +395,9 @@ class _Change(NamedTuple):
 
 def _change(event: Event, port: int | None) -> _Change | None:
     """What a message sent to ``port`` may change; None for one that changes nothing shown."""
-    if event.kind == "sysex":
+    if event.kind in ("sysex", "packet"):
+        if event.kind == "packet":
+            return _Change("other", Line(port, 0))
         message = _exclusive(event)
         if message.what in ("reset", "other"):
             return _Change(message.what, Line(port, 0))
@@ -431,7 +437,7 @@ def _evidence(midi: MidiFile, told: dict[Where, _Told]) -> dict[Where, _Evidence
 
 def _acts(event: Event) -> bool:
     """A channel message or a system exclusive message: one that can act on another."""
-    return _channel(event) is not None or event.kind == "sysex"
+    return _channel(event) is not None or event.kind in ("sysex", "packet")
 
 
 def _reach(event: Event, port: int | None) -> Reach | None:
@@ -443,6 +449,8 @@ def _reach(event: Event, port: int | None) -> Reach | None:
         if event.kind != "control_change":
             return Line(port, channel), VOICE
         return Line(port, channel), MODE if event.get("control") in MODE_RANGE else CONTROLLER
+    if event.kind == "packet":
+        return None
     message = _exclusive(event)
     return (Line(port, message.channel), VOICE) if message.what == "part" and message.channel is not None else None
 

@@ -11,6 +11,7 @@ Write melodies and lyrics with your assistant, then listen in Bandroom Studio in
 ## What can you create?
 
 - **Writing your first song?** “Try three gentle piano chords and a tune I can sing along to.”
+- **Starting from a MIDI file?** “Preview my MIDI file, then bring the piano part into an empty work.” You can also import RMIDI files with embedded soundfonts. Imported tracks stay locked until you unlock them in Studio.
 - **Have a melody but need a band?** “Keep my melody intact. Add a walking bass and brushed drums.”
 - **Working with a singer?** “Let’s hear the last chorus with a second voice singing a third above the lead.”
 - **Need another pair of ears?** “Listen to the chorus. Is the piano drowning out the lead vocal?”
@@ -73,7 +74,7 @@ The assistant reads the active song or creates a project here. You can keep seve
 
 > Retry the failed soundfont or license download with `connect` from the Bandroom installation this app is running, and follow any hint it gives. Then check that a piano sound is available.
 
-If the soundfont failed and a working `.sf2` or `.sf3` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
+If the soundfont failed and a working `.sf2`, `.sf3` or `.dls` of your own is directly in `resources/`, Bandroom uses yours and you can skip this. If only the license failed, retry even with a soundfont of your own.
 
 **Audio privacy.** Opening the project or pressing Play sends no audio to the AI. The assistant can request audio of any bars as it works, even with Studio closed. Your app may send that audio to an external model.
 

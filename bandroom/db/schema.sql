@@ -47,7 +47,7 @@ CREATE TABLE save_points (
 
 -- The current track rows are maintained by engine/work.mjs, except during copying and track deletion.
 -- Every row id is new (AUTOINCREMENT, never used again), so a row put in place of another changes the newest id a poll
--- compares, and an id names one row as it was kept. Each row is of a track by its id (the revision that created it,
+-- compares, and an id names one row as it was kept. Each row is of a track by its id (its number in creation order,
 -- never another track's); deleting the track deletes its rows with its event (core/events.py `EventStore.append`).
 
 -- The render each vocal track keeps: the waveform of the whole track, rests included, the last one kept for it, named

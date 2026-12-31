@@ -13,7 +13,7 @@ from bandroom.listening import NOTICE
 from bandroom.soundfont import Installed, install_default
 from bandroom.workspace import (
     BANDROOM_DIR,
-    WORK_DIR,
+    WORKS_DIR,
     Workspace,
     COMMAND,
     gate,
@@ -38,7 +38,7 @@ def _exists(ws: Workspace, root: str) -> BandroomError:
                              hint="Use get_works to see the works and create_work if the person asks for a new one.")
     return BandroomError(
         "PROJECT_EXISTS", f"{root} holds a {BANDROOM_DIR} folder or a work file, but no Bandroom project Bandroom can open", where=root,
-        hint=f"Nothing was written. If copying a project, include the whole folder with {BANDROOM_DIR}/ and {WORK_DIR}/. "
+        hint=f"Nothing was written. If copying a project, include the whole folder with {BANDROOM_DIR}/ and {WORKS_DIR}/. "
              "Ask the person to check the folder before continuing.",
     )
 
@@ -52,9 +52,9 @@ async def create_project(
     time_sig: str = NEW_SONG["time_sig"],
     main_app: str = MAIN_APP,
 ) -> InitResult:
-    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``work/``,
+    """A new project in the folder ``root`` (made when it is not there): its ``.bandroom`` folder, ``works/``,
     ``references/`` (unless something is there by that name already), ``exports/``, the Bandroom section of ``AGENTS.md``,
-    the system skills and the active work with a new song in ``work/`` (``works.new_work``); then the default soundfont is
+    the system skills and the active work with a new song in ``works/`` (``works.new_work``); then the default soundfont is
     downloaded into ``resources/`` (``InitResult.soundfonts``). Nothing else in the folder is written: a ``.mcp.json``
     there is the person's, left as it is. A folder that holds a ``.bandroom`` folder or a work file already is refused
     (PROJECT_EXISTS, ``_exists``: saying whether it is a project or only holds something of one), and so are an
@@ -75,7 +75,7 @@ async def create_project(
         host.make_dir(ws.dot)
     except FileExistsError as exc:  # made meanwhile
         raise _exists(ws, text) from exc
-    host.make_dir(ws.work_dir, parents=True)
+    host.make_dir(ws.works_dir, parents=True)
     if host.lstat(ws.references_dir) is None:  # the person's reference material: a folder there already is theirs, as it is
         host.make_dir(ws.references_dir)
     ws = ws.found()

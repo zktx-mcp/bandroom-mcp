@@ -44,7 +44,7 @@ export async function commonAudio(job, banks, vocals = []) {
   };
 
   send({ type: "mute", origins: job.mute?.origins ?? [] });
-  send({ type: "prepare", generation: 1, performance: job.performance, banks: job.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 })),
+  send({ type: "prepare", generation: 1, performance: job.performance, banks: job.banks.map(({ id, role, sha256, bank_offset }) => ({ id, role, sha256, bank_offset })),
          vocals: vocals.map(({ id, sha256, track, seconds, rate, samples, mix }) => ({ id, sha256, track, seconds, rate, samples, mix })),
          target: { tick: 0, seconds: 0 } });
   const need = heard().find((a) => a.type === "need");

@@ -102,10 +102,10 @@
     </div>
     <div id="sounds-status" class="sounds-status" role="status"></div>
     <div class="sounds-foot">
-      <span class="hint">Add .sf2 or .sf3 files under resources/. Click to preview, which changes nothing. Use or a double-click sets the track’s starting instrument from this file as listed; the track keeps playing that file, and if another file was put at its path since it was listed, nothing is changed.</span>
+      <span class="hint">Add .sf2, .sf3 or .dls files under resources/. Click a sound to preview. <span id="sounds-hint"></span></span>
       <span class="spacer"></span>
       <button id="sounds-cancel" type="button">Cancel</button>
-      <button id="sounds-use" type="button" disabled>Use this sound</button>
+      <button id="sounds-use" type="button" aria-describedby="sounds-hint" disabled>Use this sound</button>
     </div>
   </dialog>
 

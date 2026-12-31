@@ -15,6 +15,7 @@ from typing import Any
 
 from bandroom import host, works
 from bandroom.core.events import EventStore
+from bandroom.core.inputs import track_names, require_kind
 from bandroom.errors import BandroomError, require_whole
 from bandroom.export.smf import export_bytes
 from bandroom.workspace import Workspace, discard, drop, gate, resolved, staged_bytes
@@ -51,7 +52,7 @@ def export_name(file: str, extension: str) -> str:
     return file.removesuffix(works.WORK_SUFFIX) + "." + extension
 
 
-async def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Any = None) -> dict[str, Any]:
+async def export_project(store: EventStore, ws: Workspace, *, at_revision: int | None = None, out: Any = None, tracks: list[str] | None = None) -> dict[str, Any]:
     """Write the song to a MIDI file: the latest state, or the state after ``at_revision``. One state is read and built
     once, so the file, its revision and its counts are of that state whatever is recorded meanwhile; it is put in place
     only while the work it was read from is still the active one (``install``). Without ``out`` the latest state goes
@@ -71,7 +72,13 @@ async def export_project(store: EventStore, ws: Workspace, *, at_revision: int |
             state = store.state_at(at_revision)
     else:
         state = store.state
-    built = export_bytes(state)
+    if tracks is not None:
+        tracks = track_names(state, tracks, code="BAD_ARGUMENT")
+        if not tracks:
+            raise BandroomError("BAD_ARGUMENT", "Choose at least one instrument track.", where="tracks")
+        for name in tracks:
+            require_kind(name, state["tracks"][name], vocal=False, doing="exports MIDI", where="tracks")
+    built = export_bytes(state, tracks=tracks)
     work = store.work  # the work that state was read from
     assert work is not None
     if out is None:

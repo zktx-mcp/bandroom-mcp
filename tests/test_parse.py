@@ -63,14 +63,15 @@ def test_bad_positions(bad):
     assert exc.value.code == "BAD_POSITION"
 
 
-@pytest.mark.parametrize("bad", ["4/3", "0/4", "256/4", "4/256", "4", "four/4"])
+@pytest.mark.parametrize("bad", ["4/3", "0/4", "256/4", "4/255", "4", "four/4"])
 def test_bad_time_sigs(bad):
     with pytest.raises(BandroomError):
         parse_time_sig(bad)
 
 
 def test_time_sigs_reach_what_a_midi_file_holds():
-    # A numerator is one byte; a beat of 1/128 is still a whole number of ticks (15).
+    # A 256th note divides a quarter by 64, spanning exactly seven and a half score ticks.
+    assert parse_time_sig("4/256").ticks_per_beat == Fraction(15, 2)
     assert parse_time_sig("255/128").ticks_per_bar == 255 * 15 and parse_time_sig("33/64").ticks_per_beat == 30
 
 

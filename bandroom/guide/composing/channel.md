@@ -265,7 +265,7 @@ Here the pedal goes down right after the first note starts, and the second note 
 
 ## Track ends
 
-Every track of a MIDI file has an end (its End of Track), after its last event. Bandroom puts it where the song ends. `track_end` puts a track's own elsewhere, for a file whose tracks must be of different lengths:
+Every track of a MIDI file has an end (its End of Track), after its last event. An imported track keeps its original `track_end` when you extend the arrangement. Without an explicit end, a track ends with the song or with its independent format 2 pattern. To give a track its own ending, set `track_end` to an address like this one.
 
 ```json set_track track_end
 {"section": "Outro", "bar": 9}
@@ -323,9 +323,21 @@ A part that listens to another part's channel can still be set by itself, by mes
 | filter cutoff, resonance | 16+, 50, 51 | as above | 24, 25 | as in GS |
 | attack, decay, release | 16+, 52, 53, 54 | as above | 26, 27, 28 | as in GS |
 | bend range | 32+, 16 | 64 plus semitones (64–88) | 35 | as in GS |
-| tone map | 64+, 0 | as bank LSB, taken at the part's next instrument | | |
+| tone map | 64+, 0 | 0 uses the part's default map, 1–4 choose SC-55, SC-88, SC-88Pro or SC-8850 at the next instrument | | |
 | portamento, its time | | | 103, 104 | 0 off or 1 on; 0–127 |
 
 - Bends of the track are worked out for its own bend range. A layer with another range bends by another distance.
 - In a song that sends `data`, a track's mix moved in the studio is heard only once the person lets go, not while it moves.
 - For a layer that keeps a mix of its own through every section, a second track with a copy of the clips is simpler.
+
+### Other GS part messages
+
+For a receiver using the SC-8850 part map, use the same decimal `data` formula above. These controls use the addresses in the SC-8850 Owner's Manual, MIDI implementation, patch part parameters and checksum examples. For block B substitute 80 for 64 and include that change in the checksum. Use a single message per parameter and include every value byte in the sum. A part number refers to the part itself, even after changing the channel it listens to.
+
+- With `Q` equal to 16 plus the part number, choose what the part accepts. Set `V` to 0 for off or 1 for on. Addresses 3 through 10 respectively control bend, channel pressure, program, controller, key pressure, notes, RPN and NRPN. Addresses 11 through 18 control modulation, volume, pan, expression, hold, portamento, sostenuto and soft pedal. Addresses 35 and 36 control bank selection and its LSB. Use 29 and 30 to set the low and high key numbers (0–127).
+- At address 23 set a fixed pitch offset in tenths of a hertz, from −120 to +120 tenths. Add 128 and split into the high and low four bits, one byte each. A value of +1 Hz gives 8 and 10. This differs from the cents tuning at 42.
+- For the named controls above, addresses 19, 20 and 21 set mono/poly (0/1), assignment (single, limited multi or full multi as 0–2) and rhythm map (0–2). Use 26 and 27 for velocity depth and offset, 31 and 32 for the controller numbers, and 64 for twelve scale-tuning bytes, C through B, each 64 plus its cents.
+- With `Q` equal to 32 plus the part number, choose a source base of 0, 16, 32, 48, 64 or 80 for modulation, bend, channel pressure, key pressure, CC1 or CC2 respectively. Add 0 for pitch, 1 for cutoff, 2 for amplitude, 3–6 for LFO1 rate, pitch, filter and amplitude, or 7–10 for the same LFO2 controls. Send 64 plus the signed setting for pitch, cutoff, amplitude and rate, or the unshifted depth for the other controls. Use the ranges above, with 0–24 semitones for bend to pitch.
+- With `Q` equal to 64 plus the part number, address 1 chooses the default tone map (1–4 in the order above). Use 32 for EQ and 34 for insertion effect (0 off, 1 on). Address 33 chooses hardware output 1–4 as 0–3.
+
+For example, use `[65,16,66,18,64,17,29,48,98]` to set part 1's low key to 48. Read its `system_exclusive` target in `get_state(detail="performed", track="Lead", bars="1")`. To raise the limit to 60, change the item's `data` to `[65,16,66,18,64,17,29,60,86]` with `patch_midi`. Use `copy` with that target and a new position to repeat it. Check the sent bytes and `check_midi` for checksum errors. The Studio receiver does not implement every hardware setting. Only report a change it actually confirms, and check external routing on the intended device.

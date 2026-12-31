@@ -1,7 +1,7 @@
-"""Standard MIDI File export (SMF type 1, PPQ 480).
+"""Standard MIDI File export and the common performance schedule.
 
 Track 0 is the conductor: the song's names, time and key signatures, tempo, section markers, texts, system exclusive and
-effects. Every song track gets a MIDI track, which goes to the port and channel the track keeps, and to others where what
+effects. A new instrument gets a MIDI track, which goes to the port and channel the track keeps, and to others where what
 it holds names them (``core/destinations.py``), with its names, the agents that wrote it (a text meta event), its instrument
 selections, its mix and settings, what it places in the sections, its curves and its notes, in the one order of
 ``automation.song_events``. Lyric meta events carry each note lyric on its note and each syllable of the lyrics a track sings
@@ -9,8 +9,8 @@ at the note it starts on (``lyric_events``; see ``core/lyrics.py``). A drum kit 
 a GS message, and an instrument on channel 10 an instrument's part, or as the track's drum map or part mode says.
 
 The port what follows goes to is a port event (FF 21): each track of the file says its own after its names, and another
-wherever it changes, before the whole group of events that belongs together (``_with_ports``). So it is always said: a
-reader takes no port from a track's name.
+wherever it changes, before the group that belongs together (``_with_ports``). An imported file keeps its original
+track grouping, order and port events, including the absence of any explicit port.
 
 A track that sends its instrument starts with its mix (volume, pan, reverb, chorus and delay sends: the instrument
 family's defaults unless the track sets its own; see ``mix.py``). Nothing else is sent that the song does not say: a
@@ -33,15 +33,17 @@ The same state always produces the same bytes.
 from __future__ import annotations
 
 import io
+from fractions import Fraction
+from math import lcm
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property, partial
 from itertools import zip_longest
 from typing import Any, NamedTuple
 
 import mido
 
-from bandroom.core.destinations import FIRST_PORT, Destination, own_destination, routed, setup_destinations
+from bandroom.core.destinations import FIRST_PORT, users, Destination, own_destination, routed, setup_destinations
 from bandroom.core.layout import SECTION_MARKS, Layout, clip_label, song_layout
 from bandroom.core.lyrics import FIRST_NOTE, LINE_END, Fitted, sung_on, with_line_ends
 from bandroom.core.placed import PlacedNote, placed_notes
@@ -51,15 +53,17 @@ from bandroom.dsl.clip_fields import KEY_BEND, written_bends
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, TICK_ORDER, format_position
 from bandroom.export.automation import (
-    AFTER, CARRIED, EFFECT, LYRIC, META, MIX, MIX_SOURCE, OPENING, SEQUENCER_SPECIFIC, SETTING, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
-    file_order, order_key, played_entries, prefix_rows, song_events,
+    AFTER, CARRIED, EFFECT, LYRIC, META, MIX, MIX_SOURCE, OPENING, PLACED, SEQUENCER_SPECIFIC, SETTING, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
+    file_key, file_number, file_order, order_key, played_entries, prefix_rows, song_events,
 )
 from bandroom.export.effects import OWN_REVERB, effect_messages
 from bandroom.export.exclusive_entries import entry_messages
-from bandroom.export.messages import KeyBendCall, OwnChoice, Patch, SettingsCall, effect_message, in_file, text_meta
+from bandroom.export.messages import KeyBendCall, OwnChoice, Patch, SettingsCall, effect_message, file_message, in_file, text_meta
 from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, synthesizer_settings
-from bandroom.export.tempo import key_events, microseconds_per_quarter, signature_points, tempo_events, time_map
-from bandroom.midi.numbers import CHANNELS
+from bandroom.export.tempo import effective_marks, key_events, microseconds_per_quarter, signature_events, tempo_events, time_map
+from bandroom.errors import BandroomError
+from bandroom.midi.numbers import CHANNELS, TIME_SIGNATURE_META
+from bandroom.midi.read import frame_rate, with_extensions
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,14 @@ class Scheduled:
     source: tuple[Any, ...] | None = None
     port: int | None = None
     offset: int = 0
+    packet: str | None = None
+    file_track: int = 0
+    completed: bytes | None = None  # a complete system exclusive assembled at its final file packet
+    undelivered: str | None = None  # one reason at the start of an incomplete or unsupported packet sequence
+
+    @property
+    def delivery(self) -> bytes | None:
+        return self.completed if self.packet is not None else self.data
 
 
 @dataclass(frozen=True)
@@ -332,33 +344,79 @@ def bends_beyond(state: dict[str, Any]) -> dict[str, list[Beyond]]:
     return {name: sent.beyond for name, sent in sending(state).tracks.items() if sent.beyond} if bent else {}
 
 
-def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | None = None) -> ExportResult:
+def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | None = None, tracks: list[str] | None = None, playback: bool = False) -> ExportResult:
     """One SMF and its schedule. Only an RMIDI candidate can supply moves, by actual sent use.
     Replacing a selector never changes the written body or the rest of the performance.
     """
     require_project(state)
     decided = sending(state, moves=moves)
     layout = decided.layout
-    midi = mido.MidiFile(type=1, ticks_per_beat=PPQ)  # every text is bytes already (``text_meta``)
+    header = state["song"].get("midi_file", {})
     warnings: list[str] = []
-    # what each track of the file sends, with who sends it (a track's id, None for the conductor), in file order
-    sent_tracks: list[tuple[int | None, list[Sent]]] = []
+    # One stream per physical track, retaining the editing track responsible for each message.
+    groups = {}
+    ends = {}
+    ports = {}
+    patterns = {section.data["pattern"]: section for section in layout.sections if "pattern" in section.data}
+    form = header.get("format", 1)
+    if form == 2 and len(patterns) != len(layout.sections):
+        warnings.append("The arrangement no longer has one section per independent pattern. Using MIDI format 1.")
+        form = 1
+    included = {file_number(track) for name, track in instrument_tracks(state) if tracks is None or name in tracks}
+    sequence_tracks = {s["pattern"] for s in state["structure"]["sections"].values() if "pattern" in s} if form == 2 else {0}
+    if form != 1 and included - sequence_tracks:
+        warnings.append(f"Added simultaneous tracks require MIDI format 1 instead of format {form}.")
+        form = 1
 
-    def add(origin: int | None, rows: list[Sent], end: int | None, port: int) -> None:
-        """One track of the file, on ``port`` where nothing it sends says another, ending where ``end`` says, else with the
-        song, and no earlier than its last event."""
-        last = _last_event(rows)
-        ending = Sent((max(layout.end if end is None else end, last.tick if last else 0), AFTER, 0, 0, 0), mido.MetaMessage("end_of_track"))
-        rows = _with_ports([*rows, ending], port)
-        midi.tracks.append(_to_track([row for row in rows if in_file(row.message)]))
-        sent_tracks.append((origin, rows))
+    if tracks is not None:
+        for destination, names in users(state).items():
+            if set(names).intersection(tracks) and (others := set(names).difference(tracks)):
+                warnings.append(f"{destination} also receives messages from omitted tracks: {', '.join(sorted(others))}.")
 
-    add(None, decided.conductor, end_tick(layout, state["song"]), FIRST_PORT)
+    def add(number, origin, rows, end, own):
+        groups.setdefault(number, []).extend((origin, row) for row in rows)
+        # The written end belongs to its holder even when a song mark opens this MTrk.
+        if end is not None or number not in ends:
+            ends[number] = end, origin
+        if own is not None:
+            ports[number] = own
+
+    if form != 2:
+        add(0, None, [], end_tick(layout, state["song"]), None if "opening" in header else FIRST_PORT)
+    selected = included if tracks is not None else None
+    if form == 1 and (patterns or selected is not None):
+        conductor = _conductor(state, layout, decided.own_parts, simultaneous=bool(patterns), selected=selected is not None)
+    else:
+        conductor = decided.conductor
+    selected_meters = set()
+    for row in conductor:
+        number = row.file_track or 0
+        if form == 2 and row.file_track is None:
+            # New edits have no source MTrk. The section they play in owns their local time.
+            section = (layout.by_id[row.source[1]] if row.source and row.source[0] in (*SECTION_MARKS, "section", "implicit")
+                       else layout.section_of[min(layout.total_bars, layout.song_grid.bars_in(row.tick) + 1)])
+            number = section.data["pattern"]
+        if form == 1:
+            if selected is not None and getattr(row.message, "type", None) == "time_signature":
+                selected_meters.add(row.tick)
+                number = 0
+            if number in patterns or number not in included or selected is not None and getattr(row.message, "type", None) == "set_tempo":
+                number = 0
+        if form == 2 and selected is not None and number not in selected:
+            continue
+        groups.setdefault(number, []).append((None, row))
     singing = sung_on(state, decided)  # the lyrics each track sings, fitted to its melody as it is sent
 
     note_count = 0
     for track_name, track in instrument_tracks(state):
         sent = decided.tracks[track_name]
+        number = file_number(track)
+        if form == 2 and number not in patterns:
+            continue
+        if tracks is not None and track_name not in tracks and not (track.get("file_metadata") and number in selected):
+            if sent.end is not None:
+                ends[number] = sent.end, track["id"]
+            continue
         for section, clip in sent.compiled.items():
             entry = state["clips"][track_name][section]
             if clip.hash != entry["compiled_hash"]:
@@ -366,11 +424,41 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         note_count += len(sent.placed)
         # in MIDI lyric events a carriage return ends a line
         lyrics = (Sent(e.key, text_meta("lyrics", e.text.replace(LINE_END, "\r")), None, e.source) for e in lyric_events(sent, singing.get(track_name, [])))
-        add(track["id"], _in_order([*sent.rows, *lyrics]), sent.end, sent.to.port)
+        add(number, track["id"], _in_order([*sent.rows, *lyrics]), sent.end, None if "file_track" in track else sent.to.port)
 
-    buf = io.BytesIO()
-    midi.save(file=buf)
+    if form == 2:
+        for number in patterns:
+            if selected is None or number in selected:
+                groups.setdefault(number, [])
+    sent_tracks = []
+    for number in (patterns if form == 2 else sorted(groups)):
+        if number not in groups:
+            continue
+        rows = groups[number]
+        if selected_meters:
+            # Moving the map to track 0 must not make an earlier raw declaration on a retained part override it.
+            rows = [(origin, row) for origin, row in rows if not (row.tick in selected_meters and
+                    getattr(row.message, "type_byte", None) == TIME_SIGNATURE_META and len(row.message.data) == 4)]
+        # Per-part sorting already breaks ties within kind. Stable merge preserves runs such as bank select + program.
+        rows.sort(key=lambda pair: file_key(number, pair[1].key))
+        last = next((row.tick for _, row in reversed(rows) if in_file(row.message)), 0)
+        end, origin = ends.get(number, (None, None))
+        if end is None:
+            end = patterns[number].end_tick if number in patterns else layout.end
+        end = max(last, end)
+        ending = Sent((end, AFTER, 0, 0, 0), mido.MetaMessage("end_of_track"))
+        sent_tracks.append((number, _with_ports([*rows, (origin, ending)], ports.get(number))))
     times = time_map(state, layout)
+    starts = {n: section.start_tick for n, section in patterns.items()} if form == 2 else {}
+    try:
+        data = _encode(sent_tracks, form, header.get("division", PPQ), times, starts)
+        if "extensions" in header:
+            data = with_extensions(data, [n for n, _ in sent_tracks], header["extensions"])
+    except BandroomError as exc:
+        if not playback:
+            raise
+        data = b""
+        warnings.append(exc.message)
     schedule: list[Scheduled] = []
     beside: list[Beside] = []
     setups: list[Setup] = []
@@ -384,8 +472,9 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
                 return
             setups.append(Setup(id_, set_up[id_], len(schedule)))
 
-    for origin, row in file_order(sent_tracks, lambda row: row.tick):
-        tick, (_, message, use, source, port) = row.tick, row
+    packets = {}
+    for number, (origin, row) in file_order(sent_tracks, lambda pair: pair[1].tick):
+        tick, message, use, source, port = row.tick, row.message, row.use, row.source, row.port
         set_up_before((tick, -1 if origin is None else rank[origin], row.key[:4]))
         at = (tick, times.seconds(tick), len(schedule))
         to = (port or FIRST_PORT, 0 if port is None else decided.offsets[port])
@@ -396,14 +485,17 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         elif isinstance(message, SettingsCall):
             beside.append(SynthesizerChange(*at, message.channel, message.settings, origin, source, *to))
         else:
-            schedule.append(Scheduled(tick, at[1], bytes(message.bin()), origin, use, source, port, to[1]))
+            packet = getattr(message, "packet", None)
+            schedule.append(Scheduled(tick, at[1], bytes(message.bin()), origin, use, source, port, to[1], packet, number))
+            if packet:
+                _complete(schedule, packets, number, message)
     set_up_before(None)
     parts: dict[int, dict[str, Any]] = {}  # what the tracks set on each channel, a later track's over an earlier one's
     for _, track in instrument_tracks(state):
         for part in set_up[track["id"]]:
             parts[part] = {**parts.get(part, {}), **track.get("synthesizer", {})}
     settings = synthesizer_settings(state["song"].get("synthesizer"), parts)
-    return ExportResult(buf.getvalue(), len(midi.tracks), note_count, decided.revision, tuple(origin for origin, _ in sent_tracks), schedule=schedule, channels=decided.channels,
+    return ExportResult(data, len(sent_tracks), note_count, decided.revision, tuple(rows[-1][0] for _, rows in sent_tracks), schedule=schedule, channels=decided.channels,
                         setups=setups, beside=beside, synthesizer=settings, not_in_file=_not_in_file(state, decided, beside), end=(layout.end, times.length), warnings=[
                             *warnings,
                             *(f"{name}: from {found['from']} to {found['to']} bends are written wider than the bend range that plays there (up to {found['widest']} "
@@ -426,7 +518,7 @@ def last_build(state: dict[str, Any]) -> ExportResult:
     state of another work at the same revision is another state."""
     key = state_hash(state)
     if key not in _BUILT:
-        built = export_bytes(state)
+        built = export_bytes(state, playback=True)
         _BUILT.clear()
         _BUILT[key] = built
     return _BUILT[key]
@@ -437,20 +529,45 @@ CONDUCTOR = "conductor"  # how the reads and answers name the file's first track
 _MIX_PLACE = order_key(0, MIX, ())[:4]  # where a track's mix starts in its order (``Setup.before``)
 
 
-def _with_ports(rows: list[Sent], own: int) -> list[Sent]:
-    """What a track of the file sends, in order, with the port events (FF 21) that say where each part of it goes: the
-    track's ``own`` after its names, whatever comes next, and one wherever the port changes. An event that goes with a
-    message on a port (the names of an instrument selected there) has that port itself, so a port event stands before all
-    of them and never between them."""
-    out: list[Sent] = []
-    now: int | None = None
-    for row in rows:
-        if row.key[:2] != (0, OPENING):
+def _complete(schedule, packets, number, message):
+    """Attribute one outcome to each start. Joined fragments are delivered once, at the final packet."""
+    index = len(schedule) - 1
+    if message.packet == "escape":
+        start, data = index, message.data
+    else:
+        if message.packet == "start":
+            packets[number] = index, bytearray([0xF0])
+            schedule[index] = replace(schedule[index], undelivered="incomplete system exclusive")
+        if number not in packets:
+            schedule[index] = replace(schedule[index], undelivered="continuation without a start")
+            return
+        start, buffer = packets[number]
+        buffer.extend(message.data)
+        if buffer[-1] != 0xF7:
+            return
+        del packets[number]
+        data = bytes(buffer)
+    if data.startswith(b"\xf0") and data.endswith(b"\xf7") and all(b < 128 for b in data[1:-1]):
+        schedule[start] = replace(schedule[start], undelivered=None)
+        schedule[index] = replace(schedule[index], completed=data)
+    else:
+        reason = "unsupported escape" if message.packet == "escape" else "unsupported system exclusive"
+        schedule[start] = replace(schedule[start], undelivered=reason)
+
+
+def _with_ports(rows, own):
+    """Preserve explicit FF21 events. Supply only port transitions needed by newly routed messages."""
+    out = []
+    now = FIRST_PORT if own is None else None
+    for origin, row in rows:
+        if getattr(row.message, "type", None) == "midi_port":
+            now = row.message.port + 1
+        elif row.key[:2] != (0, OPENING):
             for port in (own if now is None else None, row.port if in_file(row.message) else None):
                 if port not in (None, now):
                     now = port
-                    out.append(Sent(row.key, mido.MetaMessage("midi_port", port=port - 1), None, (SETTING, "port"), port))
-        out.append(row)
+                    out.append((origin, Sent(row.key, mido.MetaMessage("midi_port", port=port - 1), None, (SETTING, "port"), port)))
+        out.append((origin, row))
     return out
 
 
@@ -459,16 +576,34 @@ def _last_event(rows: list[Sent]) -> Sent | None:
     return next((row for row in reversed(rows) if in_file(row.message)), None)
 
 
+def end_owner(state, name):
+    """A single file track can contain several editing parts but has one written End of Track."""
+    if name is None or "file_track" not in state["tracks"][name]:
+        return name
+    number = state["tracks"][name]["file_track"]
+    if not number:
+        return None
+    return next((other for other, part in instrument_tracks(state) if part.get("file_track") == number and TRACK_END in part), name)
+
+
 def unmet_ends(decided: Sending, state: dict[str, Any]) -> dict[str | None, dict[str, Any]]:
     """The tracks whose ``track_end`` comes before their last event, so the file ends them at that event, by name (None
     for the song's conductor track, as a track may be called anything): the place of the end written, the place of the
     event, and what the event is."""
     out = {}
-    ends: dict[str | None, Any] = {name: (sent.end, sent.rows) for name, sent in decided.tracks.items() if sent.end is not None}
+    ends = {file_number(state["tracks"][name]): (name, sent.end) for name, sent in decided.tracks.items() if sent.end is not None}
     if (written := end_tick(decided.layout, state["song"])) is not None:
-        ends = {None: (written, decided.conductor), **ends}
-    for name, (written, rows) in ends.items():
-        last = _last_event(rows)
+        ends[0] = (None, written)
+    latest = {}
+    for row in decided.conductor:
+        if in_file(row.message):
+            latest[row.file_track or 0] = row
+    for name, sent in decided.tracks.items():
+        number = file_number(state["tracks"][name])
+        if number in ends and (row := _last_event(sent.rows)) and (number not in latest or latest[number].tick <= row.tick):
+            latest[number] = row
+    for number, (name, written) in ends.items():
+        last = latest.get(number)
         if last is not None and last.tick > written:
             out[name] = _unmet(written, last, decided.layout)
     return out
@@ -498,11 +633,14 @@ def _past_end(decided: Sending, state: dict[str, Any], name: str | None) -> tupl
     of notes, their ends, the points of each curve, the entries of each list. What the build makes of what is written (a
     curve's values between its points, the tempo) is no event of its own: of each only how far it goes counts, by the last
     event. A bend sent again in another range, or the mix's pan, comes with the entry that has it sent."""
-    written = end_tick(decided.layout, state["song"] if name is None else state["tracks"][name])
+    owner = end_owner(state, name)
+    written = end_tick(decided.layout, state["song"] if owner is None else state["tracks"][owner])
     found: dict[Any, dict[Any, Sent]] = {}
     if written is None:
         return 0, {}
     for row in reversed(decided.conductor if name is None else decided.tracks[name].rows):
+        if name is None and row.file_track:
+            continue
         if row.tick <= written:
             break
         if not in_file(row.message) or row.source == MIX_SOURCE:
@@ -588,7 +726,7 @@ def section_marker(name: str, data: dict[str, Any]) -> str:
     return data.get("marker", name)
 
 
-def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int]) -> list[Sent]:
+def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], *, simultaneous: bool = False, selected: bool = False) -> list[Sent]:
     """What the file's first track sends, in order: what opens it, the copyright first as the SMF specification asks,
     then at each tick time signature, key, tempo, section markers, the song's own markers, cue points and texts,
     sequencer-specific events, its system exclusive and its effects in the order they must arrive, but where a
@@ -599,34 +737,59 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int]) 
     if song is None:
         return rows
 
-    def put(tick: int, kind: int, place: Any, message: Any, source: tuple[Any, ...] | None = None, **where: int) -> None:
-        rows.append(Sent(order_key(tick, kind, place, **where), message, None, source))
+    opening = song.get("midi_file", {}).get("opening")
+
+    def put(tick: int, kind: int, place: Any, message: Any, source: tuple[Any, ...] | None = None, *,
+            initial: str | None = None, mark=None, **where: int) -> None:
+        # A default for reading a file is not an instruction to send. Keep the order across kinds when present.
+        if source and source[0] == "implicit" and not simultaneous:
+            setting = "bpm" if message.type == "set_tempo" else "key"
+            if setting not in (opening or {}):
+                return
+        if source and source[0] in SECTION_MARKS:
+            mark = layout.by_id[source[1]].data[source[0]][source[2]]
+        if opening is not None and initial is not None and tick == 0 and mark is None:
+            if initial not in opening:
+                return
+            where.update(part=PLACED, order=opening[initial])
+        if mark:
+            where.update(order=mark.get("tick_order", TICK_ORDER))
+        rows.append(Sent(order_key(tick, kind, place, **where), message, None, source, file_track=(mark or {}).get("file_track")))
 
     if "copyright" in song:
-        put(0, META, (0,), text_meta("copyright", song["copyright"]), (SETTING, "copyright"), part=OPENING)
+        put(0, META, (0,), text_meta("copyright", song["copyright"]), (SETTING, "copyright"), part=OPENING, initial="copyright")
     if "sequence_number" in song:
-        put(0, META, (1,), mido.MetaMessage("sequence_number", number=song["sequence_number"]), (SETTING, "sequence_number"), part=OPENING)
-    put(0, META, (2,), text_meta("track_name", song["title"]), (SETTING, "title"), part=OPENING)
+        put(0, META, (1,), mido.MetaMessage("sequence_number", number=song["sequence_number"]), (SETTING, "sequence_number"), part=OPENING, initial="sequence_number")
+    put(0, META, (2,), text_meta("track_name", song["title"]), (SETTING, "title"), part=OPENING, initial="title")
     if "smpte_offset" in song:
         offset = song["smpte_offset"]
         put(0, META, (3,), mido.MetaMessage(
             "smpte_offset", frame_rate=offset["frame_rate"], hours=offset["hours"], minutes=offset["minutes"],
             seconds=offset["seconds"], frames=offset["frames"], sub_frames=offset["fractional_frames"],
-        ), (SETTING, "smpte_offset"), part=OPENING)
-    for tick, signature, click in signature_points(state, layout):
+        ), (SETTING, "smpte_offset"), part=OPENING, initial="smpte_offset")
+    for tick, signature, click, mark in signature_events(state, layout):
+        if not simultaneous and mark is None and "time_sig" not in (opening or {}) and any(s.start_tick == tick and "pattern" in s.data for s in layout.sections):
+            continue
         put(tick, META, (4, 0), mido.MetaMessage(
             "time_signature", numerator=signature.numerator, denominator=signature.denominator,
-            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]), (SETTING, "time_sig"))
-    for n, (tick, key, written) in enumerate(key_events(state, layout)):
-        put(tick, META, (5, n), mido.MetaMessage("key_signature", key=key), written or (SETTING, "key"))
-    for n, (tick, bpm, written) in enumerate(tempo_events(state, layout)):
-        put(tick, META, (6, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)), written or (SETTING, "tempo"))
+            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]), (SETTING, "time_sig"), initial="time_sig", mark=mark)
+    keys, tempos = key_events(state, layout), tempo_events(state, layout)
+    if selected:
+        # Apply file order before moving declarations from different MTrks onto the first one.
+        keys, tempos = effective_marks(keys), effective_marks(tempos)
+    for n, (tick, key, written) in enumerate(keys):
+        put(tick, META, (5, n), mido.MetaMessage("key_signature", key=key), written or (SETTING, "key"), initial="key" if written is None else None)
+    for n, (tick, bpm, written) in enumerate(tempos):
+        put(tick, META, (6, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)), written or (SETTING, "tempo"), initial="bpm" if written is None else None)
     for section in layout.sections:  # each section's marker, then the song's own
         if marker := section_marker(section.name, section.data):
             put(section.start_tick, META, (7, -1), text_meta("marker", marker), ("section", section.id))
     for name, kind, rank in (("markers", "marker", 7), ("cue_points", "cue_marker", 8), ("texts", "text", 9)):
         for n, at, entry in played_entries(layout, song.get(name)):
             put(at, META, (rank, n), text_meta(kind, entry["text"]), (name, n), order=entry.get("tick_order", TICK_ORDER))
+    for n, at, entry in played_entries(layout, song.get("file_events"), closing=True):
+        rows.append(Sent(order_key(at, META, (n,), order=entry.get("tick_order", TICK_ORDER)), file_message(entry, 0),
+                         None, ("file_events", n), entry.get("port") if "packet" in entry else None))
     for n, at, entry in played_entries(layout, song.get("sequencer_specific")):
         put(at, SEQUENCER_SPECIFIC, (n,), mido.MetaMessage("sequencer_specific", data=entry["data"]), ("sequencer_specific", n), order=entry.get("tick_order", TICK_ORDER))
     for n, at, entry in played_entries(layout, song.get("system_exclusive")):
@@ -679,10 +842,36 @@ def lyric_events(sent: TrackSending, sung: list[Fitted]) -> list[LyricEvent]:
     return out
 
 
-def _to_track(rows: list[Sent]) -> mido.MidiTrack:
-    track = mido.MidiTrack()
-    now = 0
-    for row in rows:
-        track.append(row.message.copy(time=row.tick - now))
-        now = row.tick
-    return track
+def _encode(tracks, form, division, times, starts):
+    """Use the source division whenever exact. A combined score can require a different common unit."""
+    rows = [[(row.tick, row.message) for _, row in track if in_file(row.message)] for _, track in tracks]
+    bases = [starts.get(number, 0) for number, _ in tracks]
+    if division < 0:
+        rate = frame_rate(division)
+        positions = [[(times.exact_seconds(t) - times.exact_seconds(base)) * rate for t, _ in track]
+                     for track, base in zip(rows, bases)]
+        if any(t.denominator != 1 for part in positions for t in part):
+            division = PPQ
+    if division > 0:
+        if any((t - base) * division % PPQ for track, base in zip(rows, bases) for t, _ in track):
+            division = 1
+            for track, base in zip(rows, bases):
+                for tick, _ in track:
+                    division = lcm(division, Fraction(tick - base, PPQ).denominator)
+                    if division > 32767:
+                        raise BandroomError("MIDI_TIMING", "No MIDI beat division can encode these positions together exactly.",
+                                            hint="The score is unchanged. Export fewer tracks or adjust the positions.")
+        positions = [[(t - base) * division // PPQ for t, _ in track] for track, base in zip(rows, bases)]
+    midi = mido.MidiFile(type=form, ticks_per_beat=division)
+    for part, ticks in zip(rows, positions):
+        track = mido.MidiTrack()
+        now = 0
+        for (_, message), at in zip(part, ticks):
+            if not 0 <= at - now <= 0x0FFFFFFF:
+                raise BandroomError("MIDI_TIMING", "The interval is outside the MIDI delta-time range.", hint="Check the event positions.")
+            track.append(message.copy(time=int(at - now)))
+            now = at
+        midi.tracks.append(track)
+    buf = io.BytesIO()
+    midi.save(file=buf)
+    return buf.getvalue()

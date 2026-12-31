@@ -3,7 +3,7 @@
 // preview note. The choice goes to the server as the person, like any track
 // change, by its numbers in the soundfont it was picked from.
 
-import { api, change, offer, projectQuery, soundsHere, studio, trackWithId } from "./app.js";
+import { api, change, offer, projectQuery, skipsStartingInstrument, soundsHere, studio, trackWithId } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -97,9 +97,10 @@ const SENT = {
 // choice sent, or the song shown cannot be worked on (app.js ``studio.readiness``: the lists, the bytes and the change
 // are the server's). Searching the list shown stays.
 const rowsWhy = () => SENT[picker?.sent] ?? studio.readiness();
-// Why the sound picked cannot be used now (Use, a double-click on it, Enter): as the rows, or while the song is asked to
-// play (playback.js ``studio.playState``), as another sound changes what plays. Picking and hearing sounds stay.
-const useWhy = () => rowsWhy() ?? (studio.playState?.() ? "Stop the song to use another sound." : null);
+// Use, double-click and Enter all change the same starting setting. Preview is independent.
+const useWhy = () => rowsWhy() ?? (skipsStartingInstrument(pickedTrack())
+  ? "Preview only. This track skips its starting instrument setting. Ask your assistant to edit the MIDI."
+  : studio.playState?.() ? "Stop the song to use another sound." : null);
 
 function eligible(sound) {
   const track = pickedTrack();
@@ -110,6 +111,8 @@ function renderUse() {
   const why = useWhy();
   $("sounds-use").disabled = !!why || !eligible(picker?.picked);
   $("sounds-use").title = why ?? "";
+  const hint = why ?? "Use this sound or double-click to set the starting instrument. If the file changes, reopen the list.";
+  if ($("sounds-hint").textContent !== hint) $("sounds-hint").textContent = hint;
 }
 
 // The rows offered as the lists are drawn, the choice is sent or answered and the readiness changes: off with why (a
@@ -274,7 +277,7 @@ function renderSounds() {
     row.innerHTML = `<span></span><span class="hint"></span>`;
     row.firstChild.textContent = s.name;
     row.lastChild.textContent = s.drums ? `program ${s.program}` : `program ${s.program}${s.bank ? ` · bank ${s.bank}` : ""}`;
-    row.title ||= "Click to hear it; double-click to use it";
+    row.title ||= "Click to preview";
     row.onclick = () => pick(s, row);
     row.ondblclick = () => { if (picker?.picked === s) apply(); };
     list.append(row);

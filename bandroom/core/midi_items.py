@@ -84,7 +84,7 @@ def written_items(state: dict[str, Any], layout: Layout, holder: str | None) -> 
     for field in fields:
         for n, entry in enumerate(held.get(field, [])):
             shown = shown_entry(entry, names, layout.names)
-            out.append(Item(holder, shown["section"], field, Place(field, n), _address(entry), layout.played_tick(entry), _beside(shown)))
+            out.append(Item(holder, shown["section"], field, Place(field, n), _address(entry), layout.played_tick(entry, closing=field == "file_events"), _beside(shown)))
     return out if holder is not None else [*out, *written_marks(state, layout)]
 
 

@@ -12,7 +12,7 @@
                      makes the folder and changes nothing in it
   resources/         the soundfonts, voicebanks and vocoders the songs play and sing with (bandroom-mcp init downloads
                      the default soundfont and its license; bandroom-mcp connect what is missing of them)
-  work/
+  works/
     *.bandroom       one independent work per file (bandroom/works.py)
   exports/           requested MIDI and WAV exports by work, past MIDI under at-NNNNNN/
   skills/
@@ -27,7 +27,7 @@ an installed Bandroom keeps in the person's cache folder is its singing engine a
 project is known by its ``.bandroom`` folder (``Workspace.project``: device and inode), which stays the same while the
 active work changes, and is not the project of a copy of the folder. Bandroom's own entries
 there (``.bandroom``, its cache folder, ``AGENTS.md``) are taken only as they are in the folder: a link there leads to
-another place and is not followed, as ``work/`` and ``resources/`` are not.
+another place and is not followed, as ``works/`` and ``resources/`` are not.
 
 Bandroom acts on one folder only: the one it was started in (``project_in``). The AI app starts the MCP server in the
 folder the person opened, and Bandroom's commands act on the folder they are run in. No folder is looked for above
@@ -54,7 +54,7 @@ from bandroom.errors import BandroomError
 from bandroom.jsonutil import is_whole, json_text
 
 BANDROOM_DIR = ".bandroom"
-WORK_DIR = "work"
+WORKS_DIR = "works"
 RESOURCES_DIR = "resources"
 REFERENCES_DIR = "references"
 MAIN_AGENT_ID = "ai.main"  # the one agent every MCP call is made as: Bandroom does not tell AI apps apart
@@ -107,8 +107,12 @@ class Workspace:
         return self.root / REFERENCES_DIR
 
     @property
-    def work_dir(self) -> PurePosixPath:
-        return self.root / WORK_DIR
+    def works_dir(self) -> PurePosixPath:
+        return self.root / WORKS_DIR
+
+    @property
+    def imports_dir(self) -> PurePosixPath:
+        return self.root / "imports"
 
     @property
     def exports_dir(self) -> PurePosixPath:
@@ -123,10 +127,10 @@ class Workspace:
         return self.root / "AGENTS.md"
 
     def exists(self) -> bool:
-        """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``work`` folder:
+        """A project is a folder holding a ``.bandroom`` folder of its own (``own_dot``) and a ``works`` folder:
         ``bandroom-mcp init`` makes them, and the work folder may hold no active work (``bandroom.works``, which
-        refuses a ``work`` that is a link)."""
-        return own_dot(self) is not None and _kind(self.work_dir) == "dir"
+        refuses a link in place of ``works``)."""
+        return own_dot(self) is not None and _kind(self.works_dir) == "dir"
 
     def found(self) -> Workspace:
         """This folder with the project its own ``.bandroom`` folder is now."""

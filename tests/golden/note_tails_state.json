@@ -109,6 +109,7 @@
    }
   }
  },
+ "last_track_id": 1,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -195,7 +196,7 @@
  "tracks": {
   "Keys": {
    "channel": 1,
-   "id": 4,
+   "id": 1,
    "instrument": "gm.acoustic_grand_piano@1",
    "owner": "ai.main",
    "port": 1,

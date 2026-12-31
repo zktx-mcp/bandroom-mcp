@@ -20,7 +20,7 @@ from bandroom.dsl.parse import pitch_name
 from bandroom.errors import BandroomError
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 
-SOUNDFONT_SUFFIXES = (".sf2", ".sf3")
+SOUNDFONT_SUFFIXES = (".sf2", ".sf3", ".dls")
 DRUM_BANK = 128  # where a soundfont keeps its drum kits
 PRESET_RECORD = struct.Struct("<20sHHHIII")  # a phdr record: name, program, bank, first zone, library, genre, morphology
 
@@ -30,6 +30,7 @@ class Sound:
     name: str
     program: int
     bank: int  # 0 for the program's own sound, another number for a variation; DRUM_BANK for a drum kit
+    bank_lsb: int = 0
 
     @property
     def drums(self) -> bool:
@@ -40,11 +41,12 @@ class Sound:
         """The sound as an instrument given by its numbers (``core.tracks``): a drum kit by its program, any other
         sound by its program and bank. Numbers given for an instrument name this sound when they agree with each of
         these; a drum kit's is the drum flag, not bank 128."""
-        return {"program": self.program, "drums": True} if self.drums else {"program": self.program, "bank": self.bank, "drums": False}
+        return {"program": self.program, "drums": self.drums, **({} if self.drums else {"bank": self.bank}),
+                **({"bank_lsb": self.bank_lsb} if self.bank_lsb else {})}
 
 
 def has_soundfont_suffix(name: str) -> bool:
-    """Whether a file name ends as a soundfont's does: .sf2 or .sf3, in any case."""
+    """Whether a file name ends as a soundfont's does, in any case."""
     return name.lower().endswith(SOUNDFONT_SUFFIXES)
 
 
@@ -109,9 +111,10 @@ def sound_list(sounds: list[Sound], *, general_midi: bool, program: int | None =
     number. The General MIDI name of a program stands beside its sound only for a General MIDI soundfont
     (``general_midi``): nothing in another one says what its programs are."""
     def row(s: Sound) -> dict[str, Any]:
+        base = {"name": s.name, "program": s.program, **({"bank_lsb": s.bank_lsb} if s.bank_lsb else {})}
         if s.drums:
-            return {"name": s.name, "program": s.program, "drum_kit": True}
-        return {"name": s.name, "program": s.program, "bank": s.bank, **({"general_midi": PROGRAMS[s.program]} if general_midi else {})}
+            return {**base, "drum_kit": True}
+        return {**base, "bank": s.bank, **({"general_midi": PROGRAMS[s.program]} if general_midi else {})}
 
     def ranges(s: Sound, rows: Keys | None) -> list[dict[str, Any]] | None:
         key = (lambda number: number) if s.drums else pitch_name
@@ -121,7 +124,7 @@ def sound_list(sounds: list[Sound], *, general_midi: bool, program: int | None =
     if program is not None or search:
         found = matching(sounds, program, search)
         return {"sounds": [{**row(s), **({} if keys is None else {"keys": ranges(s, keys[i])})} for i, s in enumerate(found)]}
-    variations = [s for s in sounds if 0 < s.bank < DRUM_BANK]
+    variations = [s for s in sounds if not s.drums and (s.bank or s.bank_lsb)]
     at_number: dict[int, Sound] = {}  # the sound each program number picks (``core.tracks``): the first there, in bank order
     for s in sounds:
         if not s.drums:
@@ -130,7 +133,7 @@ def sound_list(sounds: list[Sound], *, general_midi: bool, program: int | None =
         "sounds": [row(s) for s in at_number.values()],
         "variations": len(variations),
         "programs_with_variations": sorted({s.program for s in variations}),
-        "drum_kits": [{"name": s.name, "program": s.program} for s in sounds if s.drums],
+        "drum_kits": [{"name": s.name, "program": s.program, **({"bank_lsb": s.bank_lsb} if s.bank_lsb else {})} for s in sounds if s.drums],
     }
 
 

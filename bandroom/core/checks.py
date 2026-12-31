@@ -4,7 +4,7 @@ Facts only: each is a place, what is written there and what it does, never a ver
 tell them, kept apart. The build's messages, in the order they are sent, tell what the notes and messages themselves say:
 notes of one key that overlap on one channel, notes the song's end cuts, system exclusive with a wrong checksum or an
 address no part parameter starts at, resets after something was sent, and what General MIDI does not take. The synthesizer's run
-over the same messages (``bandroom/engine/held.mjs`` readCheck) tells what its receiver was observed to do: notes that
+over the same messages (``bandroom/engine/held.mjs`` readCheck) tells what its receiver was observed to do: soundfont choices, notes that
 started no voice on a part, notes it ended, values that changed while a note of an earlier section was held, key pressure no
 note takes, and data entry on a parameter selected elsewhere. Whether a note ended early is told from both: the run says
 when its receiver let go of it, and the build when it is written to end (``_ends``). Without a run the first still answer,
@@ -36,6 +36,7 @@ SHOWN = 20  # how many findings of a kind one answer lists
 
 # Each kind of finding, with what it says of the places it lists.
 BY_MESSAGES = {
+    "undelivered": "the file retains these bytes but the Studio receiver cannot be sent this packet sequence",
     "overlap": "the note starts while another of its key is held on the same port and channel: which note-off ends which is the receiver's to decide",
     "cut_at_song_end": "the note is written past the song's end and ends there",
     "bad_checksum": "a Roland GS message whose checksum is not the one its bytes make: it is sent as written, and what a receiver does with it is not told here",
@@ -45,6 +46,7 @@ BY_MESSAGES = {
     "drum_channel": "played while General MIDI is on, where channel 10 alone plays drums and nothing else",
 }
 BY_ENGINE = {
+    "soundfont": "the synthesizer selected a different soundfont or DLS bank LSB, or could not confirm a selection (selected is null)",
     "silent": "the note starts no voice of its own sound on that part of Bandroom's synthesizer",
     "ended_early": "the synthesizer ends or cuts the note before the note is written to end",
     "reaches_held_note": "a value written elsewhere changes on the part while it holds a note from an earlier section",
@@ -192,7 +194,11 @@ def _by_messages(state: dict[str, Any], schedule: list[Scheduled], decided: Send
     on: dict[tuple[Any, ...], dict[Any, int]] = {}  # the notes held, by port, channel and key: the start of each, by its source
     system, sent = GS, False  # what the messages so far leave the synthesizer in, and whether there were any
     for index, message in enumerate(schedule):
-        status, *data = message.data
+        if message.delivery is None:
+            if message.undelivered:
+                yield _Finding("undelivered", [index], {"why": message.undelivered})
+            continue
+        status, *data = message.delivery
         if status == 0xFF:
             continue
         if status == 0xF0:
@@ -265,10 +271,12 @@ def _cut(schedule: list[Scheduled], decided: Sending, ids: dict[str, int], ends:
 def _by_engine(state: dict[str, Any], schedule: list[Scheduled], told: Rows, lost: tuple[dict[str, Any], ...], ends: dict[int, int]) -> Iterator[_Finding]:
     """The findings of the engine's run (``held.mjs`` readCheck), one for each of its rows, on the part each names; of the
     ends, those that come before the note is written to end."""
+    for row in told["soundfont"]:
+        yield _Finding("soundfont", [row["index"]], {key: value for key, value in row.items() if key != "index"})
     for row in told["silent"]:
         yield _Finding("silent", [row["note"], *([row["by"]] if row["by"] != row["note"] else [])], _silent(row, lost), use=row.get("use"), when=row["by"])
     for row in told["ended"]:
-        if schedule[row["by"]].tick < schedule[ends[row["note"]]].tick:
+        if row["note"] in ends and schedule[row["by"]].tick < schedule[ends[row["note"]]].tick:
             yield _Finding("ended_early", [row["note"], row["by"]], {"why": row["why"], **_part(row), **({"layers": row["layers"]} if "layers" in row else {})}, when=row["by"])
     sections = _Sections(state)
     for row in told["reached"]:

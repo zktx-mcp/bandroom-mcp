@@ -21,6 +21,7 @@
    }
   }
  },
+ "last_track_id": 1,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -204,7 +205,7 @@
     ],
     "tracks": [
      {
-      "id": 5,
+      "id": 1,
       "name": "Lead"
      }
     ]
@@ -225,7 +226,7 @@
  "tracks": {
   "Lead": {
    "channel": 1,
-   "id": 5,
+   "id": 1,
    "instrument": "gm.flute@1",
    "owner": "ai.main",
    "port": 1,

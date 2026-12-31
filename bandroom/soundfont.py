@@ -8,7 +8,7 @@ Bandroom connects to the internet only for its singing engine, as the MCP server
 
 The person may replace the soundfont or add others there, also in folders of their own
 (``resources/piano/Salamander.sf2``), beside the voicebanks and vocoders. A track may play a sound from any of them; a
-sound chosen without naming one is taken from the default soundfont: the first ``.sf2`` or ``.sf3`` file, in
+sound chosen without naming one is taken from the default soundfont: the first ``.sf2``, ``.sf3`` or ``.dls`` file, in
 alphabetical order, directly in ``resources/``. Either way the work keeps the soundfont the sound was taken from, by its
 path and content (``core.tracks``), and plays it from that one (``engine.performance``): a file added, renamed or put
 in its place never changes a sound chosen before. Soundfonts are named by their path inside ``resources/``. Hidden files and folders (names
@@ -280,8 +280,8 @@ def _lists_of(ws: Workspace, folder: Folder, path: PurePosixPath) -> FileLists:
             state: tuple[object, ...] = ()
             try:
                 state = _file_state(path)
-                info, phdr = _read_lists(path)
-                found = FileLists(state, info, parse_presets(phdr))
+                info, sounds = read_lists(path)
+                found = FileLists(state, info, sounds)
             except BandroomError as exc:
                 found = FileLists(state, {}, [], exc)
             except OSError as exc:
@@ -332,7 +332,7 @@ def chosen_soundfont(ws: Workspace, name: str | None, folder: Folder | None = No
             where="soundfont",
             hint=f"{_listing(seen)} Name one as the soundfont, or move one directly into {SHOWN} to make it the default.",
         )
-    raise BandroomError("NO_SOUNDFONT", f"No .sf2 or .sf3 soundfont in {ws.resources_dir}", where="soundfont", hint=missing_hint(ws))
+    raise BandroomError("NO_SOUNDFONT", f"No .sf2, .sf3 or .dls soundfont in {ws.resources_dir}", where="soundfont", hint=missing_hint(ws))
 
 
 def _listing(folder: Folder, *, besides: str | None = None) -> str:
@@ -400,7 +400,7 @@ async def _install(ws: Workspace, *, with_bank: bool) -> Installed:
 
 def missing_hint(ws: Workspace) -> str:
     return (
-        f"Put a .sf2 or .sf3 soundfont in {ws.resources_dir}, "
+        f"Put a .sf2, .sf3 or .dls soundfont in {ws.resources_dir}, "
         f"or run `{command('connect')}` in the project folder to download the default one again."
     )
 
@@ -412,7 +412,7 @@ def _retry(item: Download) -> str:
     again = f"`{command('connect')}` in the project folder to download {item.name} again"
     if not is_soundfont_name(item.name):
         return f"Run {again}."
-    return (f"If no .sf2 or .sf3 file is directly in {SHOWN}, run {again}, or put one there yourself. When one is there, that "
+    return (f"If no .sf2, .sf3 or .dls file is directly in {SHOWN}, run {again}, or put one there yourself. When one is there, that "
             "file is the default soundfont, and the command does not download this one.")
 
 
@@ -587,10 +587,19 @@ def _content(path: PurePosixPath) -> tuple[bytes, str]:
 _INFO_KEYS = {b"INAM": "name", b"ICOP": "copyright"}  # what the soundfont list shows of its own description
 
 
-def _read_lists(path: PurePosixPath) -> tuple[dict[str, str], bytes]:
-    """Walk the soundfont file's RIFF chunks (``_lists``), skipping the samples."""
-    with host.File(path) as f:
-        return _lists(f, path.name)
+def read_lists(path: PurePosixPath, data: bytes | None = None, *, offset: int = 0) -> tuple[dict[str, str], list[Sound]]:
+    """Use the selected engine for DLS. For SF2 the PHDR allows listing without reading samples."""
+    if offset or path.suffix.lower() == ".dls":
+        try:
+            result = host.engine_read("presets", {"offset": offset}, data if data is not None else host.read_bytes(path, nofollow=True))
+        except HostError as exc:
+            logging.getLogger(__name__).error("The sound bank could not be loaded", exc_info=exc)
+            raise BandroomError("BAD_SOUNDFONT", f"{path.name} is not a readable sound bank", where="soundfont") from exc
+        sounds = [Sound(*values) for values in result.pop("sounds")]
+        return result, sounds
+    with io.BytesIO(data) if data is not None else host.File(path) as f:
+        info, phdr = _lists(f, path.name)
+    return info, parse_presets(phdr)
 
 
 def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes]:
@@ -602,7 +611,7 @@ def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes]:
     head = f.read(12)
     if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"sfbk":
         raise BandroomError("BAD_SOUNDFONT", f"{name} is not a soundfont", hint="Use an .sf2 or .sf3 file.")
-    for chunk, size, at in _chunks(f, 8 + int.from_bytes(head[4:8], "little"), length, name):
+    for chunk, size, at in chunks(f, 8 + int.from_bytes(head[4:8], "little"), length, name):
         if chunk != b"LIST":
             continue
         if size < 4:  # a list starts with its type
@@ -610,7 +619,7 @@ def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes]:
         kind = _exactly(f, 4, name)
         if kind not in (b"INFO", b"pdta"):
             continue
-        for sub, sub_size, _ in _chunks(f, at + size, length, name):
+        for sub, sub_size, _ in chunks(f, at + size, length, name):
             if kind == b"pdta" and sub == b"phdr":
                 return info, _exactly(f, sub_size, name)
             if kind == b"INFO" and sub in _INFO_KEYS:
@@ -618,7 +627,7 @@ def _lists(f: IO[bytes] | host.File, name: str) -> tuple[dict[str, str], bytes]:
     raise BandroomError("BAD_SOUNDFONT", f"{name} has no preset list", hint="Use another .sf2 or .sf3 file.")
 
 
-def _chunks(f: IO[bytes] | host.File, end: int, length: int, name: str) -> Iterator[tuple[bytes, int, int]]:
+def chunks(f: IO[bytes] | host.File, end: int, length: int, name: str) -> Iterator[tuple[bytes, int, int]]:
     """The RIFF chunks from where ``f`` stands up to ``end`` (the end of the chunk that holds them): each one's id, size
     and where its data starts. A chunk whose header or data is not all there, within ``end`` and within the ``length``
     of what there is to read, is refused (BAD_SOUNDFONT): the file is cut short, or its sizes disagree. After each,
@@ -662,7 +671,7 @@ def soundfont_offer(ws: Workspace, soundfont: str | None = None, folder: Folder 
     read from, all from one read (``_content``)."""
     def offer(path: PurePosixPath) -> tuple[list[Sound], str]:
         data, digest = _content(path)
-        return parse_presets(_lists(io.BytesIO(data), path.name)[1]), digest
+        return read_lists(path, data)[1], digest
 
     name, (sounds, digest) = _read(ws, soundfont, offer, folder)
     return name, sounds, digest

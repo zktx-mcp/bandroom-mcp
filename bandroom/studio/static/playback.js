@@ -203,7 +203,7 @@ function prepareAt(tick) {
   Object.assign(transport, { request: playback, sung: { ...sung, project: studio.song.project } });
   songs.set(playback.performance, { timeMap: studio.song.time_map });
   keepSongs();
-  const banks = playback.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
+  const banks = playback.banks.map(({ id, role, sha256, bank_offset }) => ({ id, role, sha256, bank_offset }));
   const vocals = sung.lines; // each with the content (sha256) the processor holds its samples by
   engine.node.port.postMessage({ type: "prepare", generation, performance: playback.performance, banks, vocals, target: { tick, seconds: secondsIn(studio.song.time_map, tick) } });
 }
@@ -246,7 +246,7 @@ async function supply(generation, ids, schedule, vocalIds) {
 // same end, which can be past every message.
 function mixOnly(held, playback) {
   if (!held?.schedule || !playback.schedule) return false;
-  const banks = (p) => p.banks.map(({ id, role, sha256 }) => ({ id, role, sha256 }));
+  const banks = (p) => p.banks.map(({ id, role, sha256, bank_offset }) => ({ id, role, sha256, bank_offset }));
   const unmarked = ({ schedule: { messages } }) => messages.filter((m) => !m.mix);
   const groups = ({ schedule: { messages } }) => [...new Set(messages.map((m) => m.tick))];
   const placed = ({ schedule: { messages } }, items) => {

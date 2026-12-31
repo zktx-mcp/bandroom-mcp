@@ -95,6 +95,7 @@ Some things are not items here. Time signatures, chords and section fields are c
 
 | Finding | What happens there |
 |---|---|
+| `undelivered` | The file retains an incomplete or unsupported packet sequence. `why` explains why it was not delivered to Studio. A split SysEx completed at its final packet is delivered once and is not flagged for its earlier fragments. |
 | `overlap` | A note starts while the same key is held on its port and channel (`holds`). Which note-off ends which is up to the receiver. |
 | `cut_at_song_end` | A note is written past the song's end and ends there. |
 | `bad_checksum` | A Roland GS message has another checksum (`checksum`) than its bytes make (`bytes_make`). It is sent as written; what a receiver does with it is not told here. |
@@ -102,6 +103,7 @@ Some things are not items here. Time signatures, chords and section fields are c
 | `reset` | A reset message comes later than the song's start, or after something else was sent there. A receiver sets back the MIDI settings it resets by that message, also those sent before; what has played stays played. |
 | `not_taken` | Something is sent while General MIDI is on that it does not take, such as a GS message. |
 | `drum_channel` | In General MIDI, a drum track plays off channel 10 or another track plays on it. |
+| `soundfont` | The `selected` soundfont or DLS bank LSB differs from the `requested` one, or `selected` is null because no source could be confirmed. Check the receiving part in the performed read. Change the choice only with the creator's direction or delegation. |
 | `silent` | A note starts no voice of its own sound on a `part` (`why`). `looked_up` gives the key and velocity the sound was looked up with, after the part's transposition, tuning and velocity sense, and the preset. For a drum key taken from another kit, `source_key` is its key there. `received_by` lists every part that got the note, when several did. |
 | `ended_early` | The synthesizer ends or cuts a note before the note is written to end (`why`, and `by` the message at which it does). `layers` says whether an exclusive class took `some` or `all` of its layers. A note that a pedal holds up to its written end or past it is none. It is found in the bar the note starts in and in the one it ends in. |
 | `reaches_held_note` | A value written elsewhere changes while a note from an earlier section is held (`held`). A drum NRPN counts for a rhythm note on the affected key. A change in value need not change the sound of a note already playing. |
@@ -112,6 +114,6 @@ Some things are not items here. Time signatures, chords and section fields are c
 - Messages of one curve that show the same thing are one finding, at the first in the bars you asked for. `messages` is how many there are in those bars.
 - `part` counts the synthesizer's parts from 0, as the performed read does.
 - `why` is `soundfont` when the sound cannot be played now; `sound_of` is the track it belongs to. `no_zone` means the sound has nothing for that key and velocity, `no_sample` that it has zones there and the synthesizer starts a voice for none of them, `no_source` that a user drum set's key is taken from no kit, `no_part` that no part receives the channel. The others are the synthesizer's own reasons.
-- `checked` names the kinds that were looked for. The last five need the studio's synthesizer. When it cannot run, they stand in `not_checked` with the reason: nothing is known about them then.
+- `checked` names the kinds that were looked for. The findings from `soundfont` through `data_entry` need the studio's synthesizer. When it cannot run, they stand in `not_checked` with the reason: nothing is known about them then.
 - `lacking` lists the sounds whose soundfont cannot be played, by the track that selects them: its own, and those the notes asked about need. Findings about those notes say nothing about the sound you meant.
 - `limit` says what the check cannot tell. No finding does not mean that a passage sounds right: `listen`, or ask the person.

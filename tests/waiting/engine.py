@@ -14,7 +14,7 @@ from bandroom import host
 from bandroom.core import exports, views
 
 from ..authority_reads import bar, bar_rows, check_unavailable, sound
-from ..support import error
+from ..support import error, smf
 from .harness import BAR, DEFAULT, Q, SOUNDS, ask, bank, install, performed, play, project, refusal, start, studio, tool, write
 
 
@@ -351,3 +351,100 @@ async def check_expression_is_written_from_what_the_engine_holds_for_the_guide_a
         with replaced(engine, "_RUNS", {}), replaced(host, "run", out_of_time([])):
             told = await refusal(empty, "write_expression", track="Verse", melody=melody, notes=[{"notes": 1, "dyn": swell}])
         assert (told["code"], told["where"]) == ("BAD_EXPRESSION", "notes[0].dyn") and empty["store"].latest_revision() == before
+
+
+async def check_import_distinguishes_a_name_from_a_soundfont_selection_on_each_channel_and_port():
+    async with project() as song:
+        folder = await install(song)
+        (folder / "Other.sf2").write_bytes(await bank((("Alternate", 40, 0),)))
+        label = "00 FF04 0D 4120284f746865722e73663229"  # A (Other.sf2)
+        # Channel 3's prefix cannot attach a name to channel 1, nor can a port change carry it.
+        # An actual selection for channel 3 survives a subsequent raw program change on another file track.
+        data = smf("", f"00 FF20 01 02 {label} 00 B0 00 00 00 20 00 00 C0 28 "
+                   "00 B2 00 00 00 20 00 00 C2 28 "
+                   f"{label} 00 FF21 01 01 00 B0 00 00 00 20 00 00 C0 28 "
+                   f"00 FF20 01 02 {label} 00 FF08 01 58 00 B2 00 00 00 20 00 00 C2 28",
+                   "00 FF21 01 01 01 FF04 0C 4120284d61696e2e73663229 00 C2 28 00 92 3c 40 78 82 3c 40")
+        path = folder.parent / "import.mid"
+        path.write_bytes(data)
+        made = await ask(song, "import_midi", path=str(path))
+        assert "warnings" not in made
+        state = song["store"].state
+        played = engine.performance(song["ws"], state)
+        observed = await engine.held(song["ws"], state, played)
+        assert not observed.unavailable and not observed.soundfont_differences
+        programs = [m for m in played.schedule if m.data[0] >> 4 == 12]
+        assert [m.use.soundfont if m.use else None for m in programs] == ["", "", "", "Other.sf2", None]
+        assert [(s.part, s.sound["name"]) for s in observed.selections if s.index >= 0] == [
+            (0, "Solo Bow"), (2, "Solo Bow"), (16, "Solo Bow"), (18, "Alternate"), (18, "Alternate")]
+        assert (await play(song, channel=18))[1]["sound"]["soundfont"] == "Other.sf2"
+        assert played.midi == data
+
+
+async def check_a_missing_label_on_a_bare_program_change_does_not_withhold_imported_notes():
+    async with project() as song:
+        folder = await install(song)
+        path = folder.parent / "import.mid"
+        data = smf("", "00 FF04 0D 4120284f746865722e73663229 00 C0 28 00 90 3c 40 78 80 3c 40")
+        path.write_bytes(data)
+        made = await ask(song, "import_midi", path=str(path))
+        assert "warnings" not in made
+        written = await ask(song, "get_state", detail="track", track="Track 2")
+        assert written["texts"][0]["text"] == "A (Other.sf2)"
+        assert written["channel_messages"][0]["program"] == 40 and "instrument_changes" not in written
+        assert written["resource"]["soundfont"] == DEFAULT
+        heard = await ask(song, "listen", bars="1")
+        assert heard["frames"] > 0
+        assert (await play(song))[0]["sound"]["name"] == "Solo Bow"
+        assert engine.performance(song["ws"], song["store"].state).midi == data
+
+
+async def check_an_unbound_program_before_a_later_instrument_uses_the_starting_bank():
+    async with project() as song:
+        folder = await install(song)
+        (folder / "Other.sf2").write_bytes(await bank((("Alternate", 40, 0),)))
+        path = folder.parent / "programs.mid"
+        path.write_bytes(smf("", "00 FF04 0D 4120284f746865722e73663229 00 B0 00 00 00 20 00 01 C0 28 "
+                                 "01 FF04 0D 4120284f746865722e73663229 00 B0 00 00 00 20 00 00 C0 28 01 90 3c 40 78 80 3c 40", ppq=1001))
+        await ask(song, "import_midi", path=str(path))
+        observed = await engine.held(song["ws"], song["store"].state)
+        assert [(str(s.tick), s.sound["name"]) for s in observed.selections if s.index >= 0] == [("480/1001", "Solo Bow"), ("960/1001", "Alternate")]
+        read = await ask(song, "get_state", detail="performed", track="Track 2", bars="1")
+        assert [row[0] for row in read["sent"]["messages"] if row[1] == "program_change"] == ["1:1:480/1001", "1:1:960/1001"]
+
+
+async def check_native_soundfont_choices_survive_public_export_and_reimport():
+    async with project() as song:
+        folder = await install(song)
+        (folder / "Other (A).sf2").write_bytes(await bank((("Alternate", 40, 0),)))
+        await start(song)
+        await ask(song, "create_track", track="Main", instrument=40)
+        await ask(song, "create_track", track="Second", instrument=40, soundfont="Other (A).sf2", port=2, channel=1, program_name="String")
+        original = await ask(song, "export_midi")
+        before = engine.performance(song["ws"], song["store"].state)
+        await ask(song, "create_work", file="Copy.bandroom")
+        await ask(song, "open_work", file="Copy.bandroom")
+        await ask(song, "get_state")
+        await ask(song, "import_midi", path=original["path"])
+        state = song["store"].state
+        assert engine.performance(song["ws"], state).midi == before.midi
+        assert (await play(song, channel=16))[0]["sound"]["name"] == "Alternate"
+        assert (await play(song))[0]["sound"]["name"] == "Solo Bow"
+
+
+async def check_the_receiver_reports_an_imported_selection_that_gm_does_not_take():
+    async with project() as song:
+        folder = await install(song)
+        (folder / "Other.sf2").write_bytes(await bank((("Alternate", 40, 0),)))
+        path = folder.parent / "import.mid"
+        data = smf("00 F0 05 7e 7f 09 01 f7", "00 B1 00 00 00 20 00 00 C1 28",
+                   "00 FF04 0D 4120284f746865722e73663229 00 B0 00 00 00 20 00 00 C0 28 00 90 3c 40 78 80 3c 40")
+        path.write_bytes(data)
+        await ask(song, "import_midi", path=str(path))
+        expected = {"track": "Track 3", "at": "1:1:0", "requested": "Other.sf2", "selected": DEFAULT, "part": 0, "system": "gm"}
+        assert (await performed(song, 1))["soundfont_differences"] == (await studio(song))["soundfont_differences"] == [expected]
+        finding, = (await ask(song, "check_midi", track="Track 3"))["findings"]["soundfont"]["found"]
+        assert finding["item"]["in"] == "instrument_changes"
+        assert (finding["requested"], finding["selected"]) == ("Other.sf2", DEFAULT)
+        assert (await play(song))[0]["sound"]["name"] == "Solo Bow"
+        assert engine.performance(song["ws"], song["store"].state).midi == data

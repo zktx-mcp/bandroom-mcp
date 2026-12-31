@@ -18,9 +18,10 @@ Finish any edits, renders and exports first. Move or copy **the whole folder**, 
 
 | Path | Contents |
 |---|---|
-| `work/` | One `.bandroom` file per work, directly in this folder. Each keeps its own song, history, save points, resource choices, mutes and last successful recording per vocal track. Bandroom leaves subfolders alone. |
+| `works/` | One `.bandroom` file per work, directly in this folder. Each keeps its own song, history, save points, resource choices, mutes and last successful recording per vocal track. Bandroom leaves subfolders alone. |
 | `resources/` | Shared instrument soundfonts, voicebanks, vocoders and pronunciation files. Keep these originals with the project. |
-| `references/` | Reference material you bring in. Bandroom leaves it alone. MIDI, RMIDI and audio files cannot be imported as songs or tracks. |
+| `references/` | Reference material you bring in. Audio files cannot be imported as songs or tracks. |
+| `imports/` | Original MIDI and RMIDI files copied when your assistant imports them. Your edits stay in the work file. |
 | `.bandroom/` | Hidden project data, including bar selections, notices of edits and which soundfonts you said are General MIDI. Keep this folder intact. |
 | `AGENTS.md` | Project instructions. You can update the marked Bandroom section separately. |
 | `skills/system/` | Shared Bandroom usage manuals supplied at setup. |
@@ -74,7 +75,7 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | `bandroom-mcp` | Start the MCP server over stdio. When this account has no copy of the singing engine this version uses, the server downloads it in the background. No other command does. See [The singing engine](studio.md#the-singing-engine). |
 | `bandroom-mcp init [--title TITLE] [--key KEY] [--bpm BPM] [--time-sig SIGNATURE]` | Create the project. For example, `bandroom-mcp init --title "My Song" --key Am --bpm 96` starts a song in A minor. |
 | `bandroom-mcp connect` | Retry the default soundfont download if there is no default soundfont. Fetch the designated soundfont's missing license when that soundfont is present. |
-| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. Exports cannot replace works or existing backups in `work/`. |
+| `bandroom-mcp export [--at-revision N] [-o FILE]` | Write MIDI for the current song or a past revision inside the project. Only **Replace** in the confirmation dialog permits overwriting. Exports cannot replace works or existing backups in `works/`. |
 | `bandroom-mcp doctor` | Check the Python runtime, project, event log and default soundfont list. This does not start MCP or test playback. |
 | `bandroom-mcp studio [--port N]` | Start the local server on `127.0.0.1` and print its address. By default it tries ports starting at 8765. The assistant opens that address in your app's embedded browser. |
 | `bandroom-mcp --version` | Show the version of the installation invoked. |
@@ -84,8 +85,8 @@ Your assistant runs these commands in the project folder. When the MCP server is
 | What you see | What to do |
 |---|---|
 | No tools or no Studio | Check [Getting Started](../README.md#getting-started). While tools are missing, the assistant cannot read or edit your song. |
-| `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `work/`. See [Move or copy a project](#move-or-copy-a-project). |
-| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2` or `.sf3` directly in `resources/`. Choose the affected tracks' sounds again. |
+| `NOT_A_PROJECT` on an existing song | Check the folder you opened and whether it contains both `.bandroom/` and `works/`. See [Move or copy a project](#move-or-copy-a-project). |
+| `NO_SOUNDFONT` | Ask the assistant to check `get_sounds`. If no default is available, ask it to download the soundfont again with [`connect`](#commands), or put a readable `.sf2`, `.sf3` or `.dls` directly in `resources/`. Choose the affected tracks' sounds again. |
 | `SINGING_ENGINE_NOT_READY` | Only new vocal renders need the engine. Follow the reason and hint shown. If the download failed, open a new session or restart the app to try again. To play or save the song meanwhile, mute any unmuted vocal that has no recording. See [The singing engine](studio.md#the-singing-engine). |
 | `WORK_NEWER` | [Update Bandroom](#update-bandroom) in the affected app. Leave the files in place under their existing names. An older installation cannot use a newer work format. Other compatible work files can still be opened. |
 | `WORK_OLDER` | An older version of Bandroom saved this work, and this one does not convert it. Leave the files in place under their existing names. Use the version that made this song to open it. You can still open other compatible works in this project. |

@@ -432,7 +432,7 @@ def test_a_default_soundfont_found_changed_is_not_read_again_by_its_path(fonts, 
 
     found = resources(fonts["ws"]) / "Test.sf2"
     replacement = soundfont_file([("Mellow Grand Piano", 0, 9)])  # the same name, at another bank
-    read = soundfont_module._read_lists
+    read = soundfont_module.read_lists
 
     def read_then_replaced(path):
         lists = read(path)
@@ -440,7 +440,7 @@ def test_a_default_soundfont_found_changed_is_not_read_again_by_its_path(fonts, 
             found.write_bytes(replacement)  # the person replaces the default once its list has been read
         return lists
 
-    monkeypatch.setattr(soundfont_module, "_read_lists", read_then_replaced)
+    monkeypatch.setattr(soundfont_module, "read_lists", read_then_replaced)
     before = fonts["store"].state
     revision, tracks, library = before["revision"], set(before["tracks"]), dict(before["library"])
     # the default named by its path is the file this request found changed: refused as found, not read again

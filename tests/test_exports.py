@@ -128,21 +128,21 @@ def test_a_folder_at_the_name_is_refused_without_asking(song, dialogs):
 def test_the_active_work_and_a_numbered_backup_are_never_replaced_nor_asked_about(song, monkeypatch, dialogs):
     ws, store = song["ws"], song["store"]
     person_answers(monkeypatch, dialogs)  # whoever is asked would choose Replace
-    folder = _file(ws.work_dir)
+    folder = _file(ws.works_dir)
     works.copy_work(ws, "second.bandroom", None, expect=None)
     (folder / "001.before the bridge.bak").write_bytes(b"saved earlier")
     (_file(ws.root) / "linked").symlink_to(folder, target_is_directory=True)
     names = [works.FIRST_FILE, "second.bandroom", "001.before the bridge.bak", *([works.FIRST_FILE.upper()] if (folder / works.FIRST_FILE.upper()).exists() else [])]
     held = {name: (folder / name).read_bytes() for name in names}
     for name in names:
-        for out in (ws.work_dir / name, ws.root / "linked" / name):
+        for out in (ws.works_dir / name, ws.root / "linked" / name):
             no = refused(song, out=out)
             assert no["code"] == "EXPORT_FAILED" and "was not replaced" in no["message"], out
     assert refused(song, out=ws.active_path)["code"] == "EXPORT_FAILED"
     assert not dialogs and {name: (folder / name).read_bytes() for name in names} == held
-    # Another file the person keeps in work/ is asked about, as anywhere else.
+    # Another file the person keeps in works/ is asked about, as anywhere else.
     (folder / "sketch.mid").write_bytes(b"theirs")
-    finished(export_project(store, ws, out=ws.work_dir / "sketch.mid"))
+    finished(export_project(store, ws, out=ws.works_dir / "sketch.mid"))
     assert len(dialogs) == 1 and (folder / "sketch.mid").read_bytes() == export_bytes(store.state).data
 
 

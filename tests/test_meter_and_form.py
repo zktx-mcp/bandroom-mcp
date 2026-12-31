@@ -116,18 +116,19 @@ def sound(session) -> list[list[tuple[int, str]]]:
 def test_tools_with_tempo_written_where_it_belongs(empty) -> None:
     tools = {t["name"]: set(t["inputSchema"]["properties"]) for t in registered_tools(empty)}
     assert sorted(tools) == sorted([
-        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "export_midi", "export_wav", "listen",
+        "join", "get_state", "get_selection", "get_guide", "get_sounds", "get_voices", "get_history", "get_tags", "import_midi", "export_midi", "export_wav", "listen",
         "sing", "set_structure", "set_song_info", "set_effects", "create_track", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression",
         "create_tag", "set_tag", "delete_tag", "restore_tag", "write_memo", "delete_memo", "restore_memo", "get_works", "get_save_points", "open_work", "create_work", "save_point", "copy_work",
         "patch_midi", "check_midi", "set_soundfont", "update_manual",
     ])  # fmt: skip
     assert (tools["patch_midi"], tools["check_midi"], tools["set_soundfont"]) == ({"edits"}, {"track", "bars", "first"}, {"general_midi", "soundfont"})
+    assert tools["export_midi"] == {"at_revision", "tracks"}
     assert (tools["listen"], tools["sing"], tools["export_wav"]) == ({"bars"}, {"track"}, set())
     assert {"kind", "voice", "vocoder", "lexicons"} <= tools["create_track"] and tools["write_lyrics"] == {"track", "text", "language", "marks", "fit"}
     assert tools["set_structure"] == {"sections", "order", "time_sig_resolution"}
     assert tools["set_song_info"] == {
         "title", "bpm", "key", "time_sig", "metronome", "copyright", "sequence_number", "smpte_offset", "markers", "cue_points", "texts",
-        "system_exclusive", "sequencer_specific", "channel_prefixes", "synthesizer", "track_end", "unset",
+        "system_exclusive", "sequencer_specific", "channel_prefixes", "file_events", "synthesizer", "track_end", "unset",
     }  # fmt: skip
 
 

@@ -20,7 +20,7 @@ from bandroom import db, host
 from bandroom.errors import BandroomError, require
 from bandroom.host import Db, DbError
 from bandroom.jsonutil import canonical_json, sha256_hex
-from bandroom.workspace import Workspace, drop, gate, put_new, read_json, write_json
+from bandroom.workspace import WORKS_DIR, Workspace, drop, gate, put_new, read_json, write_json
 
 WORK_SUFFIX = ".bandroom"
 FIRST_FILE = "song" + WORK_SUFFIX
@@ -38,10 +38,10 @@ class WorkFile:
 
 
 def _folder(ws: Workspace) -> bool:
-    found = host.lstat(ws.work_dir)
+    found = host.lstat(ws.works_dir)
     if found is None:
         return False
-    require(found.kind == "dir", "WORK_MISNAMED", "work/ is not a plain folder of the project", where="work",
+    require(found.kind == "dir", "WORK_MISNAMED", f"{WORKS_DIR}/ is not a plain folder of the project", where="work",
             hint="Bandroom follows no links here. Ask the person to check the work folder.")
     return True
 
@@ -50,15 +50,15 @@ def entries(ws: Workspace) -> list[str]:
     """Direct work filenames, including unreadable entries. Subfolders are the person's."""
     if not _folder(ws):
         return []
-    return sorted(name for name, kind in host.list_dir(ws.work_dir) if name.endswith(WORK_SUFFIX) and kind != "dir")
+    return sorted(name for name, kind in host.list_dir(ws.works_dir) if name.endswith(WORK_SUFFIX) and kind != "dir")
 
 
 def _path(ws: Workspace, file: str) -> PurePosixPath:
     require(file.endswith(WORK_SUFFIX) and file.removesuffix(WORK_SUFFIX).strip() and "/" not in file and "\\" not in file and "\0" not in file,
-            "BAD_ARGUMENT", "Give a single filename ending in .bandroom", where="file", hint="Use a filename inside work/, without the folder.")
+            "BAD_ARGUMENT", "Give a single filename ending in .bandroom", where="file", hint=f"Use a filename inside {WORKS_DIR}/, without the folder.")
     if not _folder(ws):
-        raise BandroomError("NO_WORK", "The project has no work/ folder", where="work", hint="Ask the person to check the project folder.")
-    return ws.work_dir / file
+        raise BandroomError("NO_WORK", f"The project has no {WORKS_DIR}/ folder", where="work", hint="Ask the person to check the project folder.")
+    return ws.works_dir / file
 
 
 def _choice(ws: Workspace) -> tuple[str, str] | None:
@@ -83,7 +83,7 @@ def _active(ws: Workspace) -> tuple[str, str | None]:
         return choice
     files = entries(ws)
     if not files:
-        raise BandroomError("NO_WORK", "There is no work in work/", where="work",
+        raise BandroomError("NO_WORK", f"There is no work in {WORKS_DIR}/", where="work",
                             hint="The main agent can use create_work when the person asks for a new song.")
     require(len(files) == 1, "WORK_AMBIGUOUS", "Several works are present and none is open", where="work",
             hint="Use get_works and open only the requested file with open_work. Ask which one if unclear.")
@@ -130,12 +130,12 @@ def _file(ws: Workspace, file: str, *, readonly: bool = False) -> Iterator[tuple
     try:
         found = host.lstat(path)
         if found is None:
-            raise BandroomError("NO_WORK", f"{file} is missing from work/", where="file",
+            raise BandroomError("NO_WORK", f"{file} is missing from {WORKS_DIR}/", where="file",
                                 hint="Use get_works. Only on request, open another file with open_work or start a song with create_work.")
         require(found.kind == "file", "WORK_MISNAMED", f"{file} is not a plain work file", where="file",
                 hint="Leave it untouched. Use get_works to find the intended file.")
         require(found.links == 1, "WORK_MISNAMED", f"{file} has another name pointing to the same file", where="file",
-                hint="Ask the person to check for a hard link, possibly a hidden temporary file left in work/. "
+                hint=f"Ask the person to check for a hard link, possibly a hidden temporary file left in {WORKS_DIR}/. "
                      "Only the person should remove a verified extra link. If unsure, leave all names in place.")
         conn = db.open_existing(path, readonly=readonly)
     except (OSError, DbError) as exc:
@@ -249,12 +249,12 @@ def holds(ws: Workspace, folder: host.Stat | None, file: host.Stat) -> bool:
     if folder is not None and folder.identity == ws.project:
         choice = host.lstat(ws.active_path)
         return choice is not None and choice.identity == file.identity
-    work_dir = host.lstat(ws.work_dir)
-    if folder is None or work_dir is None or folder.identity != work_dir.identity:
+    works_dir = host.lstat(ws.works_dir)
+    if folder is None or works_dir is None or folder.identity != works_dir.identity:
         return False
     with gate(ws):
-        return any((found := host.lstat(ws.work_dir / name)) is not None and found.identity == file.identity
-                   for name, kind in host.list_dir(ws.work_dir) if kind == "file" and name.endswith((WORK_SUFFIX, ".bak")))
+        return any((found := host.lstat(ws.works_dir / name)) is not None and found.identity == file.identity
+                   for name, kind in host.list_dir(ws.works_dir) if kind == "file" and name.endswith((WORK_SUFFIX, ".bak")))
 
 
 def _first(*, title: str, key: str, bpm: float, time_sig: str, main_app: str) -> list[tuple[str, str, dict[str, Any]]]:
@@ -298,7 +298,7 @@ def _publish(ws: Workspace, file: str, origin: dict[str, Any], populate: Callabl
 
     path = _path(ws, file)
     try:
-        staged = host.stage(ws.work_dir, "work")
+        staged = host.stage(ws.works_dir, "work")
         try:
             with db.create(staged) as conn:
                 conn.run("INSERT INTO work (one, id, made, origin) VALUES (1, ?, ?, ?)",
@@ -311,14 +311,14 @@ def _publish(ws: Workspace, file: str, origin: dict[str, Any], populate: Callabl
             raise
         put_new(staged, path)
     except FileExistsError as exc:
-        raise BandroomError("WORK_EXISTS", f"{file} is already taken in work/", where="file",
+        raise BandroomError("WORK_EXISTS", f"{file} is already taken in {WORKS_DIR}/", where="file",
                             hint="Choose a new filename. Nothing was replaced.") from exc
     except (OSError, DbError) as exc:
         logging.getLogger(__name__).error("Creating %s failed", file, exc_info=exc)
         raise BandroomError("WORK_FAILED", f"Could not create {file}: {_cause(exc)}", where="file",
                             hint="Check the filename, disk space and permissions. Nothing was replaced.") from exc
     with _published(f"{file} was created"):
-        host.sync(ws.work_dir)
+        host.sync(ws.works_dir)
 
 
 def new_work(ws: Workspace, file: str, song: dict[str, Any]) -> dict[str, Any]:

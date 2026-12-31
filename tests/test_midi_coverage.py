@@ -1,11 +1,13 @@
 """What of MIDI the tools can write, each checked by reading the exported file back.
 
-One song is written through the MCP tools only. Every entry in SUPPORTED names
+Songs are written and imported through the MCP tools only. Every entry in SUPPORTED names
 something a Standard MIDI File can carry and has a check below that finds it
 in the exported bytes, as written.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
@@ -15,12 +17,13 @@ from bandroom.midi.read import MidiFile, paired_notes
 
 from .conftest import Session, new_project, opened, payload, tool, use_soundfonts
 from .midi_view import exported, tempos, track
+from .support import smf
 
 OTHER_CONTROLLERS = (4, 84, 95)  # controllers without a name, given by number
 B_START = 3840  # section B starts at bar 3
 SONG_END = B_START + 1440  # after its one bar of 3/4
 SUPPORTED = (
-    "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track", "channel.more_than_16",
+    "smf.type0", "smf.type2", "smf.smpte_division", "smf.type1", "smf.ppq480", "channel.drums_on_10", "channel.one_per_track", "channel.more_than_16",
     "channel.of_a_note", "channel.of_a_curve", "channel.setup", "channel.melodic_on_10", "meta.port", "meta.channel_prefix",
     "note.on_off", "note.velocity", "note.release_velocity", "note.off_grid_ticks", "note.same_pitch_overlap", "note.cross_section",
     "program.at_start", "program.mid_track", "bank.select", "bank.drum_kits", "channel.second_drum_part", "controller.named", "controller.by_number", "controller.segment_shapes", "pressure.channel", "pitch_bend",
@@ -333,6 +336,20 @@ def nrpn_values(events, msb: int, lsb: int) -> list[tuple[int, tuple[int, int | 
     return out
 
 
-@pytest.mark.parametrize("feature", SUPPORTED)
+FILE_HEADERS = {"smf.type0": (0, 1001), "smf.type2": (2, 96), "smf.smpte_division": (1, 0xE728)}
+
+
+@pytest.mark.parametrize("feature", FILE_HEADERS)
+def test_imported_file_clock_and_format(empty, feature):
+    form, division = FILE_HEADERS[feature]
+    body = "01 90 3c 50 12 80 3c 40"
+    data = smf(*([body] if not form else ["00 FF51 03 07a120 09 FF01 01 61", body]), fmt=form, ppq=division)
+    path = Path(empty["ws"].references_dir) / "clock.mid"
+    path.write_bytes(data)
+    payload(tool(empty, "import_midi", {"path": str(path)}))
+    assert Path(payload(tool(empty, "export_midi"))["path"]).read_bytes() == data
+
+
+@pytest.mark.parametrize("feature", [key for key in SUPPORTED if key not in FILE_HEADERS])
 def test_written_through_the_tools_and_read_back(midi: MidiFile, feature: str) -> None:
     check(feature, midi)

@@ -252,7 +252,9 @@ export class ScheduleCursor {
             }
             if (i === end) break;
             const m = this.messages[i];
-            if (m.data[0] !== META) this.host.deliver(m, group, i);
+            // File packets keep their own times. Only a complete receiver message can be delivered.
+            if (m.data[0] !== META && m.delivery !== null)
+                this.host.deliver(m.delivery ? { ...m, data: m.delivery } : m, group, i);
         }
         this.onset = group;
         this.host.delivered?.(

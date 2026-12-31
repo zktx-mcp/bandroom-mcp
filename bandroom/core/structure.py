@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 import bandroom.core.signature as signature
@@ -24,7 +25,7 @@ from bandroom.core.state import SONG_PLACED, TRACK_END, TRACK_PLACED, WORDS, clo
 from bandroom.core.tags import live_tags
 from bandroom.core.tool_input import check_argument_names
 from bandroom.dsl.compile_notes import Place
-from bandroom.dsl.parse import Grid, chord_bars, chord_intervals, chord_text, parse_time_sig
+from bandroom.dsl.parse import Grid, chord_bars, chord_intervals, chord_text, parse_time_sig, tick_number, parse_tick_order
 from bandroom.errors import BandroomError, require, require_whole
 from bandroom.jsonutil import is_whole, same_value
 
@@ -32,7 +33,7 @@ SECTION_UNSETTABLE = ("time_sig_changes", "metronome", "bpm", "key", *SECTION_MA
 STRUCTURE_FIELDS = {
     "sections": [{
         **dict.fromkeys(("name", "new_name", "copy_of", "copy_bars", "copy_tracks", "bars", "written_bars", "time_sig")),
-        "time_sig_changes": [dict.fromkeys(("bar", "time_sig", "metronome"))],
+        "time_sig_changes": [{**dict.fromkeys(("bar", "time_sig", "metronome")), "meter_event": dict.fromkeys(("file_track", "tick_order"))}],
         **{field: [dict.fromkeys(takes)] for field, takes in MARK_FIELDS.items()},
         **dict.fromkeys(("metronome", "bpm", "key", "transpose", "marker", "chords", "unset")),
     }],
@@ -73,10 +74,11 @@ class _Row:
     source: str | None
 
 
-def structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any], Any]:
+def structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str, Any], *, imported: bool = False) -> tuple[str | None, dict[str, Any], Any]:
     """The structure as the call leaves it, and what kept things of the song before it the call reached (``rules.Reach``):
     the whole lists and chords its rows give of the sections they name."""
-    _check_structure_names(p, STRUCTURE_FIELDS)
+    if not imported:
+        _check_structure_names(p, STRUCTURE_FIELDS)
     require_role(state, author, ("human",), "change the song structure")
     current = state.get("structure") or {"sections": {}, "order": []}
     rows = _rows(current["sections"], _structure_rows(p, "sections"))
@@ -98,7 +100,10 @@ def structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str
     sections = deepcopy(was)
     for i, row in enumerate(rows):
         sections[row.name] = _edited(state, row, sections.get(row.name, {"id": f"{revision}.{i}"}))
+        if imported:
+            sections[row.name].update({k: row.given[k] for k in ("partial_bars", "file_stop", "pattern", "meter_event") if k in row.given})
     order = _order(p, current["order"], rows, renamed, sections)
+    signature.extend_sequences(work, sections, order)
     edits = {row.name: row for row in rows}
     changed = {name for name in edits if name in was and signature_schedule(was[name]) != signature_schedule(sections[name])}
     grids = [{name: section_grid(held[name]) for name in changed} for held in (was, sections)]
@@ -130,8 +135,7 @@ def structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str
         payload["renamed"] = renamed
     if losses and not rebarring:
         payload["deleted"] = [loss.path for loss in losses]
-    if rebarring and (moved := [f"Review tag {name} after rebar." for name in sorted(live_tags(state))
-                                if signature.tag_coverage(opened, state["tags"][name]["location"]) != signature.tag_coverage(layout, state["tags"][name]["location"])]):
+    if rebarring and (moved := _moved_tags(state, opened, layout)):
         payload["warnings"] = moved
     if unsung:  # a rebar makes no copy, so there is one kind of warning
         payload["warnings"] = unsung
@@ -207,10 +211,21 @@ def _edited(state: dict[str, Any], row: _Row, section: dict[str, Any]) -> dict[s
         section.pop(field, None)
     set_form(section, *_bars(given, section, where=where))
     section.setdefault("time_sig", state["song"]["time_sig"])
+    if "midi_file" in state["song"] and (given.get("time_sig") is not None or given.get("metronome") is not None):
+        section.setdefault("meter_event", {"file_track": section.get("pattern", 0), "tick_order": 0})
     if given.get("time_sig") is not None:
         section["time_sig"] = str(parse_time_sig(given["time_sig"], where=f"{where}.time_sig"))
     if given.get("time_sig_changes") is not None:
         hold(section, "time_sig_changes", _signature_changes(given["time_sig_changes"], section, where=f"{where}.time_sig_changes"))
+    if "partial_bars" in section or "file_stop" in section:
+        # A bar cannot be longer than the meter chosen for it. Keep cuts that still fall inside it.
+        whole = section_grid({k: v for k, v in section.items() if k not in ("partial_bars", "file_stop")})
+        if "file_stop" in section:
+            bar, ticks = section["file_stop"]
+            if tick_number(ticks) >= whole.time_sig(bar).ticks_per_bar:
+                del section["file_stop"]
+        hold(section, "partial_bars", [[n, length] for n, length in section.get("partial_bars", [])
+                                       if tick_number(length) < whole.time_sig(n).ticks_per_bar])
     if given.get("metronome") is not None:
         section["metronome"] = metronome(given["metronome"], where=f"{where}.metronome")
     if given.get("bpm") is not None:
@@ -253,6 +268,7 @@ def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> li
     are, but one the call gives anew at its bar: another signature or click takes its place, and a null ``time_sig`` takes
     it away."""
     require(isinstance(value, list), "BAD_TIME_SIG", "time_sig_changes must be a list", where=where, hint='For example [{"bar": 5, "time_sig": "3/4"}]; [] removes them.')
+    markers = {row["bar"]: row["meter_event"] for row in section.get("time_sig_changes", []) if "meter_event" in row}
     kept = [row for row in section.get("time_sig_changes", []) if beyond_bars(section, row["bar"])]
     sent = taken_back([same_value(row) for row in value], [same_value(row) for row in kept])
     out = {row["bar"]: row for row in kept}
@@ -271,7 +287,12 @@ def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> li
         if bar in past and "time_sig" in row and row["time_sig"] is None:
             del out[bar]
             continue
-        out[bar] = {"bar": bar, "time_sig": str(parse_time_sig(row.get("time_sig"), where=f"{at}.time_sig")),
+        event = row.get("meter_event", markers.get(bar))
+        if event is not None:
+            require(isinstance(event, dict), "BAD_TIME_SIG", "A meter event needs its file track and order.", where=at)
+            require_whole(event.get("file_track"), 0, None, "BAD_TIME_SIG", "file_track", where=at)
+            parse_tick_order(event.get("tick_order"), code="BAD_TIME_SIG", where=at)
+        out[bar] = {"bar": bar, **({"meter_event": event} if event else {}), "time_sig": str(parse_time_sig(row.get("time_sig"), where=f"{at}.time_sig")),
                     **({"metronome": metronome(row["metronome"], where=f"{at}.metronome")} if row.get("metronome") is not None else {})}
     return [out[bar] for bar in sorted(out)]
 
@@ -352,6 +373,8 @@ def marks_written(name: str, section: dict[str, Any], field: str, given: Any, pr
         at = f"{where}[{i}]"
         require(isinstance(item, dict), code, "Each entry must be an object", where=at, hint=f"For example {example}.")
         for part, low in (("bar", 1), ("beat", 1), ("tick", 0)):
+            if part == "tick" and isinstance(tick_number(item.get(part)), Fraction):
+                continue
             if part == "bar" or part in item:
                 require_whole(item.get(part), low, None, code, part, where=f"{at}.{part}", hint=f"Bars are counted in the section: {name} plays {bars}. Beats count from 1, ticks from 0 after the beat.")
         says = mark_says(field, item, where=at)
@@ -372,6 +395,16 @@ ONE_MARK_HINT = "Use one key, or one tempo of each kind (a ramp's arrival, a jum
 
 def mark_says(field: str, item: dict[str, Any], *, where: str) -> dict[str, Any]:
     """What a tempo or key mark says beside its address, checked, as it is stored, wherever it is."""
+    placement = {}
+    if "tick_order" in item:
+        placement["tick_order"] = parse_tick_order(item["tick_order"], code=MARK_CODES[field], where=f"{where}.tick_order")
+    if "file_track" in item:
+        require_whole(item["file_track"], 0, None, "BAD_META", "file_track", where=f"{where}.file_track")
+        placement["file_track"] = item["file_track"]
+    return {**placement, **_mark_value(field, item, where)}
+
+
+def _mark_value(field: str, item: dict[str, Any], where: str) -> dict[str, Any]:
     ramp = item.get("ramp", False)
     require(isinstance(ramp, bool), MARK_CODES[field], "ramp must be true or false", where=f"{where}.ramp", hint="true moves to this tempo gradually from the mark before it.")
     if field == "key_changes":
@@ -388,12 +421,16 @@ def _cut_ramp(item: dict[str, Any], where: str) -> dict[str, Any]:
     hint = 'For example {"bar": 1, "from": [-1920, 100], "to": [1920, 80], "ticks": 960}, or a mark of its own: {"bar": 1, "bpm": 90}. Beside bpm, ticks is only 0, with "ramp": true: a tempo sent before the jump at its place, with no ramp to it.'
     require("bpm" not in item, "BAD_TEMPO", "A cut ramp gives from, to and ticks, and no bpm of its own", where=f"{where}.bpm", hint=hint)
     out: dict[str, Any] = {}
-    for field, low, high in (("from", None, 0), ("to", 1, None)):
+    for field in ("from", "to"):
         end = item.get(field)
-        require(isinstance(end, list) and len(end) == 2 and is_whole(end[0], low, high), "BAD_TEMPO", f"'{field}' must be [ticks from the mark, bpm], the ticks a whole number {'of 0 or less' if field == 'from' else 'above 0'}", where=f"{where}.{field}", hint=hint)
-        out[field] = [end[0], bpm_value(end[1], f"{where}.{field}")]
-    require_whole(item.get("ticks"), 1, out["to"][0], "BAD_TEMPO", "ticks", where=f"{where}.ticks", hint=hint)
-    return {**out, "ticks": item["ticks"]}
+        at = tick_number(end[0]) if isinstance(end, list) and len(end) == 2 else None
+        require((is_whole(at) or isinstance(at, Fraction)) and (at <= 0 if field == "from" else at > 0), "BAD_TEMPO",
+                f"'{field}' must be [ticks from the mark, bpm], the ticks {'0 or less' if field == 'from' else 'above 0'}", where=f"{where}.{field}", hint=hint)
+        out[field] = [at, bpm_value(end[1], f"{where}.{field}")]
+    ticks = tick_number(item.get("ticks"))
+    require((is_whole(ticks) or isinstance(ticks, Fraction)) and 0 < ticks <= out["to"][0], "BAD_TEMPO",
+            "ticks must be positive and no longer than the remaining ramp", where=f"{where}.ticks", hint=hint)
+    return {**out, "ticks": ticks}
 
 
 # --- what new time signatures take away --------------------------------------------------------------------------------
@@ -501,6 +538,23 @@ def _choices_hint(choices: dict[str, list[str]]) -> str:
 
 
 # --- what is recorded --------------------------------------------------------------------------------------------------
+
+
+def _moved_tags(state, opened, layout):
+    return [f"Review tag {name} after rebar." for name in sorted(live_tags(state))
+            if signature.tag_coverage(opened, state["tags"][name]["location"]) != signature.tag_coverage(layout, state["tags"][name]["location"])]
+
+
+def rebar_import(state, revision, meters):
+    """Keep the existing order, section ends and event ticks when adopting an overlay's time signatures."""
+    work = clone(state)
+    rewritten = signature.rebar(work, state["structure"]["sections"], set(meters), meters=meters)
+    layout = song_layout(work)
+    signature.in_song_order(work, layout)
+    _refit_clips(work, layout, rewritten, revision=revision, author=None)
+    payload = _recorded(state, work)
+    hold(payload, "warnings", _moved_tags(state, song_layout(state), layout))
+    return payload
 
 
 def _refit_clips(state: dict[str, Any], layout: Layout, rewritten: set[tuple[str, str]], *, revision: int, author: str | None) -> None:

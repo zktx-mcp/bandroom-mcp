@@ -138,10 +138,10 @@ def test_init_without_the_soundfont_says_how_to_get_it(tmp_path, monkeypatch, cd
 
 
 def test_a_log_that_holds_no_song_is_told_and_left_as_it_is(project, cd, capsys):
-    """A file at work/song.bandroom that is not a work Bandroom can read: the doctor, an export and every tool call
+    """A file at works/song.bandroom that is not a work Bandroom can read: the doctor, an export and every tool call
     that reads the song tell it, and nothing is made, set up or repaired in it."""
     ws = project.workspace
-    work = _file(ws.work_dir) / works.FIRST_FILE
+    work = _file(ws.works_dir) / works.FIRST_FILE
     cd(ws.root)
     told = {
         "empty file": "is not a Bandroom work",
@@ -192,9 +192,9 @@ def test_a_log_that_fails_unexpectedly_is_told_without_the_failure_text(project,
 def test_a_work_a_newer_bandroom_saved_is_told_and_left_as_it_is(project, cd, capsys):
     """The song after an update, met by a Bandroom that was not updated (here: its work format raised by one). The
     doctor, an export and the MCP server started before it, on a read, an edit and each operation requiring that work, all
-    tell it (WORK_NEWER) with what to do, and work/ keeps every file and byte."""
+    tell it (WORK_NEWER) with what to do, and works/ keeps every file and byte."""
     ws = project.workspace
-    work = _file(ws.work_dir) / works.FIRST_FILE
+    work = _file(ws.works_dir) / works.FIRST_FILE
     cd(ws.root)
     server = create_server(EventStore.open(ws), ws)  # the MCP server, started while the work was this Bandroom's
     payload(call(server, "get_state"))  # and it read the song then

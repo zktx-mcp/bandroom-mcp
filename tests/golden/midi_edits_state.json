@@ -99,6 +99,7 @@
    }
   }
  },
+ "last_track_id": 1,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -182,7 +183,7 @@
  "tracks": {
   "Keys": {
    "channel": 1,
-   "id": 5,
+   "id": 1,
    "instrument": "sound.soft_keys@1",
    "owner": "ai.main",
    "port": 1,

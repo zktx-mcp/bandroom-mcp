@@ -18,7 +18,7 @@ from bandroom.core.state import KEPT_SILENT
 from bandroom.dsl.automation import DEFAULT_BEND_RANGE, FILL, Curve, midi_value, sample
 from bandroom.dsl.clip_fields import BENDS, CONTROLLER, KEYED
 from bandroom.dsl.compile import Compiled, compile_clip
-from bandroom.dsl.parse import TICK_ORDER, Grid, TimeSig, parse_time_sig, shifted
+from bandroom.dsl.parse import TICK_ORDER, Grid, TimeSig, parse_time_sig, shifted, tick_number
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import same_value, within
 from bandroom.midi.numbers import DATA_BYTES, PORTAMENTO_CONTROL
@@ -28,7 +28,7 @@ from bandroom.midi.numbers import DATA_BYTES, PORTAMENTO_CONTROL
 ADDRESS_FIELDS = ("section", "bar", "beat", "tick")
 POSITION_FIELDS = ("bar", "beat", "tick")
 # The lists of marks a section holds at addresses in it, each with what a mark of it takes.
-MARK_FIELDS = {"tempo_map": (*POSITION_FIELDS, "bpm", "ramp", "from", "to", "ticks"), "key_changes": (*POSITION_FIELDS, "key")}
+MARK_FIELDS = {"tempo_map": (*POSITION_FIELDS, "tick_order", "file_track", "bpm", "ramp", "from", "to", "ticks"), "key_changes": (*POSITION_FIELDS, "tick_order", "file_track", "key")}
 SECTION_MARKS = tuple(MARK_FIELDS)
 
 
@@ -291,7 +291,7 @@ BAR_START = (ADDRESS_DEFAULTS["beat"], ADDRESS_DEFAULTS["tick"])  # the beat and
 
 def beat_and_tick(item: dict[str, Any]) -> tuple[int, int]:
     """The beat and tick of an address, the bar's start (``ADDRESS_DEFAULTS``) where it leaves them out."""
-    return item.get("beat", ADDRESS_DEFAULTS["beat"]), item.get("tick", ADDRESS_DEFAULTS["tick"])
+    return item.get("beat", ADDRESS_DEFAULTS["beat"]), tick_number(item.get("tick", ADDRESS_DEFAULTS["tick"]))
 
 
 def address_tick(grid: Grid, bar: int, item: dict[str, Any]) -> int | None:
@@ -362,7 +362,7 @@ def position_key(item: dict[str, Any]) -> tuple[int, int, int]:
 
 def mark_key(item: dict[str, Any]) -> tuple[int, int, int, bool]:
     """The order of a section's tempo and key marks: by address, and at one address a ramp's arrival before a jump."""
-    return (*position_key(item), not item.get("ramp", False))
+    return (*position_key(item), not item.get("ramp", False), item.get("file_track", 0), item.get("tick_order", 0))
 
 
 def bars_text(first: int, last: int) -> str:
@@ -391,9 +391,12 @@ def section_grid(section: dict[str, Any]) -> Grid:
     schedule = signature_schedule(section)
     current = schedule[1]
     signatures = []
+    lengths = dict(section.get("partial_bars", []))
+    if stop := section.get("file_stop"):
+        lengths[stop[0]] = stop[1]
     for bar in range(1, max(max(schedule), written_of(section)) + 1):
         current = schedule.get(bar, current)
-        signatures.append(current)
+        signatures.append(TimeSig(current.numerator, current.denominator, tick_number(lengths[bar])) if bar in lengths else current)
     return Grid(tuple(signatures))
 
 

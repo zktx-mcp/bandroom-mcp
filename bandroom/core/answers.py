@@ -23,7 +23,7 @@ from bandroom.core.events import Appended
 from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
-    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
+    ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
     TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
 )
 from bandroom.core.views import (
@@ -95,7 +95,7 @@ def write_answer(appended: Appended) -> dict[str, Any]:
 
 def answer_text(answer: dict[str, Any]) -> str:
     """An answer as the agent reads it: compact JSON text, other than ASCII kept."""
-    return json_text(answer, compact=True, ensure_ascii=False)
+    return json_text(answer, compact=True, ensure_ascii=False, exact=True)
 
 
 def _size(answer: dict[str, Any]) -> int:
@@ -187,6 +187,13 @@ def _mix(appended: Appended, layout: Layout) -> dict[str, Any]:
                        for name in appended.payload.get("tracks", {}) for held in [describe_track(after, name, named=named)]}}
 
 
+def _imported(appended: Appended, layout: Layout) -> dict[str, Any]:
+    change = appended.payload
+    return {"file": change["file"], "sha256": change["sha256"], "bar_count": layout.total_bars,
+            **{field: change[field] for field in ("soundfont", "warnings") if field in change},
+            "tracks": len(change["tracks"]), "owner": "human", "read_more": "get_state lists the locked tracks. Import does not verify the receiver. Use check_midi to check soundfont selections."}
+
+
 def _midi(appended: Appended, layout: Layout) -> dict[str, Any]:
     """How many items the edit changed (one given what it had is none), deleted and copied; how many curves that were there
     its points joined (``joined``); and how many moves run on through the ranges it deleted, between points outside them
@@ -218,5 +225,6 @@ _CHANGED: dict[str, Callable[[Appended, Layout], dict[str, Any]]] = {
     EXPRESSION_WRITTEN: _expression,
     MIX_SET: _mix,
     MIDI_PATCHED: _midi,
+    MIDI_IMPORTED: _imported,
     **dict.fromkeys(ANNOTATION_EVENTS, _tag),
 }

@@ -138,7 +138,7 @@
    "parameters": {
     "drive": 90
    },
-   "track": 4,
+   "track": 1,
    "type": "distortion"
   },
   "xg_insertion2": {
@@ -164,6 +164,7 @@
    "type": "delay_lcr"
   }
  },
+ "last_track_id": 3,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -313,7 +314,7 @@
       "type": "spessa1"
      },
      "xg_insertion1": {
-      "track": 4
+      "track": 1
      }
     },
     "section": "3.1"
@@ -366,7 +367,7 @@
    "gs": {
     "velocity_sense_depth": 80
    },
-   "id": 4,
+   "id": 1,
    "instrument": "gm.flute@1",
    "owner": "ai.main",
    "port": 1,
@@ -424,7 +425,7 @@
    "gs": {
     "drum_map": 2
    },
-   "id": 5,
+   "id": 2,
    "instrument": "gm.drum_kit@1",
    "owner": "ai.main",
    "port": 1,

@@ -100,21 +100,23 @@ class Bank:
     role: str  # DEFAULT or ALTERNATE
     name: str = field(default="", compare=False)  # the soundfont's own name, to show
 
+    bank_offset: int = 0
+
     @property
     def id(self) -> str:
         """The bank as the synthesizer holds it and a use binds it: by its path and content (``bank_id``)."""
-        return bank_id(self.soundfont, self.sha256)
+        return bank_id(self.soundfont, self.sha256, self.bank_offset)
 
     def describe(self, fields: tuple[str, ...] = BANK_FIELDS, names: dict[str, str] | None = None) -> dict[str, Any]:
         """The bank as an answer gives it: the ``fields`` chosen, in that order, each under its own name unless
         ``names`` gives it another."""
-        return {(names or {}).get(name, name): getattr(self, name) for name in fields}
+        return {(names or {}).get(name, name): getattr(self, name) for name in fields} | ({"bank_offset": self.bank_offset} if self.bank_offset else {})
 
 
-def bank_id(soundfont: str, sha256: str) -> str:
-    """A soundfont's bank as a synthesizer holds it, the one place a bank's id is made: "<path>@<SHA-256>". The same
-    content under the same path is one bank wherever it is loaded."""
-    return f"{soundfont}@{sha256}"
+def bank_id(soundfont: str, sha256: str, offset: int = 0) -> str:
+    """A soundfont's bank as a synthesizer holds it, the one place a bank's id is made: path, content and
+    any nonzero offset applied when loading the bank."""
+    return f"{soundfont}@{sha256}" + (f"+{offset}" if offset else "")
 
 
 def sound_mark(soundfont: str, sha256: str, name: str, program: int, bank: int, drums: bool) -> str:
@@ -205,6 +207,7 @@ class Held:
     # bars is a series besides (``SYNTHESIZER``). None when there is no held state.
     synthesizer: dict[str, Any] | None = None
     key_sources: tuple[KeySource, ...] = ()  # in the order struck
+    soundfont_differences: tuple[dict[str, Any], ...] = ()  # explicit uses with a different or unconfirmed selection, by delivery
 
     def lacking_of(self, track_id: int) -> list[dict[str, Any]]:
         """The sounds that cannot be played which the track ``track_id`` selects or its notes need, each with whether its

@@ -371,10 +371,10 @@ class SongProcessor extends AudioWorkletProcessor {
         const synth = new SpessaSynthProcessor(sampleRate, { maxBufferSize: SPESSA_BUFSIZE });
         try {
             setChannels(synth, this.schedule);
-            for (const { id, role, sha256 } of request.banks) {
+            for (const { id, role, sha256, bank_offset } of request.banks) {
                 const bank = songBanks.get(sha256);
                 if (!bank) throw new Error(`The song processor holds no bank ${id}`);
-                synth.soundBankManager.addSoundBank(bank, id, 0, true, role);
+                synth.soundBankManager.addSoundBank(bank, id, bank_offset ?? 0, true, role);
             }
             setSynthesizer(synth, this.schedule.synthesizer, InterpolationTypes);
             const parts = synth.midiChannels.length;

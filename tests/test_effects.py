@@ -258,7 +258,7 @@ def test_wrong_typed_effects_are_refused(empty) -> None:
         ({"xg_variation": {"connection": "both"}}, "BAD_EFFECT", "xg_variation.connection"),
         ({"xg_insertion1": {"track": "Nobody"}}, "TRACK_MISSING", "xg_insertion1.track"),
         ({"xg_insertion1": {"track": {"gone_track": empty["store"].state["tracks"]["Keys"]["id"]}}}, "BAD_EFFECT", "xg_insertion1.track"),
-        ({"xg_insertion1": {"track": {"gone_track": revision + 1}}}, "BAD_EFFECT", "xg_insertion1.track"),  # the next track made would be it
+        ({"xg_insertion1": {"track": {"gone_track": empty["store"].state["tracks"]["Keys"]["id"] + 1}}}, "BAD_EFFECT", "xg_insertion1.track"),  # the next track made would be it
     ):
         err = error(tool(empty, "set_effects", args))
         assert (err["code"], err["where"]) == (code, where), args

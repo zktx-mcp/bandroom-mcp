@@ -3,7 +3,7 @@
 The work kept beside the events (``engine/work.mjs``) holds, as they are now and with no history of them, the one
 render each vocal track keeps (the last one the studio kept of the whole track, ``core.singing.kept``), what each
 vocal track was rendered with, each track's mute setting and the agents' sing requests while they are of use, each by
-the track's id (the revision that created it: kept on a rename, never another track's; a track made again under the
+the track's id (its number in creation order, kept on a rename, never another track's; a track made again under the
 same name is another, and deleting a track takes its rows away, ``EventStore.append``). None is part of the song's
 history. What they mean is decided here, from the state at the very revision the work was read at (``Work.revision``),
 so a read never pairs rows with another state:

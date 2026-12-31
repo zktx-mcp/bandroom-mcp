@@ -55,17 +55,11 @@
 //   where its soundfont files it (the GM/GS drum bank, 128 in an SF2: how it is found in the file), and "drum_kit",
 //   whether the engine takes it as a drum kit (also a kit at an XG drum bank of a soundfont the engine reads as XG).
 
-import { register } from "node:module";
 import { readFileSync } from "node:fs";
 import { Lacking, ScheduleCursor, heldSynthesizer, managedEngine, setChannels, setSynthesizer } from "../studio/static/engine/dispatcher.js";
 
-const studio = new URL("../studio/", import.meta.url);
-const imports = JSON.parse(readFileSync(new URL("static/vendor/imports.json", studio), "utf8"));
-const files = Object.fromEntries(Object.entries(imports).map(([name, path]) => [name, new URL(path.replace(/^\//, ""), studio).href]));
-const hook = `const files = ${JSON.stringify(files)};
-export function resolve(name, context, next) { return next(files[name] ?? name, context); }`;
-register("data:text/javascript," + encodeURIComponent(hook), import.meta.url);
-const { GeneratorTypes, InterpolationTypes, SoundBankLoader, SpessaSynthProcessor } = await import("spessasynth_core");
+import { core } from "./core.mjs";
+const { GeneratorTypes, InterpolationTypes, SoundBankLoader, SpessaSynthProcessor } = core;
 
 const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
 const json = (value) => JSON.stringify(value, (_, v) => plain(v));
@@ -171,7 +165,7 @@ async function run(job, banks, observer) {
     if (t.kind === "select") observer.selected(selection(t, delivering, job, lacking.parts.get(t.part)), synth, t.selection.preset);
     observer.transition?.(t, delivering, synth, lacking);
   };
-  for (const bank of banks) synth.soundBankManager.addSoundBank(bank.source, bank.id, 0, true, bank.role);
+  for (const bank of banks) synth.soundBankManager.addSoundBank(bank.source, bank.id, bank.bank_offset ?? 0, true, bank.role);
   await synth.ready;
   setSynthesizer(synth, job.schedule.synthesizer, InterpolationTypes); // none in a file's own schedule (the RMIDI check)
   observer.start?.(synth);
@@ -308,7 +302,7 @@ function valuesOf(c, over, entry) {
 }
 
 async function readCheck(job, banks) {
-  const silent = [], ended = [], reached = [], noKey = [], entered = [];
+  const silent = [], ended = [], reached = [], noKey = [], entered = [], selections = [];
   const { messages } = job.schedule;
   const accepted = new Map(); // each note the engine has accepted: the message that did
   const receivedBy = new Map(); // the parts each note-on was delivered to
@@ -404,7 +398,7 @@ async function readCheck(job, banks) {
   }
 
   await run(job, banks, {
-    selected: () => {},
+    selected: (row) => selections.push(row),
     start: (synth) => {
       // A reset replaces the selection even where it leaves the same bytes.
       synth.onEventCall = ({ type, data }) => {
@@ -439,7 +433,7 @@ async function readCheck(job, banks) {
   });
   for (const { index, part } of waiting.values()) noKey.push({ by: index, part });
   noKey.sort((a, b) => a.by - b.by);
-  process.stdout.write(JSON.stringify({ silent, ended, reached, no_key: noKey, entered }));
+  process.stdout.write(JSON.stringify({ silent, ended, reached, no_key: noKey, entered, selections }));
 }
 
 // The keys at which the sounds of one soundfont have a zone (held.mjs keys), by the preset's own lookup with a key and
@@ -458,9 +452,9 @@ function readKeys(job, [{ source }]) {
     }
     return spans;
   };
-  const told = job.sounds.map(([program, bank]) => {
+  const told = job.sounds.map(([program, bank, lsb]) => {
     const drums = bank === 128;
-    const preset = source.presets.find((p) => p.program === program && p.isGMGSDrum === drums && (drums || (p.bankMSB === bank && p.bankLSB === 0)));
+    const preset = source.presets.find((p) => p.program === program && p.isGMGSDrum === drums && p.bankLSB === lsb && (drums || p.bankMSB === bank));
     if (!preset) return null;
     const rows = [];
     for (let key = 0; key < 128; key++) {

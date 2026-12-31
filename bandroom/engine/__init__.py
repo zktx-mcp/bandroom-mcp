@@ -127,7 +127,36 @@ class Performance:
     def binding(self, message: Scheduled) -> str | None:
         """The bank an instrument use's bank select and program change bind (the soundfont the use plays from), by its
         id; None for any other message, and for a use whose soundfont cannot be played."""
-        return None if message.use is None else self.bound.get(message.use)
+        if message.use is None:
+            return None
+        binding = self.bound.get(message.use)
+        # A binding replaces numeric LSB comparison in Core. An embedded DLS bank uses the file's own LSB.
+        if binding and self.banks and self.banks[0].id == binding and self.banks[0].soundfont.lower().endswith(".dls"):
+            return None
+        return binding
+
+    def soundfont_differences(self, selections: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+        """Compare each declared soundfont with the receiver's actual choice at that delivery, even within one tick."""
+        by_index = {}
+        for row in selections:
+            by_index.setdefault(row["index"], []).append(row)
+        names = {bank.id: bank.soundfont for bank in self.banks}
+        for i, message in enumerate(self.schedule):
+            if message.use is None or message.data[0] & 0xf0 != PROGRAM_CHANGE:
+                continue
+            wanted = self.bound.get(message.use)
+            if wanted is None:  # unavailable resources are reported separately, with the affected notes
+                continue
+            for row in by_index.get(i, [{}]):
+                sound = row.get("sound") or {}
+                selected = sound.get("bank_id")
+                # A source-bound DLS selection can resolve to a different variation of that same bank.
+                variation = {}
+                if selected == wanted and names[wanted].lower().endswith(".dls") and row["request"]["bank_lsb"] != sound["bank_lsb"]:
+                    variation = {"requested_lsb": row["request"]["bank_lsb"], "selected_lsb": sound["bank_lsb"]}
+                if selected != wanted or variation:
+                    yield {"index": i, "requested": names[wanted], "selected": names.get(selected), **variation,
+                           **{key: row[key] for key in ("part", "system") if key in row}}
 
     def kit(self, message: Scheduled) -> bool:
         """Whether a message is the program change of a use that plays a drum kit by its program alone (``kits``). Its
@@ -204,6 +233,7 @@ class Performance:
         apart = () if standalone is None else ("binding", "kit", "lacking")
         return [
             {"tick": m.tick, "seconds": m.seconds, "data": list(m.data), "origin": m.origin,
+             **({"delivery": list(m.delivery) if m.delivery is not None else None} if m.packet else {}),
              **{name: value for name, value in self._facts(m).items() if name not in apart}}
             for m in (self.schedule if standalone is None else standalone)
         ]
@@ -229,6 +259,8 @@ class Performance:
     @property
     def id(self) -> str:
         digest = hashlib.sha256(self.midi)
+        if not self.midi:  # The file cannot represent these times. Playback still uses the full schedule.
+            digest.update(canonical_json([[list(m.data), m.seconds] for m in self.schedule]).encode("utf-8"))
         # everything the bytes do not say is part of what is played: a curve point written where the mix level was, with
         # the same value, sends the same bytes and is the curve's from then on; a selection moved from one use whose
         # soundfont is gone to another is another use's
@@ -277,11 +309,28 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
     lacking: list[tuple[InstrumentUse, dict[str, Any]]] = []
     banks: dict[str, Bank] = {}
     first: str | None = None  # the bank of the first use that names no soundfont
-    for use in dict.fromkeys(m.use for m in built.schedule if m.use is not None):
+    # A raw program change before a full selection also looks up a preset in the starting bank.
+    # Load it for the receiver, without binding the message or requiring a missing bank for a silent change.
+    uses = {}
+    selected = set()
+    for message in built.schedule:
+        to = (message.port, message.data[0] & 15)
+        if message.use is not None:
+            uses[message.use] = True
+            if message.data[0] & 0xf0 == PROGRAM_CHANGE:
+                selected.add(to)
+        elif message.data[0] & 0xf0 in (0x90, PROGRAM_CHANGE) and to not in selected and message.origin in names:
+            track = state["tracks"][names[message.origin]]
+            if "file_track" in track:
+                body = library_body(state, track["instrument"])
+                startup = InstrumentUse(message.origin, None, track["instrument"], body.get("soundfont", ""))
+                uses[startup] = uses.get(startup, False) or message.data[0] & 0xf0 == 0x90
+    for use, required in uses.items():
         kept = library_body(state, use.instrument).get("resource")
         found: Bank | BandroomError
         if kept is None:
-            found = _UNCHOSEN
+            found = (BandroomError("NO_SOUNDFONT", f"{use.soundfont} was unavailable when this sound was chosen", where="soundfont")
+                     if use.soundfont else _UNCHOSEN)
         else:
             wanted = (kept["soundfont"], kept["sha256"])
             if wanted not in decided:
@@ -291,12 +340,16 @@ def performance(ws: Workspace, state: dict[str, Any]) -> Performance:
                     decided[wanted] = exc
             found = decided[wanted]
         if isinstance(found, BandroomError):
-            lacking.append((use, {"track": names.get(use.track), "track_id": use.track, "soundfont": kept and kept["soundfont"],
+            if not required:
+                continue
+            lacking.append((use, {"track": names.get(use.track), "track_id": use.track, "soundfont": kept["soundfont"] if kept else use.soundfont or None,
                                   "code": found.code, "message": found.message}))
             continue
+        if kept and "bank_offset" in kept:
+            found = replace(found, bank_offset=kept["bank_offset"])
         bound[use] = found.id
         banks.setdefault(found.id, found)
-        if first is None and not use.soundfont:
+        if first is None and (not use.soundfont or kept and "bank_offset" in kept):
             first = found.id
     default = first if first is not None else next(iter(banks), None)
     ordered = sorted(banks.values(), key=lambda bank: (bank.id != default, bank.soundfont.lower(), bank.sha256))
@@ -324,7 +377,7 @@ def _bank(ws: Workspace, folder: Folder, soundfont: str, sha256: str) -> Bank:
     if "error" in row:
         raise BandroomError(
             "BAD_SOUNDFONT", f"Soundfont {name} cannot be played: {row['error']}", where="soundfont",
-            hint="get_sounds says why. Put a readable .sf2 or .sf3 soundfont there, or choose another sound for the tracks that play from it.",
+            hint="get_sounds says why. Put a readable .sf2, .sf3 or .dls soundfont there, or choose another sound for the tracks that play from it.",
         )
     digest = soundfont_digest(ws, folder, name)
     if digest != sha256:
@@ -421,7 +474,7 @@ def _header(ran: Performance, loaded: list[tuple[Bank, bytes]], schedule: dict[s
 
 def _banks(loaded: list[tuple[Bank, bytes]]) -> list[dict[str, Any]]:
     """The banks that follow a header, as it names them."""
-    return [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "size": len(data)} for bank, data in loaded]
+    return [{"id": bank.id, "role": bank.role, "sha256": bank.sha256, "bank_offset": bank.bank_offset, "size": len(data)} for bank, data in loaded]
 
 
 def _time_left(deadline: float, what: str = "the synthesizer engine") -> float:
@@ -462,6 +515,7 @@ async def checked(ws: Workspace, played: Performance, boundaries: tuple[int, ...
     if key not in _CHECKED:
         loaded = _load(ws, played.banks)
         told = await _clocked({**_header(played, loaded), "boundaries": list(boundaries)}, loaded, deadline, "check")
+        told["soundfont"] = list(played.soundfont_differences(told.pop("selections")))
         _CHECKED.clear()
         _CHECKED[key] = told
     return _CHECKED[key]
@@ -472,7 +526,7 @@ async def sound_keys(ws: Workspace, soundfont: str, sha256: str, sounds: list[So
     in their order, as the synthesizer looks them up: a part's key shift, tuning and velocity sense come before that, and
     whether the zone's sample plays after it. SOUNDFONT_CHANGED or ENGINE_FAILED when not told."""
     loaded = _load(ws, [Bank(soundfont, sha256, DEFAULT)], again="Ask for the sounds again: they are read of the soundfont as it is now.")
-    return await _clocked({"sounds": [[s.program, s.bank] for s in sounds], "banks": _banks(loaded)}, loaded, deadline, "keys", of=f"the keys of {soundfont}")
+    return await _clocked({"sounds": [[s.program, s.bank, s.bank_lsb] for s in sounds], "banks": _banks(loaded)}, loaded, deadline, "keys", of=f"the keys of {soundfont}")
 
 
 async def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: float | None) -> Held:
@@ -483,12 +537,27 @@ async def _run(ran: Performance, loaded: list[tuple[Bank, bytes]], deadline: flo
     except BandroomError as exc:
         return _failed(ran, exc)
     start = (run["start"]["song"], dict(enumerate(run["start"]["parts"])))
+    # The dispatcher delivers one group per distinct score tick, plus a silent end when needed.
+    ticks = sorted({m.tick for m in (*ran.schedule, *ran.beside)})
+    if not ticks or ran.end[0] > ticks[-1]:
+        ticks.append(ran.end[0])
+    if len(ticks) != len(run["groups"]):
+        return _failed(ran, BandroomError("ENGINE_FAILED", "The receiver could not distinguish every score position."))
+    for tick, row in zip(ticks, run["groups"]):
+        row[0] = tick
+    for row in (*run["selections"], *run["key_sources"]):
+        if row["index"] >= 0:
+            row["tick"] = ran.schedule[row["index"]].tick
     selections = tuple(Selection(row["index"], row["tick"], row["part"], row["cause"], row["sound"], row["request"], row["system"],
                                  row["binding"], row["test"], row["term"], row["ground"], row["lacking"]) for row in run["selections"])
     sources = tuple(KeySource(row["index"], row["tick"], row["origin"], row["part"], row["program"], row["struck"], row["key"], row["source"],
                               row["source_key"], row["zones"]) for row in run["key_sources"])
+    needs = {(use, track) for use, track in run["needs"]}
+    messaged = {m.use for m in ran.schedule if m.use}
+    needs.update((i, use.track) for i, use in enumerate(ran.unbound) if use not in messaged)
     return Held(ran.revision, ran.id, ran.banks, start, _states(start, run["groups"]), selections, lacking=ran.lacking,
-                needs=frozenset((use, track) for use, track in run["needs"]), synthesizer=run["synthesizer"], key_sources=sources)
+                needs=frozenset(needs), synthesizer=run["synthesizer"], key_sources=sources,
+                soundfont_differences=tuple(ran.soundfont_differences(run["selections"])))
 
 
 def _states(start: tuple[dict[str, Any], dict[int, dict[str, Any]]], rows: list[list[Any]]) -> list[tuple[int, dict[str, Any], dict[int, dict[str, Any]]]]:
@@ -788,7 +857,7 @@ class FileCheck:
 
 
 @asynccontextmanager
-async def file_check(ws: Workspace, played: Performance, title: str, deadline: float) -> AsyncIterator[tuple[FileCheck, dict[str, Any]]]:
+async def file_check(ws: Workspace, played: Performance, title: str, deadline: float, *, original=False, chunks=None) -> AsyncIterator[tuple[FileCheck, dict[str, Any]]]:
     """A request owns one clock-only receiver comparison. The deadline covers all candidates together."""
     loaded = _load(ws, played.banks)
     try:
@@ -797,6 +866,8 @@ async def file_check(ws: Workspace, played: Performance, title: str, deadline: f
             check = FileCheck(child, deadline)
             # the messages alone: what no message carries is not the file's to keep, so it plays no part in the comparison
             header = {**_header(played, loaded, {"channels": played.channels, "messages": played.rows()}), "title": title}
+            if chunks:
+                header.update(original=original, chunks=chunks)
             evidence = await check.send(header, (data for _, data in loaded))
             loaded.clear()
             yield check, evidence

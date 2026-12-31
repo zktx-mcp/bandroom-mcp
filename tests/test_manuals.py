@@ -151,7 +151,7 @@ def test_existing_project_can_adopt_a_missing_manual_without_opening_a_work(empt
     path.unlink()
     Path(str(ws.manuals_path)).unlink()
     Path(str(ws.active_path)).unlink()
-    Path(str(ws.work_dir / "song.bandroom")).unlink()
+    Path(str(ws.works_dir / "song.bandroom")).unlink()
     assert error(tool(empty, "join"))["code"] == "NO_WORK"
     assert error(tool(empty, "get_guide", {"manual": "../user/my-mix"}))["code"] == "BAD_ARGUMENT"
     offered = preview(empty, "manage-presets")
@@ -159,4 +159,4 @@ def test_existing_project_can_adopt_a_missing_manual_without_opening_a_work(empt
     assert error(decide(empty, offered, "yes"))["code"] == "BAD_ARGUMENT" and not path.exists()
     payload(decide(empty, offered))
     assert path.read_text(encoding="utf-8") == offered["proposal"]
-    assert not Path(str(ws.active_path)).exists() and not list(Path(str(ws.work_dir)).iterdir())
+    assert not Path(str(ws.active_path)).exists() and not list(Path(str(ws.works_dir)).iterdir())

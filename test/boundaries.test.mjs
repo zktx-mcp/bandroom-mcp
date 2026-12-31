@@ -117,7 +117,7 @@ test("an MCP client lists the tools and writes a song through them", async () =>
     const additions = ["create_track", "create_tag", "restore_tag", "restore_memo", "copy_work", "save_point", "create_work"];
     const changes = [
       "set_structure", "set_song_info", "set_effects", "set_track", "delete_track", "write_clips", "write_lyrics", "write_expression", "sing",
-      "set_tag", "delete_tag", "write_memo", "delete_memo", "export_midi", "export_wav", "open_work",
+      "set_tag", "delete_tag", "write_memo", "delete_memo", "import_midi", "export_midi", "export_wav", "open_work",
       "patch_midi", "set_soundfont", "update_manual",
     ];
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...reads, ...additions, ...changes].sort());
@@ -142,8 +142,8 @@ test("an MCP client lists the tools and writes a song through them", async () =>
   } finally {
     await client.close();
   }
-  // init made the person's folders: references/ for reference material, resources/ with the soundfont, work/ with the work
-  for (const name of ["references", "resources", "work"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
+  // init made the person's folders: references/ for reference material, resources/ with the soundfont, works/ with the work
+  for (const name of ["references", "resources", "works"]) assert.ok((await fs.stat(path.join(song, name))).isDirectory(), name);
 });
 
 test("a server started in a folder with no project says how to make one there, then serves the project made there", async () => {

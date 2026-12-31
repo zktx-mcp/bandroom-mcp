@@ -73,6 +73,23 @@ def test_applying_an_offer_takes_the_sound_from_the_file_it_was_offered_from(emp
     assert chosen["mark"] != studio(empty, "sounds?soundfont=Second.sf2")["sounds"][0]["mark"]
 
 
+def test_a_picker_offer_cannot_change_a_starting_instrument_the_track_now_skips(empty):
+    install(empty)
+    ask(empty, "create_track", track="Lead", instrument=40)
+    track = track_row(studio(empty))["id"]
+    offer = studio(empty, "sounds")
+    flute, = [s for s in offer["sounds"] if s["program"] == 73]
+    pick = {"track": track, "instrument": flute["instrument"], "soundfont": offer["soundfont"], "sha256": offer["sha256"]}
+    saved = ask(empty, "set_track", track="Lead", instrument_at_start=False)
+    status, data, _ = request(empty, "track", pick)
+    assert status == 400 and "starting instrument" in json.loads(data)["error"]["message"]
+    song = studio(empty)
+    assert song["revision"] == saved["revision"] and track_row(song)["program"] == 40
+    assert track_row(song)["instrument_at_start"] is False
+    ask(empty, "set_track", track="Lead", instrument_at_start=True)
+    assert studio(empty, "track", pick)["instrument_name"] == "Flute"
+
+
 def test_a_soundfont_moved_away_after_the_folder_was_seen_is_refused_as_missing(empty, monkeypatch):
     folder = install(empty)
     start(empty)

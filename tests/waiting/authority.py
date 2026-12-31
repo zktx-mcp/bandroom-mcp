@@ -4,6 +4,7 @@ run. Those that wait on nothing are the pytest tests of ``tests/test_authority_*
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -18,9 +19,9 @@ from bandroom.export.system_exclusive import gs_data
 from ..authority_reads import at, bar, bar_rows, check_sound, held, lane, sound
 from ..authority_support import chunks, events, lists_without_dmod, soundfont_of, track_row, unpack_rmidi
 from ..midi_view import song_bytes
-from ..support import chunk, finished, opened
+from ..support import chunk, finished, opened, smf
 from .harness import (
-    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
+    BAR, DEFAULT, SOUNDS, Q, ask, bank, download, engine, install, performed, play, project, refusal, request, rmidi_file, start, studio, studio_midi,
     write,
 )
 
@@ -719,3 +720,65 @@ async def check_a_section_plays_what_is_written_in_it_wherever_the_order_puts_it
         remaining = await bar(empty, 1)
         assert (remaining["section"], remaining["tempo"], remaining["key"]) == ("Verse 2", 80, "A")
         assert at(lane(remaining, "expression"), 0) == 45
+
+
+async def check_rmidi_import_preserves_dls_lsb_offset_and_original_bank():
+    async with project() as song:
+        folder = await install(song)
+        bank_data = base64.b64decode(await engine(make=[["Basic", 2, 0], ["Variation", 2, 0, 3]], dls=True))
+        data = smf("", "00 B0 00 01 00 20 03 00 C0 02 00 90 3c 40 7f 80 3c 40")
+        source = folder.parent / "choices.rmi"
+        source.write_bytes(chunk(b"RIFF", b"RMID" + chunk(b"data", data) + bank_data + chunk(b"JUNK", b"123")))
+        preview = await ask(song, "import_midi", path=str(source), preview=True)
+        assert preview["track_count"] == 1 and not list(folder.rglob("*.dls"))
+        made = await ask(song, "import_midi", path=str(source))
+        font = made["soundfont"]
+        assert (folder / font).read_bytes() == bank_data
+        listed = await ask(song, "get_sounds", soundfont=font, program=2, keys=True)
+        assert {s["name"]: s.get("bank_lsb", 0) for s in listed["sounds"] if s["keys"]} == {"Basic": 0, "Variation": 3}
+        track = await ask(song, "get_state", detail="track", track="Track 2")
+        assert (track["instrument_name"], track["bank"], track["bank_lsb"], track["resource"]["bank_offset"]) == ("Variation", 1, 3, 1)
+        received = (await engine_held(song["ws"], song["store"].state)).selections[-1]
+        assert received.sound["name"] == (await play(song))[0]["sound"]["name"] == "Variation"
+        assert received.request["bank_lsb"] == 3
+        assert await studio_midi(song) == data
+        said, packed = await rmidi_file(song)
+        assert said["moves"] == [] and packed == source.read_bytes()
+
+        # With another bank already the default, Core can choose the right file but a different LSB.
+        await ask(song, "create_work", file="Overlay.bandroom")
+        await ask(song, "open_work", file="Overlay.bandroom")
+        await ask(song, "get_state")
+        await start(song, bars=1)
+        await ask(song, "create_track", track="Base", instrument=0, channel=2)
+        await ask(song, "import_midi", path=str(source), tempo="song")
+        difference, = (await performed(song, 1))["soundfont_differences"]
+        assert difference["requested"] == difference["selected"] == font
+        assert difference["requested_lsb"] == 3
+        assert difference["selected_lsb"] == (await play(song))[0]["sound"]["bank_lsb"] == 0
+
+
+async def check_embedded_sf2_hash_reuse_dbnk_and_combined_standalone_bank():
+    async with project() as song:
+        folder = await install(song)
+        bank_data = await bank((("Piano", 0, 0), ("First", 40, 0), ("Second", 40, 2), ("Kit", 0, 128)))
+        (folder / "custom").mkdir()
+        (folder / "custom" / "Reused.sf2").write_bytes(bank_data)
+        data = smf("", "00 B0 00 02 00 20 00 00 C0 28 00 90 3c 40 78 80 3c 40")
+        source = folder.parent / "embedded.rmi"
+        extra = chunk(b"ICMT", b"Example\0")
+        info = chunk(b"LIST", b"INFO" + chunk(b"DBNK", b"\x02\x00") + extra)
+        source.write_bytes(chunk(b"RIFF", b"RMID" + chunk(b"data", data) + info + bank_data))
+        made = await ask(song, "import_midi", path=str(source))
+        assert made["soundfont"] == "custom/Reused.sf2" and not (folder / "imported").exists()
+        written = await ask(song, "get_state", detail="track", track="Track 2")
+        assert written["instrument_name"] == (await play(song))[0]["sound"]["name"] == "First"
+        assert written["resource"]["bank_offset"] == 2
+        assert (await rmidi_file(song))[1] == source.read_bytes()
+        await ask(song, "create_track", track="Other", instrument=40)
+        await write(song, "Other", notes=[{"position": "1:1:0", "pitch": 64, "duration": 60}])
+        said, mixed = await rmidi_file(song)
+        assert "error" not in said and extra in mixed
+        midi, headers, _ = unpack_rmidi(mixed)
+        assert {"First", "Solo Bow"} <= set(headers.values())
+        assert not said["moves"] and midi == await studio_midi(song)

@@ -223,11 +223,11 @@ def song_synthesizer(song: dict[str, Any], given: Any) -> dict[str, Any]:
 
 def _target(state: dict[str, Any], value: Any, where: str, code: str) -> int:
     """The track an effect plays on, by its id. The id of a track that is gone is taken as it is read, so what named it
-    can be written back; no track that exists is named by its id, and none that is still to be made: a track's id is the
-    revision that makes it, so an id past the song's is a later track's."""
+    can be written back; no track that exists is named by its id, and none that is still to be made: ids are allocated monotonically
+    in track creation order, including when an import creates several tracks at once."""
     if isinstance(value, dict):
         gone = value.get("gone_track")
-        require(set(value) == {"gone_track"} and is_whole(gone) and 0 < gone <= state["revision"] and gone not in track_names_by_id(state), code,
+        require(set(value) == {"gone_track"} and is_whole(gone) and 0 < gone <= state.get("last_track_id", 0) and gone not in track_names_by_id(state), code,
                 f"{where} must be a track's name", where=where, hint="An effect whose track is gone reads as {\"gone_track\": id}; name the track it is to play on.")
         return gone
     name, track = track_of(state, value, where=where)

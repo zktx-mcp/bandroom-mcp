@@ -20,7 +20,7 @@ from bandroom import __version__, host
 from bandroom.core.events import EventStore
 from bandroom.errors import BandroomError
 from bandroom.mcp_tools import BandroomServer, register_tools, unexpected_answer
-from bandroom.workspace import Workspace, command, project_in, project_made_in, waiting_in
+from bandroom.workspace import WORKS_DIR, Workspace, command, project_in, project_made_in, waiting_in
 
 INSTRUCTIONS = (
     "Bandroom lets you write music as MIDI with the person. Call `join` first to learn your agent id and role, "
@@ -54,7 +54,7 @@ def instructions(ws: Workspace) -> str:
         "already has in the folder are no reason to hold back: `init` leaves them as they are, apart from its own section "
         "in an AGENTS.md, and says so when it cannot make the project. Never run `init` where a project is, and tell the "
         "person any error as it is, with its hint. Read and change the song only with Bandroom's tools: when one fails, do not "
-        "read or edit the files in work/ or .bandroom/ in its place. Follow an error's hint within what the person asked "
+        f"read or edit the files in {WORKS_DIR}/ or .bandroom/ in its place. Follow an error's hint within what the person asked "
         "of you; if neither the hint nor `doctor` resolves it, stop that task and tell the person what is needed. When "
         "you check a problem, report only the facts it needs: never show a whole settings file, a token or any other "
         "credential. At the start, once you have identified the project, read its AGENTS.md and call `get_guide()` "

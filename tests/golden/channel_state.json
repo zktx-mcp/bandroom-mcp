@@ -312,6 +312,7 @@
    }
   }
  },
+ "last_track_id": 2,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -420,7 +421,7 @@
    "gs": {
     "eq": false
    },
-   "id": 5,
+   "id": 2,
    "instrument": "gm.drum_kit@1",
    "mode_messages": [
     {
@@ -497,7 +498,7 @@
      -12
     ]
    },
-   "id": 4,
+   "id": 1,
    "instrument": "sound.program_81_bank_lsb_2@1",
    "instrument_changes": [
     {

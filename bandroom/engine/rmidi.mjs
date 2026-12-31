@@ -2,6 +2,7 @@
 // Source numbers and bindings identify material only in the first. In the second the reopened
 // header is the only way to name it. The Python sender owns the proposed placements and SMF.
 import { readSync } from "node:fs";
+import { unpack } from "./core.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 import {
   BasicMIDI, BasicSoundBank, Modulator, SoundBankCloner, SoundBankLoader, sf2Overrides,
@@ -38,14 +39,13 @@ const physical = (p) => JSON.stringify([p.soundBank, p.program, p.bankMSB, p.ban
 // Resolve by the selected bank's own address, including the first PHDR where an address repeats.
 // A GS user set itself has no header. Its committed key resolution is recorded at use.
 function inventory(banks, sound) {
-  const sources = [], presets = [], ids = new Map();
+  const sources = [], presets = [], ids = new Map(), originals = new Map();
   function identify(p) {
     if (!p) return null;
     if (!p.soundBank) return "user:" + p.program;
     const key = physical(p);
     if (ids.has(key)) return ids.get(key);
-    const bank = banks.find((b) => b.id === p.soundBank);
-    const preset = bank?.source.presets.find((q) => q.matches(p));
+    const preset = originals.get(key);
     if (!preset || preset.name !== p.name) throw new Error("Missing source header");
     const id = sources.length;
     sources.push(sound(p));
@@ -53,6 +53,12 @@ function inventory(banks, sound) {
     ids.set(key, id);
     return id;
   }
+  // Core applies the bank offset when it builds the selectable headers. Those headers share the source zones.
+  identify.start = (synth) => {
+    const headers = new Map(banks.flatMap((b) => b.source.presets.map((q) => [q.zones, q])));
+    for (const selectable of synth.soundBankManager.selectablePresetList)
+      originals.set(physical(presetIdentity(selectable)), headers.get(selectable.zones));
+  };
   return { identify, sources, presets };
 }
 
@@ -121,6 +127,7 @@ async function observe(run, job, banks, identify) {
       rows.push({ ...row, source: identify(p), reselected });
     },
     start(synth) {
+      identify.start?.(synth);
       if (loaded.size !== synth.midiChannels.length) missing = true;
       for (const { row, p } of loaded.values()) rows.push({ ...row, source: identify(p) });
     },
@@ -303,10 +310,59 @@ function compareBank(bank, copies, presets) {
   });
 }
 
+function chunk(kind, ...parts) {
+  const size = parts.reduce((n, data) => n + data.length, 0);
+  const head = Buffer.alloc(8);
+  head.write(kind);
+  head.writeUInt32LE(size, 4);
+  return Buffer.concat([head, ...parts, Buffer.alloc(size % 2)]);
+}
+
+const decoded = (text) => Buffer.from(text, "base64");
+
+function wrap(job, smf, bank) {
+  if (!job.chunks) return BasicMIDI.wrapSMF(smf, bank, job.title);
+  // Keep the original chunk order. On a combined export the new SF2 bank needs offset zero.
+  const entries = job.chunks.slice();
+  if (!entries.includes(null)) entries.push(null);
+  const offset = chunk("DBNK", Buffer.alloc(2));
+  let needOffset = !job.original;
+  const parts = entries.map((item) => {
+    if (item === null) return Buffer.from(bank);
+    if (!Array.isArray(item)) return decoded(item);
+    const fields = item.map(decoded);
+    if (!job.original) {
+      for (const field of fields) {
+        if (field.toString("ascii", 0, 4) === "DBNK" && field.readUInt32LE(4) === 2) {
+          offset.copy(field);
+          needOffset = false;
+        }
+      }
+    }
+    return chunk("LIST", Buffer.from("INFO"), ...fields);
+  });
+  if (needOffset) parts.unshift(chunk("LIST", Buffer.from("INFO"), offset));
+  return chunk("RIFF", Buffer.from("RMID"), chunk("data", smf), ...parts);
+}
+
+async function retainedFile(run, job, reference, bank, identify, next) {
+  const smf = take(next.size);
+  const file = wrap(job, smf, bank.bytes);
+  const reopened = unpack(file);
+  const bytes = reopened.bytes.subarray(reopened.size);
+  if (!smf.equals(reopened.bytes.subarray(0, reopened.size)) || !bank.bytes.equals(bytes) || reopened.offset !== bank.bank_offset) {
+    await reply({ incomplete: "The reopened MIDI, bank or bank offset changed" });
+    return;
+  }
+  const source = SoundBankLoader.fromArrayBuffer(Uint8Array.from(bytes).buffer);
+  const actual = await observe(run, { schedule: next.schedule, rate: job.rate }, [{ source, id: bank.id, bank_offset: reopened.offset }], identify);
+  await compareResults(file, reference, actual);
+}
+
 async function candidate(run, job, reference, presets, next) {
   const smf = take(next.size);
-  const file = BasicMIDI.wrapSMF(smf, assemble(job.title, next.copies, presets), job.title);
-  const extracted = BasicMIDI.extractRMIDI(file);
+  const file = wrap(job, smf, assemble(job.title, next.copies, presets));
+  const extracted = BasicMIDI.extractRMIDI(file instanceof ArrayBuffer ? file : Uint8Array.from(file).buffer);
   if (!extracted.bank || extracted.dbnk !== 0 || !smf.equals(extracted.data))
     throw new Error("The RMIDI wrapper changed the SMF or bank offset");
   const source = SoundBankLoader.fromArrayBuffer(extracted.bank);
@@ -323,6 +379,10 @@ async function candidate(run, job, reference, presets, next) {
     }
   }
   const actual = await observe(run, { schedule: next.schedule, rate: job.rate }, [{ source, id: "embedded" }], identify);
+  await compareResults(file, reference, actual);
+}
+
+async function compareResults(file, reference, actual) {
   if (actual.missing) {
     await reply({ incomplete: "No resolved source for a selected key" });
     return;
@@ -339,14 +399,18 @@ async function candidate(run, job, reference, presets, next) {
 export async function checkFile(run, sound) {
   const job = request();
   await BasicSoundBank.ready;
-  const banks = job.banks.map((b) => ({ ...b, source: SoundBankLoader.fromArrayBuffer(take(b.size).buffer) }));
+  const banks = job.banks.map((b) => {
+    const bytes = take(b.size);
+    return { ...b, bytes, source: SoundBankLoader.fromArrayBuffer(bytes.buffer) };
+  });
   const { identify, sources, presets } = inventory(banks, sound);
   const reference = await observe(run, job, banks, identify);
   const { rows, deliveries, material, missing } = reference;
   const selections = rows.map(({ index, part, tick, source, request, cause, test }) =>
     ({ index, part, tick, source, request, cause, test }));
-  await reply({ rows: selections, deliveries, material, missing, sources });
+  await reply({ rows: selections, deliveries, material, missing, sources, original: !!job.original });
   for (let next; (next = request());) {
-    await candidate(run, job, reference, presets, next);
+    if (job.original) await retainedFile(run, job, reference, banks[0], identify, next);
+    else await candidate(run, job, reference, presets, next);
   }
 }

@@ -40,6 +40,18 @@ def finished(made: Any) -> Any:
 # --- soundfonts ----------------------------------------------------------------------------------------------------
 
 
+END = bytes.fromhex("00FF2F00")
+
+
+def smf(*tracks: str, fmt: int = 1, ppq: int = 480) -> bytes:
+    """A Standard MIDI File from tracks written as hex, each without its end-of-track event."""
+    out = b"MThd" + (6).to_bytes(4, "big") + fmt.to_bytes(2, "big") + len(tracks).to_bytes(2, "big") + ppq.to_bytes(2, "big")
+    for text in tracks:
+        data = bytes.fromhex(text.replace(" ", "")) + END
+        out += b"MTrk" + len(data).to_bytes(4, "big") + data
+    return out
+
+
 def chunk(kind: bytes, data: bytes) -> bytes:
     return kind + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
 

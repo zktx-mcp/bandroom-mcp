@@ -38,7 +38,7 @@ async def check_each_decision_of_the_synthesizer_is_told_at_the_item_it_comes_fr
         ])
         told = await ask(empty, "check_midi")
         found = {kind: finding["found"] for kind, finding in told["findings"].items()}
-        assert set(found) == set(BY_ENGINE) and "not_checked" not in told and "lacking" not in told
+        assert set(found) == set(BY_ENGINE) - {"soundfont"} and "not_checked" not in told and "lacking" not in told
         assert told["checked"] == [*BY_MESSAGES, *BY_ENGINE]
 
         silent, = found["silent"]

@@ -1,0 +1,141 @@
+[
+ {
+  "author": "human",
+  "payload": {
+   "bpm": 120,
+   "key": "C",
+   "template": null,
+   "time_sig": "4/4",
+   "title": "Incoming"
+  },
+  "ts": "2026-01-01T00:00:00.000Z",
+  "type": "project_created"
+ },
+ {
+  "author": "system",
+  "payload": {
+   "body": {
+    "aliases": [
+     "main"
+    ],
+    "app": "mcp-client",
+    "invoke": "direct",
+    "role": "main"
+   },
+   "item_id": "ai.main",
+   "kind": "agent"
+  },
+  "ts": "2026-01-01T00:00:01.000Z",
+  "type": "library_added"
+ },
+ {
+  "author": "ai.main",
+  "payload": {
+   "file": "test.mid",
+   "meter": null,
+   "midi_file": {
+    "division": 480,
+    "format": 1,
+    "opening": {}
+   },
+   "original": "source.mid",
+   "quantize": null,
+   "sections": null,
+   "sha256": "2adc64e9f37dec2094aa495006f3a2b315feca9dd8c31a958c31732103700f4a",
+   "song": {
+    "bpm": 120,
+    "key": "C",
+    "time_sig": "4/4",
+    "track_end": {
+     "bar": 1,
+     "section": "A"
+    }
+   },
+   "structure": {
+    "order": [
+     "A"
+    ],
+    "sections": [
+     {
+      "bars": 1,
+      "file_stop": [
+       1,
+       120
+      ],
+      "marker": "",
+      "meter_event": {
+       "file_track": 0,
+       "tick_order": 0
+      },
+      "metronome": {
+       "clocks_per_click": 24,
+       "notated_32nds_per_quarter": 8
+      },
+      "name": "A",
+      "time_sig": "4/4"
+     }
+    ]
+   },
+   "tempo": null,
+   "tracks": [
+    {
+     "channel": 1,
+     "clips": [
+      {
+       "kind": "notes",
+       "notes": [
+        {
+         "duration": 120,
+         "end_tick_order": 3,
+         "pitch": 60,
+         "position": "1:1:0",
+         "release_velocity": 48,
+         "tick_order": 2,
+         "velocity": 64
+        }
+       ],
+       "section": "A"
+      }
+     ],
+     "file_author": "",
+     "file_events": [
+      {
+       "bar": 1,
+       "data": [
+        0
+       ],
+       "meta": 96,
+       "section": "A",
+       "tick_order": 1
+      }
+     ],
+     "file_track": 1,
+     "instrument": {
+      "body": {
+       "program": 0
+      },
+      "item_id": "sound.program_0"
+     },
+     "instrument_at_start": false,
+     "port": 1,
+     "texts": [
+      {
+       "bar": 1,
+       "kind": "track_name",
+       "section": "A",
+       "text": "A",
+       "tick_order": 0
+      }
+     ],
+     "track": "A",
+     "track_end": {
+      "bar": 2,
+      "section": "A"
+     }
+    }
+   ]
+  },
+  "ts": "2026-01-01T00:00:02.000Z",
+  "type": "midi_imported"
+ }
+]

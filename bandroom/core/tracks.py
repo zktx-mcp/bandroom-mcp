@@ -12,7 +12,7 @@ from bandroom.core.gm import close_programs, find_program, gm_item_id, slug
 from bandroom.core.inputs import track_named, track_of
 from bandroom.core.rules import check_patch
 from bandroom.core.state import (
-    MIDI_PATCHED, MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, patch_numbers, split_ref, written_patch,
+    INSTRUMENT_AT_START, MIDI_PATCHED, MIX_SET, PATCH_FIELDS, TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, VOCAL, body_drums, is_vocal, patch_numbers, split_ref, written_patch,
 )
 from bandroom.core.answers import write_answer
 from bandroom.core.tool_input import refuse_unknown, supplied
@@ -90,7 +90,7 @@ _NUMBERS_HINT = 'For example {"program": 0, "bank": 121, "bank_lsb": 1}, or {"pr
 Instrument = int | str | dict[str, Any]
 
 
-def _instrument_item(
+def instrument_item(
     state: dict[str, Any], instrument: Instrument, sounds: Soundfonts | None = None, soundfont: str | None = None,
     offered: str | None = None,
 ) -> str | dict[str, Any]:
@@ -152,7 +152,7 @@ def _instrument_item(
         assert given is not None
         numbers, found = None, _by_name_in(given, offer)
     if found is not None:
-        item_id, body = _library_item(found.program, bank=0 if found.drums else found.bank, drums=found.drums, name=found.name, soundfont=other, general_midi=offer.general_midi)
+        item_id, body = _library_item(found.program, bank=0 if found.drums else found.bank, bank_lsb=found.bank_lsb, drums=found.drums, name=found.name, soundfont=other, general_midi=offer.general_midi)
     else:
         assert numbers is not None
         item_id, body = _library_item(numbers["program"], bank=numbers["bank"], bank_lsb=numbers["bank_lsb"], drums=numbers["drums"], soundfont=other, general_midi=offer.general_midi)
@@ -162,14 +162,14 @@ def _instrument_item(
 
 
 def _with_instrument(state: dict[str, Any], change: Any, sounds: Soundfonts | None, *, where: str) -> Any:
-    """What an instrument change gives, its instrument as the write rules take it (``_instrument_item``), from the
+    """What an instrument change gives, its instrument as the write rules take it (``instrument_item``), from the
     ``soundfont`` it names."""
     if not (isinstance(change, dict) and change.get("instrument") is not None):
         return change
     change = dict(change)
     font = change.pop("soundfont", None)
     try:
-        change["instrument"] = _instrument_item(state, change["instrument"], sounds, font)
+        change["instrument"] = instrument_item(state, change["instrument"], sounds, font)
     except BandroomError as exc:
         raise BandroomError(exc.code, exc.message, where=f"{where}.{exc.where or 'instrument'}", hint=exc.hint) from exc
     return change
@@ -254,9 +254,9 @@ def _by_name(given: InstrumentText, offer: Offer) -> tuple[dict[str, Any] | None
 def _listed_at(numbers: dict[str, Any], listed: list[Sound]) -> Sound | None:
     """The sound a soundfont lists at exactly these numbers. Numbers with none stand as given, also when the list could not
     be read, and so do a bank LSB and a drum kit's with a bank, which a soundfont's own numbers do not have."""
-    if numbers["bank_lsb"] or numbers["drums"] and numbers["bank"]:
+    if numbers["drums"] and numbers["bank"]:
         return None
-    return next((s for s in listed if all(numbers[k] == v for k, v in s.numbers.items())), None)
+    return next((s for s in listed if s.bank_lsb == numbers["bank_lsb"] and all(numbers[k] == v for k, v in s.numbers.items())), None)
 
 
 def _at_number(given: InstrumentText, listed: list[Sound]) -> Sound | None:
@@ -381,7 +381,7 @@ def create_track(
 
     def decide(state: dict[str, Any]) -> dict[str, Any]:
         # the instrument is read against the library as the write finds it; the rules pin its version
-        return {"track": track, "instrument": _instrument_item(state, instrument, sounds, soundfont), "style": style, **given}
+        return {"track": track, "instrument": instrument_item(state, instrument, sounds, soundfont), "style": style, **given}
 
     return write_answer(store.append(author, TRACK_CREATED, decide))
 
@@ -420,6 +420,7 @@ def set_track(
     system_exclusive: list[dict[str, Any]] | None = None,
     sequencer_specific: list[dict[str, Any]] | None = None,
     channel_prefixes: list[dict[str, Any]] | None = None,
+    file_events: list[dict[str, Any]] | None = None,
     unset: list[str] | None = None,
     soundfont: str | None = None,
     voice: str | None = None,
@@ -450,10 +451,15 @@ def set_track(
     def decide(state: dict[str, Any]) -> dict[str, Any]:
         # instruments are read against the library as the write finds it; the rules pin each use's version
         payload: dict[str, Any] = {"track": track if track_id is None else track_named(state, track_id)}
-        if is_vocal(track_of(state, payload["track"])[1]):  # what only an instrument track has is the rules' to refuse, as given
+        current = track_of(state, payload["track"])[1]
+        if is_vocal(current):  # what only an instrument track has is the rules' to refuse, as given
             payload.update(supplied({"instrument": instrument, "instrument_changes": instrument_changes}))
         elif instrument is not None:
-            payload["instrument"] = _instrument_item(state, instrument, sounds, soundfont, offered)
+            # The Studio picker can still be showing the previous revision when this write arrives.
+            if track_id is not None and not current.get(INSTRUMENT_AT_START, True):
+                raise BandroomError("BAD_INSTRUMENT", "This track skips its starting instrument setting.", where="instrument",
+                                    hint="Preview sounds here or ask your assistant to edit the MIDI.")
+            payload["instrument"] = instrument_item(state, instrument, sounds, soundfont, offered)
         if instrument_changes is not None and "instrument_changes" not in payload:
             payload["instrument_changes"] = [_with_instrument(state, change, sounds, where=f"instrument_changes[{i}]") for i, change in enumerate(instrument_changes)]
         payload.update(supplied({
@@ -461,7 +467,7 @@ def set_track(
             "file_author": file_author, "track_end": track_end, "texts": texts, "unset": unset,
             "mode_messages": mode_messages, "channel_messages": channel_messages, "fine_tuning": fine_tuning, "coarse_tuning": coarse_tuning,
             "modulation_depth_range": modulation_depth_range, "gs": gs, "xg": xg, "synthesizer": synthesizer, "system_exclusive": system_exclusive,
-            "sequencer_specific": sequencer_specific, "channel_prefixes": channel_prefixes,
+            "sequencer_specific": sequencer_specific, "channel_prefixes": channel_prefixes, "file_events": file_events,
             "port": port, "channel": channel, "setup_channels": setup_channels, "instrument_at_start": instrument_at_start, "mix": mix, "bend_range": bend_range, "new_name": new_name, "owner": owner,
             "voice": voice, "voice_color": voice_color, "vocoder": vocoder, "pronunciation": pronunciation, "lexicons": lexicons,
         }))
@@ -476,7 +482,7 @@ def set_track_in_studio(
 ) -> dict[str, Any]:
     """The person's track edit in the studio: the track by the id of the row they saw (``set_track``). ``sha256``: the
     content of the soundfont the sound picker offered the sound from, so the sound is taken from that very file or not
-    at all (``_instrument_item``)."""
+    at all (``instrument_item``)."""
     return set_track(store, author, track_id=track, instrument=instrument, soundfont=soundfont, owner=owner, sounds=sounds, offered=sha256)
 
 

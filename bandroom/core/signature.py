@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import Any
 
 from bandroom.core.layout import (
-    POSITION_FIELDS, SECTION_MARKS, Layout, beat_and_tick, clip_label, mark_key, packed_address, place_tick, section_grid, set_form, written_of,
+    POSITION_FIELDS, SECTION_MARKS, Layout, beat_and_tick, clip_label, is_closing, mark_key, packed_address, place_tick, section_grid, set_form, written_of,
 )
 from bandroom.core.state import KEPT_SILENT, SONG_PLACED, TRACK_END, TRACK_PLACED, hold, written_entry
 from bandroom.core.tags import located
@@ -67,6 +67,29 @@ def positioned_lists(state: dict[str, Any]) -> Iterator[tuple[str | None, str, l
 def keep_list(state: dict[str, Any], owner: str | None, field: str, entries: list[dict[str, Any]]) -> None:
     """Keep a list of ``positioned_lists`` as it is now."""
     hold(state["song"] if owner is None else state["tracks"][owner], field, next(iter(entries), None) if field == TRACK_END else entries)
+
+
+def extend_sequences(state, sections, order):
+    """Complete only an identified file stop when its own sequence gains bars. Never move closing events."""
+    moved = {}
+    for name, section in sections.items():
+        if "file_stop" not in section:
+            continue
+        bar, _ = section["file_stop"]
+        followed = "pattern" not in section and name in order and name != order[-1]
+        if section["bars"] < bar or section["bars"] == bar and not followed:
+            continue
+        end = section_grid(section).bar_end(bar)
+        del section["file_stop"]
+        moved[section["id"]] = bar, format_position(end, section_grid(section))
+    if not moved:
+        return
+    for owner, field, entries in list(positioned_lists(state)):
+        if field in (TRACK_END, "file_events"):
+            keep_list(state, owner, field, [
+                _replace_position(item, target[1])
+                if (target := moved.get(item["section"])) and not item.get(KEPT_SILENT) and is_closing(item, target[0])
+                else item for item in entries])
 
 
 def entry_label(owner: str | None, field: str, index: int, item: dict[str, Any], section: str) -> str:
@@ -154,34 +177,54 @@ def _short_bars(ticks: int, requested: TimeSig) -> list[TimeSig]:
         unit = TimeSig(1, denominator).ticks_per_beat
         if ticks % unit == 0 and ticks // unit <= TimeSig.MAX_NUMERATOR:
             return [TimeSig(ticks // unit, denominator)]
-    whole, fraction = divmod(ticks, beat)
-    return [TimeSig(whole, requested.denominator), *_short_bars(fraction, requested)]
+    return [TimeSig(requested.numerator, requested.denominator, ticks)]
 
 
-def rebar_section(before: dict, after: dict) -> tuple[Grid, Grid]:
+def rebar_section(before: dict, after: dict, meters=None) -> tuple[Grid, Grid]:
     """Redraw the section's grid with the signatures ``after`` asks for, its changes, the end of what plays and the end of
     what is written each staying at its tick. What a change says of the metronome click goes on with it."""
     old = section_grid(before)
     end, written_end = old.bar_end(before["bars"]), old.bar_end(written_of(before))
     desired: dict[int, tuple[TimeSig, Any]] = {0: (parse_time_sig(after["time_sig"]), None)}
     desired.update({old.bar_start(change["bar"]): (parse_time_sig(change["time_sig"]), change.get("metronome")) for change in after.get("time_sig_changes", [])})
+    if meters:
+        desired = {at: (sig, click) for at, (sig, click, _) in meters.items()}
+        hold(after, "meter_event", meters[0][2])
+        hold(after, "metronome", desired[0][1])
     schedule: list[tuple[TimeSig, Any]] = []
     start, (current, click) = 0, desired[0]
+    stop = old.bar_end(before["file_stop"][0]) if "file_stop" in before else None
     for pin in sorted({end, written_end, *desired}):
         whole, rest = divmod(pin - start, current.ticks_per_bar)
         schedule.extend([(current, click)] * whole)
         if rest:
-            schedule.extend((short, click) for short in _short_bars(rest, current))
+            if meters or pin == stop:
+                schedule.append((TimeSig(current.numerator, current.denominator, rest), click))
+            else:
+                schedule.extend((short, click) for short in _short_bars(rest, current))
         current, click = desired.get(pin, (current, click))
         start = pin
     schedule.append((current, click))  # resume the requested signature after the last pin
     new = Grid(tuple(signature for signature, _ in schedule))
     set_form(after, new.bars_in(end), new.bars_in(written_end))
     after["time_sig"] = str(schedule[0][0])
-    hold(after, "time_sig_changes", [
-        {"bar": n, "time_sig": str(signature), **({"metronome": click} if click else {})}
-        for n, (previous, (signature, click)) in enumerate(zip(schedule, schedule[1:]), 2) if previous != (signature, click)
-    ])
+    after.pop("file_stop", None)
+    cuts = []
+    for i, (sig, _) in enumerate(schedule, 1):
+        if sig.length is not None:
+            if new.bar_end(i) == stop:
+                after["file_stop"] = [i, sig.length]
+            else:
+                cuts.append([i, sig.length])
+    hold(after, "partial_bars", cuts)
+    if meters:
+        changes = [{"bar": new.bars_in(at) + 1, "time_sig": str(sig), **({"metronome": click} if click else {}),
+                    **({"meter_event": placement} if placement else {})}
+                   for at, (sig, click, placement) in sorted(meters.items()) if at]
+    else:
+        changes = [{"bar": n, "time_sig": str(signature), **({"metronome": click} if click else {})}
+                   for n, (previous, (signature, click)) in enumerate(zip(schedule, schedule[1:]), 2) if previous != (signature, click)]
+    hold(after, "time_sig_changes", changes)
     if before.get("chords"):
         after["chords"] = _rebar_chords(before["chords"], old, new)
     return old, new
@@ -221,7 +264,7 @@ def _rebar_chords(text: str, old: Grid, new: Grid) -> str:
     return chord_text(song)
 
 
-def rebar(state: dict[str, Any], before: dict[str, dict[str, Any]], names: set[str]) -> set[tuple[str, str]]:
+def rebar(state: dict[str, Any], before: dict[str, dict[str, Any]], names: set[str], *, meters=None) -> set[tuple[str, str]]:
     """Redraw the barlines of the sections ``names``, everything written in them staying at its tick (``before``: the
     sections as they were). An entry of the song or a track that plays nowhere, past the bars its section plays or in a
     section out of the order, keeps the address it was written at and stays silent there (``KEPT_SILENT``). Gives the
@@ -230,7 +273,7 @@ def rebar(state: dict[str, Any], before: dict[str, dict[str, Any]], names: set[s
     for name in sorted(names):
         bars = before[name]["bars"] if name in state["structure"]["order"] else 0  # how many of its bars played (a rebar leaves the order as it is)
         section = state["structure"]["sections"][name]
-        old, new = rebar_section(before[name], section)
+        old, new = rebar_section(before[name], section, meters[name] if meters else None)
         for field in SECTION_MARKS:
             if field in section:
                 section[field] = sorted([_replace_position(item, format_position(old.tick(item["bar"], *beat_and_tick(item)), new)) for item in section[field]], key=mark_key)
@@ -242,7 +285,7 @@ def rebar(state: dict[str, Any], before: dict[str, dict[str, Any]], names: set[s
                     rewritten.add((track, name))
         for owner, field, entries in list(positioned_lists(state)):
             keep_list(state, owner, field, [
-                _rebarred(item, old, bars, new, closing=field == TRACK_END) if item["section"] == section["id"] else item for item in entries])
+                _rebarred(item, old, bars, new, closing=field in (TRACK_END, "file_events")) if item["section"] == section["id"] else item for item in entries])
     return rewritten
 
 
@@ -257,7 +300,7 @@ def reopen(state: dict[str, Any], before: Layout, after: Layout) -> None:
     """Let the entries a rebar left silent play again where this change opens the address they were written at: the song
     had no such place ``before`` and has it ``after``."""
     for owner, field, entries in list(positioned_lists(state)):
-        closing = field == TRACK_END
+        closing = field in (TRACK_END, "file_events")
         keep_list(state, owner, field, [
             written_entry(item) if item.get(KEPT_SILENT) and before.position_tick(item, closing=closing) is None
             and after.position_tick(item, closing=closing) is not None else item for item in entries])

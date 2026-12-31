@@ -1,0 +1,139 @@
+{
+ "clips": {
+  "A": {
+   "A": {
+    "author": "ai.main",
+    "clip": {
+     "kind": "notes",
+     "notes": [
+      {
+       "duration": 120,
+       "end_tick_order": 3,
+       "pitch": 60,
+       "position": "1:1:0",
+       "release_velocity": 48,
+       "tick_order": 2,
+       "velocity": 64
+      }
+     ],
+     "section": "A"
+    },
+    "compiled_hash": "5d2b75f4d69de108a17d1da77a865d5d3653daa46a6c1f4ff8b3041c80be3206",
+    "compiler": "notes/1",
+    "revision": 3
+   }
+  }
+ },
+ "last_track_id": 1,
+ "library": {
+  "ai.main": {
+   "kind": "agent",
+   "versions": {
+    "1": {
+     "author": "system",
+     "body": {
+      "aliases": [
+       "main"
+      ],
+      "app": "mcp-client",
+      "invoke": "direct",
+      "role": "main"
+     },
+     "description": "",
+     "revision": 2
+    }
+   }
+  },
+  "sound.program_0": {
+   "kind": "instrument",
+   "versions": {
+    "1": {
+     "author": "ai.main",
+     "body": {
+      "program": 0
+     },
+     "description": "",
+     "revision": 3
+    }
+   }
+  }
+ },
+ "revision": 3,
+ "song": {
+  "bpm": 120,
+  "key": "C",
+  "midi_file": {
+   "division": 480,
+   "format": 1,
+   "opening": {}
+  },
+  "template": null,
+  "time_sig": "4/4",
+  "title": "Incoming",
+  "track_end": {
+   "bar": 1,
+   "section": "3.0"
+  }
+ },
+ "structure": {
+  "order": [
+   "A"
+  ],
+  "sections": {
+   "A": {
+    "bars": 1,
+    "file_stop": [
+     1,
+     120
+    ],
+    "id": "3.0",
+    "marker": "",
+    "meter_event": {
+     "file_track": 0,
+     "tick_order": 0
+    },
+    "metronome": {
+     "clocks_per_click": 24,
+     "notated_32nds_per_quarter": 8
+    },
+    "time_sig": "4/4"
+   }
+  }
+ },
+ "tracks": {
+  "A": {
+   "channel": 1,
+   "file_author": "",
+   "file_events": [
+    {
+     "bar": 1,
+     "data": [
+      0
+     ],
+     "meta": 96,
+     "section": "3.0",
+     "tick_order": 1
+    }
+   ],
+   "file_track": 1,
+   "id": 1,
+   "instrument": "sound.program_0@1",
+   "instrument_at_start": false,
+   "owner": "human",
+   "port": 1,
+   "style": "",
+   "texts": [
+    {
+     "bar": 1,
+     "kind": "track_name",
+     "section": "3.0",
+     "text": "A"
+    }
+   ],
+   "track_end": {
+    "bar": 2,
+    "section": "3.0"
+   }
+  }
+ }
+}

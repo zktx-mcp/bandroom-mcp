@@ -362,11 +362,11 @@ def serve(kind: str, settings: dict[str, Any]) -> None:
     _call("serve", {"kind": kind, "settings": settings})
 
 
-def engine_read(reader: str, job: dict[str, Any]) -> Any:
+def engine_read(reader: str, job: dict[str, Any], data: bytes | None = None) -> Any:
     """One job of the reader of resources/ the host runs in its own process: ``resources`` (``engine/resources.mjs``
     observe), ``soundfonts`` (its walk of resources/ for soundfonts) or ``voice`` (what one voicebank's type is taken
     from): what it gave, as JSON."""
-    return _call(reader, {"job": job})
+    return _call(reader, {"job": job}, data)
 
 
 # --- SQLite ---------------------------------------------------------------------------------------------------------

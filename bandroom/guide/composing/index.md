@@ -6,7 +6,7 @@ Call `get_guide(topic="tools")` for the tool list and input formats. Use `get_gu
 
 | Topic | What to look up |
 |---|---|
-| `tools` | Before writing, check the available tools, score reads, clip format and limits. |
+| `tools` | Before writing, check the available tools, score reads, MIDI import and export, clip format and limits. |
 | `words` | Names of musical concepts, tool inputs and reply fields. |
 | `directions` | Find a marked passage and interpret requests such as "make this part softer". |
 | `tags` | Read, add, answer and maintain directions attached to a song or passage. |

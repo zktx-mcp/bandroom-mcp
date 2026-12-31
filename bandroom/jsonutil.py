@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from fractions import Fraction
 from typing import Any
 
 
@@ -17,19 +18,29 @@ def base64_text(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def tick_value(value: int | Fraction) -> int | str:
+    """A score tick in a work or an MCP reply, without loss through JSON numbers."""
+    return int(value) if value.denominator == 1 else str(value)
+
+
 def json_text(
     obj: Any, *, sort_keys: bool = False, compact: bool = False, indent: int | None = None, ensure_ascii: bool = True,
-    allow_nan: bool = True, end: str = "",
+    allow_nan: bool = True, end: str = "", exact: bool = False,
 ) -> str:
     """A JSON value as text, in the form each reader asks for: keys sorted or as they are, compact (no space after ','
     and ':') or with them, indented or on one line, other than ASCII escaped or kept, NaN and infinity allowed or
     refused, and what follows the value (a line end, for a file). The defaults are JSON's own."""
     separators = (",", ":") if compact else None
-    return json.dumps(obj, sort_keys=sort_keys, separators=separators, indent=indent, ensure_ascii=ensure_ascii, allow_nan=allow_nan) + end
+    def fraction(value):
+        if isinstance(value, Fraction):
+            return tick_value(value) if exact else float(value)
+        raise TypeError(f"Cannot encode {type(value).__name__}")
+
+    return json.dumps(obj, default=fraction, sort_keys=sort_keys, separators=separators, indent=indent, ensure_ascii=ensure_ascii, allow_nan=allow_nan) + end
 
 
 def canonical_json(obj: Any) -> str:
-    return json_text(obj, sort_keys=True, compact=True, ensure_ascii=False, allow_nan=False)
+    return json_text(obj, sort_keys=True, compact=True, ensure_ascii=False, allow_nan=False, exact=True)
 
 
 def same_value(obj: Any) -> str:

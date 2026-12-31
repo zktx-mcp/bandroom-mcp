@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, NamedTuple
 
 from bandroom.core.destinations import FIRST_PORT, Destination, free_destination, routed, setup_destinations
@@ -25,7 +26,7 @@ from bandroom.core.midi_items import Named
 from bandroom.core.sound_settings import bend_range, changed_effect, changed_settings, exclusive_entry, group_changes, shown_entry, song_synthesizer, tuning
 from bandroom.core.sounds import is_soundfont_name
 from bandroom.core.state import (
-    ANNOTATION_KEYS, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_PATCHED, MIX_SET,
+    ANNOTATION_KEYS, CLIPS_WRITTEN, EFFECTS_SET, EVENT_TYPES, EXPRESSION_WRITTEN, INSTRUMENT, KEPT_SILENT, LIBRARY_ADDED, LYRICS_WRITTEN, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET,
     INSTRUMENT_AT_START, PATCH_FIELDS, PATCH_NUMBERS, PLACED_ROUTES, PLACED_TAKES, PROJECT_CREATED, SETUP_CHANNELS, SONG_ALWAYS_SET, SONG_INFO_SET, SONG_PLACED, SONG_TAKES, SONG_UNSETTABLE,
     SPECIAL_AUTHORS, STRUCTURE_SET, TRACK_CREATED, TRACK_DELETED, TRACK_DESTINATION, TRACK_END, TRACK_GROUPS, TRACK_NAMES_HELD, TRACK_PLACED, TRACK_TAKES, TRACK_UNSETTABLE,
     TRACK_UPDATED, TUNING_SETTINGS, VOCAL, VOCAL_SETTINGS, add_to_library, agents, apply_event, clone, instrument_tracks, is_drums, is_vocal, latest_version,
@@ -44,9 +45,11 @@ from bandroom.errors import BandroomError, require, require_whole
 from bandroom.export.automation import TEXT_KINDS
 from bandroom.export.effects import EFFECTS, NO_PART, targeted
 from bandroom.export.exclusive_entries import SONG_ENTRIES, TRACK_ENTRIES
+from bandroom.export.messages import CHANNEL_DATA, file_message
 from bandroom.export.mix import MIX_LEVELS
-from bandroom.export.smf import bends_beyond, newly_past_end, sending, unmet_ends
+from bandroom.export.smf import bends_beyond, end_owner, newly_past_end, sending, unmet_ends
 from bandroom.jsonutil import canonical_json, is_whole, whole_range
+from bandroom.midi.arrange import arrange
 from bandroom.midi.numbers import (
     BANK_SELECT, BANK_SELECT_LSB, BYTE_MAX, CENTER_7_BIT, CENTER_14_BIT, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_ENTRY, DATA_ENTRY_LSB, MODE_CONTROLLERS, SELECTING,
 )
@@ -165,7 +168,7 @@ Reach = Callable[[tuple[Any, ...]], bool]
 
 
 # Events that change what the song is; one that leaves it as it was is refused rather than recorded.
-_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, EXPRESSION_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, MIDI_PATCHED)
+_CHANGES_SONG = (CLIPS_WRITTEN, LYRICS_WRITTEN, EXPRESSION_WRITTEN, MIX_SET, STRUCTURE_SET, SONG_INFO_SET, EFFECTS_SET, TRACK_UPDATED, MIDI_PATCHED, MIDI_IMPORTED)
 
 
 def _song_content(state: dict[str, Any]) -> dict[str, Any]:
@@ -297,8 +300,55 @@ def _placed_events(state: dict[str, Any], layout: Layout, p: dict[str, Any], *, 
         out["system_exclusive"] = _system_exclusive(state, layout, p["system_exclusive"], takes=takes, drums=drums)
     if p.get("sequencer_specific") is not None:
         out["sequencer_specific"] = _sequencer_specific(layout, p["sequencer_specific"])
+    if p.get("file_events") is not None:
+        out["file_events"] = _file_events(layout, p["file_events"], song=takes is SONG_ENTRIES)
     if p.get("channel_prefixes") is not None:
         out["channel_prefixes"] = _channel_prefixes(layout, p["channel_prefixes"])
+    return out
+
+
+def _file_events(layout: Layout, value: Any, *, song: bool) -> list[dict[str, Any]]:
+    """The file events that do not fit a whole message, paired note or named meta field."""
+    out = []
+    for where, item, at in _positioned(layout, value, "file_events", code="BAD_MIDI", takes=PLACED_TAKES["file_events"],
+                                        routes=("port",) if song else TRACK_DESTINATION):
+        kinds = [key for key in ("meta", "packet", "note_on", "note_off", "controller", "channel_message") if key in item]
+        require(len(kinds) == 1, "BAD_MIDI", "Give one meta event, packet or note endpoint.", where=where)
+        kind, = kinds
+        fields = {"controller": ("value",), "note_on": ("velocity",), "note_off": ("velocity",)}
+        allowed = (kind, *fields.get(kind, ("data",)))
+        require(all(field in allowed or field not in item for field in PLACED_TAKES["file_events"]),
+                "BAD_MIDI", f"A {kind} entry takes {', '.join(allowed)}.", where=where)
+        if kind == "channel_message":
+            data = item.get("data")
+            require(not song and item[kind] in tuple(CHANNEL_DATA) and isinstance(data, list) and all(is_whole(n) for n in data),
+                    "BAD_MIDI", "Give the channel message and its numeric data.", where=where)
+            try:
+                file_message(item, 0)
+            except (TypeError, ValueError) as exc:
+                raise BandroomError("BAD_MIDI", "Invalid channel message values.", where=where) from exc
+            out.append({**at, kind: item[kind], "data": data})
+            continue
+        if kind == "controller":
+            require(not song, "BAD_MIDI", "Channel messages belong to instrument tracks.", where=where)
+            for field in (kind, "value"):
+                require_whole(item.get(field), 0, DATA_BYTE_MAX, "BAD_MIDI", field, where=where)
+            out.append({**at, kind: item[kind], "value": item["value"]})
+            continue
+        if kind in ("note_on", "note_off"):
+            require(not song and "data" not in item, "BAD_MIDI", "Note endpoints belong to instrument tracks.", where=where)
+            require_whole(item[kind], 0, DATA_BYTE_MAX, "BAD_MIDI", kind, where=where)
+            require_whole(item.get("velocity"), int(kind == "note_on"), DATA_BYTE_MAX, "BAD_MIDI", "velocity", where=where)
+            out.append({**at, kind: item[kind], "velocity": item["velocity"]})
+            continue
+        data = item.get("data")
+        require("channel" not in at and "velocity" not in item and isinstance(data, list) and all(is_whole(b, 0, BYTE_MAX) for b in data),
+                "BAD_MIDI", "Give the file event data as bytes.", where=where)
+        if kind == "meta":
+            require(is_whole(item[kind], 0, DATA_BYTE_MAX) and item[kind] != 0x2F, "BAD_MIDI", "Give a meta type other than End of Track.", where=where)
+        else:
+            require(item[kind] in ("start", "continue", "escape"), "BAD_MIDI", "A packet starts or continues a message, or escapes bytes.", where=where)
+        out.append({**at, kind: item[kind], "data": data})
     return out
 
 
@@ -380,7 +430,7 @@ def _positioned(layout: Layout, value: Any, field: str, *, code: str, takes: tup
             where=where,
             hint=f"For example {example}.",
         )
-        at = _address(layout, item, where=where, code=code)
+        at = _address(layout, item, where=where, code=code, closing=field == "file_events")
         if order := parse_tick_order(item.get("tick_order"), code=code, where=f"{where}.tick_order"):
             at["tick_order"] = order
         if routes:
@@ -398,7 +448,7 @@ def _with_not_played(layout: Layout, owner: dict[str, Any], written: dict[str, l
     play (``Layout.not_played``) was out of the write's reach, so it stays until the song has that place again or the
     list is taken away whole.
     """
-    return {field: layout.in_order([*entries, *(item for item in owner.get(field, []) if layout.not_played(item))]) for field, entries in written.items()}
+    return {field: layout.in_order([*entries, *(item for item in owner.get(field, []) if layout.not_played(item, closing=field == "file_events"))]) for field, entries in written.items()}
 
 
 def _sent_back(state: dict[str, Any], layout: Layout, owner: dict[str, Any], given: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
@@ -408,7 +458,7 @@ def _sent_back(state: dict[str, Any], layout: Layout, owner: dict[str, Any], giv
     out = dict(given)
     names = track_names_by_id(state)
     for field in fields:
-        kept = [shown_entry(item, names, layout.names) for item in owner.get(field) or [] if layout.not_played(item)]
+        kept = [shown_entry(item, names, layout.names) for item in owner.get(field) or [] if layout.not_played(item, closing=field == "file_events")]
         if kept and isinstance(given.get(field), list):
             sent = taken_back([_as_shown(layout, item) for item in given[field]], [entry_identity(item) for item in kept])
             # each entry stays at the place it was given, so a refusal names it by its index in the call
@@ -447,10 +497,10 @@ def _address(layout: Layout, item: dict[str, Any], *, where: str, code: str, clo
         # which beats and ticks the bar has is its signature's (``TimeSig``); the check names the field and gives the hint
         require_whole(beat, *time_sig.beats, code, f"{where}.beat", where=f"{where}.beat", hint="Leave beat out for the first beat.")
         low, high = time_sig.ticks
-        require_whole(
-            tick, low, high, code, f"{where}.tick", where=f"{where}.tick",
-            hint=f"tick places it between beats: {low}-{high} ticks after the beat ({time_sig.ticks_per_beat} to a beat here). Leave it out to be on the beat.",
-        )
+        if not isinstance(tick, Fraction):
+            require_whole(tick, low, high, code, f"{where}.tick", where=f"{where}.tick",
+                          hint=f"tick places it between beats: {low}-{high} ticks after the beat ({time_sig.ticks_per_beat} to a beat here). Leave it out to be on the beat.")
+        require(time_sig.holds(beat, tick), code, "The tick falls outside this bar", where=f"{where}.tick")
     return stored_address({"section": section.id, "bar": bar, "beat": beat, "tick": tick})
 
 
@@ -471,19 +521,23 @@ def _check_end(state: dict[str, Any], after: dict[str, Any], given: dict[str, An
     write that puts nothing after it: the file ends that track with its last event, and the reads and the build tell of
     it."""
     name = given.get("new_name", given["track"]) if "track" in given else None  # None: the song's conductor track
-    if TRACK_END not in (after["song"] if name is None else after["tracks"][name]):
+    owner = end_owner(after, name)
+    if TRACK_END in given and owner != name:
+        destination = "set_song_info" if owner is None else f"set_track on {owner}"
+        raise BandroomError("BAD_TRACK_END", f"This MIDI track shares its end. Use {destination}.", where=TRACK_END)
+    if TRACK_END not in (after["song"] if owner is None else after["tracks"][owner]):
         return
     decided = sending(after)
-    found = unmet_ends(decided, after).get(name)
+    found = unmet_ends(decided, after).get(owner)
     if found is None:
         return
-    whose = "The conductor track" if name is None else name
+    whose = "The conductor track" if owner is None else owner
     if TRACK_END in given:
         raise BandroomError("BAD_TRACK_END", f"{whose} cannot end at {found['track_end']} of the song: {found['event']} is at {found['at']}", where=TRACK_END,
                             hint="Nothing was written. A track of a MIDI file ends no earlier than its last event: end it there or later, or take what comes after away first.")
     if found := newly_past_end(decided, after, name, sending(state), state, None if name is None else given["track"]):
         raise BandroomError("BAD_TRACK_END", f"{whose} ends at {found['track_end']} of the song, and {found['event']} would be at {found['at']}, after it", where=found["event"],
-                            hint=f"Nothing was written. Move its {TRACK_END} or unset it first ({'set_song_info' if name is None else 'set_track'}).")
+                            hint=f"Nothing was written. Move its {TRACK_END} or unset it first ({'set_song_info' if owner is None else 'set_track'}).")
 
 
 def _title(p: dict[str, Any]) -> str:
@@ -557,10 +611,12 @@ def _check_instrument(state: dict[str, Any], item_id: str, body: dict[str, Any])
     if "resource" in body:
         # the soundfont the sound is played from, as it was when chosen: its path and content (``core.tracks``)
         kept = body["resource"]
-        require(isinstance(kept, dict) and set(kept) == {"soundfont", "sha256"}, "BAD_PAYLOAD",
+        require(isinstance(kept, dict) and set(kept) - {"bank_offset"} == {"soundfont", "sha256"}, "BAD_PAYLOAD",
                 "Instrument 'resource' must be {soundfont, sha256}", where="body.resource")
         require(isinstance(kept["soundfont"], str) and is_soundfont_name(kept["soundfont"]) and kept["soundfont"] == body.get("soundfont", kept["soundfont"]),
                 "BAD_PAYLOAD", "Instrument 'resource.soundfont' must be the path of the soundfont it is played from", where="body.resource.soundfont")
+        if "bank_offset" in kept:
+            require_whole(kept["bank_offset"], 0, DATA_BYTE_MAX, "BAD_PAYLOAD", "bank_offset", where="body.resource.bank_offset")
         sha = kept["sha256"]
         require(isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha), "BAD_PAYLOAD",
                 "Instrument 'resource.sha256' must be the SHA-256 of the soundfont's content, 64 lowercase hexadecimal digits", where="body.resource.sha256")
@@ -703,6 +759,8 @@ def _track_created(state: dict[str, Any], revision: int, author: str, p: dict[st
     if p.get(TRACK_END) is not None:
         out[TRACK_END] = _track_end(song_layout(state), p[TRACK_END], None)
     out.update(group_changes({}, p, drums=is_drums(state, out["instrument"])))
+    if "file_track" in p:
+        out.update(_track_lists(state, song_layout(state), out, p))
     return track_name, out
 
 
@@ -980,7 +1038,8 @@ def _instrument_changes(state: dict[str, Any], layout: Layout, track: dict[str, 
         instrument = _track_instrument(state, item, where=f"{where}.instrument", kind=(
             drums, "A drum track changes only to another drum kit, and a pitched track only to a pitched instrument", None,
         ))
-        out.append({**at, "instrument": instrument, **{name: text_value(item[name], f"{where}.{name}") for name in names if item.get(name) is not None}})
+        out.append({**at, "instrument": instrument,
+                    **{name: text_value(item[name], f"{where}.{name}") for name in names if item.get(name) is not None}})
     return out
 
 
@@ -1268,6 +1327,27 @@ def _with_not_played_parts(layout: Layout, clip: dict[str, Any], before: dict[st
 # --- midi_patched ----------------------------------------------------------
 
 
+def _midi_imported(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Validate a whole import in the same order the fold applies it. Only the new tracks get material and a lock."""
+    require_role(state, author, ("human",), "import MIDI")
+    work = clone(state)
+    structure = arrange(state, revision, author, p)
+    apply_event(work, revision, author, STRUCTURE_SET, structure)
+    _, song, _ = _song_info_set(work, revision, author, p["song"])
+    apply_event(work, revision, author, SONG_INFO_SET, song)
+    layout = song_layout(work)
+    tracks = []
+    for part in p["tracks"]:
+        name, made = _track_created(work, revision, author, part)
+        made["owner"] = "human"
+        made.update({k: part[k] for k in ("file_track", "file_metadata") if k in part})
+        made["clips"] = [compiled_clip(layout, clip, where=clip_label(name, clip["section"])) for clip in part["clips"]]
+        apply_event(work, revision, author, TRACK_CREATED, made)
+        tracks.append(made)
+    return p["file"], {**{k: p[k] for k in ("file", "original", "sha256", "midi_file", "soundfont", "warnings") if k in p},
+                       "structure": structure, "song": song, "tracks": tracks}
+
+
 def _midi_patched(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> tuple[str | None, dict[str, Any], list[Named]]:
     """Change, delete and copy written MIDI items (``core.midi_edit``), each checked as the write that gives its clip or
     list whole checks it. A sound a change of ``instrument_changes`` gives is pinned as set_track pins it."""
@@ -1313,5 +1393,6 @@ _PREPARERS: dict[str, Callable[..., tuple[Any, ...]]] = {
     EXPRESSION_WRITTEN: _expression_written,
     MIX_SET: _mix_set,
     MIDI_PATCHED: _midi_patched,
+    MIDI_IMPORTED: _midi_imported,
 }
 _PREPARERS.update(TAG_PREPARERS)

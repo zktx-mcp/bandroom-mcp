@@ -553,6 +553,15 @@ function render() {
   const systems = studio.song.systems.map(([tick, system], i) => (i ? `${named[system] ?? system} from bar ${barIndexAt(tick) + 1}` : named[system] ?? system));
   $("revision").textContent = `revision ${studio.song.revision}${systems.length ? ` · ${systems.join(", then ")}` : ""}`;
   $("revision").title = systems.length ? "The system the synthesizer plays the song in" : "";
+  const differences = studio.song.soundfont_differences;
+  const first = differences?.[0];
+  showError(first ? {
+    code: "SOUNDFONT",
+    message: first.requested_lsb !== undefined
+      ? `${first.track} at ${first.at} requested bank LSB ${first.requested_lsb} in ${first.requested}. The synthesizer selected LSB ${first.selected_lsb}.`
+      : `${first.track} at ${first.at} requested ${first.requested}. ${first.selected ? `The synthesizer selected ${first.selected}.` : "No selection was confirmed."}`,
+    hint: differences.length > 1 ? `${differences.length} selections differ or are unconfirmed. Ask the AI to check the MIDI for details.` : undefined,
+  } : null, "soundfont-selection");
   showError(studio.song.held_unavailable ? { ...studio.song.held_unavailable, message: `What the synthesizer holds cannot be read: ${studio.song.held_unavailable.message}` } : null, "held");
   document.title = `${p.title} — Bandroom Studio`;
   renderHeads();
@@ -655,6 +664,9 @@ function renderHeads() {
   offerHeads();
 }
 
+// A track can skip its starting setting and still send explicit program changes, even at tick zero.
+export const skipsStartingInstrument = (track) => track?.instrument_at_start === false;
+
 // Where the track goes and what it sets there besides the sound's name: its port and channel, the further ones it sets up
 // at its start (on its own port where one names none), the others it sends to, the tracks that share them, bank numbers
 // that are not 0, tuning, modulation depth range, GS part settings, and its system exclusive and sequencer-specific events.
@@ -664,8 +676,9 @@ function channelNote(t) {
   if (t.setup_channels) parts.push(`also sets up ${places(t.setup_channels)}`);
   if (t.other_channels) parts.push(`also sends to ${places(t.other_channels)}`);
   if (t.shares_channel) parts.push(...Object.entries(t.shares_channel).map(([where, tracks]) => `shares ${where} with ${tracks.join(", ")}`));
-  if (t.instrument_at_start === false) parts.push("sends no instrument at its start");
-  if (t.bank || t.bank_lsb) parts.push(`Written at start: program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
+  const skipped = skipsStartingInstrument(t);
+  if (skipped) parts.push("starting instrument setting not sent");
+  if (t.bank || t.bank_lsb) parts.push(`${skipped ? "Stored setting" : "Written at start"}: program ${t.program}, bank ${t.bank}, bank LSB ${t.bank_lsb}`);
   if (t.coarse_tuning != null) parts.push(`coarse tuning ${t.coarse_tuning > 0 ? "+" : ""}${t.coarse_tuning} semitones`);
   if (t.fine_tuning != null) parts.push(`fine tuning ${t.fine_tuning > 0 ? "+" : ""}${t.fine_tuning} cents`);
   if (t.modulation_depth_range != null) parts.push(`modulation depth range ${t.modulation_depth_range} semitones`);
@@ -856,8 +869,8 @@ export function soundsHere(t) {
 // played: its head says why. `needed` is null when the synthesizer's read failed, which alone tells whose notes need it.
 function soundText(t) {
   const here = soundsHere(t);
-  const kept = t.resource ? `plays from ${t.resource.soundfont}` : "keeps no soundfont, so it plays nothing until its sound is chosen again";
-  const written = `Written at start: ${t.instrument_name}; ${kept}`;
+  const kept = t.resource ? `requests ${t.resource.soundfont}` : "keeps no soundfont";
+  const written = skipsStartingInstrument(t) ? "This track skips its starting instrument setting." : `Written at start: ${t.instrument_name}, ${kept}`;
   const lacks = (t.lacking ?? []).map((e) => `${e.track === t.track ? "" : `${e.track}'s sound, `}${e.soundfont ?? "No soundfont"}: ${e.message}`);
   if (t.lacking?.some((e) => e.needed))
     return { name: "cannot be played", file: null, lines: [...lacks, "It is not played: switch it off to play the rest.", written] };
@@ -907,7 +920,8 @@ function instrumentPicker(t, project) {
 
 function fillPicker(button, t) {
   const { name, file, lines } = soundText(t);
-  const title = `${lines.join("\n")}\nChange ${t.track}'s sound. The notes stay; the change is saved in the song.`;
+  const action = skipsStartingInstrument(t) ? `Preview sounds for ${t.track}.` : `Preview or change ${t.track}'s starting instrument. The notes stay.`;
+  const title = `${lines.join("\n")}\n${action}`;
   const shown = `${name}|${file ?? ""}|${title}`; // all the button shows
   if (button.dataset.shown === shown) return;
   button.dataset.shown = shown;

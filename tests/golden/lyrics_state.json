@@ -213,6 +213,7 @@
    }
   }
  },
+ "last_track_id": 4,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -298,7 +299,7 @@
  "tracks": {
   "Vocal": {
    "channel": 1,
-   "id": 5,
+   "id": 2,
    "instrument": "gm.choir_aahs@1",
    "mix": {
     "volume": 59
@@ -308,7 +309,7 @@
    "style": ""
   },
   "draft": {
-   "id": 3,
+   "id": 1,
    "kind": "vocal",
    "owner": "ai.main"
   },
@@ -316,7 +317,7 @@
    "expression": [
     {
      "note": [
-      5,
+      2,
       "24.0",
       0,
       60,
@@ -350,7 +351,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "24.0",
       480,
       62,
@@ -375,7 +376,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "24.0",
       1200,
       65,
@@ -405,7 +406,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "24.0",
       1440,
       67,
@@ -440,7 +441,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "6.0",
       0,
       60,
@@ -474,7 +475,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "6.0",
       480,
       62,
@@ -499,7 +500,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "6.0",
       1200,
       65,
@@ -529,7 +530,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "6.0",
       1440,
       67,
@@ -564,7 +565,7 @@
     }
    ],
    "fit": {
-    "melody": "fd5da816abea7930678bc9e986d7e429d10fa6f332cac208f39e30b66d649a76",
+    "melody": "50a3297a070aa5d95cd3cfc0a72359a3fa519778cccd71b71a8937f2dad8d38e",
     "syllables": [
      [
       4,
@@ -617,9 +618,9 @@
       ]
      ]
     ],
-    "track": 5
+    "track": 2
    },
-   "id": 8,
+   "id": 3,
    "kind": "vocal",
    "language": "en",
    "lexicons": {
@@ -657,7 +658,7 @@
    "expression": [
     {
      "note": [
-      5,
+      2,
       "24.1",
       1200,
       65,
@@ -669,7 +670,7 @@
     },
     {
      "note": [
-      5,
+      2,
       "6.1",
       1200,
       65,
@@ -681,7 +682,7 @@
     }
    ],
    "fit": {
-    "melody": "fd5da816abea7930678bc9e986d7e429d10fa6f332cac208f39e30b66d649a76",
+    "melody": "50a3297a070aa5d95cd3cfc0a72359a3fa519778cccd71b71a8937f2dad8d38e",
     "syllables": [
      [
       5,
@@ -720,9 +721,9 @@
       ]
      ]
     ],
-    "track": 5
+    "track": 2
    },
-   "id": 9,
+   "id": 4,
    "kind": "vocal",
    "lexicons": {
     "en": "lexicons/en.dict"

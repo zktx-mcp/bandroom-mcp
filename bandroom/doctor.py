@@ -10,7 +10,7 @@ from bandroom.core.events import EventStore
 from bandroom.core.state import state_hash
 from bandroom.errors import BandroomError
 from bandroom.soundfont import SHOWN, soundfont_folder, soundfont_sounds
-from bandroom.workspace import Workspace, project_in
+from bandroom.workspace import WORKS_DIR, Workspace, project_in
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 
@@ -55,7 +55,7 @@ def _project(folder: Any) -> list[Check]:
         checks.append(Check(
             "event log", FAIL,
             "Bandroom could not read the song of the active work, for a reason it does not recognize. Stop the work that "
-            "needs the song and tell the person what this check says; leave the files in work/ as they are.",
+            f"needs the song and tell the person what this check says; leave the files in {WORKS_DIR}/ as they are.",
         ))
     checks.append(_soundfonts(ws))
     return checks

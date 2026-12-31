@@ -27,9 +27,11 @@ pitch still sounding (first in, first out). The 16 channels of each port
 
 from __future__ import annotations
 
+import base64
 import struct
+from fractions import Fraction
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import mido
@@ -49,6 +51,8 @@ class Event:
     channel: int | None  # 0-15 for channel messages
     values: tuple[tuple[str, Any], ...]  # every other field, sorted by name
 
+    meta: tuple[int, bytes] | None = field(default=None, compare=False, repr=False)
+
     def get(self, name: str, default: Any = None) -> Any:
         return dict(self.values).get(name, default)
 
@@ -59,9 +63,16 @@ class MidiFile:
     ticks_per_beat: int
     track_count: int
     events: tuple[Event, ...] = field(default=())
+    extensions: tuple[tuple[str, bytes], ...] = ()  # extra header data and opaque chunks beside the MIDI tracks
 
     def track(self, index: int) -> list[Event]:
         return [e for e in self.events if e.track == index]
+
+
+def frame_rate(division: int) -> Fraction:
+    """Ticks per second for time-code division. The signed -29 denotes 30 drop-frame."""
+    rate = -(division >> 8)
+    return (Fraction(30_000, 1001) if rate == 29 else Fraction(rate)) * (division & 255)
 
 
 def read_midi(data: bytes) -> MidiFile:
@@ -71,12 +82,10 @@ def read_midi(data: bytes) -> MidiFile:
         midi = _file(bytes(data))
     except Exception as exc:  # whatever cannot be read, here or by the library's decoding, is not a MIDI file here
         raise BandroomError("BAD_MIDI", f"Not a readable MIDI file: {exc}", hint=hint) from exc
-    if midi.ticks_per_beat <= 0:  # the header's top bit set: times in SMPTE frames, not in beats
-        raise BandroomError("BAD_MIDI", "The file counts time in SMPTE frames, not in ticks per beat", hint=f"{hint} Save it with its times in beats.")
     return midi
 
 
-_HEADER = struct.Struct(">hhh")  # format, number of tracks, division
+_HEADER = struct.Struct(">HHh")  # format, number of tracks, division
 _CHUNK = struct.Struct(">4sL")  # a chunk's type and length
 _META, _EXCLUSIVE, _ESCAPE, _BEGIN = 0xFF, 0xF0, 0xF7, 0x80  # the statuses of a meta event and system exclusive events; the lowest status
 _TEXTS = {type_byte: kind for kind, type_byte in TEXT_META.items()}  # meta events that carry text, by type byte
@@ -98,13 +107,40 @@ def _file(data: bytes) -> MidiFile:
     if len(data[start:end]) < _HEADER.size:
         raise ValueError("the header is too short")
     form, count, division = _HEADER.unpack_from(data, start)
+    if form not in (0, 1, 2) or not count or form == 0 and count != 1:
+        raise ValueError("invalid format or track count")
+    if not division or division < 0 and (division >> 8 not in (-24, -25, -29, -30) or not division & 255):
+        raise ValueError("invalid time division")
     events: list[Event] = []
+    extensions = []
+    if end > start + _HEADER.size:
+        extensions.append(("header", data[start + _HEADER.size:end]))
     for index in range(count):
+        before = end
+        while data[end:end + 4] != b"MTrk" and end + 8 <= len(data):
+            _, end = _chunk(data, end, data[end:end + 4])
+        if before < end:
+            extensions.append((str(index), data[before:end]))
         start, end = _chunk(data, end, b"MTrk")
         if end > len(data):
             raise ValueError(f"track {index} runs past the end of the file")
         events += _track(data, start, end, index)
-    return MidiFile(form, division, max(count, 0), tuple(events))
+    if end < len(data):
+        extensions.append(("end", data[end:]))
+    return MidiFile(form, division, count, tuple(events), tuple(extensions))
+
+
+def with_extensions(data: bytes, tracks: list[int], extensions: dict[str, str]) -> bytes:
+    """Return opaque SMF data at the header, before its original track or at the end (RP-001, Chunk Types)."""
+    extra = {position: base64.b64decode(raw) for position, raw in extensions.items()}
+    start, end = _chunk(data, 0, b"MThd")
+    header = data[start:end] + extra.get("header", b"")
+    output = [_CHUNK.pack(b"MThd", len(header)), header]
+    for index in tracks:
+        at = end
+        _, end = _chunk(data, at, b"MTrk")
+        output.extend((extra.get(str(index), b""), data[at:end]))
+    return b"".join([*output, extra.get("end", b"")])
 
 
 def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
@@ -122,11 +158,14 @@ def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
         while True:
             byte = take(1)[0]
             value = value << 7 | byte & 0x7F
+            if value > 0x0FFFFFFF:
+                raise ValueError("variable-length number exceeds four bytes")
             if byte < _BEGIN:
                 return value
 
     out: list[Event] = []
     tick = 0
+    continuing = False
     running = None  # the status a data byte in its place continues: only a channel message's, right before it
     while at < end:
         tick += number()
@@ -140,12 +179,17 @@ def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
         running = status if status < _EXCLUSIVE else None
         if status == _META:
             type_byte = take(1)[0]
-            kind, channel, fields = _meta_fields(type_byte, take(number()))
+            raw = take(number())
+            kind, channel, fields = _meta_fields(type_byte, raw)
         elif status in (_EXCLUSIVE, _ESCAPE):
             body = list(take(number()))
-            body = body[1:] if body[:1] == [_EXCLUSIVE] else body
-            body = body[:-1] if body[-1:] == [_ESCAPE] else body
-            kind, channel, fields = _fields(mido.Message("sysex", data=body))
+            ends = body[-1:] == [_ESCAPE]
+            if status == _EXCLUSIVE and ends and all(b < _BEGIN for b in body[:-1]):
+                kind, channel, fields = "sysex", None, {"data": body[:-1]}
+            else:
+                packet = "start" if status == _EXCLUSIVE else "continue" if continuing else "escape"
+                kind, channel, fields = "packet", None, {"packet": packet, "data": body}
+            continuing = (status == _EXCLUSIVE or continuing) and not ends
         else:
             if status not in SPEC_BY_STATUS:
                 raise ValueError(f"undefined status byte 0x{status:02x}")
@@ -153,13 +197,16 @@ def _track(data: bytes, at: int, end: int, index: int) -> list[Event]:
             if any(value > DATA_BYTE_MAX for value in values):
                 raise ValueError("data byte must be in range 0..127")
             kind, channel, fields = _fields(mido.Message.from_bytes([status, *values]))
-        out.append(_event(kind, channel, fields, tick, index, len(out)))
+        event = _event(kind, channel, fields, tick, index, len(out))
+        out.append(replace(event, meta=(type_byte, raw)) if status == _META else event)
     return out
 
 
-def message_event(data: bytes, tick: int) -> Event:
+def message_event(data: bytes, tick: int, packet: str | None = None) -> Event:
     """One message of a track that ``smf`` built, by its bytes (``Scheduled.data``), as the event the file's reading
     gives of it."""
+    if packet is not None:
+        return _event("packet", None, {"packet": packet, "data": list(data[1:])}, tick, 0, 0)
     if data[0] == _META:
         length_end = next(at for at in range(2, len(data)) if data[at] < _BEGIN) + 1  # the last byte of a variable-length quantity
         return _event(*_meta_fields(data[1], data[length_end:]), tick, 0, 0)
@@ -174,7 +221,13 @@ def _meta_fields(type_byte: int, body: bytes) -> tuple[str, int | None, dict[str
     if type_byte in _TEXTS:
         kind = _TEXTS[type_byte]
         return kind, None, {"name" if kind in _NAMES else "text": body.decode("latin-1")}
-    return _fields(build_meta_message(type_byte, list(body)))
+    if type_byte >= 128:
+        raise ValueError("invalid meta event type")
+    message = build_meta_message(type_byte, list(body))
+    if message.type not in ("unknown_meta", "sequencer_specific") and message.bytes() != mido.UnknownMetaMessage(type_byte, data=body).bytes():
+        # A known type can carry more bytes than this edition interprets (RP-001, Track Chunks).
+        return "unknown_meta", None, {"type_byte": type_byte, "data": list(body)}
+    return _fields(message)
 
 
 def _fields(message: Any) -> tuple[str, int | None, dict[str, Any]]:
@@ -221,6 +274,8 @@ class PairedNote:
     pitch: int
     velocity: int
     release: int  # Note Off velocity
+    order: int
+    end_order: int
     port: int | None = None  # where the note starts (``with_ports``)
 
 
@@ -243,7 +298,7 @@ def paired_notes(events: list[Event] | tuple[Event, ...]) -> tuple[list[PairedNo
             sounding.setdefault(key, []).append(event)
         elif sounding.get(key):
             on = sounding[key].pop(0)
-            notes.append(PairedNote(on.tick, event.tick - on.tick, on.track, channel, pitch, on.get("velocity"), event.get("velocity"), port))
+            notes.append(PairedNote(on.tick, event.tick - on.tick, on.track, channel, pitch, on.get("velocity"), event.get("velocity"), on.order, event.order, port))
         else:
             left.append(event)
     left += [event for waiting in sounding.values() for event in waiting]

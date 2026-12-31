@@ -29,11 +29,11 @@ from bandroom.dsl.compile_notes import Place
 from bandroom.dsl.parse import PPQ, chord_bars, chord_marks, format_position, pitch_name, shifted
 from bandroom.dsl.automation import curve_name, named_route
 from bandroom.dsl.clip_fields import BEND, CONTROLLER, CURVE_FIELDS, KEY_BEND, KEY_PRESSURE, KEYED, PRESSURE
-from bandroom.export.automation import CARRIED, SETTING, Sent
+from bandroom.export.automation import CARRIED, SETTING, Sent, file_number
 from bandroom.export.effects import EFFECTS
 from bandroom.export.exclusive_entries import DRUM_KEY, USER_DRUM_SETS, drum_maps, shared_address, written_drum_map
 from bandroom.export.messages import in_file
-from bandroom.export.mix import MIX_LEVELS, track_mix
+from bandroom.export.mix import MIX_LEVELS, sends_default_mix, track_mix
 from bandroom.export.synthesizer import PART_SYNTHESIZER
 from bandroom.midi.numbers import DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES
 from bandroom.midi.read import TEXT_FIELDS, message_event, text_of
@@ -144,7 +144,7 @@ def classified(state: dict[str, Any], layout: Layout, *, clip_reached: Callable[
         for field in (*fields, TRACK_END):
             ends = field == TRACK_END
             for i, item in enumerate([held[field]] if ends and field in held else held.get(field) or []):
-                kept = layout.not_played(item, closing=ends)
+                kept = layout.not_played(item, closing=ends or field == "file_events")
                 out.append(_Entry(NotPlayed(owner, "", entry_label(None, field, i, item, layout.names[item["section"]]), (*holder, field, entry_identity(written_entry(item)))),
                                   not kept, carried=kept and not ends))
 
@@ -323,7 +323,7 @@ def song_heading(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     song = state["song"] or {}
     return {
         "title": song.get("title"),
-        "key": key_spans(state, layout)[0][1] if song else None,
+        "key": value_at(key_spans(state, layout), 0) if song else None,
         "bpm": time_map(state, layout).bpm(0) if song else None,
         "time_sig": str(layout.bars[0].time_sig) if layout.bars else song.get("time_sig"),
         "bar_count": layout.total_bars,
@@ -545,6 +545,7 @@ def song_written(state: dict[str, Any], layout: Layout) -> dict[str, Any]:
     names = track_names_by_id(state)
     return {
         **song_heading(state, layout),
+        **({"midi_file": {k: v for k, v in song["midi_file"].items() if k not in ("chunks", "extensions")}} if "midi_file" in song else {}),
         "starting_values": {key: song.get(key) for key in ("time_sig", "bpm", "key")},
         **{field: [shown_entry(item, names, layout.names) for item in song[field]] for field in SONG_PLACED if field in song},
         **{field: named_entry(song[field], layout.names) if field == TRACK_END else song[field] for field in SONG_UNSETTABLE if field in song},
@@ -671,8 +672,8 @@ def describe_track(state: dict[str, Any], track_name: str, decided: Sending | No
         "style": current["style"],
         "mix": track_mix(body, current.get("mix")).settings(),
         "own_mix": sorted(current.get("mix", {})),
-        # held only as false: the levels it does not set itself are then not sent, and stay what the channel has
-        **({INSTRUMENT_AT_START: False, "unsent_mix": sorted(MIX_LEVELS.keys() - current.get("mix", {}).keys())} if INSTRUMENT_AT_START in current else {}),
+        **{key: current[key] for key in ("file_track", INSTRUMENT_AT_START) if key in current},
+        **({} if sends_default_mix(current) else {"unsent_mix": sorted(MIX_LEVELS.keys() - current.get("mix", {}).keys())}),
         **{field: body[field] for field in ("bank", "bank_lsb") if body.get(field)},
         **{field: current[field] for field in TRACK_EXTRAS if field in current},
         **{field: [named_entry(item, names) for item in current[field]] for field in TRACK_PLACED if field in current},
@@ -717,6 +718,21 @@ def _shared_addresses(state: dict[str, Any], owner: dict[str, Any], decided: Sen
 
 def _chord_charts(structure: dict[str, Any]) -> dict[str, str]:
     return {name: section["chords"] for name, section in structure.get("sections", {}).items() if "chords" in section}
+
+
+def _soundfont_differences(state, layout, held, start=0, end=None):
+    """A changed or unconfirmed source at a selection, in song order. A later choice at the same tick cannot hide it."""
+    if not held.soundfont_differences:
+        return []
+    names = track_names_by_id(state)
+    schedule = last_build(state).schedule
+    result = []
+    for row in held.soundfont_differences:
+        message = schedule[row["index"]]
+        if message.tick >= start and (end is None or message.tick < end or message.tick == end == layout.end):
+            result.append({"track": names[message.origin], "at": format_position(message.tick, layout.song_grid) if layout.bars else None,
+                           **{key: value for key, value in row.items() if key != "index"}})
+    return result
 
 
 def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | None = None) -> dict[str, Any]:
@@ -797,6 +813,7 @@ def timeline(state: dict[str, Any], held: Held, work: Work | BandroomError | Non
         # the performance the held values are of, and why there are none when there are none
         "performance": held.performance,
         "held_unavailable": held.unavailable,
+        **({"soundfont_differences": _soundfont_differences(state, layout, held)} if held.soundfont_differences else {}),
         "held_limit": LIMIT,
         # the system the synthesizer plays in ("gm", "gm2", "gs" or "xg"), as [tick, system] where it changes
         "systems": [list(point) for point in played.song["system"]] if played is not None else [],
@@ -1131,6 +1148,8 @@ def performed_view(state: dict[str, Any], held: Held, bars: str, *, track: str |
         out["held_limit"] = LIMIT
         out["synthesizer_settings"] = _settings_held(held, decided)
         begins, ends = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
+        if differences := _soundfont_differences(state, layout, held, begins, ends):
+            out["soundfont_differences"] = differences
         if struck := {name: rows for name, track in instrument_tracks(state) if (rows := _keys_struck(played, track["id"], begins, ends, grid))}:
             out["user_drum_keys"] = struck
     out["channels"] = {name: [{**to.shown, "part": decided.part(to)} for to in sent.reaches] for name, sent in decided.tracks.items()}
@@ -1168,7 +1187,7 @@ def _written_view(state: dict[str, Any], layout: Layout, decided: Sending, holde
         return [None if item.tick is None else format_position(item.tick, grid), target, {name: value for name, value in item.holds.items() if name not in target},
                 *(["only its arrival plays: the ramp that goes on from there is kept, not played"] if item.kept else [])]
 
-    listed = [*sorted((item for item in items if item.in_range(start, end)), key=lambda item: item.order),
+    listed = [*sorted((item for item in items if item.in_range(start, end) or item.tick == end == layout.end), key=lambda item: item.order),
               *(item for item in items if item.tick is None and item.section in here)]
     sounding = {(one.section.name, Place(NOTES, one.note.index)) for one in (decided.tracks[holder].placed if holder is not None else []) if one.start < start < one.end}
     around = [item for item in items if (item.section, item.place) in sounding]
@@ -1240,7 +1259,8 @@ def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, numbers
         built = last_build(state)
     except BandroomError as exc:
         return {**out, "unavailable": exc.to_dict()}
-    sent = [message for message in built.schedule if message.origin == origin]
+    file_track = 0 if track is None else file_number(state["tracks"][track])
+    endings = [m.tick for m in built.schedule if m.data[:2] == b"\xff\x2f" and m.file_track == file_track]
     grid = layout.song_grid
     start, end = layout.bars[shifted(first, 1, 0)].start, layout.bars[shifted(last, 1, 0)].end
     names = track_names_by_id(state)
@@ -1251,10 +1271,10 @@ def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, numbers
     def row(message: Scheduled) -> list[Any]:
         """A message with where it goes, both counted from 1: the port in force, or the one a port event names; and its
         channel, or the one a channel prefix names."""
-        event = message_event(message.data, message.tick)
+        event = message_event(message.data, message.tick, message.packet)
         return [format_position(event.tick, grid), event.kind, {
             **{name: value(name, given, text_of(event)) for name, given in event.values},
-            **({"port": message.port} if message.port is not None else {}),
+            **({"port": event.get("port") + 1} if event.kind == "midi_port" else {"port": message.port} if message.port is not None else {}),
             **({"channel": event.channel + 1} if event.channel is not None else {}),
             **({"bend_of": names[message.source[1]]} if message.source is not None and message.source[0] == CARRIED else {}),
         }, from_(message.source)]
@@ -1283,7 +1303,7 @@ def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, numbers
     beside = [[*own(message), bisect_left(here, message.before)] for message in built.beside if message.origin == origin and within(message)]
     return {
         **out,
-        "end": format_position(sent[-1].tick, grid),  # its End of Track is its last
+        "end": format_position(max(endings, default=layout.end), grid),  # its End of Track is its last
         "format": ["position (bar:beat:tick over the song)", "message", "its values, with the port and channel it goes to",
                    "where it is written: the row of written.items (from 0), a target, or what sets it"],
         "messages": [row(built.schedule[n]) for n in here],

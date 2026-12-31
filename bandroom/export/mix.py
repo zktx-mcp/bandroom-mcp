@@ -15,7 +15,7 @@ from typing import Any
 
 from bandroom.dsl.automation import MIX_CONTROLLERS
 from bandroom.core.gm import family
-from bandroom.core.state import body_drums
+from bandroom.core.state import INSTRUMENT_AT_START, body_drums
 from bandroom.midi.numbers import CENTER_7_BIT
 
 # A track's mix levels by name, in order, each with the controller that carries it: the controllers the one
@@ -87,6 +87,11 @@ def mix_for(instrument: dict[str, Any]) -> Mix:
         return UNMARKED
     program = instrument["program"]
     return _PROGRAMS.get(program) or _FAMILIES[family(program)]
+
+
+def sends_default_mix(track: dict[str, Any]) -> bool:
+    """A file supplies its own controller events, even when it selects an opening patch."""
+    return "file_track" not in track and track.get(INSTRUMENT_AT_START, True)
 
 
 def start_levels(instrument: dict[str, Any], own: dict[str, int] | None, *, selected: bool) -> dict[int, int]:

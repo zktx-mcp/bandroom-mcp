@@ -27,12 +27,12 @@ MADE = "2026-01-01T00:00:00.000Z"
 def ws(tmp_path):
     root = PurePosixPath(str(tmp_path))
     host.make_dir(root / ".bandroom")
-    host.make_dir(root / "work")
+    host.make_dir(root / "works")
     return Workspace(root).found()
 
 
 def names(ws: Workspace) -> list[str]:
-    return sorted(name for name, _ in host.list_dir(ws.work_dir))
+    return sorted(name for name, _ in host.list_dir(ws.works_dir))
 
 
 def refused(code: str, action, *args):
@@ -86,10 +86,10 @@ def test_named_point_replays_exact_history_locks_annotations_and_mix(song):
     assert names(ws) == ["song.bandroom"] and store.events() == before
     store.append("human", "mix_set", {"tracks": {"lead": {"reverb": 90, "delay": None}}})
     later = store.state
-    source = host.read_bytes(ws.work_dir / "song.bandroom")
+    source = host.read_bytes(ws.works_dir / "song.bandroom")
     result = payload(tool(song, "copy_work", {"file": "take.bandroom", "save_point": point["id"]}))
     assert result["active"] == "song.bandroom" and result["origin"]["save_point"] == point
-    assert host.read_bytes(ws.work_dir / "song.bandroom") == source
+    assert host.read_bytes(ws.works_dir / "song.bandroom") == source
     payload(tool(song, "open_work", {"file": "take.bandroom"}))
     assert payload(tool(song, "join"))["work"]["file"] == "take.bandroom"
     assert store.events() == before and EventStore.open(ws).state == store.state
@@ -104,7 +104,7 @@ def test_named_point_replays_exact_history_locks_annotations_and_mix(song):
     assert error(tool(song, "copy_work", {"file": "wrong.bandroom", "save_point": point["id"]}))["code"] == "NO_SUCH_SAVE_POINT"
     assert names(ws) == ["song.bandroom", "take.bandroom"] and title(store) == "Second"
     payload(tool(song, "open_work", {"file": "song.bandroom"}))
-    assert store.state == later and work_format(ws.work_dir / "take.bandroom") == db.FORMAT
+    assert store.state == later and work_format(ws.works_dir / "take.bandroom") == db.FORMAT
 
 
 def _sing_rows(conn) -> list[int]:
@@ -147,7 +147,7 @@ def test_sing_requests_belong_to_their_work_alone(ws):
         assert [(row["request"], row["step"]) for row in conn.execute("SELECT request, step FROM sing_steps ORDER BY id")] == [(claimed, "claimed"), (other, "claimed")]
         assert newest > recent > other  # an id is never used again
     works.copy_work(ws, "copy.bandroom", None, expect=active.id)
-    with host.Db.open(ws.work_dir / "copy.bandroom", readonly=True) as conn:
+    with host.Db.open(ws.works_dir / "copy.bandroom", readonly=True) as conn:
         assert _sing_rows(conn) == [0, 0]
     with works.opened(ws) as (conn, _):
         assert _sing_rows(conn) == [3, 2]
@@ -181,8 +181,8 @@ def test_opening_survives_a_duplicate_and_rejects_actions_from_an_earlier_openin
     assert works.get_works(ws)["active"] is None
     assert title(store) == "Song"
     first = store.work
-    source = host.read_bytes(ws.work_dir / first.file)
-    path = Path(str(ws.work_dir))
+    source = host.read_bytes(ws.works_dir / first.file)
+    path = Path(str(ws.works_dir))
     (path / "other.bandroom").write_bytes(source)
     assert works.get_works(ws)["active"] == first.file
     assert works.open_work(ws, first.file)["work"]["id"] == first.id
@@ -202,7 +202,7 @@ def test_opening_survives_a_duplicate_and_rejects_actions_from_an_earlier_openin
 def test_missing_or_unreadable_selection_is_never_replaced_with_a_sibling(ws):
     works.new_work(ws, "first.bandroom", SONG)
     works.new_work(ws, "second.bandroom", SONG)
-    path = Path(str(ws.work_dir))
+    path = Path(str(ws.works_dir))
     (path / "first.bandroom").rename(path / "aside")
     refused("NO_WORK", lambda: EventStore.open(ws).state)
     (path / "first.bandroom").write_bytes(b"not a database")
@@ -229,7 +229,7 @@ def test_an_incompatible_work_is_left_intact_and_other_works_can_open(ws, code, 
     works.new_work(ws, "first.bandroom", SONG)
     store = EventStore.open(ws)
     assert title(store) == "Song"
-    path = ws.work_dir / "first.bandroom"
+    path = ws.works_dir / "first.bandroom"
     saved = saved_by_another_bandroom(path, number)
     refused(code, lambda: store.state)
     refused(code, store.append, "human", SONG_INFO_SET, {"title": "Lost"})
@@ -246,7 +246,7 @@ def test_work_folder_sync_failure_reports_the_published_file_and_cause(ws, monke
     sync = host.sync
 
     def failed(path):
-        if path == ws.work_dir:
+        if path == ws.works_dir:
             raise OSError(5, "Input/output error", "private-path")
         sync(path)
 
@@ -273,7 +273,7 @@ def test_failure_to_publish_the_choice_reports_the_file_already_created(ws, monk
 
 def test_failure_before_publication_reports_the_cause_and_leaves_only_the_source(ws, monkeypatch, caplog):
     works.new_work(ws, "first.bandroom", SONG)
-    source = host.read_bytes(ws.work_dir / "first.bandroom")
+    source = host.read_bytes(ws.works_dir / "first.bandroom")
 
     def failed(path):
         raise OSError(28, "No space left on device", "private-path")
@@ -282,7 +282,7 @@ def test_failure_before_publication_reports_the_cause_and_leaves_only_the_source
     why = refused("WORK_FAILED", lambda: works.copy_work(ws, "other.bandroom", None, expect=None))
     assert "other.bandroom" in why.message and "No space left on device" in why.message
     assert "private-path" in caplog.text and "private-path" not in str(why.to_dict())
-    assert names(ws) == ["first.bandroom"] and host.read_bytes(ws.work_dir / "first.bandroom") == source
+    assert names(ws) == ["first.bandroom"] and host.read_bytes(ws.works_dir / "first.bandroom") == source
 
 
 @pytest.mark.parametrize(("committed", "code"), [(False, "WORK_FAILED"), (True, "WORK_UNCONFIRMED")])
@@ -346,13 +346,13 @@ def test_a_leftover_temporary_link_is_explained_without_repairing_the_work(ws, m
     why = works.get_works(ws)["works"][0]["unavailable"]
     assert why["code"] == "WORK_MISNAMED" and "hidden temporary file" in why["hint"]
     assert names(ws) == before
-    host.unlink(ws.work_dir / before[0])  # release the extra test link
+    host.unlink(ws.works_dir / before[0])  # release the extra test link
     assert title(EventStore.open(ws)) == "Song"
 
 
 def test_work_names_are_exclusive_direct_files_and_never_links(ws):
     works.new_work(ws, "first.bandroom", SONG)
-    path = Path(str(ws.work_dir))
+    path = Path(str(ws.works_dir))
     host.link(path / "first.bandroom", path / "alias.bandroom")
     refused("WORK_MISNAMED", works.open_work, ws, "alias.bandroom")
     host.unlink(path / "alias.bandroom")

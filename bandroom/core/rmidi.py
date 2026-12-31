@@ -256,6 +256,11 @@ async def _assess(check: FileCheck, state: dict[str, Any], played: Performance, 
     """The numbers changed (``moves``) in the first candidate the receiver matched, and that file."""
     sources = evidence["sources"]
     selections = _selections(played, evidence)
+    if evidence.get("original"):
+        answer = await check.check(played, None, [])
+        if answer.get("matched"):
+            return [], answer["data"]
+        raise BandroomError("NOT_AVAILABLE", answer.get("changed") or answer.get("incomplete") or "Could not verify the original bank.", where="rmidi")
     written = {s.use: written_patch(library_body(state, s.use.instrument)) for s in selections if s.use}
     names = track_names_by_id(state)
     banks = {bank.id: bank.soundfont for bank in played.banks}
@@ -374,9 +379,15 @@ async def rmidi(ws: Workspace, state: dict[str, Any]) -> tuple[dict[str, Any], b
     try:
         played = performance(ws, state)
         said["performance"] = played.id
+        if not played.midi:
+            raise BandroomError("MIDI_TIMING", "The score cannot be represented as a single MIDI file at its exact timing.", where="song",
+                                hint="Check the timing with ordinary MIDI export.")
         if (why := played.withheld()) is not None:  # the file carries every track's soundfont, switched off or not
             raise why
-        async with file_check(ws, played, title, deadline) as (check, evidence):
+        header = state["song"].get("midi_file", {})
+        original = len(played.banks) == 1 and header.get("embedded") == played.banks[0].sha256
+        options = {"original": original, "chunks": header["chunks"]} if header.get("chunks") else {}
+        async with file_check(ws, played, title, deadline, **options) as (check, evidence):
             moves, file = await _assess(check, state, played, evidence, deadline)
         return {**said, "moves": moves, **({"not_in_file": list(played.not_in_file)} if played.not_in_file else {}), "title": title}, file
     except BandroomError as exc:

@@ -79,6 +79,7 @@
    }
   }
  },
+ "last_track_id": 3,
  "library": {
   "ai.main": {
    "kind": "agent",
@@ -203,7 +204,7 @@
  "tracks": {
   "Drums": {
    "channel": 10,
-   "id": 5,
+   "id": 2,
    "instrument": "sound.brush@1",
    "owner": "ai.main",
    "port": 1,
@@ -211,7 +212,7 @@
   },
   "Keys": {
    "channel": 1,
-   "id": 4,
+   "id": 1,
    "instrument": "sound.mellow_grand_piano@1",
    "instrument_changes": [
     {
@@ -233,7 +234,7 @@
   },
   "Perc": {
    "channel": 2,
-   "id": 6,
+   "id": 3,
    "instrument": "gm.drum_kit@1",
    "instrument_changes": [
     {

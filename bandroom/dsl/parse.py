@@ -1,7 +1,6 @@
 """Parsers for the small notations every clip kind shares.
 
-All arithmetic is in integer ticks (PPQ 480) so results are identical on every
-platform.
+Positions count 480 ticks per quarter, retaining exact fractions from other file divisions.
 
 - position ``bar:beat:tick``: 1-based bar and beat, 0-based tick, relative to
   the start of the section. The beat unit is the time signature denominator.
@@ -14,15 +13,16 @@ platform.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, TypeVar
 from functools import cached_property
 from itertools import accumulate
 from fractions import Fraction
+from math import ceil
 
 from bandroom.dsl.clip_fields import ROUTE_FIELDS, Route, written_route
 from bandroom.errors import BandroomError, NotPlayedError, require_whole
-from bandroom.jsonutil import either, is_whole, whole_range, within
+from bandroom.jsonutil import is_whole, whole_range, within
 from bandroom.midi.numbers import BYTE_MAX, CHANNELS, DATA_BYTE_MAX, DATA_BYTE_MIN, DATA_BYTES, PORTS
 from bandroom.spans import last_at
 
@@ -30,24 +30,37 @@ PPQ = 480
 
 _LENGTH_RE = re.compile(r"(1|2|4|8|16|32)n(\.?)|(2|4|8|16|32)t")
 _PITCH_RE = re.compile(r"([A-Ga-g])(#|b)?(-1|[0-9])")
-_POSITION_RE = re.compile(r"(\d+):(\d+):(-?\d+)")
+_POSITION_RE = re.compile(r"(\d+):(\d+):(-?\d+(?:/[1-9]\d*)?)")
 _STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def ratio(top, bottom):
+    """Exact tick arithmetic. Keep ordinary scores on integer arithmetic."""
+    result = Fraction(top, bottom)
+    return result.numerator if result.denominator == 1 else result
+
+
+def tick_number(value):
+    """Read a fractional tick. Leave other values to the usual field validation."""
+    if isinstance(value, str) and re.fullmatch(r"-?\d+/[1-9]\d*", value):
+        return Fraction(value)
+    return value
 
 
 def note_ticks(division: int) -> int:
     """How many ticks a 1/``division`` note lasts (a quarter note, 4, is ``PPQ``)."""
-    return PPQ * 4 // division
+    return ratio(PPQ * 4, division) if PPQ * 4 % division else PPQ * 4 // division
 
 
 @dataclass(frozen=True)
 class TimeSig:
-    # A MIDI time signature: a numerator of 1-255 (one byte of the meta event) over a power of two; up to 128, where a
-    # beat is still a whole number of ticks.
+    # SMF FF 58 carries one byte for the numerator and one for the exponent of the denominator.
     MAX_NUMERATOR: ClassVar[int] = BYTE_MAX
-    DENOMINATORS: ClassVar[tuple[int, ...]] = (1, 2, 4, 8, 16, 32, 64, 128)
+    DENOMINATORS: ClassVar[tuple[int, ...]] = tuple(1 << n for n in range(BYTE_MAX + 1))
 
     numerator: int
     denominator: int
+    length: int | Fraction | None = field(default=None, compare=False)  # partial bar, same written meter
 
     @property
     def ticks_per_beat(self) -> int:
@@ -55,7 +68,7 @@ class TimeSig:
 
     @property
     def ticks_per_bar(self) -> int:
-        return self.numerator * self.ticks_per_beat
+        return self.length if self.length is not None else self.numerator * self.ticks_per_beat
 
     def offset(self, beat: int = 1, tick: int = 0) -> int:
         """Where beat ``beat`` (1-based) and ``tick`` ticks after it fall in a bar of this signature, in ticks from
@@ -65,20 +78,20 @@ class TimeSig:
     @property
     def beats(self) -> tuple[int, int]:
         """The first and last beat a bar of this signature has (1-based)."""
-        return 1, self.numerator
+        return 1, self.numerator if self.length is None else max(1, -(-self.length // self.ticks_per_beat))
 
     @property
     def ticks(self) -> tuple[int, int]:
         """The first and last tick a beat of this signature has, counted after the beat."""
-        return 0, self.ticks_per_beat - 1
+        return 0, ceil(self.ticks_per_beat) - 1
 
     def outside(self, beat: int, tick: int) -> str | None:
         """Which of ``beat`` and ``tick`` a bar of this signature does not have ("beat" before "tick"), or None when it
         has both: the one decision whether a beat and tick exist in a bar."""
-        for name, value, (low, high) in (("beat", beat, self.beats), ("tick", tick, self.ticks)):
-            if not within(value, low, high):
-                return name
-        return None
+        if not within(beat, *self.beats):
+            return "beat"
+        tick = tick_number(tick)
+        return None if 0 <= tick < self.ticks_per_beat and self.offset(beat, tick) < self.ticks_per_bar else "tick"
 
     def holds(self, beat: int, tick: int) -> bool:
         """Whether a bar of this signature has beat ``beat`` (1-based) and ``tick`` ticks after it."""
@@ -88,7 +101,7 @@ class TimeSig:
         return f"{self.numerator}/{self.denominator}"
 
 
-_TIME_SIG_RE = re.compile(rf"(\d{{1,3}})/({'|'.join(map(str, TimeSig.DENOMINATORS))})")
+_TIME_SIG_RE = re.compile(r"(\d{1,3})/([1-9]\d{0,76})")
 
 T = TypeVar("T", int, Fraction)
 
@@ -113,7 +126,8 @@ class Grid:
 
     def time_sig(self, bar: int) -> TimeSig:
         """The time signature of bar ``bar`` (1-based)."""
-        return self.time_sigs[shifted(min(bar, len(self.time_sigs)), 1, 0)]
+        meter = self.time_sigs[shifted(min(bar, len(self.time_sigs)), 1, 0)]
+        return TimeSig(meter.numerator, meter.denominator) if bar > len(self.time_sigs) and meter.length is not None else meter
 
     @cached_property
     def _starts(self) -> list[int]:
@@ -124,7 +138,7 @@ class Grid:
         """The tick where bar ``bar`` (1-based) starts."""
         row = shifted(bar, 1, 0)
         listed = min(row, len(self.time_sigs))
-        return self._starts[listed] + (row - listed) * self.time_sigs[-1].ticks_per_bar
+        return self._starts[listed] + (row - listed) * self.time_sig(listed + 1).ticks_per_bar
 
     def bar_end(self, bar: int) -> int:
         """The tick where bar ``bar`` (1-based) ends: where the next one starts."""
@@ -139,7 +153,7 @@ class Grid:
         """How many whole bars fit in ``ticks``."""
         last = self._starts[-1]
         if ticks >= last:
-            return len(self.time_sigs) + (ticks - last) // self.time_sigs[-1].ticks_per_bar
+            return len(self.time_sigs) + (ticks - last) // self.time_sig(len(self.time_sigs) + 1).ticks_per_bar
         found = last_at(self._starts, ticks)
         return 0 if found is None else found
 
@@ -150,13 +164,13 @@ class Grid:
 
 def parse_time_sig(text: str, *, where: str | None = None) -> TimeSig:
     m = _TIME_SIG_RE.fullmatch(str(text))
-    if not m or not within(int(m.group(1)), 1, TimeSig.MAX_NUMERATOR):
+    if not m or not within(int(m.group(1)), 1, TimeSig.MAX_NUMERATOR) or int(m.group(2)) not in TimeSig.DENOMINATORS:
         raise BandroomError(
             "BAD_TIME_SIG",
             f"Invalid time signature {text!r}",
             where=where,
             hint=(f"Use numerator/denominator, for example 4/4, 3/4 or 6/8: a numerator of 1-{TimeSig.MAX_NUMERATOR} over "
-                  f"{either(TimeSig.DENOMINATORS)}."),
+                  f"a power of two up to 2^{BYTE_MAX}."),
         )
     return TimeSig(int(m.group(1)), int(m.group(2)))
 
@@ -196,8 +210,8 @@ def parse_route(item: dict[str, Any], *, code: str, where: str) -> Route:
 
 def parse_duration(value: str | int, *, where: str | None = None) -> int:
     """Return a duration in ticks."""
-    value = _as_written(value)
-    if is_whole(value):
+    value = tick_number(_as_written(value))
+    if is_whole(value) or isinstance(value, Fraction):
         if value < 0:
             raise BandroomError("BAD_DURATION", f"Duration must not be below 0, got {value}", where=where)
         return value
@@ -333,7 +347,7 @@ def parse_pitch(value: str | int, *, where: str | None = None) -> int:
 def position_numbers(value: str) -> tuple[int, int, int] | None:
     """The bar, beat and tick a "bar:beat:tick" position writes (the tick may be negative); None when it is not one."""
     m = _POSITION_RE.fullmatch(str(value))
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+    return (int(m[1]), int(m[2]), Fraction(m[3]) if "/" in m[3] else int(m[3])) if m else None
 
 
 def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
@@ -357,7 +371,7 @@ def parse_position(value: str, grid: Grid, *, where: str | None = None) -> int:
     _, last_tick = time_sig.ticks
     total = _ticks(bar, beat, tick, grid)
     # a negative tick, back to the beat before, is the clip's own way to write a place just before a beat
-    if bar < 1 or not within(beat, first_beat, last_beat) or not within(tick, -last_tick, last_tick) or total < 0:
+    if bar < 1 or not within(beat, first_beat, last_beat) or abs(tick) >= time_sig.ticks_per_beat or total < 0 or total >= grid.bar_end(bar):
         # a beat or tick the bar does not have now, or a place before the section on its beats now, may be one it had
         # when the position was written: that is kept
         kept = bar >= 1 and beat >= 1
@@ -393,7 +407,11 @@ def _ticks(bar: int, beat: int, tick: int, grid: Grid) -> int:
     return grid.tick(max(bar, 1), beat, tick)  # a clip position of bar 0 or below counts from the first bar
 
 
-def format_position(ticks: int, grid: Grid) -> str:
+def position_at(ticks: int, grid: Grid) -> tuple[int, int, int]:
     bar = shifted(grid.bars_in(ticks), 0, 1)
     beat, tick = divmod(shifted(ticks, grid.bar_start(bar), 0), grid.time_sig(bar).ticks_per_beat)
-    return f"{bar}:{shifted(beat, 0, 1)}:{tick}"
+    return bar, shifted(beat, 0, 1), tick.numerator if isinstance(tick, Fraction) and tick.denominator == 1 else tick
+
+
+def format_position(ticks: int, grid: Grid) -> str:
+    return ":".join(map(str, position_at(ticks, grid)))

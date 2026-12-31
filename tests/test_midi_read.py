@@ -16,17 +16,7 @@ from bandroom.midi.read import paired_notes, read_midi, text_of
 
 from .conftest import GOLDEN
 
-
-END = bytes.fromhex("00FF2F00")
-
-
-def smf(*tracks: str, fmt: int = 1, ppq: int = 480) -> bytes:
-    """A Standard MIDI File from tracks written as hex, each without its end-of-track event."""
-    out = b"MThd" + (6).to_bytes(4, "big") + fmt.to_bytes(2, "big") + len(tracks).to_bytes(2, "big") + ppq.to_bytes(2, "big")
-    for text in tracks:
-        data = bytes.fromhex(text.replace(" ", "")) + END
-        out += b"MTrk" + len(data).to_bytes(4, "big") + data
-    return out
+from .support import END, smf
 
 
 def same(a: bytes, b: bytes) -> bool:
@@ -280,7 +270,7 @@ def test_not_a_midi_file() -> None:
     [
         smf("00 FF59 02 08 00"),  # a key signature of 8 sharps
         smf("00 FF59 02 00 02"),  # a key signature neither major nor minor
-        smf(NOTE)[:12] + bytes([0xE7, 0x28]) + smf(NOTE)[14:],  # SMPTE time: 25 frames a second, 40 ticks a frame
+        smf(NOTE)[:12] + bytes([0xE7, 0]) + smf(NOTE)[14:],  # zero ticks per SMPTE frame
         smf("00 FF01 0A 41", NOTE),  # a text longer than what is left of its track's chunk
         smf(f"{sysex([0x7D])}  00 3C 64"),  # a data byte after system exclusive: no running status to take
         smf("00 90 3C 50  78 FF05 02 6C61  78 3C 00"),  # nor after a meta event (a lyric); across a delta time alone it is kept (test_spellings_...)

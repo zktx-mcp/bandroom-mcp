@@ -63,7 +63,7 @@ def steps_between(t0: int, v0: float, t1: int, v1: float, step: int, shape: Call
     fraction of the move made at a fraction of the way, as a curve's shape bends it), the fraction of the way is
     worked out first and shaped; without one, the move is multiplied by the ticks gone before it is divided (a tempo
     ramp's straight line)."""
-    ticks = range(t0 + step, t1, step)
+    ticks = (t0 + n * step for n in range(1, -((t0 - t1) // step)))
     if shape is None:
         return ((tick, v0 + (v1 - v0) * (tick - t0) / (t1 - t0)) for tick in ticks)
     return ((tick, v0 + (v1 - v0) * shape((tick - t0) / (t1 - t0))) for tick in ticks)

@@ -208,6 +208,9 @@ def _form(before: Before, source: str, section: dict[str, Any], stretch: Stretch
     first, last, grid = stretch.first, stretch.last, stretch.grid
     out: dict[str, Any] = {"bars": last - first + 1, "time_sig": str(grid.time_sig(first))}
     out.update({key: section[key] for key in ("transpose", "marker") if key in section})
+    hold(out, "partial_bars", [[bar - first + 1, length] for bar, length in section.get("partial_bars", []) if first <= bar <= last])
+    if (stop := section.get("file_stop")) and first <= stop[0] <= last:
+        out["file_stop"] = [stop[0] - first + 1, stop[1]]
     changes = section.get("time_sig_changes", [])
     # what the bars say of the metronome click: the first one's is the new section's own, so a later change that left
     # out what only that one said says it itself

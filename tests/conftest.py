@@ -173,6 +173,7 @@ def engine_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(studio_server, "held", not_run)
     monkeypatch.setattr(listening, "held", not_run)
+    monkeypatch.setattr("bandroom.mcp_tools.engine_held", not_run)
 
 
 def request(server: Studio, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:

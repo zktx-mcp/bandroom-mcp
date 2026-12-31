@@ -6,7 +6,7 @@
 
 **Track** and **Mix** show the same arrangement. Each instrument or vocal has a unique name and one row in creation order. Renaming it keeps its place and settings. Click a lane to jump to a bar or drag to move the playhead. Switching views keeps your position and mutes.
 
-- In **Track**, click an instrument name to see its notes and automation. Click its sound to preview a different starting instrument. Later instrument changes stay in place. If the soundfont has changed since you opened the list, reopen it before choosing.
+- In **Track**, click an instrument name to see its notes and automation. Click its sound to search and preview. **Use this sound** sets the starting instrument and keeps later changes. If the track skips that setting, you can still preview sounds. To change a MIDI program, ask your assistant to edit it. Unlock the track first if needed. If the soundfont changes, reopen the list before choosing.
 - Click the padlock in **Track** to prevent the assistant from editing that track's contents. Click again to unlock it. You can still mix a locked track, and changes to the arrangement can affect how it plays.
 - **Shift+drag** across bars and lanes to mark a passage. The assistant can read these marks with `get_selection`. Focusing a track or picking names in Mix keeps your marks and does not tell the assistant which bars you mean.
 - In **Memos**, enter a title, a note or both. Press **Save** or **Cmd/Ctrl+Enter**. **Cancel** leaves the selection in place. The assistant can read and reply to [tags and memos](../bandroom/guide/composing/tags.md).
@@ -15,7 +15,7 @@
 
 Bandroom tries to download MuseScore_General (MIT) and its license at setup or on retry. It checks the expected size and hash before saving a download and never overwrites an existing file. Bandroom's only other runtime internet access is the download of its [singing engine](#the-singing-engine).
 
-You can supply your own soundfonts in `resources/`. The first eligible `.sf2` or `.sf3` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
+You can supply your own soundfonts in `resources/`. The first eligible `.sf2`, `.sf3` or `.dls` by name directly in that folder is the default. Adding another file won't change the sound of an existing track.
 
 A soundfont doesn't say whether it follows General MIDI, the common numbering of 128 instruments. The supplied one does. If yours does too, tell the assistant so. Sounds you choose from it after that are grouped by instrument family, answer to General MIDI names and start with a mix for their family. The drum names beside the keys of such a drum track are General MIDI's: a kit the track changes to later may have other sounds there. Until then Bandroom shows the file's own sound names and starts every pitched sound with the same neutral mix.
 
@@ -65,7 +65,7 @@ A failed download is not repeated while the server runs. Follow the reason shown
 
 | Format | How to save it | What you get |
 |---|---|---|
-| MIDI | **Download MIDI** or ask for a MIDI file. The assistant can also export a past revision to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
+| MIDI | **Download MIDI** or ask for a MIDI file. The assistant can also export a past revision or selected instrument tracks to `exports/`. | Conductor and instrument tracks for a sequencer or DAW. No soundfont required. |
 | RMIDI | **Download RMIDI** in Studio. | MIDI with a sound bank. Even muted tracks need their soundfonts. Studio reports any bank or kit number changes. Check playback in your target player and the licenses before sharing. |
 | WAV | **Download WAV** or ask for a WAV file. | The whole song with your mix, mutes and recorded vocals at 48 kHz, stereo, 16-bit. Render or mute any unmuted vocal without a recording first. |
 

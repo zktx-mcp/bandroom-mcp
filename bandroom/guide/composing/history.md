@@ -9,12 +9,12 @@ A studio `mix_set` is one change, even across instrument and vocal tracks. The w
 
 ## Works and save points
 
-The project holds independent `.bandroom` files directly in `work/`. They share resources and project settings. `join` gives your role, the song and its active `work` with `file`, opening `id`, creation time and origin. The song title may change without changing the filename.
+The project holds independent `.bandroom` files directly in `works/`. They share resources and project settings. `join` gives your role, the song and its active `work` with `file`, opening `id`, creation time and origin. The song title may change without changing the filename.
 
 - `get_works()` lists filenames and the active choice. Check any `unavailable` details. The list checks file headers only. Opening checks the song itself. With no choice and just one work, reading the song opens it directly.
 - `get_save_points(file)` inspects one named work without opening it. Omit `file` for the active work. Compare the source, `name`, saved time, `revision` and `id` with the conversation. Several points can have the same name or revision. If more than one fits, ask which one. A lookup in one work tells you nothing about the others.
 
-Only the main agent, on the person's request, may do the following. Use a filename such as `Bridge.bandroom` without any folder. Never change files in `work/` or `.bandroom/` directly.
+Only the main agent, on the person's request, may do the following. Use a filename such as `Bridge.bandroom` without any folder. Never change files in `works/` or `.bandroom/` directly.
 
 - `open_work(file)` switches Studio and all connected agents. An unfinished render will be discarded on a switch. Reopening the active file keeps the same opening. After a switch, a `work_replaced` notice or `WORK_REPLACED`, wait for `join` or the default `get_state` summary before sending a change. Check the filename and opening ID, even if the song title and revision match. Read the affected parts again and decide anew. Auxiliary reads and another session's answers cannot retarget your edits.
 - `create_work(file)` creates an empty song. `title` defaults to the filename without the extension. `key`, `bpm` and `time_sig` default to C, 120 and 4/4. For a fresh draft, carry the last creative intent forward in conversation unless directed otherwise. Only the first work in a new project opens automatically.

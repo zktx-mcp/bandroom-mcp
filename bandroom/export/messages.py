@@ -8,10 +8,13 @@ What the synthesizer takes that no MIDI message carries stands among them as an 
 from __future__ import annotations
 
 from typing import Any, NamedTuple
+from dataclasses import dataclass, replace
+from mido.midifiles.meta import encode_variable_int
 
 import mido
 
 from bandroom.core.gm import instrument_name
+from bandroom.core.sounds import is_soundfont_name
 from bandroom.dsl.automation import bend_range_of
 from bandroom.export.effects import OWN_REVERB_DATA
 from bandroom.export.exclusive_entries import octave_tuning_message
@@ -55,6 +58,44 @@ def in_file(message: Any) -> bool:
     return not isinstance(message, _NOT_MESSAGES)
 
 
+@dataclass(frozen=True)
+class Packet:
+    """An SMF packet. Mido frames complete sysex only, so provide the exact length and status here."""
+    packet: str
+    data: bytes
+    time: int = 0
+    type = "packet"
+    is_meta = is_realtime = False
+
+    def copy(self, **fields):
+        return replace(self, **fields)
+
+    def bin(self):
+        return bytes([0xF0 if self.packet == "start" else 0xF7]) + self.data
+
+    def bytes(self):
+        return [self.bin()[0], *encode_variable_int(len(self.data)), *self.data]
+
+
+CHANNEL_DATA = {"aftertouch": ("value",), "polytouch": ("note", "value"), "pitchwheel": ("pitch",), "program_change": ("program",)}
+
+
+def file_message(entry: dict[str, Any], channel: int):
+    if entry.get("meta") == 0x21 and len(entry["data"]) == 1:
+        return mido.MetaMessage("midi_port", port=entry["data"][0])
+    if "meta" in entry:
+        return mido.UnknownMetaMessage(entry["meta"], data=entry["data"])
+    if "packet" in entry:
+        return Packet(entry["packet"], bytes(entry["data"]))
+    if "channel_message" in entry:
+        kind = entry["channel_message"]
+        return mido.Message(kind, channel=channel, **dict(zip(CHANNEL_DATA[kind], entry["data"], strict=True)))
+    if "controller" in entry:
+        return controller_message(channel, entry["controller"], entry["value"])
+    kind = "note_on" if "note_on" in entry else "note_off"
+    return mido.Message(kind, channel=channel, note=entry[kind], velocity=entry["velocity"])
+
+
 def text_meta(kind: str, text: str) -> mido.UnknownMetaMessage:
     """A meta event that carries text (``TEXT_META``: a name, a text, a marker, a lyric), with its text as UTF-8 bytes.
     The bytes are decided here, once, where the event is made: the file and the schedule carry them as they are,
@@ -67,6 +108,18 @@ def midi_instrument_name(body: dict[str, Any]) -> str:
     soundfont when that is not the default one."""
     name = instrument_name(body)
     return f"{name} ({body['soundfont']})" if body.get("soundfont") else name
+
+
+def selection_soundfont(text: str) -> str | None:
+    """Read the trailing path written by midi_instrument_name. A path itself can contain parentheses."""
+    if text.endswith(")"):
+        depth = 1
+        for i in range(len(text) - 2, 1, -1):
+            depth += (text[i] == ")") - (text[i] == "(")
+            if not depth:
+                path = text[i + 1:-1]
+                return path if text[i - 1] == " " and is_soundfont_name(path) else None
+    return None
 
 
 def controller_message(channel: int, number: int, value: int) -> mido.Message:
