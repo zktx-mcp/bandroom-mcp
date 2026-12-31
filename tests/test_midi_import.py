@@ -680,3 +680,275 @@ def test_only_the_extended_pattern_completes_its_last_bar(empty, when):
         assert [sum(m.time for m in part) for part in file.tracks] == [1440, 3840, 1440]
         reopen_midi(empty, data)
         assert [m.tick for m in last_build(empty["store"].state).schedule if m.data[0] >> 4 == 9] == [0, 1440, 5280]
+
+
+def test_a_later_patterns_mix_belongs_at_its_own_opening(empty):
+    bring(empty, smf("00 90 3c 40 60 80 3c 40", "00 90 3e 50 60 80 3e 40", fmt=2, ppq=96))
+    second = empty["store"].state["tracks"]["Track 2"]["id"]
+    with serving(empty["ws"], empty["store"]) as page:
+        status, _ = post(page, "/api/mix", {"tracks": {str(second): {"volume": 40}}})
+        assert status == 200
+    built = last_build(empty["store"].state)
+    assert [(e.tick, e.origin) for e in built.schedule if e.data == bytes([0xB0, 7, 40])] == [(480, second)]
+    assert next(s.before for s in built.setups if s.origin == second) == next(i for i, m in enumerate(built.schedule) if m.origin == second)
+    midi = mido.MidiFile(file=io.BytesIO(exported_bytes(empty)))
+    assert midi.type == 2 and midi.tracks[1][0] == mido.Message("control_change", control=7, value=40)
+    payload(tool(empty, "set_structure", {"order": ["Pattern 2", "Pattern 1"]}))
+    assert last_build(empty["store"].state).schedule[0].data == bytes([0xB0, 7, 40])
+
+
+def test_raw_channel_events_count_in_allocation_sharing_and_export(empty):
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "order": ["A"]}))
+    payload(tool(empty, "create_track", {"track": "Lead", "instrument": 0, "channel": 1}))
+    entries = [{"channel": 2, "note_on": 60, "velocity": 90}, {"channel": 2, "note_off": 60, "velocity": 64, "beat": 2},
+               {"channel": 3, "controller": 64, "value": 127}, {"channel": 4, "channel_message": "program_change", "data": [17]},
+               {"port": 2, "packet": "escape", "data": [248]}]
+    payload(tool(empty, "set_track", {"track": "Lead", "file_events": [{"section": "A", "bar": 1, **e} for e in entries]}))
+    payload(tool(empty, "create_track", {"track": "Free", "instrument": 40}))
+    payload(tool(empty, "create_track", {"track": "Shared", "instrument": 40, "channel": 2}))
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Free"}))["channel"] == 5
+    lead = payload(tool(empty, "get_state", {"detail": "track", "track": "Lead"}))
+    assert lead["other_channels"] == [{"port": 1, "channel": n} for n in (2, 3, 4)]
+    assert lead["shares_channel"] == {"port 1 channel 2": ["Shared"]}
+    assert "port 1 channel 2" in payload(tool(empty, "export_midi", {"tracks": ["Shared"]}))["warnings"][0]
+
+
+@pytest.mark.parametrize("order,seconds", [(-1, 4.4), (1, 6.0)])
+def test_raw_tempo_and_a_named_jump_use_the_order_in_the_file(empty, order, seconds):
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2, "bpm": 120, "tempo_map": [{"bar": 2, "bpm": 100}]}], "order": ["A"]}))
+    payload(tool(empty, "set_song_info", {"file_events": [{"section": "A", "bar": 2, "tick_order": order, "meta": 81, "data": [15, 66, 64]}]}))
+    data = exported_bytes(empty)
+    assert mido.MidiFile(file=io.BytesIO(data)).length == pytest.approx(seconds)
+    assert last_build(empty["store"].state).end == (3840, seconds)
+    reopen_midi(empty, data)
+    assert payload(tool(empty, "get_state"))["seconds"] == seconds
+
+
+def test_extended_tempo_event_preserves_its_extra_byte_and_governs_the_clock(empty):
+    source = smf("00 FF51 03 07a120 60 FF51 04 0f4240ee", "00 90 3c 40 8140 80 3c 40", ppq=96)
+    bring(empty, source)
+    assert exported_bytes(empty) == source
+    assert last_build(empty["store"].state).end == (960, 1.5)
+
+
+@pytest.mark.parametrize("delta,first_ticks", [("8300", 1920), ("60", 480)])
+def test_closing_map_events_govern_the_extension_of_a_sequence(empty, delta, first_ticks, engine_not_run):
+    source = smf(f"00 FF58 04 04021808 00 FF59 02 0000 {delta} FF58 04 03021808 00 FF59 02 0100 00 FF51 03 0f4240",
+                 f"00 90 3c 40 {delta} 80 3c 40", ppq=96)
+    made = bring(empty, source)
+    assert exported_bytes(empty, at_revision=made["revision"]) == source
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 3}]}))
+    payload(tool(empty, "set_song_info", {"unset": ["track_end"]}))
+    data = exported_bytes(empty)
+    file = mido.MidiFile(file=io.BytesIO(data))
+    assert [message.key for message in file.tracks[0] if message.type == "key_signature"] == ["C", "G"]
+    second = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    assert (second["key"], second["time_sig"], second["tempo"]) == ("G", "3/4", 60)
+    end = (first_ticks + 2 * 1440, first_ticks / 960 + 6)
+    assert last_build(empty["store"].state).end == end
+    assert file.length == pytest.approx(end[1])
+    reopen_midi(empty, data)
+    assert payload(tool(empty, "get_state"))["bar_count"] == 3
+    assert last_build(empty["store"].state).end == end
+
+
+def test_file_choice_replaces_only_raw_tempo_within_the_overlay_and_respects_locks(empty):
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2, "bpm": 120}], "order": ["A"]}))
+    payload(tool(empty, "create_track", {"track": "Keys", "instrument": 0}))
+    slow = {"section": "A", "bar": 1, "meta": 81, "data": [15, 66, 64]}
+    payload(tool(empty, "set_song_info", {"file_events": [slow]}))
+    # This raw message precedes the named opening at the same tick.
+    assert last_build(empty["store"].state).end == (3840, 4.0)
+    assert mido.MidiFile(file=io.BytesIO(exported_bytes(empty))).length == 4.0
+    late = {**slow, "bar": 2}
+    payload(tool(empty, "set_track", {"track": "Keys", "file_events": [{**slow, "beat": 2}, late]}))
+    path = Path(empty["ws"].references_dir) / "overlay.mid"
+    path.write_bytes(smf("00 FF51 03 07a120", "00 91 3c 40 8f00 81 3c 40"))
+    args = {"path": str(path), "tempo": "file"}
+    with serving(empty["ws"], empty["store"]) as page:
+        track = empty["store"].state["tracks"]["Keys"]["id"]
+        assert post(page, "/api/track", {"track": track, "owner": "human"})[0] == 200
+        assert error(tool(empty, "import_midi", args))["code"] == "NOT_OWNER"
+        assert post(page, "/api/track", {"track": track, "owner": "ai.main"})[0] == 200
+    made = payload(tool(empty, "import_midi", args))
+    assert payload(tool(empty, "get_state", {"detail": "track", "track": "Keys"}))["file_events"] == [late]
+    assert "file_events" not in payload(tool(empty, "get_state", {"detail": "song"}))
+    state = EventStore.open(empty["ws"]).state
+    assert last_build(state).end == (3840, 6.0)
+    selected = exported_bytes(empty, at_revision=made["revision"], tracks=["Track 2"])
+    midi = mido.MidiFile(file=io.BytesIO(selected))
+    assert [m.tempo for m in midi.tracks[0] if m.type == "set_tempo"] == [500000, 1000000]
+
+
+@pytest.mark.parametrize("following", ["authored", "copy", "pattern"])
+def test_a_section_opening_follows_the_previous_sections_closing_map(empty, engine_not_run, following):
+    opening = "00 FF58 04 04021808 00 FF59 02 0000 00 FF51 03 07a120"
+    first = opening + " 60 FF58 04 03021808 00 FF59 02 0100 00 FF51 03 0f4240"
+    notes = "00 90 3c 40 60 80 3c 40"
+    if following == "pattern":
+        source = smf(first, opening + " " + notes, fmt=2, ppq=96)
+        path = Path(empty["ws"].references_dir) / "patterns.mid"
+        path.write_bytes(source)
+        made = payload(tool(empty, "import_midi", {"path": str(path), "sections": [{"name": name, "bars": 1} for name in ("A", "B")]}))
+        # Both rows end a source sequence. The first one's closing meter stays there at its original tick.
+        assert exported_bytes(empty, at_revision=made["revision"]) == source
+    else:
+        bring(empty, smf(first, notes, ppq=96))
+        section = {"copy_of": "A", "copy_tracks": []} if following == "copy" else {"bars": 1, "time_sig": "4/4", "bpm": 120, "key": "C"}
+        payload(tool(empty, "set_structure", {"sections": [{"name": "B", **section}], "order": ["A", "B"]}))
+    payload(tool(empty, "create_track", {"track": "New", "instrument": 40}))
+    # Joining the map must not change an unrelated part's explicit order for its two note endpoints.
+    made = payload(tool(empty, "write_clips", {"track": "New", "clips": [
+        {"section": "A", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 70, "duration": 480, "end_tick_order": 5}]},
+        {"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 72, "duration": 120, "tick_order": -1}]}]}))
+    seconds = 2.5 if following == "authored" else 1.0
+    assert last_build(empty["store"].state).end[1] == seconds
+    whole = exported_bytes(empty)
+    selected = exported_bytes(empty, at_revision=made["revision"], tracks=["New"])
+    for data in (whole, selected):
+        file = mido.MidiFile(file=io.BytesIO(data))
+        assert file.type == 1 and file.length == seconds
+        assert [e.note for e in file.tracks[-1] if e.type in ("note_on", "note_off")] == [70, 72, 70, 72]
+        tick, changes = 0, []
+        for message in file.tracks[0]:
+            tick += message.time
+            if tick == 96 and message.type in ("time_signature", "key_signature", "set_tempo"):
+                changes.append((message.type, message.bytes()[3:]))
+        earlier = [("time_signature", [3, 2, 24, 8]), ("key_signature", [1, 0]), ("set_tempo", [15, 66, 64])]
+        later = [("time_signature", [4, 2, 24, 8]), ("key_signature", [0, 0]), ("set_tempo", [7, 161, 32])]
+        assert changes == (earlier + later if data is whole else later)
+    reopen_midi(empty, whole)
+    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    assert (bar["time_sig"], bar["key"], bar["tempo"]) == ("4/4", "C", 120)
+
+
+def test_rebar_keeps_an_explicit_closing_meter_even_when_it_matches_the_new_meter(empty):
+    source = smf("00 FF58 04 04021808 8220 FF58 04 03021808", "00 90 3c 40 8220 80 3c 40", ppq=96)
+    bring(empty, source)
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "time_sig": "3/4"}],
+                                          "time_sig_resolution": [{"section": "A", "choice": "rebar"}]}))
+    assert exported_bytes(empty) == source.replace(bytes.fromhex("04021808"), bytes.fromhex("03021808"))
+
+
+def test_a_selected_patterns_final_meter_governs_added_bars(empty):
+    source = smf("00 90 3c 40 60 80 3c 40 00 FF58 04 03021808", "00 90 3e 60 60 80 3e 40", fmt=2, ppq=96)
+    path = Path(empty["ws"].references_dir) / "selected.mid"
+    path.write_bytes(source)
+    payload(tool(empty, "import_midi", {"path": str(path), "tracks": [1],
+                                         "sections": [{"name": "A", "bars": 1}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 2}]}))
+    assert last_build(empty["store"].state).end == (480 + 1440, 2.0)
+    assert exported_bytes(empty) == smf("00 90 3c 40 60 80 3c 40 00 FF58 04 03021808", fmt=2, ppq=96)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_all_closing_meters_precede_the_next_opening_on_their_original_tracks(empty, engine_not_run, split):
+    # The two 3/4 declarations have different metronome clicks. Only the last sets the grid.
+    first = "00 FF58 04 04021808 00 FF51 03 07a120 60 FF58 04 03021c08"
+    second = "FF58 04 03021808 00 FF59 02 0100"
+    source = smf(first if split else first + " 00 " + second, "60 " + second if split else "", ppq=96)
+    made = bring(empty, source)
+    assert exported_bytes(empty, at_revision=made["revision"]) == source
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 1, "time_sig": "4/4", "key": "C", "bpm": 120}],
+                                          "order": ["A", "B"]}))
+    added = payload(tool(empty, "create_track", {"track": "New", "instrument": 40}))
+
+    def at_join(data):
+        for number, part in enumerate(mido.MidiFile(file=io.BytesIO(data)).tracks):
+            tick = 0
+            for event in part:
+                tick += event.time
+                if tick == 96 and event.type in ("time_signature", "key_signature", "set_tempo"):
+                    yield number, event.type, event.bytes()[3:]
+
+    whole = exported_bytes(empty)
+    events = list(at_join(whole))
+    last = 1 if split else 0
+    assert [(n, data) for n, kind, data in events if kind == "time_signature"] == [
+        (0, [3, 2, 28, 8]), (last, [3, 2, 24, 8]), (last, [4, 2, 24, 8])]
+    assert [(n, data) for n, kind, data in events if kind == "key_signature"] == [(last, [1, 0]), (last, [0, 0])]
+    assert [n for n, kind, _ in events if kind == "set_tempo"] == [0]
+    selected = exported_bytes(empty, at_revision=added["revision"], tracks=["New"])
+    assert [(n, data) for n, kind, data in at_join(selected) if kind == "time_signature"] == [(0, [4, 2, 24, 8])]
+    reopen_midi(empty, whole)
+    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    assert (bar["time_sig"], bar["key"], bar["tempo"]) == ("4/4", "C", 120)
+
+
+def test_selected_format_zero_keeps_the_old_final_events_in_order_before_new_maps(empty, engine_not_run):
+    source = smf("00 FF51 03 07a120 00 FF59 02 0000 00 90 3c 40 8300 80 3c 40 "
+                 "00 FF01 01 6f 00 FF60 02 aabb 00 FF59 02 0100 00 FF51 04 0f4240ee", fmt=0, ppq=96)
+    bring(empty, source)
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 1, "bpm": 100, "key": "D"}], "order": ["A", "B"]}))
+    made = payload(tool(empty, "set_song_info", {"unset": ["track_end"]}))
+    data = exported_bytes(empty, tracks=["Track 1"], at_revision=made["revision"])
+    assert exported_bytes(empty) == data
+    file = mido.MidiFile(file=io.BytesIO(data))
+    assert file.type == 0 and file.length == pytest.approx(4.4)
+    assert bytes.fromhex("8300 80 3c 40 00 FF01 01 6f 00 FF60 02 aabb 00 FF59 02 0100 00 FF51 04 0f4240ee") in data
+    assert [e.type for e in file.tracks[0][-4:]] == ["key_signature", "set_tempo", "marker", "end_of_track"]
+    reopen_midi(empty, data)
+    second = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    assert (second["tempo"], second["key"]) == (100, "D")
+
+
+def test_copied_map_order_uses_the_original_file_track_before_its_local_order(empty, engine_not_run):
+    # At the opening the later track wins, even though its local orders are lower. The copy joins
+    # earlier closing declarations, so both openings have to be written together for each kind.
+    source = smf("00 FF03 01 41 00 FF01 01 61 00 FF01 01 62 00 FF51 03 0f4240 00 FF59 02 0100 00 FF58 04 03021808 "
+                 "8300 FF01 01 63 00 FF51 03 0f4240",
+                 "00 FF51 03 07a120 00 FF59 02 0000 00 FF58 04 04021808 00 90 40 60 8300 80 40 40 "
+                 "00 FF51 03 0927c0 00 FF59 02 0200 00 FF58 04 02021808", ppq=96)
+    bring(empty, source)
+    with serving(empty["ws"], empty["store"]) as page:
+        track, = empty["store"].state["tracks"].values()
+        assert post(page, "/api/track", {"track": track["id"], "owner": "ai.main"})[0] == 200
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "copy_of": "A"}], "order": ["A", "B"]}))
+    built = last_build(empty["store"].state)
+    assert built.end == (3840, 4.0)
+    data = exported_bytes(empty)
+    midi = mido.MidiFile(file=io.BytesIO(data))
+    assert midi.length == 4.0
+    join = []
+    for part in midi.tracks:
+        tick = 0
+        for event in part:
+            tick += event.time
+            if tick == 384:
+                join.append(event)
+    assert [e.text for e in join if e.type == "text"] == ["c", "a", "b"]
+    assert [e.type for e in join if not e.is_meta] == ["note_off", "note_on"]
+    assert [e.tempo for e in join if e.type == "set_tempo"] == [1000000, 600000, 1000000, 500000]
+    assert [e.key for e in join if e.type == "key_signature"] == ["D", "G", "C"]
+    assert [e.numerator for e in join if e.type == "time_signature"] == [2, 3, 4]
+    reopen_midi(empty, data)
+    bar = payload(tool(empty, "get_state", {"detail": "performed", "bars": "2"}))["bars"][0]
+    assert (bar["time_sig"], bar["tempo"], bar["key"]) == ("4/4", 120, "C")
+
+
+@pytest.mark.parametrize("note", [False, True])
+def test_a_held_bend_follows_the_new_range_even_where_tempo_maps_meet(empty, note):
+    bring(empty, smf("00 FF51 03 07a120 00 90 3c 50 8300 80 3c 40 00 FF51 03 0f4240", fmt=0, ppq=96))
+    with serving(empty["ws"], empty["store"]) as page:
+        track, = empty["store"].state["tracks"].values()
+        assert post(page, "/api/track", {"track": track["id"], "owner": "ai.main"})[0] == 200
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "bars": 1, "bpm": 100}], "order": ["A", "B"]}))
+    payload(tool(empty, "set_song_info", {"unset": ["track_end"]}))
+    entry = {"section": "B", "bar": 1, "settings": {"bend_range": 4}}
+    payload(tool(empty, "set_track", {"track": "Track 1", "system_exclusive": [entry]}))
+    clips = [{"section": "A", "kind": "notes", "notes": [], "bend": [{"points": [["1:1:0", 1]]}]}]
+    if note:
+        clips.append({"section": "B", "kind": "notes", "notes": [{"position": "1:1:0", "pitch": 62, "duration": 120, "velocity": 90}]})
+    payload(tool(empty, "write_clips", {"track": "Track 1", "clips": clips}))
+    # The six range controls precede the same semitone at a quarter of the wheel, with or without a note to start.
+    expected = bytes.fromhex("b06500 b06400 b00604 b02600 b0657f b0647f e00050" + (" 903e5a" if note else ""))
+    schedule = last_build(empty["store"].state).schedule
+    midi = mido.MidiFile(file=io.BytesIO(exported_bytes(empty)))
+    assert [e.tempo for e in midi.tracks[0] if e.type == "set_tempo"] == [500000, 1000000, 600000]
+    tick, sent = 0, bytearray()
+    for event in midi.tracks[0]:
+        tick += event.time
+        if tick == 384 and not event.is_meta:
+            sent.extend(event.bytes())
+    assert sent == expected
+    assert b"".join(e.data for e in schedule if e.tick == 1920 and e.data[0] != 0xff) == expected

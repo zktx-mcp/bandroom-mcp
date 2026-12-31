@@ -782,3 +782,20 @@ async def check_embedded_sf2_hash_reuse_dbnk_and_combined_standalone_bank():
         midi, headers, _ = unpack_rmidi(mixed)
         assert {"First", "Solo Bow"} <= set(headers.values())
         assert not said["moves"] and midi == await studio_midi(song)
+
+
+async def check_a_later_patterns_opening_mix_reaches_the_receiver_and_rmidi():
+    async with project() as song:
+        folder = await install(song)
+        first = "00 B0 00 00 00 20 00 00 C0 28 00 90 3c 40 60 80 3c 40"
+        second = "00 B0 00 00 00 20 00 00 C0 49 00 90 3e 50 60 80 3e 40"
+        path = folder.parent / "patterns.mid"
+        path.write_bytes(smf(first, second, fmt=2, ppq=96))
+        await ask(song, "import_midi", path=str(path))
+        target = track_row(await studio(song), "Track 2")["id"]
+        await studio(song, "mix", {"tracks": {str(target): {"volume": 40}}})
+        view = await studio(song)
+        messages = view["playback"]["schedule"]["messages"]
+        assert [(m["origin"], m["tick"]) for m in messages if m["data"] == [0xB0, 7, 40]] == [(target, 480)]
+        _, download = await rmidi_file(song)
+        assert unpack_rmidi(download)[0] == await studio_midi(song)

@@ -157,7 +157,7 @@ function holdSamples(named, samples) {
  * Where a schedule holds its tracks' mix levels: the messages the build marks `mix`, by channel and controller
  * (channel × 128 + controller, the channel counted over all of the engine's), in order, each with its index, origin and
  * value and its place (`places`: how many unmarked messages come before it); and each track's setup (`setups`, by its
- * origin): the channels it sets up at the song's start, with the index and place its levels go in there, whether it sends
+ * origin): the channels it sets up at its own start, with the index and place its levels go in there, whether it sends
  * one or not. Two schedules of one song that differ only in their marked messages (a mix change) give every unmarked
  * message and every setup the same place, so a place is one point of the song in both. A channel here is the part that
  * receives it, and a controller of a part is decided only by the channel messages and resets an instance follows
@@ -437,7 +437,7 @@ class SongProcessor extends AudioWorkletProcessor {
      * - what the engine decided itself (`decidedAt`: its start, a curve's value, a part's own setting, a reset);
      * - each marked message delivered: its track's mix level, or the one previewed in its place;
      * - for a track that sends no such level (a send never set) and has one previewed, that level where the track's setup
-     *   would send it (``mixPlaces``). Every setup is in the song's first group.
+     *   would send it (``mixPlaces``). A pattern can start after the song starts.
      * While the part places its notes at random, the pan holds the song's level under that, and no preview of it.
      */
     levelOf(instance, key) {
@@ -451,7 +451,7 @@ class SongProcessor extends AudioWorkletProcessor {
             if (held[i].index < delivered) last = { ...held[i], value: previewed(held[i].origin) ?? held[i].value };
         for (const [origin, setup] of delivered ? setups : []) {
             const value = previewed(origin);
-            if (value === undefined || !setup.parts.includes(key >> 7) || held.some((mark) => mark.origin === origin)) continue;
+            if (setup.index > delivered || value === undefined || !setup.parts.includes(key >> 7) || held.some((mark) => mark.origin === origin)) continue;
             // it goes before the message of its setup's index; of two setups there the later track's, as they are in file order
             if (!last || setup.index > last.index || (last.unsent && setup.index === last.index)) last = { ...setup, value, unsent: true };
         }

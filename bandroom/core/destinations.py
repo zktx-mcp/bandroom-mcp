@@ -66,6 +66,7 @@ def _held(state: dict[str, Any], name: str, track: dict[str, Any]) -> Iterator[d
     place."""
     for field in ("instrument_changes", "mode_messages", "channel_messages"):
         yield from track.get(field, [])
+    yield from (entry for entry in track.get("file_events", []) if "meta" not in entry and "packet" not in entry)
     yield from (entry for entry in track.get("system_exclusive", []) if "settings" in entry)
     for entry in state["clips"].get(name, {}).values():
         yield from entry["clip"].get("notes", [])

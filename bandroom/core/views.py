@@ -13,7 +13,7 @@ from bandroom.core.tags import authors as tag_authors, describe_location, listin
 from bandroom.core.destinations import Destination, own_destination, setup_destinations, users
 from bandroom.core.gm import DRUM_NOTES, instrument_name
 from bandroom.core.layout import (
-    SECTION_MARKS, Layout, beyond_bars, clip_label, entry_identity, mark_tick, named_entry, section_names_by_id, song_layout,
+    SECTION_MARKS, Layout, beyond_bars, clip_label, closing_meter, entry_identity, mark_tick, named_entry, section_names_by_id, song_layout,
 )
 from bandroom.core.inputs import bar_range, require_kind, track_of
 from bandroom.core.matching import OneForOne
@@ -154,7 +154,8 @@ def classified(state: dict[str, Any], layout: Layout, *, clip_reached: Callable[
         # a written list keeps what is past the bars the section plays, whether it is in the song or not
         for i, change in enumerate(data.get("time_sig_changes", [])):
             out.append(_Entry(NotPlayed(None, section, out_of_song or ("time_sig_changes", i), ("signature", ids[section], _same(change)), ("section", ids[section])),
-                              layout.holds_bar(section, change["bar"]), carried=beyond_bars(data, change["bar"])))
+                              out_of_song is None and (change["bar"] <= data["bars"] or closing_meter(data, change)),
+                              carried=beyond_bars(data, change["bar"])))
         for field in SECTION_MARKS:
             for i, item in enumerate(data.get(field, [])):
                 placed = mark_tick(layout.grids[section], data["bars"], item) is not None
@@ -1247,7 +1248,7 @@ def item_of(state: dict[str, Any], layout: Layout, holder: str | None, source: t
 
 
 def _sent_view(state: dict[str, Any], layout: Layout, track: str | None, numbers: dict[tuple[str, Place], int], first: int, last: int) -> dict[str, Any]:
-    """What the MIDI file's track for ``track`` (None: the conductor track, the song's own) sends over the song bars
+    """What originates in ``track`` (None: the song itself) over the song bars
     ``first``-``last``, in the order of the file, and where it ends: the messages of the build, as a reading of the file
     gives them (``message_event``), each with the port and channel it goes to and where it comes from: the row of the
     written item (``numbers``), or what ``source_shown`` says. A bend the track sends again for the bend range it changed is

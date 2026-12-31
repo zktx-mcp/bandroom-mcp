@@ -34,7 +34,7 @@ from bandroom.core.layout import (
 from bandroom.core.lyrics import CURRENT, FIRST_NOTE, STALE, Fitted, fitted, melody_identity, pieces
 from bandroom.core.placed import PlacedNote, placed_notes
 from bandroom.core.signature import positioned_lists
-from bandroom.core.state import TRACK_END, hold, is_drums, is_vocal, ordered_tracks, track_names_by_id
+from bandroom.core.state import TRACK_END, expression_key, hold, is_drums, is_vocal, ordered_tracks, track_names_by_id
 from bandroom.dsl.automation import Curve, curve_shape, cut_moves, written_cut
 from bandroom.dsl.clip_fields import CURVES, FINE, clip_curves, point_at, point_position
 from bandroom.dsl.compile import clip_positions
@@ -283,7 +283,7 @@ def _clip(layout: Layout, clip: dict[str, Any], stretch: Stretch, name: str, gri
 
 def _expression_there(before: Before, vocal: str, section: str, stretch: Stretch) -> list[dict[str, Any]]:
     """The expression a vocal track holds for notes that start in those bars, sung now or not."""
-    return [entry for entry in before.state["tracks"][vocal].get("expression", []) if entry["note"][1] == section and stretch.has_tick(entry["note"][2])]
+    return [entry for entry in before.state["tracks"][vocal].get("expression", []) if entry["note"][1] == section and stretch.has_tick(expression_key(entry)[2])]
 
 
 def _there(note: PlacedNote, section: str, stretch: Stretch) -> bool:
@@ -358,7 +358,7 @@ def sing(before: Before, state: dict[str, Any], made: list[Copied], taken_out: d
                 more = f"; and {len(unsung) - TOLD} more" if len(unsung) > TOLD else ""
                 told.append(f"{vocal} does not sing all that was copied: {'; '.join(unsung[:TOLD])}{more}. The notes and their expression are there; write_lyrics fits words to them.")
         added = [entry for copied in copies for entry in notes.expression(vocal, copied)]
-        hold(record, "expression", sorted([*record.get("expression", []), *added], key=lambda entry: tuple(entry["note"])))
+        hold(record, "expression", sorted([*record.get("expression", []), *added], key=expression_key))
     return told
 
 
@@ -407,10 +407,11 @@ class _Notes:
         out = []
         whose: dict[tuple[int, _InSection], _InSection] = {}  # the note each entry of the copy was written for
         for entry in _expression_there(self.before, vocal, copied.source, stretch):
-            guide, _, *place = entry["note"]
+            key = expression_key(entry)
+            guide, _, *place = key
             own = tuple(place)
             pairs = self._pairs(self.names.get(guide), copied)
-            now = next((there for n, here, there in pairs if here == own and n == sung.get(tuple(entry["note"]), n)), None)
+            now = next((there for n, here, there in pairs if here == own and n == sung.get(key, n)), None)
             if now is None:
                 now = (position_ticks(stretch.moved(format_position(own[0], stretch.grid), copied.grid), grid), *own[1:])
             if any(here != own for _, here, there in pairs if there == now) or whose.setdefault((guide, now), own) != own:

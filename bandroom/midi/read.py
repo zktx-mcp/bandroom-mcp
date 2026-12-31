@@ -36,10 +36,10 @@ from typing import Any
 
 import mido
 from mido.messages import SPEC_BY_STATUS
-from mido.midifiles.meta import build_meta_message
+from mido.midifiles.meta import KeySignatureError, build_meta_message
 
 from bandroom.errors import BandroomError
-from bandroom.midi.numbers import DATA_BYTE_MAX, NEUTRAL_RELEASE_VELOCITY, TEXT_META
+from bandroom.midi.numbers import DATA_BYTE_MAX, KEY_SIGNATURE_META, NEUTRAL_RELEASE_VELOCITY, TEMPO_META, TEXT_META
 
 
 @dataclass(frozen=True)
@@ -211,6 +211,19 @@ def message_event(data: bytes, tick: int, packet: str | None = None) -> Event:
         length_end = next(at for at in range(2, len(data)) if data[at] < _BEGIN) + 1  # the last byte of a variable-length quantity
         return _event(*_meta_fields(data[1], data[length_end:]), tick, 0, 0)
     return _event(*_fields(mido.Message.from_bytes(list(data))), tick, 0, 0)
+
+
+def map_value(kind, data):
+    """Read the known part of a raw tempo or key even with extension bytes (SMF 1.0, Track Chunks).
+    Keep the original bytes for the file. A zero tempo supplies no clock."""
+    if kind == TEMPO_META and len(data) >= 3:
+        return build_meta_message(kind, data[:3]).tempo or None
+    if kind == KEY_SIGNATURE_META and len(data) >= 2:
+        try:
+            return build_meta_message(kind, data[:2]).key
+        except KeySignatureError:
+            pass
+    return None
 
 
 def _meta_fields(type_byte: int, body: bytes) -> tuple[str, int | None, dict[str, Any]]:

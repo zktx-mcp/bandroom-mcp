@@ -570,3 +570,57 @@ def test_every_control_and_its_range_are_the_engines_own() -> None:
     assert set(table) == {*CONTROLS, *TIMING} - {SINGLE}  # sounds is a list of the others, by sound
     ranges = {name: (table[name]["min"], table[name]["max"]) for name in (*CURVES, *LEVELS, *SOUNDS) if table[name]["min"] is not None}
     assert ranges == {name: within for name, within in {**CURVES, **LEVELS, **SOUNDS}.items() if name != "tuning"}
+
+
+@pytest.mark.parametrize("start,length,position", [("01", "8740", "1:1:1/2"), ("00", "8741", "1:1:0")])
+def test_fractional_guide_times_keep_expression_on_reopen(empty, start, length, position):
+    from .support import opened, smf
+    from .test_midi_import import bring
+
+    bring(empty, smf("", f"00 FF03 01 47 {start} 90 3c 50 {length} 80 3c 40", ppq=960))
+    melody = payload(tool(empty, "get_state", {"detail": "melody", "track": "G"}))["melody"]
+    payload(tool(empty, "create_track", {"track": "lead", "kind": "vocal", "voice": "singer"}))
+    payload(tool(empty, "write_lyrics", {"track": "lead", "text": "la", "language": "en",
+                                         "fit": {"track": "G", "melody": melody, "syllables": [[2, [1]]]}}))
+    given = {"track": "lead", "melody": melody, "notes": [{"notes": 1, "accent": {"from_guide": ACCENT}}]}
+    assert payload(tool(empty, "write_expression", given))["expression"] == {"notes": 1}
+    with opened(empty["ws"]) as fresh:
+        lyrics = payload(tool(fresh, "get_state", {"detail": "lyrics", "track": "lead"}))
+        assert lyrics["expression"]["notes"] == [[1, position, {"accent": -10}]]
+        refusal = error(tool(fresh, "sing", {"track": "lead"}))
+        assert refusal["code"] == "CANNOT_SING" and "whole ticks" in refusal["message"]
+        assert fresh["store"].state["revision"] == 6
+
+
+def test_fractional_expression_and_tempo_only_block_rendering_when_used(song):
+    store = song["store"]
+    sung(store, [("la", [1])])
+    express(store, {"notes": 1, "dyn": [[0, 0], ["1:1:239/2", -10], [480, 0]]})
+    assert error(tool(song, "sing", {"track": "lead"}))["where"] == "expression"
+    express(store, {"notes": 1, "clear": True})
+    for tick in ("1/2", "480/2"):
+        payload(tool(song, "set_structure", {"sections": [{"name": "A", "tempo_map": [{"bar": 1, "tick": tick, "bpm": 60}]}]}))
+        if tick == "1/2":
+            assert error(tool(song, "sing", {"track": "lead"}))["where"] == "tempo"
+    job = singing.job(singing.line(store.state, "lead"))
+    assert job["tempos"][-1] == [240, 60] and job["phrases"][0][0]["notes"] == [[0, 480, 60]]
+
+
+def test_mixed_tick_keys_copy_and_clear_without_retargeting(empty):
+    payload(tool(empty, "set_structure", {"sections": [{"name": "A", "bars": 1}], "order": ["A"]}))
+    payload(tool(empty, "create_track", {"track": "G", "instrument": 0}))
+    notes = [{"position": "1:1:1/3", "pitch": 60, "duration": "961/2"}, {"position": "1:3:0", "pitch": 64, "duration": 480}]
+    payload(tool(empty, "write_clips", {"track": "G", "clips": [{"section": "A", "kind": "notes", "notes": notes}]}))
+    melody = payload(tool(empty, "get_state", {"detail": "melody", "track": "G"}))["melody"]
+    payload(tool(empty, "create_track", {"track": "lead", "kind": "vocal"}))
+    payload(tool(empty, "write_lyrics", {"track": "lead", "text": "la la", "language": "en",
+                                         "fit": {"track": "G", "melody": melody, "syllables": [[3, [1]], [5, [2]]]}}))
+    for number in (1, 2):
+        payload(tool(empty, "write_expression", {"track": "lead", "melody": melody, "notes": [{"notes": number, "dyn": -10 * number}]}))
+    payload(tool(empty, "set_structure", {"sections": [{"name": "B", "copy_of": "A"}], "order": ["A", "B"]}))
+    assert held(empty["store"]) == {1: {"dyn": -10}, 2: {"dyn": -20}, 3: {"dyn": -10}, 4: {"dyn": -20}}
+    payload(tool(empty, "write_lyrics", {"track": "lead", "text": "new"}))
+    kept = read(empty["store"])["not_sung"]
+    assert kept[0]["at"] == "1:1:1/3" and kept[0]["ticks"] == "961/2"
+    payload(tool(empty, "write_expression", {"track": "lead", "notes": [{"not_sung": [kept[0]["key"]], "clear": True}]}))
+    assert read(empty["store"])["not_sung"] == kept[1:]

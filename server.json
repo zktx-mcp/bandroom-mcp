@@ -6,12 +6,12 @@
     "url": "https://github.com/zktx-mcp/bandroom-mcp",
     "source": "github"
   },
-  "version": "0.0.8",
+  "version": "0.0.9",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "bandroom-mcp",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "transport": {
         "type": "stdio"
       }

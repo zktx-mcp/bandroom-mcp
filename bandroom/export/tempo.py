@@ -21,9 +21,12 @@ from fractions import Fraction
 from typing import Any
 
 from bandroom.core.keys import transpose_key
-from bandroom.core.layout import POSITION_FIELDS, Layout, Section, address_tick, played_events
+from bandroom.core.layout import POSITION_FIELDS, Layout, Section, address_tick, closing_meter, played_events
 from bandroom.dsl.parse import PPQ, TimeSig, parse_time_sig, tick_number
+from bandroom.export.automation import META, file_key, file_number, order_key, played_entries
 from bandroom.jsonutil import is_number
+from bandroom.midi.numbers import KEY_SIGNATURE_META, TEMPO_META
+from bandroom.midi.read import map_value
 from bandroom.spans import from_start, kept_part, span_at, steps_between
 
 # A gradual change is written as a small step this often, in ticks (480 per quarter note).
@@ -91,8 +94,8 @@ def _goes_through(tick: int, mark: dict[str, Any], onward: list[tuple[int, float
             if after is None or tick + step < after[0] or step == tick_number(mark["to"][0]) and tick + step == after[0] and not ramps(after[1])]
 
 
-# Where a tempo or key of the song is written: a mark of a section (its list, the section's id and its index there), a value
-# a section gives for itself ("section", its id, the field), or None for the song's own.
+# The source of a tempo or key: a section mark (list, section id, index), the section's own value, an implicit
+# opening, a raw file event (list, index, file track, owner id, entry), or None for the song's own.
 Written = tuple[Any, ...] | None
 
 
@@ -143,18 +146,64 @@ def section_tempo(section: Section, incoming: float) -> list[tuple[int, tuple[fl
     return events
 
 
-def tempo_events(state: dict[str, Any], layout: Layout) -> list[tuple[int, float, Written]]:
+def _file_marks(state, layout, kind):
+    """Declarations retained in file_events are also musical instructions. A preview still has numbered parts."""
+    tracks = state.get("tracks", {})
+    parts = tracks if isinstance(tracks, list) else tracks.values()
+    found = {}
+    for owner in (state["song"], *parts):
+        for index, at, entry in played_entries(layout, owner.get("file_events"), closing=True):
+            if entry.get("meta") != kind or (value := map_value(kind, entry["data"])) is None:
+                continue
+            number = 0 if owner is state["song"] else file_number(owner)
+            origin = ("file_events", index, number, owner.get("id", 0), entry)
+            found.setdefault(entry["section"], []).append((at, 60_000_000 / value if kind == TEMPO_META else value, origin))
+    return found
+
+
+# Tie order of marks in the conductor, shared with the writer.
+KEY_PLACE, TEMPO_PLACE = 5, 6
+
+
+def _ordered_marks(state, layout, rows, raw, rank):
+    """Compare declarations at one tick by physical track, tick_order and placement in the originating part."""
+    if not raw:
+        return rows
+
+    def key(row):
+        tick, _, source = row
+        if source and source[0] == "file_events":
+            _, index, number, owner, entry = source
+            place = (index,)
+        else:
+            entry, owner, place = {}, 0, (rank, 0)
+            if source and source[0] in ("tempo_map", "key_changes"):
+                field, section, index = source
+                entry = layout.by_id[section].data[field][index]
+            elif (source and source[0] == "implicit") or (source is None and state["song"].get("midi_file") is not None):
+                return (tick, -1), owner, place  # implicit clock or key before any message
+            number = entry.get("file_track", 0)
+        return file_key(number, order_key(tick, META, place, order=entry.get("tick_order", 0))), owner, place
+
+    return sorted([*rows, *raw], key=key)
+
+
+def tempo_events(state: dict[str, Any], layout: Layout, *, before: str | None = None) -> list[tuple[int, float, Written]]:
     """The tempos the song sets, as (tick, bpm, where it is written), in performed order, opened by the song's own where
     its first section sets none at its start."""
     out: list[tuple[int, float, Written]] = []
     song = state["song"]["bpm"]
+    raw = _file_marks(state, layout, TEMPO_META)
     for section in layout.sections:
+        if section.name == before:
+            break
         independent = "pattern" in section.data
         incoming = song if independent or not out else out[-1][1]
         events = played_events(section_tempo(section, incoming), section)
-        if independent and (not events or events[0][0] != section.start_tick):
-            out.append((section.start_tick, incoming, ("implicit", section.id)))
-        out.extend((tick, bpm, written) for tick, (bpm, written) in events)
+        rows = [(tick, bpm, written) for tick, (bpm, written) in events]
+        if (independent or not out) and (not events or events[0][0] != section.start_tick):
+            rows.insert(0, (section.start_tick, incoming, ("implicit", section.id) if independent else None))
+        out.extend(_ordered_marks(state, layout, rows, raw.get(section.id), TEMPO_PLACE))
     return out if out and out[0][0] == 0 else [(0, song, None), *out]
 
 
@@ -165,16 +214,9 @@ def tempo_points(state: dict[str, Any], layout: Layout) -> list[tuple[int, float
 
 def tempo_before(state: dict[str, Any], layout: Layout, name: str) -> float:
     """The tempo the section ``name`` is reached with; the song's own for one out of the order."""
-    bpm = state["song"]["bpm"]
-    if name in layout.by_name:
-        for section in layout.sections:
-            if "pattern" in section.data:
-                bpm = state["song"]["bpm"]
-            if section.name == name:
-                break
-            events = played_events(section_tempo(section, bpm), section)
-            bpm = events[-1][1][0] if events else bpm
-    return bpm
+    if name not in layout.by_name or "pattern" in layout.by_name[name].data:
+        return state["song"]["bpm"]
+    return tempo_events(state, layout, before=name)[-1][1]
 
 
 def tempo_between(section: Section, incoming: float, start: int, end: int, *, among: list[dict[str, Any]] | None = None,
@@ -314,7 +356,9 @@ def key_events(state: dict[str, Any], layout: Layout, *, as_written: bool = Fals
     section's end plays none. An overlay compares the written keys before the destination's transposition."""
     out: list[tuple[int, str, Written]] = []
     written = state["song"]["key"]
+    raw = _file_marks(state, layout, KEY_SIGNATURE_META)
     for section in layout.sections:
+        rows = []
         shift = 0 if as_written else section.transpose
         if "pattern" in section.data:
             written = state["song"]["key"]
@@ -322,11 +366,16 @@ def key_events(state: dict[str, Any], layout: Layout, *, as_written: bool = Fals
         if not marks or marks[0][0] != section.start_tick:
             sounds = transpose_key(written, shift)
             if "pattern" in section.data and not shift:
-                out.append((section.start_tick, sounds, ("implicit", section.id)))
+                rows.append((section.start_tick, sounds, ("implicit", section.id)))
             elif not out or sounds != out[-1][1]:
-                out.append((section.start_tick, sounds, None if not out and not shift else ("section", section.id, "transpose")))
-        out.extend((tick, transpose_key(mark["key"], shift), _written(section, "key", "key_changes", mark)) for tick, mark in marks)
-        written = marks[-1][1]["key"] if marks else written
+                rows.append((section.start_tick, sounds, None if not out and not shift else ("section", section.id, "transpose")))
+        rows.extend((tick, transpose_key(mark["key"], shift), _written(section, "key", "key_changes", mark)) for tick, mark in marks)
+        rows = _ordered_marks(state, layout, rows, raw.get(section.id), KEY_PLACE)
+        out.extend(rows)
+        if rows and rows[-1][2] and rows[-1][2][0] == "file_events":
+            written = rows[-1][1]
+        elif marks:
+            written = marks[-1][1]["key"]
     return out or [(0, written, None)]
 
 
@@ -347,7 +396,7 @@ def signature_click(state, section, change=None):
 
 
 def signature_events(state: dict[str, Any], layout: Layout):
-    """The time signatures the song sets, as (tick, signature, what its event says of the metronome click), in performed
+    """The time signatures the song sets, as (tick, signature, metronome, file placement, section id), in performed
     order: each change a section writes, and at a section's start only where it differs from what is in effect there.
     What a change leaves out of the click is its section's, and what a section leaves out is the song's."""
     song = {**METRONOME, **state["song"].get("metronome", {})}
@@ -361,9 +410,13 @@ def signature_events(state: dict[str, Any], layout: Layout):
                 click = signature_click(state, section, change)
             if change is not None or not out or out[-1][1:3] != (bar.time_sig, click) or bar.section_bar == 1 and ("pattern" in section.data or "meter_event" in section.data):
                 source = change if change is not None else section.data
-                out.append((bar.start, bar.time_sig, click, source.get("meter_event")))
-    return out or [(0, parse_time_sig(state["song"]["time_sig"]), song, None)]
+                out.append((bar.start, bar.time_sig, click, source.get("meter_event"), section.id))
+        # An imported closing meter declares the following bar even before that bar is played.
+        closing = changes.get(section.bars + 1)
+        if closing and closing_meter(section.data, closing):
+            out.append((section.end_tick, parse_time_sig(closing["time_sig"]), signature_click(state, section, closing), closing["meter_event"], section.id))
+    return out or [(0, parse_time_sig(state["song"]["time_sig"]), song, None, None)]
 
 
 def signature_points(state: dict[str, Any], layout: Layout):
-    return [(tick, meter, click) for tick, meter, click, _ in signature_events(state, layout)]
+    return [(tick, meter, click) for tick, meter, click, _, _ in signature_events(state, layout)]

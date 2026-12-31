@@ -43,6 +43,7 @@ Copying leaves the source open. To continue separately, confirm the intended sou
 | `track_created`, `track_updated` | A new track, instrument or vocal; a track's instrument, style, mix, bend range, what sings it, name (`new_name`) or owner (the person locking or unlocking it). An instrument the song's library does not have yet is added with the change (`library`). | the track (its name before a rename) |
 | `track_deleted` | A track removed: an instrument track with its clips, a vocal track with its words and the audio it keeps. | the track |
 | `clips_written` | Notes and automation. | `Track@Section,Section` |
+| `midi_imported` | A MIDI or RMIDI import (`import_midi`). A preview records no change. | the generated filename of the copy in `imports/` |
 | `midi_patched` | Written notes, curve points, entries or marks changed, deleted or copied (`patch_midi`). | the tracks, and `song_info` for the song's own items |
 | `lyrics_written` | A vocal track's words written whole, or cleared (`write_lyrics`). | the vocal track |
 | `expression_written` | How a vocal track sings some of its notes, or taken away (`write_expression`). | the vocal track |

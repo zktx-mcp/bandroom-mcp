@@ -24,7 +24,7 @@ from bandroom.core.layout import Layout, song_layout
 from bandroom.core.rules import SONG_INFO_FIELDS
 from bandroom.core.state import (
     ANNOTATION_EVENTS, CLIPS_WRITTEN, EFFECTS_SET, EXPRESSION_WRITTEN, LYRICS_WRITTEN, MEMO_DELETED, MIDI_IMPORTED, MIDI_PATCHED, MIX_SET, SONG_INFO_SET, STRUCTURE_SET, TAG_DELETED,
-    TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, ordered_tracks,
+    TRACK_CREATED, TRACK_DELETED, TRACK_UPDATED, expression_key, ordered_tracks,
 )
 from bandroom.core.views import (
     NotPlayed, beyond_range, classified, clip_brief, describe_track, effects_view, lines, lyrics_written, returned_items, section_list, song_written, track_ends_unmet,
@@ -174,7 +174,7 @@ def _expression(appended: Appended, layout: Layout) -> dict[str, Any]:
     (``taken_away``), and how the track stands (``lyrics_written``). It says nothing of the voice: what is recorded is
     what was asked for."""
     track = appended.payload["track"]
-    before, after = ({tuple(entry["note"]): entry["set"] for entry in state["tracks"][track].get("expression", [])} for state in (appended.before, appended.after))
+    before, after = ({expression_key(entry): entry["set"] for entry in state["tracks"][track].get("expression", [])} for state in (appended.before, appended.after))
     return {**lyrics_written(appended.after, track), "written": sum(1 for key, held in after.items() if before.get(key) != held),
             "taken_away": len(before.keys() - after.keys())}
 

@@ -48,16 +48,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from bandroom.core.layout import Layout
 from bandroom.core.lyrics import CURRENT, FIRST_NOTE, Fitted, fitted
 from bandroom.core.placed import PlacedNote
+from bandroom.core.state import expression_key
 from bandroom.core.tool_input import refuse_unknown
-from bandroom.dsl.parse import Grid, format_position, parse_position, pitch_name
+from bandroom.dsl.parse import Grid, format_position, parse_position, pitch_name, tick_number
 from bandroom.errors import BandroomError, require
 from bandroom.export.tempo import TimeMap, time_map
-from bandroom.jsonutil import is_number, is_whole, json_number, whole_range
+from bandroom.jsonutil import is_number, is_whole, json_number, same_value, whole_range
 
 if TYPE_CHECKING:
     from bandroom.export.smf import Sending
@@ -112,7 +114,7 @@ def note_key(guide: int, placed: PlacedNote) -> Key:
 def directed(lyrics: Fitted) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
     """What a vocal track's expression is written for now: what each note it sings is written with, by the note's number
     in the melody, and the entries written for no note it sings now (all of them while its fit is not current)."""
-    kept = {tuple(entry["note"]): entry for entry in lyrics.record.get("expression", [])}
+    kept = {expression_key(entry): entry for entry in lyrics.record.get("expression", [])}
     sung: dict[int, dict[str, Any]] = {}
     if kept:
         for syllable in lyrics.syllables:
@@ -162,7 +164,7 @@ def _place(key: list[Any], layout: Layout, names: dict[int, str]) -> dict[str, A
     guide, section, tick, pitch, length = key
     found = layout.by_id.get(section)
     return {"key": list(key), "guide": names.get(guide), "section": None if found is None else found.name,
-            "at": None if found is None else format_position(tick, found.grid), "pitch": pitch_name(pitch), "ticks": length}
+            "at": None if found is None else format_position(tick_number(tick), found.grid), "pitch": pitch_name(pitch), "ticks": length}
 
 
 def standing(lyrics: Fitted, decided: Sending, names: dict[int, str]) -> dict[str, Any]:
@@ -277,9 +279,9 @@ def written(state: dict[str, Any], decided: Sending, name: str, p: dict[str, Any
     items = items_of(p)
     require(items != [] or replace is True, "BAD_EXPRESSION", "Nothing is written: give 'notes', or replace=true to take the whole expression away", where="notes", hint=_ITEM_HINT)
     lyrics = next(found for found in fitted(state, decided) if found.name == name)
-    before = {} if replace else {tuple(entry["note"]): entry["set"] for entry in lyrics.record.get("expression", [])}
+    before = {} if replace else {expression_key(entry): entry["set"] for entry in lyrics.record.get("expression", [])}
     after = {key: dict(held) for key, held in before.items()}
-    not_sung = {tuple(entry["note"]) for entry in directed(lyrics)[1]} & before.keys()
+    not_sung = {expression_key(entry) for entry in directed(lyrics)[1]} & before.keys()
     sings: SungNotes | None = None
     for i, item in enumerate(items):
         where = f"notes[{i}]"
@@ -320,9 +322,10 @@ def _kept_keys(item: dict[str, Any], given: dict[str, Any], not_sung: set[Key], 
         return sorted(not_sung)
     require(isinstance(keys, list) and keys != [] and all(isinstance(key, list) for key in keys), "BAD_EXPRESSION", "'not_sung' must be 'all' or a list of keys", where=f"{where}.not_sung",
             hint="get_state(detail='lyrics', track) gives each entry kept for a note not sung now with its key.")
-    asked = [tuple(key) for key in keys]
-    # compared one by one: what a call gives as a key may hold anything
-    require(all(key in list(not_sung) for key in asked), "BAD_EXPRESSION", "A key given is of nothing kept for a note not sung now", where=f"{where}.not_sung",
+    # Match the exact JSON key returned by the read. Unknown user input is never parsed as a score tick.
+    available = {same_value(key): key for key in not_sung}
+    asked = [available[shown] for key in keys if (shown := same_value(key)) in available]
+    require(len(asked) == len(keys), "BAD_EXPRESSION", "A key given is of nothing kept for a note not sung now", where=f"{where}.not_sung",
             hint="Nothing was written. Read get_state(detail='lyrics', track) again: a note sung again has its expression back, and is named by its number.")
     return asked
 
@@ -421,7 +424,7 @@ def _whole(value: Any, within: Range, *, where: str) -> int:
 
 def _points(value: list[Any], within: Range, numbers: list[int], sings: SungNotes, *, where: str) -> list[tuple[int, float]]:
     """A line given as points over the notes ``numbers`` (one, or a range sung as one), as (song tick, value): each point
-    at a whole number of ticks from the first note's start, or at a place in the song ("bar:beat:tick"), in order, from
+    at an offset in ticks from the first note's start, or at a place in the song ("bar:beat:tick"), in order, from
     that note's start to the last one's end."""
     require(value != [], "BAD_EXPRESSION", f"{where} must be a value or points", where=where,
             hint='A whole number for all of it, or points [place, value]: the place in ticks from the start of the first note, or "bar:beat:tick" over the song.')
@@ -430,8 +433,8 @@ def _points(value: list[Any], within: Range, numbers: list[int], sings: SungNote
     for k, point in enumerate(value):
         at = f"{where}[{k}]"
         require(isinstance(point, list) and len(point) == 2, "BAD_EXPRESSION", "A point is [place, value]", where=at)
-        place = json_number(point[0])
-        tick = parse_position(place, sings.grid, where=at) if isinstance(place, str) else first + place if is_whole(place) else -1
+        place = tick_number(json_number(point[0]))
+        tick = parse_position(place, sings.grid, where=at) if isinstance(place, str) else first + place if is_whole(place) or isinstance(place, Fraction) else -1
         require(first <= tick <= end, "BAD_EXPRESSION", f"The place {point[0]!r} is not within the notes it is written for", where=at,
                 hint=f"They go from {format_position(first, sings.grid)} to {format_position(end, sings.grid)}, {end - first} ticks.")
         require(out == [] or tick > out[-1][0], "BAD_EXPRESSION", "Points are in order, each at a later tick than the one before", where=at, hint="A step is two points a tick apart.")
@@ -446,7 +449,7 @@ def line_at(points: list[tuple[int, float]], tick: int) -> float:
     before = None
     for at, value in points:
         if at >= tick:
-            return value if before is None or at == tick else json_number(before[1] + (value - before[1]) * (tick - before[0]) / (at - before[0]))
+            return value if before is None or at == tick else json_number(float(before[1] + (value - before[1]) * (tick - before[0]) / (at - before[0])))
         before = (at, value)
     return points[-1][1]
 
@@ -498,7 +501,7 @@ def _outside(spans: list[list[list[int]]], first: int, last: int) -> list[list[l
     side, however short."""
     out = []
     for span in spans:
-        points = [(at, value) for at, value in span]
+        points = [(tick_number(at), value) for at, value in span]
         for start, end in ((points[0][0], min(points[-1][0], first)), (max(points[0][0], last), points[-1][0])):
             if start < end:
                 out.append(_stretch(points, start, end, 0))

@@ -1,6 +1,6 @@
 """Place the decoded score on a new or existing section grid. Positions move by quarter note, never by bar index."""
 
-from bandroom.core.inputs import name_key
+from bandroom.core.inputs import name_key, require_owner
 from bandroom.core.layout import (
     POSITION_FIELDS, SECTION_MARKS, beat_and_tick, layout_of, mark_key, mark_tick, packed_address, position_key, song_layout,
 )
@@ -10,6 +10,8 @@ from bandroom.dsl.parse import format_position, parse_time_sig, position_at, pos
 from bandroom.errors import require
 from bandroom.export.tempo import arrival_alone, effective_marks, key_events, signature_click, signature_events, tempo_before, tempo_between, tempo_events, time_map
 from bandroom.spans import value_at
+from bandroom.midi.numbers import TEMPO_META
+from bandroom.midi.read import map_value
 from bandroom.midi.score import label
 
 
@@ -96,6 +98,8 @@ def _split(state, revision, author, change, source):
         row.setdefault("time_sig", str(source.song_grid.time_sig(start)))
         if "metronome" in first.data:
             row.setdefault("metronome", first.data["metronome"])
+        # A pattern is a sequence in itself. Only a non-pattern sequence can continue into another row.
+        ends_sequence = patterns or index == len(rows) - 1
         changes = []
         for change_at in first.data.get("time_sig_changes", []):
             bar = change_at["bar"] + first.start_bar - 1
@@ -104,7 +108,7 @@ def _split(state, revision, author, change, source):
                     row["metronome"] = change_at["metronome"]
                 if bar == start:
                     row["meter_event"] = change_at["meter_event"]
-            elif bar < start + bars:
+            elif bar < start + bars or (ends_sequence and bar == start + bars == first.end_bar + 1):
                 changes.append({**change_at, "bar": bar - start + 1})
         if changes:
             row.setdefault("time_sig_changes", changes)
@@ -126,7 +130,7 @@ def _maps(state, layout, end, key_start):
     """Compare effective changes, without discarding the individual file marks that produced them."""
     points = {
         "tempo": [(tick, micros) for tick, _, micros, _ in time_map(state, layout).changes],
-        "meter": [(tick, str(sig), click) for tick, sig, click, _ in signature_events(state, layout)],
+        "meter": [(tick, str(sig), click) for tick, sig, click, _, _ in signature_events(state, layout)],
     }
     if key_start is not None:
         keys = [(tick, key) for tick, key, _ in key_events(state, layout, as_written=True)]
@@ -161,7 +165,7 @@ def _overlay(state, revision, change, source, key_start):
         if section.start_tick >= source.end:
             break
         events = {}
-        for at, sig, click, placement in signatures:
+        for at, sig, click, placement, _ in signatures:
             if at >= section.end_tick:
                 break
             local = max(0, at - section.start_tick)
@@ -198,6 +202,39 @@ def _replace_span(state, section, field, start, end):
                 mark = {**mark, **arrival_alone(mark)}
             kept.append({**packed_address(position_at(local + at, section.grid)), **mark})
     hold(data, field, kept)
+
+
+def _overlay_file_marks(state, change, structure, source, target, key_start, author):
+    """Apply the same map choice to raw declarations, respecting the owner of any existing list it edits."""
+    def replaced(entry, layout, incoming):
+        kind = entry.get("meta")
+        if map_value(kind, entry.get("data", ())) is None:
+            return False
+        at = layout.played_tick(entry, closing=True)
+        if at is None:
+            return False
+        if at >= source.end:
+            return incoming
+        if kind == TEMPO_META:
+            return (change["tempo"] == "file") != incoming
+        return key_start is not None and at >= key_start and (change["key"] != "song") != incoming
+
+    for part in change["tracks"]:
+        if "file_events" in part:
+            hold(part, "file_events", [e for e in part["file_events"] if not replaced(e, source, True)])
+    for name, owner in [(None, state["song"]), *state["tracks"].items()]:
+        if "file_events" not in owner:
+            continue
+        update = structure.get("song_positions", {}) if name is None else structure.get("track_positions", {}).get(name, {})
+        entries = update.get("file_events", owner["file_events"]) or []
+        kept = [e for e in entries if not replaced(e, target, False)]
+        if len(kept) != len(entries):
+            if name is not None:
+                require_owner(author, name, owner, person_may=True)
+                update = structure.setdefault("track_positions", {}).setdefault(name, {})
+            else:
+                update = structure.setdefault("song_positions", {})
+            update["file_events"] = kept or None
 
 
 def _marks(state, change, source, structure, target, overlay, key_start, locate):
@@ -280,7 +317,8 @@ def arrange(state, revision, author, change):
     overlay = bool(state["structure"])
     require(not overlay or change["sections"] is None, "IMPORT_CONFLICT", "The current song already has sections.", where="sections")
     source = source_layout(change)
-    key_start = next((_at(section, mark) for section in source.sections for mark in section.data.get("key_changes", [])), None)
+    key_start = next((at for at, _, origin in key_events(change, source, as_written=True)
+                      if origin and origin[0] in ("key_changes", "file_events") and at < source.end), None)
     if overlay:
         structure = _overlay(state, revision, change, source, key_start)
         incoming = change.pop("midi_file")
@@ -293,13 +331,15 @@ def arrange(state, revision, author, change):
         _, structure, _ = structure_set(state, revision, author, change["structure"], imported=True)
     destination = layout_of(structure)
     # A longer independent pattern changes the next pattern's song start, never its local clock.
-    patterns = {s.data["pattern"]: s for s in destination.sections if not overlay and "pattern" in s.data}
+    patterns = {} if overlay else destination.patterns
 
     def locate(section, tick):
         if patterns:
             return patterns[section.data["pattern"]], tick - section.start_tick
         return _place(destination, tick)
 
+    if overlay:
+        _overlay_file_marks(state, change, structure, source, destination, key_start, author)
     remap = overlay or change["sections"] is not None
     if remap:
         require(destination.end >= source.end, "IMPORT_LENGTH", f"The sections must cover {source.end} score ticks.", where="sections")

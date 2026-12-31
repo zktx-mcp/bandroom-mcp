@@ -24,6 +24,7 @@ A list is always the whole list, and it replaces what plays; an empty list remov
 | `texts` | The whole list of text events on the song, the same shape as `markers`. |
 | `system_exclusive` | The whole list of what the song sends to the whole synthesizer, each at an address: a reset, effects, tunings and drum kits by name, or bytes (below). An empty list removes them. |
 | `sequencer_specific` | The whole list of sequencer-specific meta events: an address and `data`, the bytes after the length (a manufacturer ID first, one byte or three starting with 0; each 0–255), for a program that reads them. An empty list removes them. |
+| `file_events` | Raw meta events and file packets. For byte formats and single edits see `tools` and `editing`. |
 | `channel_prefixes` | The whole list of MIDI channel prefixes (FF 20): an address and `channel`, 1–16, with a `port` when it is not port 1. The song's texts after one are about that channel, up to the next prefix, for a program that reads them; no sound changes. An empty list removes them. |
 | `synthesizer` | Settings of the studio's own synthesizer for the whole song (below). |
 | `unset` | Names of `copyright`, `sequence_number`, `smpte_offset`, `metronome`, `synthesizer` or `track_end` to take away, or of a list above to take away whole, what is kept but not played included. |

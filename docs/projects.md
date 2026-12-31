@@ -50,7 +50,7 @@ There is no song undo or in-place rewind. Keep a separate backup of the whole pr
 
 ## Update Bandroom
 
-**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Bandroom opens work files in format 9. Other formats are incompatible and are left unchanged. If the format changes, use the version that made the song to keep working on it. You can open compatible works or create a new one here, or use a separate project folder. Keep one server registration in your app.
+**Before updating**, finish any edits, renders and exports. Check the [release notes](https://github.com/zktx-mcp/bandroom-mcp/releases) for work format changes and note the version your app runs (`--version`). Back up the whole project, including hidden entries. Bandroom needs both `.bandroom/` and `works/` in the project and opens work files in format 10. It leaves incompatible files unchanged and does not convert them. If your project has `work/` instead of `works/` or uses another work format, keep it intact and use the version that made it. Start a new project in a separate folder. Keep one server registration in your app.
 
 Updates leave project folders intact. When the new version uses another singing engine, it is downloaded once as the server starts. The recordings in a song the new version can open keep playing without it, and rendering one of those tracks again asks you to confirm the changed engine. For incompatible files, see [Troubleshooting](#troubleshooting).
 

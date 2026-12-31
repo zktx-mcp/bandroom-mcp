@@ -17,9 +17,9 @@ from bandroom.export.system_exclusive import gs_channel, gs_data_set, reset_syst
 from bandroom.export.tempo import from_elapsed
 from bandroom.jsonutil import base64_text, tick_value
 from bandroom.midi.numbers import (
-    BANK_SELECT, BANK_SELECT_LSB, CHANNELS, DATA_ENTRY, DATA_ENTRY_LSB, DRUM_CHANNEL, MODE_CONTROLLERS, NRPN, NULL_PARAMETER, SELECTING, join_14_bit,
+    BANK_SELECT, BANK_SELECT_LSB, CHANNELS, DATA_ENTRY, DATA_ENTRY_LSB, DRUM_CHANNEL, MODE_CONTROLLERS, NRPN, NULL_PARAMETER, SELECTING, TEMPO_META, join_14_bit,
 )
-from bandroom.midi.read import MidiFile, frame_rate, paired_notes, text_of, with_ports
+from bandroom.midi.read import MidiFile, frame_rate, map_value, paired_notes, text_of, with_ports
 
 _TEXT = {kind: name for name, kind in TEXT_KINDS.items()}
 _MODES = {number: name for name, number in MODE_CONTROLLERS.items()}
@@ -40,7 +40,7 @@ def _clock(division, events):
     if division > 0:
         return lambda tick: ratio(tick * PPQ, division)
     rate = frame_rate(division)
-    times = from_elapsed([(e.tick / rate, e.get("tempo")) for e in events if e.kind == "set_tempo" and e.get("tempo")])
+    times = from_elapsed([(e.tick / rate, micros) for e in events if e.meta and e.meta[0] == TEMPO_META and (micros := map_value(*e.meta))])
     return lambda tick: times.tick(tick / rate)
 
 
@@ -58,12 +58,12 @@ def _section(name, changes, end, tick, pattern):
         bars += whole
         if rest:
             bars += 1
-            if time < end:
+            if time in changes:
                 result.setdefault("partial_bars", []).append([bars, tick_value(rest)])
             else:
                 result["file_stop"] = [bars, tick_value(rest)]
         start = stop
-        if time == end:
+        if time not in changes:
             break
         event = changes[time]
         current = parse_time_sig(f'{event.get("numerator")}/{event.get("denominator")}')
@@ -370,7 +370,9 @@ def score(midi: MidiFile, *, overlay=False, meter=None, selected=None) -> dict[s
     for index, sequence in enumerate(tracks if patterns else [list(midi.events)]):
         ordered = sorted(sequence, key=lambda e: (e.tick, e.track, e.order))
         end = ordered[-1].tick
-        meters = {e.tick: e for e in ordered if e.kind == "time_signature" and e.tick < end}
+        # A meter written exactly at the file end governs the next bar if the sequence grows.
+        meters = {e.tick: e for e in ordered if e.kind == "time_signature" and
+                  (e.tick < end or (end > 0 and not overlay))}
         skipped = {(e.track, e.order) for e in meters.values()}
         roles = _roles(ordered, ports)
         marks = []
@@ -425,12 +427,13 @@ def score(midi: MidiFile, *, overlay=False, meter=None, selected=None) -> dict[s
         if selected is not None or overlay and meter == "song":
             # Only full exchange carries superseded meter declarations alongside the effective map.
             for events in [conductor_data, *(part.events for part in offered)]:
-                events[:] = [e for e in events if e.kind != "time_signature" or e.tick == end]
+                events[:] = [e for e in events if e.kind != "time_signature"]
         if selected is not None:
             offered, kept, ends = _selection(offered, selected, tracks, conductor_data)
             if not offered:
                 continue
             end = max(ends.values())
+            meters = {t: event for t, event in meters.items() if t < end or t == end == ordered[-1].tick}
             # Rhythm declarations on excluded tracks cannot set up the remaining channels.
             roles = _roles((e for e in ordered if (e.track, e.order) in kept), ports)
         tick = _clock(midi.ticks_per_beat, ordered)

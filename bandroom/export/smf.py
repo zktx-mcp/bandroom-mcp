@@ -53,17 +53,17 @@ from bandroom.dsl.clip_fields import KEY_BEND, written_bends
 from bandroom.dsl.compile import Compiled
 from bandroom.dsl.parse import PPQ, TICK_ORDER, format_position
 from bandroom.export.automation import (
-    AFTER, CARRIED, EFFECT, LYRIC, META, MIX, MIX_SOURCE, OPENING, PLACED, SEQUENCER_SPECIFIC, SETTING, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
+    AFTER, CARRIED, EFFECT, ENDS, LYRIC, META, MIX, MIX_SOURCE, OPENING, PLACED, SEQUENCER_SPECIFIC, SETTING, Beyond, InstrumentUse, Key, Player, Selection, Sent, Walked, exclusive_key,
     file_key, file_number, file_order, order_key, played_entries, prefix_rows, song_events,
 )
 from bandroom.export.effects import OWN_REVERB, effect_messages
 from bandroom.export.exclusive_entries import entry_messages
 from bandroom.export.messages import KeyBendCall, OwnChoice, Patch, SettingsCall, effect_message, file_message, in_file, text_meta
 from bandroom.export.synthesizer import PART_SYNTHESIZER, SONG_SYNTHESIZER, synthesizer_settings
-from bandroom.export.tempo import effective_marks, key_events, microseconds_per_quarter, signature_events, tempo_events, time_map
+from bandroom.export.tempo import KEY_PLACE, TEMPO_PLACE, effective_marks, key_events, microseconds_per_quarter, signature_events, tempo_events, time_map
 from bandroom.errors import BandroomError
-from bandroom.midi.numbers import CHANNELS, TIME_SIGNATURE_META
-from bandroom.midi.read import frame_rate, with_extensions
+from bandroom.midi.numbers import CHANNELS, TEMPO_META, TIME_SIGNATURE_META
+from bandroom.midi.read import frame_rate, map_value, with_extensions
 
 
 @dataclass(frozen=True)
@@ -166,7 +166,7 @@ Beside = KeyBend | OwnMessage | SynthesizerChange
 
 @dataclass(frozen=True)
 class Setup:
-    """Where a track sets up its channels at the song's start (``destinations.setup_destinations``): the track by its id,
+    """Where a track sets up its channels at its start (``destinations.setup_destinations``): the track by its id,
     those channels among all of the synthesizer's, and the schedule message its mix levels go before, by its index. So a
     level the track does not send, set by the person as the song plays, is taken where the song would send it, after what
     earlier tracks send the same channel and before what later ones do."""
@@ -285,7 +285,7 @@ class Sending:
 def _selections(state: dict[str, Any], layout: Layout, track: dict[str, Any]) -> tuple[Selection, ...]:
     """Where a track selects an instrument: its own at the start, on each channel it sets up, unless it leaves that out,
     then the changes the song plays."""
-    rows = [*([(0, None, track, setup_destinations(track))] if track.get(INSTRUMENT_AT_START, True) else []),
+    rows = [*([(layout.track_start(track), None, track, setup_destinations(track))] if track.get(INSTRUMENT_AT_START, True) else []),
             *((at, n, change, (routed(track, change),)) for n, at, change in played_entries(layout, track.get("instrument_changes")))]
     return tuple(Selection(at, InstrumentUse(track["id"], n, holder["instrument"], body.get("soundfont") or ""), body, holder, to)
                  for at, n, holder, to in rows for body in [library_body(state, holder["instrument"])])
@@ -344,6 +344,19 @@ def bends_beyond(state: dict[str, Any]) -> dict[str, list[Beyond]]:
     return {name: sent.beyond for name, sent in sending(state).tracks.items() if sent.beyond} if bent else {}
 
 
+def _raw_map_kind(entry):
+    """Every raw declaration a file reader can apply, including meters superseded in the score."""
+    kind, data = entry.get("meta"), entry.get("data", ())
+    if kind == TIME_SIGNATURE_META:
+        return kind if len(data) >= 4 else None
+    return kind if map_value(kind, data) is not None else None
+
+
+def _in_selected_map(entry, tick, meters):
+    kind = _raw_map_kind(entry)
+    return tick in meters if kind == TIME_SIGNATURE_META else kind is not None
+
+
 def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | None = None, tracks: list[str] | None = None, playback: bool = False) -> ExportResult:
     """One SMF and its schedule. Only an RMIDI candidate can supply moves, by actual sent use.
     Replacing a selector never changes the written body or the rest of the performance.
@@ -357,7 +370,7 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
     groups = {}
     ends = {}
     ports = {}
-    patterns = {section.data["pattern"]: section for section in layout.sections if "pattern" in section.data}
+    patterns = layout.patterns
     form = header.get("format", 1)
     if form == 2 and len(patterns) != len(layout.sections):
         warnings.append("The arrangement no longer has one section per independent pattern. Using MIDI format 1.")
@@ -373,8 +386,37 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
             if set(names).intersection(tracks) and (others := set(names).difference(tracks)):
                 warnings.append(f"{destination} also receives messages from omitted tracks: {', '.join(sorted(others))}.")
 
-    def add(number, origin, rows, end, own):
-        groups.setdefault(number, []).extend((origin, row) for row in rows)
+    selected = included if tracks is not None else None
+    selected_meters = set() if form == 1 and selected is not None else None
+    # A format 1 selection already has one effective declaration at each tick. Format 0, even when
+    # selected, still carries its individual entries. Separate pattern clocks never compete.
+    joins = {s.end_tick: [] for s in layout.sections[:-1]} if form != 2 and selected_meters is None else {}
+
+    def place(number, origin, row, owner):
+        if row.tick not in joins:
+            groups.setdefault(number, []).append((file_key(number, row.key), origin, row))
+            return
+        source = row.source or (None,)
+        section = kind = None
+        if source[0] == "file_events":
+            entry = owner["file_events"][source[1]]
+            section, kind = entry["section"], _raw_map_kind(entry)
+        elif source[:2] == (SETTING, "time_sig"):
+            section, kind = source[2], TIME_SIGNATURE_META
+        elif source[0] in (*SECTION_MARKS, "section", "implicit", "note"):
+            section = source[1]
+            if row.key[3] == META and row.message.type in ("set_tempo", "key_signature"):
+                kind = row.message.bin()[1]
+        original = number if row.file_track is None else row.file_track
+        # A curve closes only in the walk's ENDS phase. Its source also follows the value
+        # when a later change sends it again, at the place of that change or after it.
+        closing = row.key[1] == ENDS or section in layout.by_id and row.tick == layout.by_id[section].end_tick
+        joins[row.tick].append((closing, file_key(original, row.key), number, kind, origin, row))
+
+    def add(number, origin, rows, end, own, owner):
+        groups.setdefault(number, [])
+        for row in rows:
+            place(number, origin, row, owner)
         # The written end belongs to its holder even when a song mark opens this MTrk.
         if end is not None or number not in ends:
             ends[number] = end, origin
@@ -382,13 +424,11 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
             ports[number] = own
 
     if form != 2:
-        add(0, None, [], end_tick(layout, state["song"]), None if "opening" in header else FIRST_PORT)
-    selected = included if tracks is not None else None
+        add(0, None, [], end_tick(layout, state["song"]), None if "opening" in header else FIRST_PORT, state["song"])
     if form == 1 and (patterns or selected is not None):
-        conductor = _conductor(state, layout, decided.own_parts, simultaneous=bool(patterns), selected=selected is not None)
+        conductor = _conductor(state, layout, decided.own_parts, simultaneous=bool(patterns), selected_meters=selected_meters)
     else:
         conductor = decided.conductor
-    selected_meters = set()
     for row in conductor:
         number = row.file_track or 0
         if form == 2 and row.file_track is None:
@@ -397,14 +437,11 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
                        else layout.section_of[min(layout.total_bars, layout.song_grid.bars_in(row.tick) + 1)])
             number = section.data["pattern"]
         if form == 1:
-            if selected is not None and getattr(row.message, "type", None) == "time_signature":
-                selected_meters.add(row.tick)
-                number = 0
-            if number in patterns or number not in included or selected is not None and getattr(row.message, "type", None) == "set_tempo":
+            if number in patterns or number not in included or selected is not None and getattr(row.message, "type", None) in ("time_signature", "set_tempo"):
                 number = 0
         if form == 2 and selected is not None and number not in selected:
             continue
-        groups.setdefault(number, []).append((None, row))
+        place(number, None, row, state["song"])
     singing = sung_on(state, decided)  # the lyrics each track sings, fitted to its melody as it is sent
 
     note_count = 0
@@ -424,23 +461,43 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
         note_count += len(sent.placed)
         # in MIDI lyric events a carriage return ends a line
         lyrics = (Sent(e.key, text_meta("lyrics", e.text.replace(LINE_END, "\r")), None, e.source) for e in lyric_events(sent, singing.get(track_name, [])))
-        add(number, track["id"], _in_order([*sent.rows, *lyrics]), sent.end, None if "file_track" in track else sent.to.port)
+        rows = sent.rows
+        if selected_meters is not None:
+            # The selected conductor already includes the effective common map, even from an omitted part.
+            rows = [row for row in rows if not (row.source and row.source[0] == "file_events" and
+                    _in_selected_map(track["file_events"][row.source[1]], row.tick, selected_meters))]
+        add(number, track["id"], _in_order([*rows, *lyrics]), sent.end, None if "file_track" in track else sent.to.port, track)
 
     if form == 2:
         for number in patterns:
             if selected is None or number in selected:
                 groups.setdefault(number, [])
+    # Only a competing map joins two local orders. Keep each side together, including the
+    # text and note ends around its declarations, and order it by its source before routing it.
+    def map_track(kind, number):
+        return 0 if form == 1 and (kind == TEMPO_META or patterns) else number
+
+    for entries in joins.values():
+        last = {}
+        for closing, _, number, kind, _, _ in entries:
+            if closing and kind is not None:
+                last[kind] = max(map_track(kind, number), last.get(kind, 0))
+        shared = {kind: last[kind] for closing, _, _, kind, _, _ in entries if not closing and kind in last}
+        for closing, order, number, kind, origin, row in entries:
+            if kind in shared:
+                number = map_track(kind, number)
+                if not closing:
+                    number = max(number, shared[kind])
+            if number in shared.values():
+                order = row.tick, not closing, order
+            groups.setdefault(number, []).append((order, origin, row))
+
     sent_tracks = []
     for number in (patterns if form == 2 else sorted(groups)):
         if number not in groups:
             continue
-        rows = groups[number]
-        if selected_meters:
-            # Moving the map to track 0 must not make an earlier raw declaration on a retained part override it.
-            rows = [(origin, row) for origin, row in rows if not (row.tick in selected_meters and
-                    getattr(row.message, "type_byte", None) == TIME_SIGNATURE_META and len(row.message.data) == 4)]
         # Per-part sorting already breaks ties within kind. Stable merge preserves runs such as bank select + program.
-        rows.sort(key=lambda pair: file_key(number, pair[1].key))
+        rows = [(origin, row) for _, origin, row in sorted(groups[number], key=lambda item: item[0])]
         last = next((row.tick for _, row in reversed(rows) if in_file(row.message)), 0)
         end, origin = ends.get(number, (None, None))
         if end is None:
@@ -463,19 +520,22 @@ def export_bytes(state: dict[str, Any], *, moves: dict[InstrumentUse, Patch] | N
     beside: list[Beside] = []
     setups: list[Setup] = []
     set_up = {track["id"]: tuple(map(decided.part, decided.tracks[name].setup)) for name, track in instrument_tracks(state)}
-    rank = {id_: n for n, id_ in enumerate(set_up)}  # the tracks in file order, the conductor before them
+    rank = {number: n for n, (number, _) in enumerate(sent_tracks)}
+    setups_in_order = sorted((file_key(rank[file_number(track)], order_key(layout.track_start(track), MIX, ())), track["id"])
+                      for _, track in instrument_tracks(state) if file_number(track) in rank)
 
     def set_up_before(place: tuple[Any, ...] | None) -> None:
-        """The setups that come before what goes next (its tick, its track's rank and its place there; None: the end)."""
-        for id_ in list(set_up)[len(setups):]:
-            if place is not None and place < (0, rank[id_], _MIX_PLACE):
+        """Locate an unsent mix level where the same channel's explicit level would go."""
+        while len(setups) < len(setups_in_order):
+            opening, id_ = setups_in_order[len(setups)]
+            if place is not None and place < (opening, id_):
                 return
             setups.append(Setup(id_, set_up[id_], len(schedule)))
 
     packets = {}
     for number, (origin, row) in file_order(sent_tracks, lambda pair: pair[1].tick):
         tick, message, use, source, port = row.tick, row.message, row.use, row.source, row.port
-        set_up_before((tick, -1 if origin is None else rank[origin], row.key[:4]))
+        set_up_before((file_key(rank[number], row.key), origin or 0))
         at = (tick, times.seconds(tick), len(schedule))
         to = (port or FIRST_PORT, 0 if port is None else decided.offsets[port])
         if isinstance(message, KeyBendCall):
@@ -525,9 +585,6 @@ def last_build(state: dict[str, Any]) -> ExportResult:
 
 
 CONDUCTOR = "conductor"  # how the reads and answers name the file's first track, which carries what is the song's
-
-_MIX_PLACE = order_key(0, MIX, ())[:4]  # where a track's mix starts in its order (``Setup.before``)
-
 
 def _complete(schedule, packets, number, message):
     """Attribute one outcome to each start. Joined fragments are delivered once, at the final packet."""
@@ -726,7 +783,7 @@ def section_marker(name: str, data: dict[str, Any]) -> str:
     return data.get("marker", name)
 
 
-def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], *, simultaneous: bool = False, selected: bool = False) -> list[Sent]:
+def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], *, simultaneous: bool = False, selected_meters: set[int] | None = None) -> list[Sent]:
     """What the file's first track sends, in order: what opens it, the copyright first as the SMF specification asks,
     then at each tick time signature, key, tempo, section markers, the song's own markers, cue points and texts,
     sequencer-specific events, its system exclusive and its effects in the order they must arrive, but where a
@@ -737,10 +794,16 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], 
     if song is None:
         return rows
 
+    selected = selected_meters is not None
     opening = song.get("midi_file", {}).get("opening")
 
     def put(tick: int, kind: int, place: Any, message: Any, source: tuple[Any, ...] | None = None, *,
             initial: str | None = None, mark=None, **where: int) -> None:
+        if source and source[0] == "file_events":
+            if selected:
+                entry = source[-1]
+                rows.append(Sent(order_key(tick, kind, place, order=entry.get("tick_order", 0)), file_message(entry, 0), source=source[:2]))
+            return  # otherwise emitted in its own list, with its original bytes and source
         # A default for reading a file is not an instruction to send. Keep the order across kinds when present.
         if source and source[0] == "implicit" and not simultaneous:
             setting = "bpm" if message.type == "set_tempo" else "key"
@@ -754,6 +817,8 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], 
             where.update(part=PLACED, order=opening[initial])
         if mark:
             where.update(order=mark.get("tick_order", TICK_ORDER))
+        if selected_meters is not None and message.type == "time_signature":
+            selected_meters.add(tick)
         rows.append(Sent(order_key(tick, kind, place, **where), message, None, source, file_track=(mark or {}).get("file_track")))
 
     if "copyright" in song:
@@ -767,20 +832,21 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], 
             "smpte_offset", frame_rate=offset["frame_rate"], hours=offset["hours"], minutes=offset["minutes"],
             seconds=offset["seconds"], frames=offset["frames"], sub_frames=offset["fractional_frames"],
         ), (SETTING, "smpte_offset"), part=OPENING, initial="smpte_offset")
-    for tick, signature, click, mark in signature_events(state, layout):
+    signatures = signature_events(state, layout)
+    for tick, signature, click, mark, section_id in (effective_marks(signatures) if selected else signatures):
         if not simultaneous and mark is None and "time_sig" not in (opening or {}) and any(s.start_tick == tick and "pattern" in s.data for s in layout.sections):
             continue
         put(tick, META, (4, 0), mido.MetaMessage(
             "time_signature", numerator=signature.numerator, denominator=signature.denominator,
-            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]), (SETTING, "time_sig"), initial="time_sig", mark=mark)
+            clocks_per_click=click["clocks_per_click"], notated_32nd_notes_per_beat=click["notated_32nds_per_quarter"]), (SETTING, "time_sig", section_id), initial="time_sig", mark=mark)
     keys, tempos = key_events(state, layout), tempo_events(state, layout)
     if selected:
         # Apply file order before moving declarations from different MTrks onto the first one.
         keys, tempos = effective_marks(keys), effective_marks(tempos)
     for n, (tick, key, written) in enumerate(keys):
-        put(tick, META, (5, n), mido.MetaMessage("key_signature", key=key), written or (SETTING, "key"), initial="key" if written is None else None)
+        put(tick, META, (KEY_PLACE, n), mido.MetaMessage("key_signature", key=key), written or (SETTING, "key"), initial="key" if written is None else None)
     for n, (tick, bpm, written) in enumerate(tempos):
-        put(tick, META, (6, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)), written or (SETTING, "tempo"), initial="bpm" if written is None else None)
+        put(tick, META, (TEMPO_PLACE, n), mido.MetaMessage("set_tempo", tempo=microseconds_per_quarter(bpm)), written or (SETTING, "tempo"), initial="bpm" if written is None else None)
     for section in layout.sections:  # each section's marker, then the song's own
         if marker := section_marker(section.name, section.data):
             put(section.start_tick, META, (7, -1), text_meta("marker", marker), ("section", section.id))
@@ -788,6 +854,8 @@ def _conductor(state: dict[str, Any], layout: Layout, parts: Mapping[int, int], 
         for n, at, entry in played_entries(layout, song.get(name)):
             put(at, META, (rank, n), text_meta(kind, entry["text"]), (name, n), order=entry.get("tick_order", TICK_ORDER))
     for n, at, entry in played_entries(layout, song.get("file_events"), closing=True):
+        if selected_meters is not None and _in_selected_map(entry, at, selected_meters):
+            continue
         rows.append(Sent(order_key(at, META, (n,), order=entry.get("tick_order", TICK_ORDER)), file_message(entry, 0),
                          None, ("file_events", n), entry.get("port") if "packet" in entry else None))
     for n, at, entry in played_entries(layout, song.get("sequencer_specific")):

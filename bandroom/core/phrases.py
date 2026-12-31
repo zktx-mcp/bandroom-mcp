@@ -224,7 +224,7 @@ def spoken_language(span: Word) -> str | None:
     return next((key.partition("/")[0] for key in span.hint.split() if "/" in key), None)
 
 
-def _tempos(times: TimeMap, end: int) -> list[list[int]]:
+def sung_tempos(times: TimeMap, end: int) -> list[list[int]]:
     """The song's tempo from its start to ``end``, each change of it as [tick, microseconds a quarter note]."""
     out: list[list[int]] = []
     for tick, _, micros, _ in times.changes:
@@ -244,7 +244,7 @@ def line_content(record: dict[str, Any], found: list[Phrase], times: TimeMap) ->
         "voice": record.get("voice"), "vocoder": record.get("vocoder"), "voice_color": record.get("voice_color"),
         "pronunciation": {language: pronunciation[language] for language in spoken if language in pronunciation},
         "lexicons": {language: lexicons[language] for language in looked if language in lexicons},
-        "tempos": _tempos(times, found[-1].segments[-1].notes[-1][1]) if found else [],
+        "tempos": sung_tempos(times, found[-1].segments[-1].notes[-1][1]) if found else [],
         "phrases": [[{"role": s.role, "notes": [list(note[:3]) for note in s.notes], "said": [said.content() for said in s.said], **written_for(s)}
                      for s in phrase.segments] for phrase in found],
     }

@@ -189,6 +189,15 @@ class Layout:
         return {section.name: section for section in self.sections}
 
     @cached_property
+    def patterns(self) -> dict[int, Section]:
+        """Playing format 2 sequences, keyed by their file track, in current playing order."""
+        return {section.data["pattern"]: section for section in self.sections if "pattern" in section.data}
+
+    def track_start(self, track: dict[str, Any]) -> int:
+        pattern = self.patterns.get(track.get("file_track"))
+        return pattern.start_tick if pattern is not None else 0
+
+    @cached_property
     def by_id(self) -> dict[str, Section]:
         """The sections the song plays, by id."""
         return {section.id: section for section in self.sections}
@@ -378,6 +387,11 @@ def bar_labels(tracks: list[str], texts: list[str]) -> list[str]:
     """Labels such as ``Piano@9-16``: each track with each stretch of bars (``bars_text``); the stretches alone when
     there is no track."""
     return [f"{t}@{text}" for t in tracks for text in texts] or [f"@{text}" for text in texts]
+
+
+def closing_meter(section: dict[str, Any], change: dict[str, Any]) -> bool:
+    """An imported signature at the end of the written sequence still sends its declaration there."""
+    return "meter_event" in change and change["bar"] == section["bars"] + 1 and section["bars"] == written_of(section)
 
 
 def signature_schedule(section: dict[str, Any]) -> dict[int, TimeSig]:

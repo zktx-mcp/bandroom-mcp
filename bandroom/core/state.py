@@ -14,6 +14,7 @@ import copy
 from collections.abc import Callable
 from typing import Any
 
+from bandroom.dsl.parse import tick_number
 from bandroom.errors import BandroomError
 from bandroom.jsonutil import decimal_whole, sha256_hex
 from bandroom.midi.numbers import CENTS_PER_SEMITONE, DATA_BYTE_MIN, MAX_IN_128THS, SIGNED_7_BIT
@@ -332,13 +333,19 @@ def _lyrics_written(state: dict[str, Any], revision: int, author: str, p: dict[s
     track.update(p["words"] or {})
 
 
+def expression_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """The numeric identity of a retained expression, including exact ticks stored as ratios in the log."""
+    guide, section, start, pitch, duration = entry["note"]
+    return guide, section, tick_number(start), pitch, tick_number(duration)
+
+
 def _expression_written(state: dict[str, Any], revision: int, author: str, p: dict[str, Any]) -> None:
     """The expression of some notes of a vocal track, each note's as it is from now on (none: the note's is taken
     away), in place of what the track holds for those notes; with ``replace``, of the whole track. In the order of the
     notes' keys (``core.expression.note_key``)."""
     track = state["tracks"][p["track"]]
-    kept = {} if p.get("replace") else {tuple(entry["note"]): entry for entry in track.get("expression", [])}
-    kept.update({tuple(entry["note"]): entry for entry in p["notes"]})
+    kept = {} if p.get("replace") else {expression_key(entry): entry for entry in track.get("expression", [])}
+    kept.update({expression_key(entry): entry for entry in p["notes"]})
     hold(track, "expression", [kept[key] for key in sorted(kept) if kept[key]["set"]])
 
 

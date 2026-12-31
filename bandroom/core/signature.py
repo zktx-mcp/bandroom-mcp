@@ -222,8 +222,14 @@ def rebar_section(before: dict, after: dict, meters=None) -> tuple[Grid, Grid]:
                     **({"meter_event": placement} if placement else {})}
                    for at, (sig, click, placement) in sorted(meters.items()) if at]
     else:
-        changes = [{"bar": n, "time_sig": str(signature), **({"metronome": click} if click else {})}
-                   for n, (previous, (signature, click)) in enumerate(zip(schedule, schedule[1:]), 2) if previous != (signature, click)]
+        # Rebar moves barlines, not the imported declarations, including one exactly at the final tick.
+        placements = {old.bar_start(row["bar"]): row["meter_event"] for row in after.get("time_sig_changes", []) if "meter_event" in row}
+        changes = []
+        for n, (previous, (signature, click)) in enumerate(zip(schedule, schedule[1:]), 2):
+            placement = placements.get(new.bar_start(n))
+            if placement or previous != (signature, click):
+                changes.append({"bar": n, "time_sig": str(signature), **({"metronome": click} if click else {}),
+                                **({"meter_event": placement} if placement else {})})
     hold(after, "time_sig_changes", changes)
     if before.get("chords"):
         after["chords"] = _rebar_chords(before["chords"], old, new)

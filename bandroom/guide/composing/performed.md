@@ -37,7 +37,7 @@ With `track`, or `conductor=true` for the song's own track, the read also gives 
 
 ## Every message a track sends
 
-The same call gives `sent`: the messages and meta events that track of the exported MIDI file has in those bars, in the file's order. Each of `messages` is `[position over the song, message, its values, where it is written]`, such as `["9:1:0", "control_change", {"control": 64, "value": 127, "port": 1, "channel": 3}, 4]`, with the `port` and `channel`, both counted from 1, of what goes to a channel, and the `port` of what goes to a port as a whole.
+The same call gives `sent`: the messages and meta events from the requested editing track or the song in those bars, in file order. Imported parts can share a `file_track`. Read each part separately and use `conductor=true` for the song’s own messages. The parts share the file track’s `end`. Each of `messages` is `[position over the song, message, its values, where it is written]`, such as `["9:1:0", "control_change", {"control": 64, "value": 127, "port": 1, "channel": 3}, 4]`, with the `port` and `channel`, both counted from 1, of what goes to a channel, and the `port` of what goes to a port as a whole.
 
 - The last value is the number of the row in `written`'s `items`, counted from 0, for a message that comes from an item listed there. A value filled in between two curve points names the point it moves from. For an item written outside the bars it is that item's target; for what no item writes, the setting that sends it, such as the mix; `null` when nothing you wrote sends it.
 - A bend sent again because this track changed the bend range of a channel it shares names the track that wrote it, `bend_of`.

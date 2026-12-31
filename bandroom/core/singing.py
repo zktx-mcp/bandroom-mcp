@@ -42,9 +42,10 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from bandroom.core.expression import COLORS, CURVES, FIXED
 from bandroom.core.lyrics import CURRENT, fitted, vocal_named
-from bandroom.core.phrases import Phrase, Said, line_content, line_input, phrases, spoken_language, written_for
-from bandroom.dsl.parse import Grid, format_position
+from bandroom.core.phrases import Phrase, Said, line_content, line_input, phrases, spoken_language, sung_tempos, written_for
+from bandroom.dsl.parse import Grid, format_position, tick_number
 from bandroom.errors import BandroomError
 from bandroom.export.smf import sending
 from bandroom.export.tempo import TimeMap, time_map
@@ -91,7 +92,33 @@ def line(state: dict[str, Any], given: Any) -> Line:
     if not found:
         raise cannot("No syllable of these lyrics is sung: none has notes", where="fit.syllables")
     _sayable(name, found)
+    _render_timing(name, found, times)
     return Line(name, record, record["id"], tuple(found), line_input(record, found, times), times, decided.layout.song_grid)
+
+
+def _render_timing(name: str, found: list[Phrase], times: TimeMap) -> None:
+    """The installed vocal bridge takes integral note and curve ticks and casts tempo ticks to integers.
+    Check just the requested sung input before starting or queuing either Studio or MCP synthesis."""
+    def check(tick, what, where):
+        if tick_number(tick).denominator != 1:
+            raise cannot(f"{name}: {what} at {tick} ticks. Bandroom's singing engine connection requires whole ticks.",
+                         where=where, hint="The score and any recording are unchanged. Change the timing only if the creator wants that.")
+
+    for phrase in found:
+        for segment in phrase.segments:
+            for number, note, settings in zip(segment.numbers, segment.notes, segment.expression):
+                check(note[0], f"note {number} starts", "fit")
+                check(note[1], f"note {number} ends", "fit")
+                if settings:
+                    lines = [value for key, value in settings.items() if key in CURVES]
+                    lines.extend(settings.get(COLORS, {}).values())
+                    lines.extend(settings.get(FIXED, []))
+                    for points in lines:
+                        if isinstance(points, list):
+                            for offset, _ in points:
+                                check(offset, f"note {number} has an expression point", "expression")
+    for tick, _ in sung_tempos(times, found[-1].segments[-1].notes[-1][1]):
+        check(tick, "the tempo changes", "tempo")
 
 
 def _sayable(name: str, found: list[Phrase]) -> None:
@@ -127,7 +154,7 @@ def job(line: Line) -> dict[str, Any]:
         "pronunciation": content["pronunciation"], "lexicons": content["lexicons"],
         "tempos": [[tick, 60_000_000 / micros] for tick, micros in content["tempos"]],
         "phrases": [[{
-            "syllable": segment.syllable, "role": segment.role, "notes": [list(note[:3]) for note in segment.notes],
+            "syllable": segment.syllable, "role": segment.role, "notes": [[int(start), int(end), pitch] for start, end, pitch, *_ in segment.notes],
             "said": [{"span": spans.setdefault(said.span.start, len(spans)), "text": said.span.text, "pieces": list(said.pieces), "at": said.at,
                       "language": spoken_language(said.span), "hint": said.span.hint} for said in segment.said],
             **written_for(segment),

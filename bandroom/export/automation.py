@@ -158,7 +158,7 @@ def prefix_rows(layout: Layout, owner: dict[str, Any], own: int) -> list[Sent]:
 
 def file_number(track: dict[str, Any]) -> int:
     """Tracks sharing an imported MTrk stay together. New tracks follow in creation order."""
-    return track.get("file_track", track["id"] if track else 0)
+    return track["file_track"] if "file_track" in track else track["id"] if track else 0
 
 
 def file_key(number: int, key: Key):
@@ -511,6 +511,7 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
     """What a track sends, each with its place in the track's order and what sends it as the song is walked."""
     track, drums = player.track, sender.drums
     selected = track.get(INSTRUMENT_AT_START, True)
+    opening = layout.track_start(track)
     items: list[_Item] = []
 
     def put(key: Key, does: Callable[..., None], *given: Any) -> None:
@@ -529,7 +530,7 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
     if not selected:  # they go with no selection there, and stay names of the track
         names += [text_meta(kind, track[name]) for kind, name in (("instrument_name", "midi_instrument_name"), ("program_name", "program_name")) if track.get(name)]
     for n, message in enumerate(names):
-        put(order_key(0, META, (n,), part=OPENING), walk.send, message, (SETTING, "names"))
+        put(order_key(opening, META, (n,), part=OPENING), walk.send, message, (SETTING, "names"))
 
     for row in prefix_rows(layout, track, track["port"]):
         put(row.key, lambda row=row: walk.send(row.message, row.source, port=row.port))
@@ -560,26 +561,26 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
     for i, to in enumerate(setup):
         # without its instrument, only what the track says itself of the kind of part it plays
         if messages := drum_part_messages(to.channel, track, drums=drums) if selected and "file_track" not in track else chosen_drum_part(to.channel, track):
-            put(order_key(0, DRUM_PART, (-1, i)), walk.drum_part, to, messages)
-        put(order_key(0, SETTINGS, (-1, i)), walk.open_settings, to)
+            put(order_key(opening, DRUM_PART, (-1, i)), walk.drum_part, to, messages)
+        put(order_key(opening, SETTINGS, (-1, i)), walk.open_settings, to)
     for n, at, entry, order in placed_in("mode_messages"):
         put(order_key(at, MODE, n, order=order), walk.mode, routed(track, entry), n, entry)
     for n, at, entry, order in placed_in("channel_messages"):
         put(order_key(at, CHANNEL, n, order=order), walk.channel_entry, routed(track, entry), n, entry)
-    opened: dict[tuple[Destination, int], Key] = {}  # the controllers a curve gives a channel at the song's start, with the place of the first value there
+    opened: dict[tuple[Destination, int], Key] = {}  # the controllers a curve gives a channel at the track's start, with the place of the first value there
     for standing in layout.standing(player.compiled, drums=drums):
         for curve, number, outside in standing.curves:
             to = sent_to(track, curve.route)
             for k, (at, value, laid) in enumerate([] if outside else curve_events(curve, standing.section)):
                 key = order_key(at, CURVE, (CURVE_KINDS.index(curve.kind), number or 0, k), order=laid.tick_order, part=ENDS if laid.ends else PLACED)
-                if at == 0 and curve.kind == CONTROLLER:
+                if at == opening and curve.kind == CONTROLLER:
                     opened[to, number] = min(key, opened.get((to, number), key))
                 put(key, walk.curve, to, curve.kind, number, value, ("curve", standing.section.id, curve.kind, curve.number, curve.place, laid))
-    first_notes: dict[Destination, list[Key]] = {}  # the places of the notes at the song's start, by the channel they go to
+    first_notes: dict[Destination, list[Key]] = {}  # the places of the notes at the track's start, by the channel they go to
     for n, one in enumerate(player.placed):
         note, source, to = one.note, ("note", one.section.id, one.note.index), sent_to(track, one.note.route)
         key = order_key(one.start, ON, (note.pitch, n, 0), order=note.tick_order)
-        if one.start == 0:
+        if one.start == opening:
             first_notes.setdefault(to, []).append(key)
         put(key, walk.note_on, to, one, source)
         if note.duration == 0 and note.end_tick_order == note.tick_order:  # it lasts no time: its end is right after its start
@@ -588,7 +589,7 @@ def _track_items(walk: _Walk, layout: Layout, player: Player, sender: _Sender, p
             put(order_key(one.end, OFF, (note.pitch, n), order=note.end_tick_order), walk.note_off, to, one, source)
     for i, to in enumerate(setup):
         for number, level in sender.mix.items():  # but one whose place a curve's value takes before a note could sound with it
-            key = order_key(0, MIX, (i, number))
+            key = order_key(opening, MIX, (i, number))
             if (to, number) not in opened or any(key < start < opened[to, number] for start in first_notes.get(to, [])):
                 put(key, walk.levels, to, [(number, level)])
     return items

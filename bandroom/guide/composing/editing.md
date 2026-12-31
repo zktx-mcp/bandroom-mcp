@@ -12,7 +12,7 @@ An item is one note, one point of a curve, one entry of a list placed in the sec
 |---|---|
 | `track` | The instrument track. Left out for the song's own items. |
 | `section` | The section it is written in. |
-| `in` | The list it is in. On a track: `notes`, `controllers`, `key_pressure`, `key_bend`, `parameters`, `bend`, `pressure`, `instrument_changes`, `mode_messages`, `channel_messages`, `system_exclusive`, `sequencer_specific`, `texts` and `channel_prefixes`. On the song: `system_exclusive`, `sequencer_specific`, `markers`, `cue_points`, `texts`, `channel_prefixes`, `tempo_map` and `key_changes`. |
+| `in` | The list it is in. On a track: `notes`, `controllers`, `key_pressure`, `key_bend`, `parameters`, `bend`, `pressure`, `instrument_changes`, `mode_messages`, `channel_messages`, `system_exclusive`, `sequencer_specific`, `texts`, `channel_prefixes` and `file_events`. On the song: `system_exclusive`, `sequencer_specific`, `markers`, `cue_points`, `texts`, `channel_prefixes`, `file_events`, `tempo_map` and `key_changes`. See File timing and raw events in `tools`. |
 | `position` | `bar:beat:tick` in the section, as written. |
 | What it holds | Any field that tells it from others there: a note's `pitch`, a curve's `controller`, `pitch` or `nrpn`, a `port` or `channel`, a `velocity`. `null` fits an item that does not give the field. A field no item of the list has is refused. |
 | `nth` | Which one it is, from 1, when several are still alike. They count in the order they are stored. |

@@ -99,7 +99,7 @@ def structure_set(state: dict[str, Any], revision: int, author: str, p: dict[str
     was = work["structure"]["sections"]  # each section before its row edits it, a copy as it was made
     sections = deepcopy(was)
     for i, row in enumerate(rows):
-        sections[row.name] = _edited(state, row, sections.get(row.name, {"id": f"{revision}.{i}"}))
+        sections[row.name] = _edited(state, row, sections.get(row.name, {"id": f"{revision}.{i}"}), imported=imported)
         if imported:
             sections[row.name].update({k: row.given[k] for k in ("partial_bars", "file_stop", "pattern", "meter_event") if k in row.given})
     order = _order(p, current["order"], rows, renamed, sections)
@@ -204,7 +204,7 @@ def _order(p: dict[str, Any], current: list[str], rows: list[_Row], renamed: dic
 # --- one section's row ------------------------------------------------------------------------------------------------
 
 
-def _edited(state: dict[str, Any], row: _Row, section: dict[str, Any]) -> dict[str, Any]:
+def _edited(state: dict[str, Any], row: _Row, section: dict[str, Any], *, imported: bool) -> dict[str, Any]:
     """The section with what its row gives, but its chords and marks (``_write_lists``)."""
     given, where = row.given, row.where
     for field in unset_names(given.get("unset"), SECTION_UNSETTABLE, code="BAD_PAYLOAD", given=given, where=f"{where}.unset", hint=UNSET_LISTS):
@@ -216,7 +216,7 @@ def _edited(state: dict[str, Any], row: _Row, section: dict[str, Any]) -> dict[s
     if given.get("time_sig") is not None:
         section["time_sig"] = str(parse_time_sig(given["time_sig"], where=f"{where}.time_sig"))
     if given.get("time_sig_changes") is not None:
-        hold(section, "time_sig_changes", _signature_changes(given["time_sig_changes"], section, where=f"{where}.time_sig_changes"))
+        hold(section, "time_sig_changes", _signature_changes(given["time_sig_changes"], section, imported=imported, where=f"{where}.time_sig_changes"))
     if "partial_bars" in section or "file_stop" in section:
         # A bar cannot be longer than the meter chosen for it. Keep cuts that still fall inside it.
         whole = section_grid({k: v for k, v in section.items() if k not in ("partial_bars", "file_stop")})
@@ -263,7 +263,7 @@ def _bars(given: dict[str, Any], section: dict[str, Any], *, where: str) -> tupl
     return was_played, was_written  # type: ignore[return-value]
 
 
-def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> list[dict[str, Any]]:
+def _signature_changes(value: Any, section: dict[str, Any], *, imported: bool, where: str) -> list[dict[str, Any]]:
     """A section's time signature changes written whole, as they will be kept. Those past the bars it plays stay as they
     are, but one the call gives anew at its bar: another signature or click takes its place, and a null ``time_sig`` takes
     it away."""
@@ -281,7 +281,7 @@ def _signature_changes(value: Any, section: dict[str, Any], *, where: str) -> li
         require(isinstance(row, dict), "BAD_TIME_SIG", "Each change needs bar and time_sig", where=at, hint='For example {"bar": 5, "time_sig": "3/4"}.')
         bar = row.get("bar")
         if not (is_whole(bar) and bar in past):
-            require_whole(bar, 2, section["bars"], "BAD_TIME_SIG", "bar", where=f"{at}.bar", hint="A bar the section plays after its first, whose signature is the section's time_sig, or one past them that keeps a change.")
+            require_whole(bar, 2, section["bars"] + int(imported and "meter_event" in row), "BAD_TIME_SIG", "bar", where=f"{at}.bar", hint="A bar the section plays after its first, whose signature is the section's time_sig, or one past them that keeps a change.")
         require(bar not in given, "BAD_TIME_SIG", f"Two time signature changes at bar {bar}", where=f"{at}.bar", hint="A bar has one time signature.")
         given.add(bar)
         if bar in past and "time_sig" in row and row["time_sig"] is None:

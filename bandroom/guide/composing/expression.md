@@ -19,7 +19,7 @@ The track's fit must be current. Read the guide's melody (`get_state(detail="mel
 ```
 
 - `from` and `to` name a passage: one line runs over all of its notes that are sung. `notes` names single notes: the line is written on each of them. Where a passage's line goes on over the next note, the two notes' parts may meet at a value between whole ones (`-239.5`): that keeps it one straight line, and a point takes such a value back.
-- A place in a line is a number of ticks from the start of the first note named, or `"bar:beat:tick"` over the song. A step is two points one tick apart.
+- A place in a line is an offset in ticks from the start of the first note named, or `"bar:beat:tick"` over the song. Exact fractional offsets such as `"3/2"` stay in the score. Check the whole-tick rendering limit in `singing`. A step is two points one tick apart.
 - `each` gives every named note a value or line of its own, in the order they are sung.
 - A write changes the controls it gives on the notes it names. `null` takes a control away; `"clear": true` takes everything away from the notes before what the item writes.
 - The last write of a control on a note stands: a later item of the same call, or a later call, takes the place of the earlier one there, and other controls stay. Three controls are kept in parts, and only the part given changes: `colors` by color, `fixed_pitch` by the stretch covered, `sounds` by sound and value.

@@ -222,7 +222,7 @@ def parse_duration(value: str | int, *, where: str | None = None) -> int:
             "BAD_DURATION",
             f"Invalid duration {text!r}",
             where=where,
-            hint=f"Use 1n 2n 4n 8n 16n 32n, add '.' for dotted (4n.), use 8t for triplets, or give ticks as a number, not text ({PPQ} per quarter note).",
+            hint=f"Use 1n 2n 4n 8n 16n 32n, add '.' for dotted (4n.), use 8t for triplets, or give whole ticks as a number or fractional ticks as a ratio like 3/2 ({PPQ} per quarter note).",
         )
     if m.group(1):
         base = note_ticks(int(m.group(1)))

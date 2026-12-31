@@ -25,7 +25,7 @@ If an outcome is uncertain, check the active work and the relevant state before 
 | `BAD_TARGET` | A target of `patch_midi` names no list, tells its items by a field they do not have, mixes a position with a range, or gives a range that is empty or outside the song. | See Items and targets in `editing`. |
 | `ITEM_MISSING`, `AMBIGUOUS_TARGET` | No written item is what the target says, or several are. Nothing was written. | `affected` lists what is at that place. Say more of the item or give `nth`; read the bars again if the song changed. |
 | `BAD_POSITION` | A `position` is not a valid position in this time signature, or a copy would land past the song's end. | `bar:beat:tick`; beat 1 to the beats in a bar; tick 0 to one short of a beat (0–479 in quarter-note beats, or negative down to −479). |
-| `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, or a whole number of ticks. |
+| `BAD_DURATION` | A `duration` is not a duration. | `4n`, `8n.`, `8t`, a whole tick count or an exact fraction such as `"3/2"`. |
 | `BAD_PITCH` | A `pitch` is not a note. | `C4`, `F#3`, `Bb5`, or 0–127. |
 | `BAD_INSTRUMENT` | No such sound in the soundfont, a General MIDI name for a soundfont that is not a General MIDI one, numbers out of range, or a change between drums and a pitched instrument. | The program number or exact name, or numbers 0–127 (see `instruments`); the hint suggests close names. |
 | `LIBRARY_MISSING` | The instrument or version is not in the song library. | Read `get_state` with `detail="song"` for the references, or give a program number. |
